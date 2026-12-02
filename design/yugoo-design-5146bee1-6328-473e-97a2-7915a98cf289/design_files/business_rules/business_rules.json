@@ -76,9 +76,9 @@
     "BR-010": {
       "id": "BR-010",
       "title": "待处理建议不等于采纳",
-      "condition": "后台建议已生成或保存，但用户未决定接受",
-      "outcome": "建议作为待处理材料保留，不直接改变规范设计；处理决定与后续授权修订分开记录。暂缓保持该提议未解决但推迟处理，只有用户明确重新考虑或实质相关新证据改变其必要性时才重提；无关修改与新版本本身不构成重提依据。",
-      "notes": "现有源码/方法契约；对应F-010。建议数量和运行状态不证明设计正确。重提时在现有说明中写清具体新依据。来源：packages/core/src/advisory-review-memory.ts；packages/core/src/official-advisory-profiles.ts。",
+      "condition": "后台建议已生成或保存，或需要依据已有处置决定继续处理",
+      "outcome": "建议作为待处理材料保留，不直接改变规范设计；处理决定与后续授权修订分开记录。接受、拒绝或稍后处理针对是否推进拟议动作，不确认或否定其事实主张；拒绝不代表问题已修复。尊重仍有效的拒绝或本次无需行动理由；对已有待处理、已暂缓或已拒绝建议，同一审查类别中同证据、同动作的完全重复建议不重复发布。暂缓保持该提议未解决但推迟处理，只有用户明确重新考虑或实质相关新证据改变其必要性时才重提；无关修改与新版本本身不构成重提依据。当前来源支持的不同实质问题或使原处理依据实质变化的新发现仍可提出，不能仅因历史提过同一对象而永久屏蔽。",
+      "notes": "现有源码/方法契约；对应F-010。建议数量和运行状态不证明设计正确。重提时在现有说明中写清具体新依据；Agent记录的“本次无需行动”理由须回到当前来源核对，不能冒充用户决定。完全重复过滤沿同一审查类别及相同证据、动作判断，不按对象名称封禁。来源：packages/core/src/advisory-review-memory.ts（renderAdvisoryReviewMemory、suppressRepeatedAdvisoryItems）；packages/core/src/official-advisory-profiles.ts（withReadingGuidance、Alignment）。",
       "group": "知识、评估与审查"
     },
     "BR-011": {
@@ -125,8 +125,8 @@
       "id": "BR-016",
       "title": "专业判断与实际执行各有归属",
       "condition": "项目采用某一Kit并执行其Bundle",
-      "outcome": "Mindset提供领域判断，指导Agent选择何时用或不用技能；实际调用、执行与交接遵循当前项目的Bundle声明和Host/Core边界。生成的内容不能冒充人的回答、编辑或确认，未满足本项真实交接条件时保持未完。",
-      "notes": "当前方法/执行声明及已确认产品意图；对应F-002/F-003。来源：design-core-prompt.ts、kit-loader.ts及QA006/012/023。旧Mindset“never chooses ... by itself”仅能指文本自身不执行，不能解释成专业立场不参与选择；措辞冲突在盘点报告标注，未改方法。",
+      "outcome": "Mindset提供领域立场与专业判断，指导Agent按当前目标、已有事实和缺口取舍何时、怎样使用或不用技能；实际调用、执行调度与交接仍遵循Core/Host职责和当前项目的Bundle声明。生成的内容不能冒充人的回答、编辑或确认，未满足本项真实交接条件时保持未完。",
+      "notes": "当前方法/执行声明及已确认产品意图；对应F-002/F-003。来源：packages/core/src/design-core-prompt.ts、packages/core/src/kit-loader.ts及QA006/012/023。项目Mindset frontmatter仍写“it never chooses a skill or creates a workflow by itself”，正文把selection、execution、persistence和assessment交由Core/Host；与QA的专业统筹表达存在已记录歧义。此处区分专业取舍与实际执行职责，不把旧句的含义写成已澄清结论；该措辞仍待澄清，本次未修改Kit定义、执行声明或运行语义。",
       "group": "项目与宿主边界"
     },
     "BR-017": {
@@ -296,6 +296,14 @@
       "outcome": "已呈现的所属集合在末尾提供一个新增入口，即使该业务集合暂为空。纯组织叶尚无同类子集合时，首次子项从父项右键菜单或Shift+F10进入；已有子列表展开后提供尾部新增，菜单保持可用，不为入口虚构空分组或展开箭头。新记录按所选集合或父项确定归属，不由排序位置推断。打开或取消菜单不切走当前编辑对象、不创建记录；新项进入同一草稿后才选中它、展开祖先并聚焦名称，沿原保存与取消处理。",
       "notes": "已确认产品规则及共享源实现；对应F-004、BR-021。来源：docs/panel-uiux-standard.md、docs/dsl-spec.md及6d32b92e的层级创建实现。仅针对已声明的集合和组织关系；具体领域的父子含义、支持层次与专用创建协议仍由所属Bundle决定。",
       "group": "编辑与交互"
+    },
+    "BR-038": {
+      "id": "BR-038",
+      "title": "当前建议上限约束展示结果",
+      "condition": "显示当前建议列表或设置“最多建议条数”",
+      "outcome": "从需要人工审查的结果中，按审查类别（profile）各取最新一份，再保留待处理或已暂缓结果；当前列表按“最多建议条数”只展示其中最近的结果。该上限取1～10的整数，未设置时使用共享默认5。",
+      "notes": "现有源码规则；对应F-010。该上限针对当前显示的审查结果份数，并非每轮生成的建议条目数；不删除历史结果。来源：packages/core/src/advisory-inbox-policy.ts（DEFAULT_MAX_SUGGESTIONS、resolveMaxSuggestions、currentAdvisoryEntries）；packages/companion/src/reviews.mjs（listAdvisories）。",
+      "group": "知识、评估与审查"
     }
   },
   "rule_order": [
@@ -335,6 +343,7 @@
     "BR-031",
     "BR-035",
     "BR-036",
-    "BR-037"
+    "BR-037",
+    "BR-038"
   ]
 }
