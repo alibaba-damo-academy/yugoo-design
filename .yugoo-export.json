@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "441aae69eaa22b864fa0a0783a655f14533fa181",
+  "revision": "6150f035b9061b8a96ac5b1fb50045f678a4858c",
   "policySha256": "63ff93e11943624049d9d978f7099a6453db4478057190a7932c58b4265141f4",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -1396,7 +1396,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "618283e49947e6239e876fe8be92d78a8b50b36d372663f7e1665e2d271447c5",
+      "sha256": "63238bcd9d9c6792da69200d4ad6427219b60737da6b913f823fbf9d7e97088f",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -1428,7 +1428,7 @@
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "5bd09a7e5ae20c0d5375d23a1b9cef0ac9d4629eaf6346d9f25a0e0aea46d096",
+      "sha256": "2b665531bf0c6a29978868494591dc867d0e452b42ab52e1b2f052b82f9fcb9e",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -6852,7 +6852,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/generated/design.tw.css": {
-      "sha256": "3c73725d29706c11864044d7fdb9a17bc29562c66f4b8c2562444cf2e923dc6e",
+      "sha256": "5571f26bc4cdefbf8b8fa083d9884ab403d082cefead23430d99e8b8bca41e92",
       "mode": "100644"
     },
     "packages/panel/src/client/graph-bundle-model.ts": {
@@ -7252,7 +7252,7 @@
       "mode": "100644"
     },
     "packages/panel/src/panel-context-menu.tsx": {
-      "sha256": "455c276293e39aab7d550bbe14dca062fa00c2044e1ffb5360c65794113ee0b5",
+      "sha256": "4cdf78ba7486e5d31b463c7957ad593e0c0a2689c9f2e103c62a7b7d5a45d38e",
       "mode": "100644"
     },
     "packages/panel/src/panel-i18n.tsx": {
@@ -7460,11 +7460,11 @@
       "mode": "100644"
     },
     "packages/panel/src/visual-components.css": {
-      "sha256": "d5ccc9ab0f34b6a6c2bce57d145b881baa275df2f587f1824c34b1e1dd110a32",
+      "sha256": "94a2e1c6e5cb583940e3d07e2a8c85d86188ed84d20eb13164cc8e19e168e1b0",
       "mode": "100644"
     },
     "packages/panel/src/visual-components.tsx": {
-      "sha256": "e04fce094e509f3c77f31d719ee1e0c0852a9e35755b018c1fc8bbb0e123f508",
+      "sha256": "c4114d5421cb7224803dc9d4b9b6964f8ed17a92c5c26b8268787f5c76ec9b61",
       "mode": "100644"
     },
     "packages/panel/src/visual-records.ts": {
@@ -8284,7 +8284,7 @@
       "mode": "100644"
     },
     "packages/panel/test/relation-hierarchy-interaction.test.mjs": {
-      "sha256": "d3c53bd343bf605b5463a8ef204c09943aa68fdece03b8e242619dda21d6cb42",
+      "sha256": "1bb6910ba05328346fa0a66f9ca7db1f717a9c36a40fcf9b1a4b3b6b1950fd3d",
       "mode": "100644"
     },
     "packages/panel/test/relation-parent-edit.test.mjs": {

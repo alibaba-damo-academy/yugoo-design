@@ -1086,7 +1086,7 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-record-board-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .dsh-record-board-editor { font-size: 14px; }
 .dsh-panel-content-card[data-board-record] > :is(.dsh-record-board-footer, .dsh-record-board-editor) { margin-top: var(--ygd-panel-detail-control-gap, 8px); }
-.dsh-record-board-editor[open] > summary { border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--ds-line-1, #e8e8e8); margin-bottom: 8px; }
+.dsh-record-board-editor[open] > summary { border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--ds-line-1, #e8e8e8); margin-bottom: var(--ygd-panel-detail-section-gap, 16px); }
 .dsh-record-board-editor summary { cursor: pointer; padding: 4px 0; }
 .dsh-record-board-editor .dsh-design-record { padding: 0; border: 0; background: transparent; }
 .dsh-record-board-map { flex: 1; min-height: 0; margin: var(--ygd-panel-content-gutter, 16px); }
@@ -1428,10 +1428,8 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-record-board .dsh-compact-record-details :is(input,textarea) { width: 100%; border-color: var(--ds-fill-5, #dfdfdf); border-radius: 8px; background: var(--ds-bg-white, #fff); padding: 8px 12px; }
 /* Detail groups inherit the owning content density; tables keep readable columns. */
 
-/* A disclosure belongs to its first content block; independent blocks retain
-   the larger section rhythm. Each adjacency has exactly one spacing owner. */
-.dsh-record-board-editor > summary + :is(section, .dsh-record-inspector-views),
-.dsh-record-board-editor > summary + .dsh-compact-record-details:not(:has(> section:first-child > header)) { margin-top: var(--ygd-panel-detail-control-gap, 8px); }
+/* The divided disclosure heading owns its body inset above; subsequent
+   independent blocks retain the same section rhythm. */
 .dsh-record-board-editor > :is(section, .dsh-compact-record-details) + :is(section, .dsh-compact-record-details) { margin-top: var(--ygd-panel-detail-section-gap, 16px); }
 .dsh-record-board-editor > section > h5 { margin: 0 0 8px; }
 :is(.dsh-record-board-editor, .dsh-board-detail-definition) .dsh-compact-record-details { display: grid; grid-template-columns: minmax(0, 1fr); align-items: start; gap: var(--ygd-panel-detail-section-gap, 16px); padding-top: 0; font-size: var(--ygd-panel-text-size, 14px); }

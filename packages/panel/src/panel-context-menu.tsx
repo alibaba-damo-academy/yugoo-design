@@ -50,5 +50,5 @@ export function PanelContextMenu({ label, actions, children }: {
       const next = event.key === 'Home' ? 0 : event.key === 'End' ? items.length - 1 : (current + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length
       items[next]?.focus()
     }}>{actions.map(action => <button key={action.id} type="button" role="menuitem" tabIndex={-1} disabled={action.disabled}
-      onClick={() => { close(); action.onSelect() }}>{action.label}</button>)}</div>, anchor.trigger.closest('dialog[open]') ?? anchor.trigger.ownerDocument.body) : null}</>
+      onClick={() => { close(true); action.onSelect() }}>{action.label}</button>)}</div>, anchor.trigger.closest('dialog[open]') ?? anchor.trigger.ownerDocument.body) : null}</>
 }

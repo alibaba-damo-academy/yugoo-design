@@ -442,15 +442,19 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
       && (!recordScope || recordScope.has(childId))
       && (hierarchy ? child[hierarchy.key] === id : edgeHierarchy
         ? relationParents(childId, sectionRecords, navigationRecords(props, edgeHierarchy.edges), edgeHierarchy).includes(id) : false))
-    const canCreateEdgeChild = !!(edgeHierarchy?.hierarchy?.create && props.options?.editable && props.options.onPanelUpdate)
-    const hasChildren = contexts.length > 0 || hierarchy !== undefined || descendants.length > 0 || canCreateEdgeChild
-    if (!hasChildren) return <PanelWorkspaceTreeRecord key={id} reserveToggle={!!(hierarchy || edgeHierarchy)} label={workspaceLabel(section, id, value)}
+    const canCreateEdgeChild = !!(edgeHierarchy?.hierarchy?.create && props.options?.editable && props.options.onPanelUpdate
+      && props.manifest.sections.find(item => item.id === section)?.add_mode !== 'none')
+    const contextActions = canCreateEdgeChild ? [{ id: 'new-child', label: edgeHierarchy!.hierarchy!.create!.create_label,
+      onSelect: () => beginHierarchy({ section, parent: id, graph: edgeHierarchy! }) }] : undefined
+    // Creation capability does not turn an empty branch into existing children.
+    const hasChildren = contexts.length > 0 || hierarchy !== undefined || descendants.length > 0
+    if (!hasChildren) return <PanelWorkspaceTreeRecord key={id} contextActions={contextActions} reserveToggle={!!(hierarchy || edgeHierarchy)} label={workspaceLabel(section, id, value)}
       reorder={reorderBinding(section, id, siblings)}
       ariaLabel={workspaceLabel(section, id, value)} selected={selected?.section === section && selected.record === id}
       onSelect={() => select({ section, record: id })} />
     const recordKey = `${section}:${id}`
     const nextAncestry = new Set(ancestry).add(id)
-    return <PanelWorkspaceTreeRecord key={id} reserveToggle label={workspaceLabel(section, id, value)} ariaLabel={workspaceLabel(section, id, value)}
+    return <PanelWorkspaceTreeRecord key={id} contextActions={contextActions} reserveToggle label={workspaceLabel(section, id, value)} ariaLabel={workspaceLabel(section, id, value)}
       reorder={reorderBinding(section, id, siblings)}
       selected={selected?.section === section && selected.record === id}
       expanded={expandedRecords[recordKey] ?? false}
@@ -492,12 +496,12 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
           {hierarchy.hierarchy!.create_label ?? t('createItem', { item: hierarchy.hierarchy!.group_label })}
         </PanelWorkspaceTreeAdd> : null}
       </PanelWorkspaceTreeSubgroup> : null}
-      {edgeHierarchy ? <>
+      {edgeHierarchy && descendants.length > 0 ? <>
         {descendants.map(([childId, child]) => treeRecord(section, childId, child, nextAncestry, recordScope, descendants.map(([key]) => key)))}
-        {edgeHierarchy.hierarchy?.create && props.options?.editable && props.options.onPanelUpdate ? <PanelWorkspaceTreeAdd
-          ariaLabel={`${edgeHierarchy.hierarchy.create.create_label}: ${workspaceLabel(section, id, value)}`}
+        {canCreateEdgeChild ? <PanelWorkspaceTreeAdd
+          ariaLabel={`${edgeHierarchy.hierarchy!.create!.create_label}: ${workspaceLabel(section, id, value)}`}
           onAdd={() => beginHierarchy({ section, parent: id, graph: edgeHierarchy })}>
-          {edgeHierarchy.hierarchy.create.create_label}
+          {edgeHierarchy.hierarchy!.create!.create_label}
         </PanelWorkspaceTreeAdd> : null}
       </> : null}
     </PanelWorkspaceTreeRecord>
