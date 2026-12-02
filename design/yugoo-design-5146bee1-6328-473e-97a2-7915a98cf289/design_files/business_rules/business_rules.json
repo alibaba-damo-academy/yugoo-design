@@ -68,9 +68,9 @@
     "BR-009": {
       "id": "BR-009",
       "title": "缺少知识能力时继续读源",
-      "condition": "KAG不可用、部分或过期，但原生设计文件可读",
-      "outcome": "允许直接查阅原文件继续当前工作，并明确知识覆盖限制；不把未命中当成事实不存在。",
-      "notes": "对应F-008；不要求无关重建或语义模型下载才能读文件。\n\n现有源码/方法契约；来源：packages/companion/src/reviews.mjs；docs/system-design-baseline.md。",
+      "condition": "KAG不可用、部分或过期，但原生设计文件可读，或语义维护失败但已保存来源仍可核对",
+      "outcome": "允许直接查阅原文件继续当前工作，并明确知识覆盖限制；不把未命中当成事实不存在。语义失败时，只有经完整来源集核对的文件投影仍可作为局部知识读取；它只证明已投影的记录、字段与来源关系可用，不把语义候选或解释层标为当前。过期、混合或不完整投影不能冒充当前覆盖。显式刷新被接受只证明本次维护已安排或复用，不证明文件与语义层均已完成；状态读取不自行启动维护，失败按实际范围保留诊断，不自动反复执行。",
+      "notes": "对应F-008；不要求无关重建或语义模型下载才能读文件。\n\n现有源码/方法契约；来源：packages/companion/src/reviews.mjs；docs/system-design-baseline.md。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 补充对应F-008、BO-009及审计D-07；来源：packages/core/src/design-knowledge-projection.ts:138（readSourceDesignKnowledge）、packages/companion/src/knowledge.mjs:311。\n\n知识维护来源：packages/core/src/dsh-knowledge-orchestration-tools.ts:64；design-service.ts:1571。",
       "group": "知识、评估与审查"
     },
     "BR-010": {
@@ -102,7 +102,7 @@
       "title": "复制保留事实而非活跃执行权",
       "condition": "项目被复制或在另一Host打开",
       "outcome": "已保存设计和持久记录可继续读取；旧连接、执行句柄、后台队列及凭据不因复制而恢复。",
-      "notes": "对应F-014/F-015；需携带design_records/knowledge/archive.json，保留人的关系、提议与决定。Ladybug数据库与向量缓存属于可重建数据；重建结构以DesignFiles及archive为依据，原生文件不能恢复全部人的处置，语义重建还依赖实际模型能力。不能把archive当缓存丢弃。\n\n现有源码/方法契约；来源：docs/system-design-baseline.md；packages/core/src/design-project-registry.ts。",
+      "notes": "对应F-014/F-015；需携带design_records/knowledge/archive.json，保留人的关系、提议与决定。Ladybug数据库与向量缓存属于可重建数据；重建结构以DesignFiles及archive为依据，原生文件不能恢复全部人的处置，语义重建还依赖实际模型能力。不能把archive当缓存丢弃。\n\n现有源码/方法契约；来源：docs/system-design-baseline.md；packages/core/src/design-project-registry.ts。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 同机搬迁限制：固定版本会拒绝同一项目身份的重复路径；旧登记根失效还可能阻断新根登记或忘记登记。这是待修实现限制，不把已确认的项目可携带目标改成新限制；本次未验证搬迁恢复。旧DesignFiles迁移的新身份和适配边界见BR-039。",
       "group": "项目与宿主边界"
     },
     "BR-014": {
@@ -156,9 +156,9 @@
     "BR-020": {
       "id": "BR-020",
       "title": "消息进入原会话不等于设计任务完成",
-      "condition": "Companion发送意图或设计保存通知后，需要反馈本次发送进展。",
-      "outcome": "已保存设计、消息提交、原生接收和Agent执行结果分别按实际证据理解。仅对同一消息、同一原会话的真实记录确认接收；无法确认时保留未知或等待状态，不由队列消失推断成功。",
-      "notes": "现状：0.4.0候选Codex可观察独立投递与接收阶段；其他Host按实际接线范围表达。对应F-005/F-015、PG-002、AC-030。既有BR-004/005保留：通知失败不回滚设计，结果未知不自动重发。\n\n现有源码/方法契约；来源：packages/companion/src/notification-result.mjs；packages/companion/src/notification-delivery.mjs。",
+      "condition": "Companion发送意图、设计保存通知，或用户从当前Kit目录选择一项设计切片后，需要反馈本次发送进展。",
+      "outcome": "已保存设计、消息提交、原生接收和Agent执行结果分别按实际证据理解。仅对同一消息、同一原会话的真实记录确认接收；无法确认时保留未知或等待状态，不由队列消失推断成功。从目录选中并发送只发起原会话请求；相应Bundle形成真实结果后才出现结果面板，发送本身不创建新的Bundle，也不证明执行或设计完成。",
+      "notes": "现状：0.4.0候选Codex可观察独立投递与接收阶段；其他Host按实际接线范围表达。对应F-005/F-015、PG-002、AC-030。既有BR-004/005保留：通知失败不回滚设计，结果未知不自动重发。\n\n现有源码/方法契约；来源：packages/companion/src/notification-result.mjs；packages/companion/src/notification-delivery.mjs。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 补充对应F-002/F-003及D-18；来源：packages/panel/src/client/workspace.tsx:534、547、821。",
       "group": "保存与消息投递"
     },
     "BR-021": {
@@ -180,17 +180,17 @@
     "BR-023": {
       "id": "BR-023",
       "title": "按真实提交区分保存结果",
-      "condition": "当前设计保存或其后续处理返回错误",
-      "outcome": "未成功提交时不宣称已保存；已提交后保留完整结果与确切回执，后续记录或反馈失败不撤销该事实。先核对已有结果再恢复相同操作，不把一个错误响应当作重复保存的理由。",
-      "notes": "现状；对应F-005。来源：packages/core/src/design-files.ts（write/settleCommitted）、git.ts的精确提交及git-publication-integrity.test.mjs已有用例。本规则只认已提交结果，不承诺所有未发布工作区写入失败均整树回滚，也不是多Bundle全局事务或断电保证。",
+      "condition": "当前设计保存或其后续处理返回错误，或Studio源码/挂载保存请求已发出但回执不明",
+      "outcome": "未成功提交时不宣称已保存；已提交后保留完整结果与确切回执，后续记录或反馈失败不撤销该事实。先核对已有结果再恢复相同操作，不把一个错误响应当作重复保存的理由。Studio回执不明时保留原草稿，先只读核对当前保存内容与本次修改：证实未写入后才允许明确重试；内容吻合则认已有保存结果；内容不同则保留冲突，读不到时继续保留未知。核对前不再次写入或导出该候选。",
+      "notes": "现状；对应F-005。来源：packages/core/src/design-files.ts（write/settleCommitted）、git.ts的精确提交及git-publication-integrity.test.mjs已有用例。本规则只认已提交结果，不承诺所有未发布工作区写入失败均整树回滚，也不是多Bundle全局事务或断电保证。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 补充对应F-011及D-14；来源：packages/studio-ui/src/source-candidate-state.ts:92、96（verifySave）、MountEditor.tsx:87及InstanceWorkbench.tsx:339。此处核对实际已存内容，不新增恢复编排或审批。",
       "group": "保存与消息投递"
     },
     "BR-024": {
       "id": "BR-024",
       "title": "打开设计入口不扩大Host授权",
-      "condition": "在既有Agent Host中使用语构的Panel、Companion或设计工具",
-      "outcome": "默认沿用原生会话提供的模型、工具与执行授权；展示或保存设计不额外授权通用执行，也不隐式建立另一套模型账号或权限体系。",
-      "notes": "已确认产品边界；对应F-015、QA007/017/028。来源：docs/system-design-baseline.md「Agent Host and user-interface integration」「Trust and extension rules」。显式配置的独立后台运行属另有授权的能力，不能被隐式启用；不保证所有Host能力相同。",
+      "condition": "在既有Agent Host中使用语构的Panel、Companion或设计工具，或安装、激活后核对当前会话的实际能力",
+      "outcome": "默认沿用原生会话提供的模型、工具与执行授权；展示或保存设计不额外授权通用执行，也不隐式建立另一套模型账号或权限体系。先依据可信当前会话明确Host；材料准备、原生登记、当前会话实际加载版本与实际可用分别核对，不相互代证。各项执行和后台能力以当前Host实际来源为准。Companion投影的原生问题仍回Host原生入口作答，普通消息不能冒充答案。",
+      "notes": "已确认产品边界；对应F-015、QA007/017/028。来源：docs/system-design-baseline.md「Agent Host and user-interface integration」「Trust and extension rules」。显式配置的独立后台运行属另有授权的能力，不能被隐式启用；不保证所有Host能力相同。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 补充对应F-015及D-02/D-15/D-17。来源：packages/companion/src/npm-agent-installation.mjs:70、108、130；npm-installer.mjs:479、487；server.mjs:156；codex-transcript.mjs:15；conversation.tsx:163。升级和中断恢复沿原Host路径处理，只覆盖可确认的自有配置，保护既有项目、模型与其他插件；未知或已修改配置不被猜作可覆盖。主执行、Producer、可选Workers、后台就绪及试运行分别核对，具体限制以HOSTS.md维护来源为准。",
       "group": "项目与宿主边界"
     },
     "BR-025": {
@@ -229,8 +229,8 @@
       "id": "BR-029",
       "title": "源码导入保留材料但不授予执行信任",
       "condition": "在Studio导入Bundle或Kit源码",
-      "outcome": "按实际必需入口和可读文件创建独立内容身份，保留源文件、资源和现有许可说明；辅助定义未完可继续编辑，不因导入而执行脚本、信任本机贡献或改写既有项目。",
-      "notes": "现状；对应F-011/F-014。来源：packages/studio/src/node/studio-instances.mjs（importSources）及docs/wiki/usage.md「组件与分享」。Bundle需要SKILL.md，Kit需要mindset.md和kit.yaml；实际路径/解析错误仍报告，不另设发布或版本门禁。",
+      "outcome": "按实际必需入口和可读文件创建独立内容身份，保留源文件、资源和现有许可说明；辅助定义未完可继续编辑，不因导入而执行脚本、信任本机贡献或改写既有项目。已导入但辅助内容未完成时，可保留原副本以后继续；AI补齐只预填原对象请求，由作者实际发送。人工新建有效且未占用的相对文件进入原草稿，与现有差异、保存和撤销共同处理，不立即提交或另建副本。",
+      "notes": "现状；对应F-011/F-014。来源：packages/studio/src/node/studio-instances.mjs（importSources）及docs/wiki/usage.md「组件与分享」。Bundle需要SKILL.md，Kit需要mindset.md和kit.yaml；实际路径/解析错误仍报告，不另设发布或版本门禁。\n\n0.4.0固定源码441aae69eaa22b864fa0a0783a655f14533fa181；本轮只核对可达源码，不代证浏览器、保存重开或真实Host验收。 补充对应D-13；来源：packages/studio-ui/src/StudioWorkspace.tsx:867及InstanceWorkbench.tsx:390、495。不完整导入不绕过必需入口、实际路径和解析检查，也不以补齐辅助定义为额外发布门禁。",
       "group": "方法库与 Studio"
     },
     "BR-030": {
@@ -304,6 +304,86 @@
       "outcome": "从需要人工审查的结果中，按审查类别（profile）各取最新一份，再保留待处理或已暂缓结果；当前列表按“最多建议条数”只展示其中最近的结果。该上限取1～10的整数，未设置时使用共享默认5。",
       "notes": "现有源码规则；对应F-010。该上限针对当前显示的审查结果份数，并非每轮生成的建议条目数；不删除历史结果。来源：packages/core/src/advisory-inbox-policy.ts（DEFAULT_MAX_SUGGESTIONS、resolveMaxSuggestions、currentAdvisoryEntries）；packages/companion/src/reviews.mjs（listAdvisories）。",
       "group": "知识、评估与审查"
+    },
+    "BR-039": {
+      "id": "BR-039",
+      "title": "旧设计文件迁移保留来源并逐项发布",
+      "condition": "用户明确把旧DesignFiles迁到当前Kit的新目标",
+      "outcome": "能确定Kit且来源有其识别的Bundle时，创建新身份的新项目，只暂存这些实际存在的Bundle；其所属执行者通过当前校验后沿原路径发布，必要时仅作保留原事实的最小适配。创建目标或暂存不冒充迁移完成，未结算项如实报告；来源、未知Bundle和源Git历史留在原处。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-014/F-016、D-01；来源：packages/core/src/design-project-registry.ts:346；design-service.ts:638；design-project-adapter.ts:228。 Kit无法确定或没有可识别Bundle时报告具体错误，不猜定义。完整项目副本继续读取已保存资料，应用还原以非DesignFiles材料恢复设计；迁移不是原地升级或复制源Git历史。",
+      "group": "项目与宿主边界"
+    },
+    "BR-040": {
+      "id": "BR-040",
+      "title": "auto面板保留表达而不改变设计权威",
+      "condition": "所选Bundle声明auto且当前Host支持生成、保留或保存该表达",
+      "outcome": "临时生成缓存不成为新的设计事实；用户明确保留时，只保留当前可见的有效定义，下次优先使用，普通再次生成不静默替换。来源已变但定义兼容时提示变化；不兼容则说明问题，不用缓存掩盖。保存仍核对当前来源与所见定义，变化后重新读取，不因保留布局扩大可编辑字段；界面生成失败不撤销已成功保存或发布的设计。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-004/BO-002、D-03；来源：packages/core/src/auto-panel-resolution.ts:22、43、64；saved-auto-panel-store.ts:57；packages/companion/src/auto-panel-completion.mjs:2；packages/panel/src/client/workspace.tsx:669。 当前auto样例属可选测试内容，不能据此宣称默认Web App全面采用或模型生成效果已验收。",
+      "group": "编辑与交互"
+    },
+    "BR-041": {
+      "id": "BR-041",
+      "title": "问答附件随回答草稿保存引用与文件",
+      "condition": "在当前可编辑的问答中选择、移除本地文件或图片证据",
+      "outcome": "新增引用和待存文件进入同一回答草稿，保存时随该草稿提交；取消恢复原已保存引用，不提交本次附件改动。移除只表达该回答不再引用，不能据此宣称物理文件已删除。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-004/BO-003/BO-004；D-04。来源：packages/panel/src/question-list.tsx:262；question-attachments.tsx:30；interpreter.ts:1294；client/panels/dsl-panel.tsx:130；packages/skills-web-app/bundles/smart_questions/panel.yaml:46。\n\n实际输入限制为每个文件大于0且不超过10MiB，每个问题最多5个附件；读取或校验失败按实际错误反馈，选择文件不是已保存证据。附件限制来源：packages/panel/src/question-attachment-contract.ts:2；不把附件内容自动视为已确认业务事实。",
+      "group": "编辑与交互"
+    },
+    "BR-042": {
+      "id": "BR-042",
+      "title": "个人阅读次序不改规范顺序",
+      "condition": "用户调整侧栏同级项目或已打开面板的阅读次序",
+      "outcome": "立即保留该项目的本机阅读偏好，不改规范记录或业务顺序；取消设计草稿不撤销阅读偏好。业务同级顺序只有通过所属规范编辑与保存才改变。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-004；D-09。来源：packages/panel/src/navigation-reorder.tsx:90；navigation-order.ts:19；client/store.ts:253。\n\n偏好存储不可用时可在当前内存中继续阅读，不把本机偏好写成跨机器共享的设计事实。",
+      "group": "编辑与交互"
+    },
+    "BR-043": {
+      "id": "BR-043",
+      "title": "读取Agent更新不等于接受且不覆盖草稿",
+      "condition": "Agent真实内容或所属产物变化到达Panel",
+      "outcome": "离屏内容保留未读，当前可读内容给出更新反馈；打开实际可读面板才确认相应阅读。已有人工未保存草稿优先显示并保持原输入，不由外部更新静默覆盖；阅读确认不代表接受设计、保存草稿或完成后续任务。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-005；D-10。来源：packages/panel/src/client/store.ts:189、221、354；client/workspace.tsx:554；client/ported/design/DesignTabsBar.tsx:39。\n\n阅读记录按项目保留；本人的保存回显和没有内容变化的发布不制造新的Agent更新。",
+      "group": "编辑与交互"
+    },
+    "BR-044": {
+      "id": "BR-044",
+      "title": "场景体验按冻结来源发布与刷新",
+      "condition": "生成、发布、回看或刷新一个派生体验场景",
+      "outcome": "新草稿不替换已发布视图；只有原场景和捕获来源仍一致且内容齐备才发布，变化后重新读源修订。已发布版本只读保留：来源匹配为current、变化或缺失为stale、未能核对为unknown，旧体验不能冒充当前设计。讨论或刷新带原场景和章节上下文回原会话；刷新根据当前来源重做对应体验并保留其他视图，不能只换来源标记。讨论不确认假设或授权改设计，产品决定仍由原Bundle修订、校验和保存。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-006/BR-008、D-06；来源：packages/core/src/experience-service.ts:23、83、96；experience-view.ts:61、66；packages/panel/src/client/experience-panel.tsx:103、129。 场景保留当时来源、假设与受支持资源；发布不证明外部依赖已全收集、视觉质量或真实业务服务已运行。",
+      "group": "编辑与交互"
+    },
+    "BR-045": {
+      "id": "BR-045",
+      "title": "知识关联按来源性质与现证维护",
+      "condition": "读取、解释或更新设计知识中的一条关联",
+      "outcome": "保留显式来源引用、相似候选与Agent证据解释的区别；相似不证明业务关系，解释须能回查两端已保存字段并保持提议性质。来源字段变化、删除或无法再核对导致原依据不成立时退役失据派生关联，保留追溯历史；无关修改或新版本本身不自动使它失效，也不由自动投影或其他审查类别擅自清除受保护的人决定。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-008/BO-009、D-07；来源：packages/core/src/design-knowledge-projection.ts:54、85、110；design-knowledge-semantic.ts:106；design-knowledge-review.ts:71、134。 发行入口中人工新建/采用新关系提议仍未证实；本次保留协议与历史决定的边界，不以export或provider注册宣称已接通。",
+      "group": "知识、评估与审查"
+    },
+    "BR-046": {
+      "id": "BR-046",
+      "title": "审查频率与调查范围分别生效",
+      "condition": "用户保存项目审查频率或选择本轮调查范围",
+      "outcome": "自动模式结合Agent主动判断与发布后的合并等待窗口，把窗口内发布合并到当前待审目标，持续模式在线时按间隔检查最新已发布设计，关闭模式不发起自主审查但保留明确手动检查。范围独立限定调查：当前设计核对当前对象及直接事实；关联设计延伸到直接相关职责和显式依赖、证据足够即停；整个项目检查当前已保存结果及相关依赖例外。改变范围不自行开启审查或改变频率，各范围不因选得更广就要求更多结论或补齐未生成Bundle。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-010、D-08；来源：packages/core/src/design-review-policy.ts:90、132；design-review-depth.ts:12；packages/panel/src/client/review-policy-control.tsx:30、83；packages/companion/src/client.tsx:527。 当前界面频率为持续/自动/关闭三选项；兼容存储值every-publication归一显示auto，并非界面第四选项。频率仍受BR-025真实前台等待和BR-034 Host边界约束；范围不承诺token、费用、发现数或穷尽覆盖，关闭自动的手动路径沿BR-026。",
+      "group": "知识、评估与审查"
+    },
+    "BR-047": {
+      "id": "BR-047",
+      "title": "Studio移除本地定义保护有效引用",
+      "condition": "用户移除Studio本地Kit或Bundle",
+      "outcome": "未被Kit引用的对象沿系统回收站移除，保留系统恢复或重新导入路径，不永久删除或卸载安装包；仍被Kit引用的Bundle拒绝移除并说明引用，不因一次删除请求破坏既有挂载。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-011；D-05。来源：packages/studio/src/node/studio-instances.mjs:761；packages/studio-ui/src/StudioWorkspace.tsx:528；InstanceWorkbench.tsx:316、535。",
+      "group": "方法库与 Studio"
+    },
+    "BR-048": {
+      "id": "BR-048",
+      "title": "试运行停止仅按可核验原生结果判断",
+      "condition": "用户关闭Studio试运行面板、请求停止，或准备清理试运行记录",
+      "outcome": "关闭展示或发送停止请求不证明原生运行已中断；按当前Host实际能力与真实终态报告结果。活跃或无法核验终止的试运行保留，不能当作已停止而删除；原生投递不明不自动再次执行。",
+      "notes": "现有源码，固定实现441aae69eaa22b864fa0a0783a655f14533fa181。 对应F-011/F-015；D-16。来源：packages/companion/src/studio-trials.mjs:198、207、208、220；server.mjs:237。\n\n固定Companion端口明确不支持可核验的试运行中断，Codex Desktop试运行仍标为未verified；这是现有能力限制，不能据有stop API宣称停止成功。试运行使用已保存定义及隔离项目，不能用预览或示例替代真实Host执行。",
+      "group": "方法库与 Studio"
     }
   },
   "rule_order": [
@@ -311,6 +391,9 @@
     "BR-002",
     "BR-003",
     "BR-021",
+    "BR-041",
+    "BR-042",
+    "BR-043",
     "BR-022",
     "BR-023",
     "BR-032",
@@ -319,15 +402,20 @@
     "BR-006",
     "BR-007",
     "BR-008",
+    "BR-040",
+    "BR-044",
     "BR-009",
+    "BR-045",
     "BR-010",
     "BR-025",
+    "BR-046",
     "BR-026",
     "BR-027",
     "BR-034",
     "BR-011",
     "BR-012",
     "BR-013",
+    "BR-039",
     "BR-014",
     "BR-015",
     "BR-016",
@@ -340,7 +428,9 @@
     "BR-028",
     "BR-029",
     "BR-030",
+    "BR-047",
     "BR-031",
+    "BR-048",
     "BR-035",
     "BR-036",
     "BR-037",

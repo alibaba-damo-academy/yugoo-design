@@ -73,7 +73,7 @@
       "function_description": "把想法、困惑或具体改动变成可判断的方案；Agent解释重要取舍，按需要展开合适的设计切片，让产品经理决定、修改或改变方向。",
       "function_epic": "人机协作",
       "source": "ai",
-      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/system-design-baseline.md、packages/core/src/dsh-design-execution-plugin.ts、packages/studio-dsh/src/authoring-agent.ts、packages/core/src/design-core-prompt.ts、packages/core/src/design-revisit.ts。“理解、思考、表达、对齐”落实在上述可修改的行为中。主会话/Producer的执行位置是实现依赖，不是产品经理需要另外设计的角色。",
+      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/system-design-baseline.md、packages/core/src/dsh-design-execution-plugin.ts、packages/studio-dsh/src/authoring-agent.ts、packages/core/src/design-core-prompt.ts、packages/core/src/design-revisit.ts。“理解、思考、表达、对齐”落实在上述可修改的行为中。主会话/Producer的执行位置是实现依赖，不是产品经理需要另外设计的角色。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/panel/src/client/workspace.tsx:534、547、821，现有目录选择经原会话执行；对应覆盖审计D-18。",
       "details": {
         "situation": "产品经理有一个尚未想清楚的目标，或需要判断某个方案、规则和功能是否符合真实需要。",
         "behaviors": {
@@ -94,6 +94,9 @@
           },
           "B-006": {
             "description": "用户明确约定以后再处理某件事时，沿项目已有记录入口保存原意、来源及回访条件；只在真实解决后结清。单纯未回答、跳过推荐或没有保存的聊天意向，不冒充已承诺待办或跨会话持久记忆。"
+          },
+          "B-007": {
+            "description": "用户也可从“新建设计面板”主动查看当前Kit实际提供的设计切片并选择一项。选择把请求交给原会话；相应设计执行并形成结果后才出现面板，不能把选中或发送请求当作已完成，也不在此新造Bundle。"
           }
         },
         "limits": {
@@ -115,7 +118,7 @@
       "function_description": "通过适合问题的表格、卡片、图形和详情，看清方案中的对象、条件和关系，并就地改写影响决定的内容。",
       "function_epic": "人机协作",
       "source": "ai",
-      "reason": "产品依据：既有用户决定与 docs/product-vision.md；共享表达与关联编辑约束见 docs/panel-uiux-standard.md、docs/dsl-spec.md 的 related_record_workspace。Film专项审阅字段见 packages/skills-video/bundles/film_takes/panel.yaml，不作为所有Kit的通用输入。\n\n产品阅读入口：Q-001～011解释为什么这样设计；WB-001～004把能力、概念和具体使用关系画出来；PG-001展示在共享面板中选择、阅读、改写和保存同一记录。白板与页面原型是帮助判断的表达，引用的F/BR/BO/A/AC仍由原记录维护。",
+      "reason": "产品依据：既有用户决定与 docs/product-vision.md；共享表达与关联编辑约束见 docs/panel-uiux-standard.md、docs/dsl-spec.md 的 related_record_workspace。Film专项审阅字段见 packages/skills-video/bundles/film_takes/panel.yaml，不作为所有Kit的通用输入。\n\n产品阅读入口：Q-001～011解释为什么这样设计；WB-001～004把能力、概念和具体使用关系画出来；PG-001展示在共享面板中选择、阅读、改写和保存同一记录。白板与页面原型是帮助判断的表达，引用的F/BR/BO/A/AC仍由原记录维护。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/panel/src/question-list.tsx:262、question-attachments.tsx:30、client/panels/dsl-panel.tsx:130及smart_questions/panel.yaml:46确认真实问答附件入口；navigation-reorder.tsx:90、navigation-order.ts:19、client/store.ts:253区分个人偏好；packages/core/src/auto-panel-resolution.ts:22、43、64、saved-auto-panel-store.ts:57及packages/companion/src/auto-panel-completion.mjs确认生成、保留与保存边界（D-03、D-04、D-09）。related_record_workspace的发行Bundle实际挂载仍未证实，既有语义不作为本轮已接通或运行验收的证明。",
       "details": {
         "situation": "用户审阅Agent结果，选择记录并补充或改写内容。",
         "behaviors": {
@@ -133,11 +136,26 @@
           },
           "B-005": {
             "description": "按当前使用情境呈现原记录及必要说明；Agent交付时在对话中说明这份结果帮助判断什么。普通阅读和改写不要求逐页确认，也不要求为证明已看过而随意编辑字段。"
+          },
+          "B-006": {
+            "description": "回答问题时可选本地文件或图片提供依据，预览图片或移除附件引用。引用与待保存文件随当前回答草稿一起保存；取消不提交这次附件改动，不把选择文件当作已保存证据。"
+          },
+          "B-007": {
+            "description": "可调整侧栏同级项目及已打开面板的个人阅读次序，本机按项目立即记住，取消设计草稿也不撤销。它不改变业务事实；规范数据中的同级顺序仍由对应编辑动作和保存改变。"
+          },
+          "B-008": {
+            "description": "当所选Bundle声明auto且Host支持时，Agent可依据已保存设计生成临时面板表达。临时生成缓存与项目定义分开；用户可显式保留当前可见定义，下次打开优先使用保留版本，不因再次生成静默替换它。"
+          },
+          "B-009": {
+            "description": "保留的面板与来源变化分别表达：来源已变但定义仍兼容时提示变化；定义不兼容时说明问题，不用临时缓存掩盖它。保留布局不扩大可编辑字段，保存仍核对当前来源与所见定义，变化后先重新读取。"
           }
         },
         "limits": {
           "L-001": {
             "description": "不因存储分区创建多层内部Tab；领域作者不能复制公共控件或用局部CSS重造基础。关联工作区仅改写声明开放的目标字段，不在该区新建、删除、排序记录或替换媒体。"
+          },
+          "L-002": {
+            "description": "问答附件仅在当前可编辑状态上传或移除，每个实际文件须大于0且不超过10MiB。动态面板仅适用于所声明模式，不代表默认Web App全面启用；界面生成失败不撤销已保存、已发布的设计。"
           }
         }
       }
@@ -148,7 +166,7 @@
       "function_description": "让产品经理在面板里保存的判断进入后续对话：Agent读取实际变化，说明它对当前方案和相关设计意味着什么，再按本轮意图继续。",
       "function_epic": "人机协作",
       "source": "ai",
-      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/system-design-baseline.md、docs/panel-uiux-standard.md、docs/dsl-spec.md、packages/core/src/design-core-prompt.ts。跨设计关联记录仍使用目标自己的草稿与保存基准；通知迟到或重复不制造第二次保存或业务完成。 关联记录复用逐目标的完整当前草稿、原子保存与实际冲突检测；待提交输入、取消和保存各归目标处理。外部更新不静默覆盖草稿，也不增加整份草稿新鲜度门禁；旧事项待交接不锁住整个会话。\n\n现状补充（0.4.0候选）：Companion投递与原生接收分别展示，Codex仅以同一消息的原生记录确认接收；其他Host有各自的可观测范围。此前“不增加常驻接续恢复条”约束仍保留，不解释为隐藏真实消息状态。来源packages/companion/src/codex-connection.mjs、browser-client及共享消息展示；对应BR-020、AC-030、PG-002。",
+      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/system-design-baseline.md、docs/panel-uiux-standard.md、docs/dsl-spec.md、packages/core/src/design-core-prompt.ts。跨设计关联记录仍使用目标自己的草稿与保存基准；通知迟到或重复不制造第二次保存或业务完成。 关联记录复用逐目标的完整当前草稿、原子保存与实际冲突检测；待提交输入、取消和保存各归目标处理。外部更新不静默覆盖草稿，也不增加整份草稿新鲜度门禁；旧事项待交接不锁住整个会话。\n\n现状补充（0.4.0候选）：Companion投递与原生接收分别展示，Codex仅以同一消息的原生记录确认接收；其他Host有各自的可观测范围。此前“不增加常驻接续恢复条”约束仍保留，不解释为隐藏真实消息状态。来源packages/companion/src/codex-connection.mjs、browser-client及共享消息展示；对应BR-020、AC-030、PG-002。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/panel/src/client/store.ts:189、221、354、client/workspace.tsx:554和client/ported/design/DesignTabsBar.tsx:39，以真实内容及所属产物变化区分未读、在屏更新与人工草稿（D-10）。",
       "details": {
         "situation": "用户在Panel修改设计后选择保存并继续。",
         "behaviors": {
@@ -163,6 +181,9 @@
           },
           "B-004": {
             "description": "继续讨论时区分“已保存提案”“已回答”“已确认取舍”和“后续已完成”。指出受影响的原设计项；需要跨设计修订时，沿F-012协调，不以一次保存自动改完整产品。"
+          },
+          "B-005": {
+            "description": "Agent实际改动未打开的面板时标为未读，当前可见面板以短时更新反馈提醒；人工未保存草稿优先显示，外部变化不覆盖该草稿。用户打开阅读后才确认相应未读，阅读记录按项目保留；这不等于接受设计或完成后续任务。"
           }
         },
         "limits": {
@@ -184,7 +205,7 @@
       "function_description": "用报告、页面、场景或真实媒体检验方案是否表达本意；发现问题后把具体反馈带回相关设计，而不只评价产物外观。",
       "function_epic": "人机协作",
       "source": "ai",
-      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/panel-uiux-standard.md、docs/dsl-spec.md 的 related_record_workspace 与 record_media。原始成果与派生汇编的边界见 docs/design-knowledge-source-policy.md；Film候选、请求历史、回执和媒体保留的专项约定见 packages/skills-video/bundles/film_takes/reference/artifact-contract.md。",
+      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/panel-uiux-standard.md、docs/dsl-spec.md 的 related_record_workspace 与 record_media。原始成果与派生汇编的边界见 docs/design-knowledge-source-policy.md；Film候选、请求历史、回执和媒体保留的专项约定见 packages/skills-video/bundles/film_takes/reference/artifact-contract.md。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/panel/src/navigation-workspace.tsx:390、423及page_design/panel.yaml:42确认热区绑定/解绑；artifact-workspace.tsx:236、249、275及research/panel.yaml:10确认计划、报告和Details；packages/core/src/experience-service.ts:23、96、experience-view.ts:61、66与packages/panel/src/client/experience-panel.tsx:103、129确认冻结来源、时效与反馈（D-06、D-11、D-12）。record_media在发行Bundle的实际挂载仍未证实，专项媒体语义与目录示例不作为本轮接通、播放或保存重开验收的证明。",
       "details": {
         "situation": "用户需要判断设计方案是否表达自己的意图。",
         "behaviors": {
@@ -199,11 +220,29 @@
           },
           "B-004": {
             "description": "页面原型若声明从列表进入某条记录的详情、附件或处理页，应围绕用户实际选中的同一业务对象传递并读取上下文；页面中看起来像同一条记录不能代替真实操作核对。"
+          },
+          "B-005": {
+            "description": "在页面设计中选中真实连接后，可把它绑定到来源页面的实际热区，或解除已有绑定；变更留在同一页面设计草稿并沿原保存操作提交。预览按当前有效连接进入目标页面并携带选中对象上下文，不凭画面相似推断连接成立。"
+          },
+          "B-006": {
+            "description": "研究等产物尚未形成输出且未在执行时，可以改写生成计划；发布结果后以报告阅读为主，子产物的Details读取已保存问题及真实可取得的该产物活动。当前进度、历史活动与成果分开，活动不可用时说明范围，可局部刷新，不猜造日志。"
+          },
+          "B-007": {
+            "description": "体验场景保留生成时的来源、假设与资源版本；创建中的新草稿不替换已发布视图，旧体验仍可只读回看。来源匹配为current、已变化为stale、未能核对为unknown，不能把旧体验当作当前设计的证明。"
+          },
+          "B-008": {
+            "description": "讨论或刷新把具体场景、章节及其来源上下文送回原会话。刷新依据当前原设计重做对应体验并保留其他视图，不只换来源标记；讨论不自动确认假设，产品决定仍回到所属设计修改。"
           }
         },
         "limits": {
           "L-001": {
             "description": "示例交互和草稿预演不代表真实业务服务、正式渲染或已完成运行验收；源媒体、当前草稿预演与既有实际结果应可区分。缺少明确媒体产物的历史只读查看，不根据备注或回执猜造产物；保留已有记录、回执和媒体。工具明暗不覆盖产物自身的品牌与内容颜色。"
+          }
+        },
+        "exceptions": {
+          "E-001": {
+            "condition": "场景草稿准备后来源或原场景已变化，尚未发布。",
+            "response": "本次发布拒绝沿用过期依据；重新读取当前来源并修订草稿，再按原路径发布，保留原有已发布体验。"
           }
         }
       }
@@ -250,7 +289,7 @@
       "function_description": "从一个设计判断查看它关联的规则、流程、数据或页面，并回到原始依据，帮助产品经理发现改一处可能影响哪里。",
       "function_epic": "知识与质量",
       "source": "ai",
-      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/design-project-knowledge-lifecycle.md、docs/design-knowledge-source-policy.md。来源记录显示自身实际标题，文件容器保留文件身份；保留原始标识和摘录。现有入口能定位到的实际范围与记录级定位能力分开，不虚构跳转能力。",
+      "reason": "产品依据：既有用户决定与 docs/product-vision.md；docs/design-project-knowledge-lifecycle.md、docs/design-knowledge-source-policy.md。来源记录显示自身实际标题，文件容器保留文件身份；保留原始标识和摘录。现有入口能定位到的实际范围与记录级定位能力分开，不虚构跳转能力。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/core/src/design-knowledge-source-policy.ts:7、design-knowledge-projection.ts:71、138、design-knowledge-semantic.ts:106、design-knowledge-review.ts:71、design-service.ts:1571及packages/companion/src/knowledge.mjs:311；对应D-07。新提议采用入口保留CORE-20未证实边界，不由export或provider协议推导产品入口。",
       "details": {
         "situation": "用户或Agent需要理解跨设计项的联系，判断某条结论是否有依据。",
         "behaviors": {
@@ -262,11 +301,20 @@
           },
           "B-003": {
             "description": "原生设计与中立知识归档随项目保留；本机数据库与向量索引可重建。"
+          },
+          "B-004": {
+            "description": "自动关联保留可追溯的独立来源记录、字段与显式引用；相似匹配只是待查候选，Agent提出的关系解释也须回查两端依据。来源变化或删除后，不再有依据的派生关系退役，已有人的决定仍保留，不能让旧连线冒充当前事实。"
+          },
+          "B-005": {
+            "description": "可沿现有入口请求刷新派生知识；查看状态本身不启动维护。刷新只受理一次当前来源的后台工作，已有工作复用，失败如实保留；受理或局部可读都不代表全部知识已更新完成。"
           }
         },
         "limits": {
           "L-001": {
             "description": "PRD和模型摘要不是新增独立知识源；知识不可用不阻止读取DesignFiles继续工作。"
+          },
+          "L-002": {
+            "description": "语义维护失败时，完整核验过的来源投影及显式引用仍可查询，但语义层不能标为最新；来源不完整、混合或过期时不能冒充可用的同一版本结果。新关系提议的人工采用入口尚未证实，不能据协议或历史决定回放宣称已开放。"
           }
         },
         "exceptions": {
@@ -313,7 +361,7 @@
       "function_description": "理解某项设计为什么可能冲突、缺证据或偏离意图，再决定处理、拒绝或延后；让修订服务产品判断，而不是积累审查条目。",
       "function_epic": "知识与质量",
       "source": "ai",
-      "reason": "依据：docs/design-project-knowledge-lifecycle.md；docs/system-design-baseline.md GRA与建议处理。处理理由与重提边界依据：packages/core/src/advisory-review-memory.ts、packages/core/src/official-advisory-profiles.ts。",
+      "reason": "依据：docs/design-project-knowledge-lifecycle.md；docs/system-design-baseline.md GRA与建议处理。处理理由与重提边界依据：packages/core/src/advisory-review-memory.ts、packages/core/src/official-advisory-profiles.ts。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/core/src/design-review-policy.ts:8、design-review-depth.ts:12、panel-remote.ts:647及packages/panel/src/client/review-policy-control.tsx:30、83；packages/companion/src/client.tsx:527、server.mjs:567确认实际挂载与保存路径（D-08）。本轮仅恢复说明，未改变策略或发起审查。",
       "details": {
         "situation": "用户需要发现事实不一致、遗漏线索或意图偏离，而不希望后台直接改设计。",
         "behaviors": {
@@ -331,11 +379,20 @@
           },
           "B-005": {
             "description": "尊重仍有效的拒绝或本次无需行动理由，同一证据下的同一动作不重复提出。用户暂缓一项建议后保留未解决事实，只有用户明确重新考虑或出现实质相关新证据时才重提；版本递增或无关编辑不能单独解除暂缓。当前来源支持的不同实质问题，或使原处理依据实质变化的新发现仍可提出，并说明具体新依据；不能因历史提过同一对象就永久屏蔽。"
+          },
+          "B-006": {
+            "description": "用户可选择连续、自动或关闭审查频率：连续按所设间隔检查最新已发布设计，自动结合Agent主动判断与发布后的合并等待窗口，关闭停止自主GRA但仍可由用户手动重查。读取状态不自行开审查；频率选择不会把排队或运行中当作审查结果。"
+          },
+          "B-007": {
+            "description": "检查深度与频率分别选择：当前设计（light）围绕本次对象及直接事实，关联设计（standard）核对相关职责、决定和依赖，整个项目（thorough）检查当前已保存成果及有关例外。关闭自动时深度控件停用；深度不保证耗用、问题数量或穷尽程度，也不要求补齐未生成Bundle。"
           }
         },
         "limits": {
           "L-001": {
             "description": "后台评审不能修改规范设计、提问状态或把结果自动当成用户确认；能力不可用要如实呈现。"
+          },
+          "L-002": {
+            "description": "当前面板提供连续、自动、关闭三项频率；旧every-publication兼容记录在此显示为自动，不是第四个界面选项。实际执行仍受当前Host后台能力约束，能力不可用不能被设置值代证。"
           }
         },
         "exceptions": {
@@ -352,7 +409,7 @@
       "function_description": "把专业领域的判断方法和合适的交互表达整理为可修改、可试用、可复用的Kit或Bundle，而不只管理工程配置。",
       "function_epic": "创作与交付",
       "source": "ai",
-      "reason": "依据：CONTRIBUTING.md Studio边界；docs/system-design-baseline.md Studio；AGENTS原地修复与项目定义隔离。 当前职责：packages/studio-ui/README.md、packages/studio-dsh/README.md、packages/studio-dsh/src/authoring-agent.ts。\n\n产品对象与页面关联：BO-011内容库Kit、BO-012内容库Bundle、BO-002项目自有定义分别维护，见PG-003～006、QA Q-011、WB-004。来源docs/wiki/usage.md“Studio”及packages/studio/README.md。已有源码编辑、候选、预览和条件性的原生试运行是现状；“任意领域方法经自然语言创作后都可靠可用”仍是需要实际设计与验收的目标，不能由编辑器存在推导已实现。",
+      "reason": "依据：CONTRIBUTING.md Studio边界；docs/system-design-baseline.md Studio；AGENTS原地修复与项目定义隔离。 当前职责：packages/studio-ui/README.md、packages/studio-dsh/README.md、packages/studio-dsh/src/authoring-agent.ts。\n\n产品对象与页面关联：BO-011内容库Kit、BO-012内容库Bundle、BO-002项目自有定义分别维护，见PG-003～006、QA Q-011、WB-004。来源docs/wiki/usage.md“Studio”及packages/studio/README.md。已有源码编辑、候选、预览和条件性的原生试运行是现状；“任意领域方法经自然语言创作后都可靠可用”仍是需要实际设计与验收的目标，不能由编辑器存在推导已实现。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/studio-ui/src/StudioWorkspace.tsx:528、867、InstanceWorkbench.tsx:316、390、495、535与packages/studio/src/node/studio-instances.mjs:761确认移除、引用保护及不完整导入续编；source-candidate-state.ts:92、96和MountEditor.tsx:87确认未知保存回执只读核对；packages/companion/src/studio-trials.mjs:198、207、208及server.mjs:237确认试运行限制（D-05、D-13、D-14、D-16）。源码存在不代表本轮试运行或UI操作验收已通过。",
       "details": {
         "situation": "产品经理或领域专家希望让Agent按自己的专业方法帮助人判断，或发现现有面板表达与方法不合适。",
         "behaviors": {
@@ -385,17 +442,30 @@
           },
           "B-010": {
             "description": "作者可从组件库查看同版本共享组件的真实示例和声明；它帮助选用表达，不是安装任意可执行界面的入口。导入建立独立内容身份，导出包含最近保存的完整来源和资源，保留许可证与署名。"
+          },
+          "B-011": {
+            "description": "移除本地Kit或Bundle时，沿库卡或对象入口明确移到系统回收站，保留从回收站恢复或重新导入的途径；仍被Kit引用的Bundle不能直接删除。移除定义不等于删除项目登记或卸载Host插件，失败不改为永久删除。"
+          },
+          "B-012": {
+            "description": "导入内容不完整时可先保留已导入副本，稍后继续；选择AI补齐会回到同一编辑器预填请求，由作者发送。作者也可在原文件树新建相对路径文件，和已有改动共用草稿、差异、保存及还原，不因新建文件立即写成已保存版本。"
           }
         },
         "limits": {
           "L-001": {
             "description": "共享Panel缺口在共享owner修，不因单一Bundle重建基础样式；未完成不等于不能保存。"
+          },
+          "L-002": {
+            "description": "原生试运行须分别具备Kit与当前Host能力。0.4.0的Companion停止入口不能核验原生中断，关页或关闭服务也不证明运行已停止；活跃或结果未知的试运行保留，不能当作已停止删除。Codex Desktop的Studio试运行仍未验证。"
           }
         },
         "exceptions": {
           "E-001": {
             "condition": "当前Host的Studio原生创作入口不可用",
             "response": "在原会话说明实际能力缺口，保留已准备候选与人工编辑；普通浏览、人工修订和保存仍沿现有入口进行，不另接模型或借用其他会话。"
+          },
+          "E-002": {
+            "condition": "源码或挂载保存已发出，但回执缺失或不一致，尚不能判断是否已提交。",
+            "response": "保留原草稿，先只读核对当前副本与本次修改，核对前不再次写入或导出。确认内容吻合则确认已保存；确认未写入后由用户显式重试；已是不同内容则保留草稿并比较冲突，读取失败继续保留未知，不盲目重写。"
           }
         }
       }
@@ -460,7 +530,7 @@
       "function_description": "把同一产品的方案、修改、依据和未解决决定完整带到以后或另一环境继续推敲，不依赖原会话一直运行。",
       "function_epic": "项目与设计资料",
       "source": "ai",
-      "reason": "依据：docs/wiki/project-files.md；docs/design-project-knowledge-lifecycle.md。",
+      "reason": "依据：docs/wiki/project-files.md；docs/design-project-knowledge-lifecycle.md。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/core/src/design-project-adapter.ts:228、design-project-registry.ts:346及design-service.ts:636确认旧文件新目标、Kit确定、暂存后校验发布（D-01）；design-project-registry.ts:402、471、699、774确认本机搬迁登记限制CORE-03。该限制保留为未修现状，不把它提升为产品原则或否定已确认可携带目标。",
       "details": {
         "situation": "用户复制项目、迁移到另一台机器，或恢复一个已有设计。",
         "behaviors": {
@@ -472,11 +542,23 @@
           },
           "B-003": {
             "description": "连接凭据、活跃执行句柄、投递状态和数据库缓存留在本机。"
+          },
+          "B-004": {
+            "description": "对已有旧Design Files，可明确请求迁移到新身份、新目录的目标项目；仅把迁移Kit能识别的Bundle原样暂存到目标工作树，不原地覆盖来源。创建并打开目标只表示准备完成，尚不等于这些设计已通过校验或发布。"
+          },
+          "B-005": {
+            "description": "各暂存文件交给其当前所属Bundle先校验，通过后发布；不通过时依据现有方法和诊断作最小适配，再校验发布。结束时分别说明成功项与仍失败项，不能用整体完成掩盖某项未发布。"
           }
         },
         "limits": {
           "L-001": {
             "description": "复制项目不授予恢复旧原生任务的权利；归档文件存在也不证明当前Host能力或模型可用。"
+          },
+          "L-002": {
+            "description": "旧资料迁移须能从来源、当前项目或唯一可用项确定Kit；不能确定或没有可识别Bundle时明确失败。未知Bundle留在来源，源目录及其历史不改，源Git历史不复制到新身份；这与携带完整项目或从应用材料重建设计是不同操作。"
+          },
+          "L-003": {
+            "description": "完整资料可携带的目标不代证本机搬迁登记已可恢复：0.4.0拒绝同一身份登记到另一目录，旧登记路径失效还可能阻断新路径登记及移除旧登记。这是当前实现限制，未实现自动搬迁修复；原资料应保留。"
           }
         }
       }
@@ -487,7 +569,7 @@
       "function_description": "在熟悉的Agent应用中一边对话一边使用设计面板，继续原来的工作；模型、账号和通用工具仍由Host管理。",
       "function_epic": "创作与交付",
       "source": "ai",
-      "reason": "依据：docs/system-design-baseline.md Portable Kernel / Host Provider；CONTRIBUTING.md安装与验证边界。\n\n现状与入口：PG-001描述共享设计面板，PG-002描述Companion如何承载原会话与该面板，二者不是必须依次打开的页面。PG-003～006描述Studio及其工作区。来源docs/wiki/usage.md第6节、docs/wiki/hosts.md、packages/companion/README.md；Codex投递观察依据0.4.0候选1de39190。各Host能力分别核实，不据一个Host推断全部可用。",
+      "reason": "依据：docs/system-design-baseline.md Portable Kernel / Host Provider；CONTRIBUTING.md安装与验证边界。\n\n现状与入口：PG-001描述共享设计面板，PG-002描述Companion如何承载原会话与该面板，二者不是必须依次打开的页面。PG-003～006描述Studio及其工作区。来源docs/wiki/usage.md第6节、docs/wiki/hosts.md、packages/companion/README.md；Codex投递观察依据0.4.0候选1de39190。各Host能力分别核实，不据一个Host推断全部可用。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/companion/src/npm-agent-installation.mjs:9、54、70、130、npm-installer.mjs:479、487及所属Host安装适配器确认安装/加载/可用和中断恢复边界（D-02）；server.mjs:103、156、237与native-background-adapter.mjs:20确认当前能力分别成立（D-17）；codex-transcript.mjs:15、conversation.tsx:163与conversation-history.mjs:30确认回Host回答原生问题（D-15）。具体Host操作的单一维护来源为packages/companion/HOSTS.md及其链接的docs/wiki/hosts.md。本轮未做安装、升级或原生消费验收。",
       "details": {
         "situation": "用户希望在日常Agent工具内完成设计，而不是为设计再配置一套账号和模型。",
         "behaviors": {
@@ -508,11 +590,23 @@
           },
           "B-006": {
             "description": "Companion的设置可打开沿用当前服务连接的Studio独立页。Studio维护专业方法，设计面板维护当前项目成果；用户返回后继续同一原生会话，不因打开方法编辑器重置项目或混淆对象。"
+          },
+          "B-007": {
+            "description": "安装先确定当前或用户指定的Host，再沿该Host的登记、导入和激活步骤继续；分别说明材料已取得、Host已登记、当前会话实际加载版本及入口是否可用。升级或中断后按所属适配器和原回执核对恢复，保留项目、模型设置及其他插件；不把缺回执当作可覆盖未知配置。"
+          },
+          "B-008": {
+            "description": "Companion可展示原生提问与选项，并标明等待回答；真实回答仍回当前Host的原生入口完成，不能把在此看到选项当成已能在此提交答案。"
+          },
+          "B-009": {
+            "description": "按当前连接实际报告的能力分别判断前台设计、原生Producer、可选Workers、后台审查和Studio试运行；声明支持、已加载与实际就绪分别成立。缺少其中一项时说明受影响操作，继续其余可用工作，不以另一个Host或可见命令代证。"
           }
         },
         "limits": {
           "L-001": {
             "description": "不把命令登记、页面打开、Hook收件等同完整设计消费；不同Host不得相互代证。"
+          },
+          "L-002": {
+            "description": "0.4.0的WorkBuddy可选串行Producer须另核，不提供Workers；Codex Desktop前台子执行需要显式原生适配路径，后台就绪另核，Studio试运行未验证。具体安装、升级和恢复步骤沿同一份Host维护指南，不推导所有适配器都有相同恢复入口。"
           }
         },
         "exceptions": {
@@ -529,7 +623,7 @@
       "function_description": "从已有应用代码或用户材料中理解现有产品，把有依据的能力、规则、关系和交互整理为可继续判断与修订的设计，而非只复述页面外观。",
       "function_epic": "项目与设计资料",
       "source": "ai",
-      "reason": "既有产品能力依据：README.md“从现有代码仓库重建设计”；docs/wiki/usage.md的重建指南；docs/product-vision.md的既有材料与持续修订原则。本记录设计该能力，不代表本轮执行重建或已核所有Host。",
+      "reason": "既有产品能力依据：README.md“从现有代码仓库重建设计”；docs/wiki/usage.md的重建指南；docs/product-vision.md的既有材料与持续修订原则。本记录设计该能力，不代表本轮执行重建或已核所有Host。\n\n0.4.0固定实现（441aae69eaa22b864fa0a0783a655f14533fa181）补充依据：packages/core/src/design-project-registry.ts:307与design-project-adapter.ts:228区分已有Design Files迁移和应用材料重建（D-01）；本轮只据已完成覆盖审计恢复功能内容，不重新执行应用重建。",
       "details": {
         "situation": "产品经理接手现有应用或已有一批方案材料，希望从设计端理解问题并继续迭代。",
         "behaviors": {
@@ -546,6 +640,9 @@
         "limits": {
           "L-001": {
             "description": "重建不是自动确认需求或证明运行正确；不能读取或执行超出本轮授权的材料。保留不确定性，不为凑齐Bundle虚构缺失设计。"
+          },
+          "L-002": {
+            "description": "含旧Design Files的来源沿F-014的资料迁移进入新目标，不把迁移或完整项目副本混同于从应用代码、页面和用户材料建立设计；不能由旧资料存在宣称应用行为已重新取证。"
           }
         }
       }
