@@ -110,3 +110,7 @@ This primarily adds T evidence. After the evidence is persisted, report how conc
 ## Interaction gate
 
 This panel is editable but does not use `must_edit`. Acceptance can be refined without blocking an explicit PRD or development request.
+
+## Organization hierarchy
+
+The optional `parent` references another item in the same collection. It only organizes reading and editing: children retain their own fields, conditions and results; they do not inherit business meaning or satisfaction from a parent. Omitted or empty `parent` means top level. Keep existing IDs, groups, order, user content and sources when arranging items. Never infer parentage from a group label. New child items use the same manual draft/save/cancel path as top-level items; the initial group follows the chosen creation context and remains independently editable. Users can change the parent or clear it to return an existing item to the top level. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.

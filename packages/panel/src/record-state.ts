@@ -1,4 +1,5 @@
-import type { EditorField, PanelManifest } from './dsl.ts'
+import { removeHierarchyItem } from './record-hierarchy.ts'
+import type { ComponentNode, EditorField, PanelManifest } from './dsl.ts'
 import { browserRandomUuid } from './browser-uuid.ts'
 
 /** Legacy-compatible label fallback. Explicit component bindings take precedence. */
@@ -304,8 +305,32 @@ export function applyPanelUpdatesToDraft(draft: Record<string, unknown>, updates
   return next
 }
 
+/** An explicitly authored same-collection organization relationship. */
+export function organizationParentField(manifest: PanelManifest, section: string): string | undefined {
+  const find = (node: ComponentNode | undefined): string | undefined => {
+    if (!node) return
+    const value = node.navigation_hierarchy
+    if (value?.root_source === section && value.child_source === section) return value.field
+    for (const child of [...(node.children ?? []), ...Object.values(node.slots ?? {})]) {
+      const field = find(child)
+      if (field) return field
+    }
+  }
+  return find(manifest.ui)
+}
+
+export function organizationDeletionPlan(manifest: PanelManifest, data: DesignData, section: string, id: string, includeChildren = false) {
+  const field = organizationParentField(manifest, section)
+  if (!field) return
+  const binding = sectionBindingOf(manifest, section), records = recordsAtPath(data, binding.recordsPath)
+  const values = Object.fromEntries(Object.entries(records).map(([key, value]) => [key, fieldValuesOf(value, binding.fieldsPath)]))
+  const order = pathGet(data, binding.orderPath ?? '')
+  const plan = removeHierarchyItem(values, orderedRecordIds(records, Array.isArray(order) ? order : undefined), field, id, includeChildren)
+  return {...plan, records: Object.fromEntries(Object.entries(plan.records).map(([key, value]) => [key, binding.fieldsPath ? pathSet(records[key]!, binding.fieldsPath, value) : value]))}
+}
+
 /** Plan one atomic deletion, restricted to explicitly declared ownership edges. */
-export function recordDeletionUpdates(manifest: PanelManifest, data: DesignData, sectionId: string, id: string): { updates: Record<string, unknown>; children: number; relations: number } {
+export function recordDeletionUpdates(manifest: PanelManifest, data: DesignData, sectionId: string, id: string, includeOrganizationChildren = false): { updates: Record<string, unknown>; children: number; relations: number } {
   const updates: Record<string, unknown> = {}
   let children = 0, relations = 0
   const remove = (section: string, ids: Set<string>) => {
@@ -319,10 +344,15 @@ export function recordDeletionUpdates(manifest: PanelManifest, data: DesignData,
   }
   const owner = sectionBindingOf(manifest, sectionId)
   if (!Object.hasOwn(recordsAtPath(data, owner.recordsPath), id)) return { updates, children, relations }
-  remove(sectionId, new Set([id]))
+  const organization = organizationDeletionPlan(manifest, data, sectionId, id, includeOrganizationChildren)
+  const removed = organization?.removed ?? new Set([id])
+  if (organization) {
+    updates[owner.recordsPath] = organization.records
+    if (owner.orderPath) updates[owner.orderPath] = organization.order
+  } else remove(sectionId, removed)
   for (const child of manifest.sections.find(section => section.id === sectionId)?.delete_children ?? []) {
     const binding = sectionBindingOf(manifest, child.section)
-    const ids = Object.entries(recordsAtPath(data, binding.recordsPath)).filter(([, value]) => fieldValuesOf(value, binding.fieldsPath)[child.reference_field] === id).map(([key]) => key)
+    const ids = Object.entries(recordsAtPath(data, binding.recordsPath)).filter(([, value]) => removed.has(String(fieldValuesOf(value, binding.fieldsPath)[child.reference_field]))).map(([key]) => key)
     children += ids.length
     if (ids.length) remove(child.section, new Set(ids))
   }
@@ -330,7 +360,7 @@ export function recordDeletionUpdates(manifest: PanelManifest, data: DesignData,
     const binding = sectionBindingOf(manifest, link.section)
     const ids = Object.entries(recordsAtPath(data, binding.recordsPath)).filter(([, value]) => {
       const fields = fieldValuesOf(value, binding.fieldsPath)
-      return link.reference_fields.some(key => fields[key] === id)
+      return link.reference_fields.some(key => removed.has(String(fields[key])))
     }).map(([key]) => key)
     relations += ids.length
     if (ids.length) remove(link.section, new Set(ids))

@@ -15,6 +15,7 @@ properties:
       properties:
         id: { type: string }
         title: { type: string }
+        parent: { type: string } # optional organization only; no condition or outcome inheritance
         group: { type: string } # optional free label; absent/blank stays ungrouped
         condition: { type: string } # default ""
         pass_criteria: { type: string } # default ""

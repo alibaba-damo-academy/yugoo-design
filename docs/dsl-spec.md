@@ -384,6 +384,20 @@ with only its declared defaults; adding does not infer a category from a group.
 Read-only views never add or initialize records. Omitting `navigation_group_by`
 retains the existing navigation behavior.
 
+`navigation_hierarchy` can also be combined with classification on a record
+workspace, and a `record_board` can use the same binding with both sources equal
+to its single `source`. The declared parent is an editable `record_select` to
+that same collection. The shared organization tree supplies sibling/child context
+actions and expanded child-collection tail creation; an empty leaf does not gain
+a placeholder disclosure. Classified records retain their own labels; a parent
+outside a classification is not copied into it. An explicit contextual Add uses
+the selected parent's or sibling's classification as an initial editable value;
+the global Add still creates a top-level record with ordinary defaults. The
+parent field changes only organization, never field inheritance or business order.
+A card body's `body_fields` may include its declared organization parent selector
+beside its existing text fields. Parent removal uses the shared Cancel / remove
+only and promote direct children / explicitly remove subtree choices.
+
 Within a `record_workspace`, `navigation: contextual` declares a child-record
 collection rather than another top-level navigation group. The renderer finds
 its owning parent from a `record_select` or `record_multi_select` field whose

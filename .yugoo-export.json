@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": "f46d9e2bb9cf9cf97136653eba70a3ed4931630a",
-  "policySha256": "151139d705c40dfd8588433747cca7ce25ea6a1ac2c9e764f56e5edbb4893285",
+  "revision": "e9268cbbfeb09861e78deb0499a621c68bfdd18f",
+  "policySha256": "63ff93e11943624049d9d978f7099a6453db4478057190a7932c58b4265141f4",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
       "sha256": "99c0ddca35a9a65ca9b097ee9072994a1ca2a4848ef6fe3ca07f5f29956806ed",
@@ -104,11 +104,11 @@
       "mode": "100644"
     },
     "CHANGELOG.en.md": {
-      "sha256": "75bea27b4ae90aa308e675fd817d40ac7fe1dda67fc0545837e7947217c10d04",
+      "sha256": "73cc0ccabdc918f586ba0dc62cf193b1ab8c534a9acaa6bc96e8d9a1b63e72a2",
       "mode": "100644"
     },
     "CHANGELOG.md": {
-      "sha256": "5e252e5f019ed57f557e30a4a3fc695eca08f3e7c17e7e0c03202a6b265288e3",
+      "sha256": "1a039a0b6683338b056316c5298db21ba130a998c98705c6a7f113b1d9f0f1cd",
       "mode": "100644"
     },
     "CONTRIBUTING.md": {
@@ -1232,7 +1232,7 @@
       "mode": "100644"
     },
     "docs/dsl-spec.md": {
-      "sha256": "0335942840592611763e6646de1181c0bf56f73bf9258eeeb0b3e26737f044cd",
+      "sha256": "6a7205305ab0e624dfc6b30d2200678c01d77619c64dec15d03205b56785f3a6",
       "mode": "100644"
     },
     "docs/images/README.md": {
@@ -1396,7 +1396,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "7046f40e52a9a6227e5020c52247fbbdff6bb447bfa74ccddf58617cb6c2dcf0",
+      "sha256": "618283e49947e6239e876fe8be92d78a8b50b36d372663f7e1665e2d271447c5",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -1428,7 +1428,7 @@
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "5ffd0f21865bcee25c010347f1b9110353097cd6119b32d707825ec686caafcd",
+      "sha256": "5bd09a7e5ae20c0d5375d23a1b9cef0ac9d4629eaf6346d9f25a0e0aea46d096",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -4428,11 +4428,11 @@
       "mode": "100644"
     },
     "packages/core/src/panel-dsl.ts": {
-      "sha256": "b862af23407bcc5e14937ea2925657972de067f44357723f1ed5ae6fc40fb9fe",
+      "sha256": "9dc4bdfa1442dcd071c5e8327d9546c00b7a4f56343d9269a5edc9d6b4db2eb6",
       "mode": "100644"
     },
     "packages/core/src/panel-graph-save-rules.ts": {
-      "sha256": "e620000d09af591500cb11cf7a00669863bd1d17da75b04139f859a7af363b60",
+      "sha256": "2ddd5950a8e6a16b79196ae3583fe876953c66de8448edefe77fc9c795b254bd",
       "mode": "100644"
     },
     "packages/core/src/panel-i18n.ts": {
@@ -5160,7 +5160,7 @@
       "mode": "100644"
     },
     "packages/core/test/panel-graph-save-rules.test.mjs": {
-      "sha256": "62689330f280b03dbe8690a0eabe6b647beef32e007991ccb2266c16f43d030b",
+      "sha256": "872887f124d8cc33c1abf883d385abdc4db9e8864d2de6ec79dd456ad71beced",
       "mode": "100644"
     },
     "packages/core/test/panel-i18n-loader.test.mjs": {
@@ -7108,7 +7108,7 @@
       "mode": "100644"
     },
     "packages/panel/src/component-examples.ts": {
-      "sha256": "5c849f61dbad4531ae72871330bda3859467879cd135712a606c4e33e5503efb",
+      "sha256": "5de682796ac2191be3dfa60d206cfa3702dccc81fb5e2915b2b30c50a5587eaa",
       "mode": "100644"
     },
     "packages/panel/src/component-tabs.tsx": {
@@ -7160,7 +7160,7 @@
       "mode": "100644"
     },
     "packages/panel/src/interpreter.ts": {
-      "sha256": "7de805db0764040dc439e99b9d96426eb2931e79638f51f9f1c04091380bbf8f",
+      "sha256": "ce0c72063370839e81a1824e5fbb2f1a1c248c167a2e1f4db1b976f8f59980fa",
       "mode": "100644"
     },
     "packages/panel/src/live-preview.tsx": {
@@ -7308,11 +7308,15 @@
       "mode": "100644"
     },
     "packages/panel/src/record-board.tsx": {
-      "sha256": "ca7ba1529e33529c1b45b8e000939ea827731be6349f4aaf8ef3a710a6c342c6",
+      "sha256": "32510b80695034a04aba942a801d8c3dc7a2af4054088f1f0e608fb7fe17a806",
       "mode": "100644"
     },
     "packages/panel/src/record-facts.tsx": {
       "sha256": "0f66e72a914d7a874d4df54d29a741f9765c9a6185bc98473d1186b703d8bd4f",
+      "mode": "100644"
+    },
+    "packages/panel/src/record-hierarchy-tree.tsx": {
+      "sha256": "3204e6109c6661648d5597e056d38b78b1fc5ee464d5e7873c5c8b61d599b184",
       "mode": "100644"
     },
     "packages/panel/src/record-hierarchy.ts": {
@@ -7340,7 +7344,7 @@
       "mode": "100644"
     },
     "packages/panel/src/record-state.ts": {
-      "sha256": "77e303d0c4114338fa88fb27660a05086c91c00a343384af6fb628d9309a78b0",
+      "sha256": "07ff94084815c1ce71859e90ec641084f215a575f9c3844316cac7c4d38d15c6",
       "mode": "100644"
     },
     "packages/panel/src/reference-graph.ts": {
@@ -7460,7 +7464,7 @@
       "mode": "100644"
     },
     "packages/panel/src/visual-components.tsx": {
-      "sha256": "f7cd381e3472214b20838ee75e15005c809747769a43c4b37202fe8b39ec23b4",
+      "sha256": "e04fce094e509f3c77f31d719ee1e0c0852a9e35755b018c1fc8bbb0e123f508",
       "mode": "100644"
     },
     "packages/panel/src/visual-records.ts": {
@@ -8033,6 +8037,10 @@
     },
     "packages/panel/test/ordinary-field-composition.test.mjs": {
       "sha256": "96716275b8485daa71562b72eda3cf5f47572ef42baa35839b917a57830843f9",
+      "mode": "100644"
+    },
+    "packages/panel/test/organized-record-hierarchy.test.mjs": {
+      "sha256": "ea946b16545397d774180366424a7b6fe0c4593f6566198b0d15b72a041ceea3",
       "mode": "100644"
     },
     "packages/panel/test/page-workspace-actions-browser.mjs": {
@@ -9624,39 +9632,39 @@
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/SKILL.md": {
-      "sha256": "2d4ab3c1863bfb4e2754afe6863031fe9f0c06f29a6df0fbcec083a3608048ab",
+      "sha256": "f8486e6023581f07fa1d11c80699ee98269a4ba64b0b0414409125374f13351f",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/locales/en-US.json": {
-      "sha256": "0fbf4c9bd3536bc87a34e51df37bb5fea2a65295d3e2e7f330f5fabb64822183",
+      "sha256": "a97394f1eb944a26d54066a4df87feec54773b0682c98d42818149b852ff11d0",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/locales/zh-CN.json": {
-      "sha256": "a0e2c29542b6db993f0ca20c4995a4c40734181780513c1d716a72222f2619d5",
+      "sha256": "e61b490feeab2b133c1b5f3afa8d7e44485e66dd6997bbd543b460f20da22b02",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/panel.yaml": {
-      "sha256": "74593300a2a2dcdef4eea551c58e3abcffed087af3a42b89296b982d0f9f293e",
+      "sha256": "e228896508b24162b90b58fd9ec922deebcec001d7e1b8eb44d1d1fb79111b0d",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/reference/artifact-contract.md": {
-      "sha256": "1e4c910a2e5fc5d6a0622f80df81000ca704ac34e5bcfc585db032f7f5a450e6",
+      "sha256": "15e7365f7a46aa923180c40a4771f4f109188e098baf483d9550af29b60f4d25",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/reference/preview.json": {
-      "sha256": "01f05311dd9c6d386e4f91ec46e0c602e308118af00d4a6b22fbced690acd58f",
+      "sha256": "0d493818520b145501a5eee13f78b44d3682a4b67123ba1ac27bbfaf1d5e8b69",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/schema.yaml": {
-      "sha256": "7fb3e0c2792d08ee1428ce076c2adf6dc3f7a5ffd00c0e7cc7df2e8d273a4259",
+      "sha256": "bfb7a810394f8af8ec5cb54343293727fd8cb9c7392b8c05d212e52a20e0783e",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/skill.yaml": {
-      "sha256": "3f2ba0b534464df8c1d5a128ae1be462b5a3b0b73bb1c563761ddcc15fe28dec",
+      "sha256": "405f66d94c98bba94df5371b7b8c1259bd54cdac96e4d1cb6a37b6c81653f978",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/validation.yaml": {
-      "sha256": "e602782ac72f4117d8756d07cb9a9882c3e17f0dd79251c1ab8b2073bbcac0a5",
+      "sha256": "79ee53131cdc884e27389085a01ef6b64e90155991847ab21319aed793b08e75",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/design_style/SKILL.md": {
@@ -10176,39 +10184,39 @@
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/SKILL.md": {
-      "sha256": "a421a76f07e49eebda67f2392748f29ea3f176a8878ee030f212d995f8ba64ec",
+      "sha256": "507ebebb2515498d65f3eb1bcdc3633cba541b52f9023374d23cdcfb7eb94356",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/locales/en-US.json": {
-      "sha256": "4e28dc414bee7a0d0234bc1e3630f9d1f513bf01f7c71b68a597b74041808420",
+      "sha256": "091458cae59171014958c47093ad60b082c7f1143c60f71b4992f654efcc9baa",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/locales/zh-CN.json": {
-      "sha256": "7e0e21399dc4defd6eb130a5a34469d80d1c82e7bc4dd9ec5cd7b7e251cf6f50",
+      "sha256": "c81b842c33c2a922e871e7e30ab149852bcfed1448c174f6337f2fb18233174f",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/panel.yaml": {
-      "sha256": "4d375ef9dbb0ec768f65fa6eb935b0fab7afd753b87eb65b064b82abe29f850d",
+      "sha256": "348604705f32324ae0c6e3bc19873a94eae19101cbaeec718243813cc1cb1c00",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/reference/artifact-contract.md": {
-      "sha256": "60669ce6c222cce5846c5f1a4d35f649ed08d8d2b2f59834b22a26394919d80e",
+      "sha256": "f64c4a48a3e4b1cc2a01c6c2b26f37f79c3cd81356fb5a79b583f17a1b89c210",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/reference/preview.json": {
-      "sha256": "40c0a07c2025be1a02e860b2ac5d1e64000409c86f9b189c68e01752f4197b8e",
+      "sha256": "7af0c89ec39217d755d6e67c574dd0c52e8efe5839660e6dabb9e2906c7659ce",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/schema.yaml": {
-      "sha256": "0b4738c34378b56b6c4afa6fee2b2be1a19ded83c79a8d94dad99e52d96ac408",
+      "sha256": "68d628f6a517c9cdf66c2d7b89a1de8f612fcb8740828ce0c8bb6af39d748052",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/skill.yaml": {
-      "sha256": "bd838a1137876bd5487523fb0aa35b9b8b77f43caf19af723a31328d111cbf67",
+      "sha256": "0bec551a013ae45a1782c037d09ee4f8f9a89fb62c5046d7cee25903ae6cd279",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/quality_acceptance/validation.yaml": {
-      "sha256": "142dc2390a22564fbd060c91a2bfd3e58938faddad3a10f9d843bd2473e4fee5",
+      "sha256": "81fd046bdf9e7320facc0825d5dd32e7b3838e87526e31fc6f79c03f382ede51",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/research/SKILL.md": {
@@ -11292,7 +11300,7 @@
       "mode": "100644"
     },
     "release/content-lock.json": {
-      "sha256": "1ef6a5894603fa2951247423827b13b4c80bef87c68706b64c47f7fd18b25701",
+      "sha256": "805c72274e49adac5407da3e2b066f8e367ea0af662bf66c9b92bc2fc81a0cd7",
       "mode": "100644"
     },
     "release/dsh-distribution-materials.json": {
@@ -11312,7 +11320,7 @@
       "mode": "100644"
     },
     "release/public-source-policy.json": {
-      "sha256": "da031866a7a743254014efb92ba66638a322d4731f4861713d4de9aa5551566f",
+      "sha256": "66f7d72d5181819887c99935723176b4abd97515964263faf2545cb8245a130d",
       "mode": "100644"
     },
     "release/public-source-test-selection.json": {

@@ -16,6 +16,7 @@ Major changes integrated into the candidate:
 - Adopt assistant-ui conversation presentation in Companion and improve Markdown, tool-call details and shared Panel navigation.
 - Fix dark canvas and edge-label presentation, persistent detail titles and navigation alignment; retain dragged tab and sidebar reading order as project-local display preferences.
 - Support optional Business Rules navigation groups while preserving rule data; fit restored whiteboard content on opening and retain subsequent manual zoom and pan.
+- Organize Business Rules and Acceptance Criteria into parent and child records, with manual top-level and child creation; each rule or criterion remains independent without implicit inheritance.
 
 Still incomplete: installed-candidate parity across hosts, systematic performance and quality comparisons with the formal release, and full Agentic E2E acceptance. The Companion background-call fixes and current five UI fixes are integrated; complete candidate deployment and subsequent native behavior checks remain unfinished. Stable token savings or shorter whole-workflow time have not been established.
 

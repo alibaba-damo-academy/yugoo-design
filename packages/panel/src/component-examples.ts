@@ -236,6 +236,13 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     delete items.second
     items.first!.file = kind === 'diagram_workspace' ? 'component_example/reading.bpmn' : kind === 'canvas_workspace' ? 'component_example/scenes/WB-001.json' : 'component_example/document.html'
   }
+  if (kind === 'record_board') {
+    manifest.fields = [...manifest.fields, {key: 'parent', label: text('上级条目', 'Parent item'), control: 'record_select', options_from_section: 'items', applies_to: ['items']}]
+    ui.navigation_hierarchy = {field: 'parent', root_source: 'items', child_source: 'items'}
+    items.child = {...items.first!, title: text('子条目', 'Child item'), parent: 'first'}
+    items.deep = {...items.first!, title: text('三级整理条目', 'Third-level item'), parent: 'child'}
+    items.leaf = {...items.first!, title: text('独立条目', 'Independent item')}
+  }
   if (kind === 'canvas_workspace') {
     const section = manifest.sections.find(section => section.id === 'items')!
     section.order = 'item_order'

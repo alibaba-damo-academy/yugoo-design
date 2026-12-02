@@ -1,3 +1,4 @@
+import { PanelHierarchyDeleteConfirmation } from './panel-workspace.tsx'
 import { createNavigationOrderPreferences, preferredNavigationIds, type NavigationOrderPreferences } from './navigation-order.ts'
 import { RelatedRecordWorkspace } from './related-record-workspace.tsx'
 import { ArtifactGallery } from './artifact-gallery.tsx'
@@ -53,7 +54,7 @@ import type { BinaryArtifactRead } from './client/panels/shared.ts'
 
 import {
   collectionFieldCount, pathGet, pathSet, sectionBindingOf, recordIdentityOf, recordsAtPath, freshRecordId, orderedRecordIds,
-  fieldIsVisible, fieldDisplayLabel, applyRecordFieldEdit, fieldValuesOf, recordDeletionUpdates, fieldsForSection, recordLabel,
+  organizationParentField, organizationDeletionPlan, fieldIsVisible, fieldDisplayLabel, applyRecordFieldEdit, fieldValuesOf, recordDeletionUpdates, fieldsForSection, recordLabel,
   type DesignData, type DesignEdit,
 } from './record-state.ts'
 export {
@@ -184,10 +185,14 @@ function renderSingleChoice(
   sectionId: string,
   recordId: string,
   options?: RenderOptions,
+  manifest?: PanelManifest,
 ): ReactElement {
   const value = record[field.key]
   const text = value === undefined || value === null ? '' : String(value)
-  const resolved = resolveFieldOptions(field, record, data, options)
+  const allOptions = resolveFieldOptions(field, record, data, options)
+  const organization = manifest && organizationParentField(manifest, sectionId) === field.key
+    ? organizationDeletionPlan(manifest, options?.canonicalData ?? data, sectionId, recordId) : undefined
+  const resolved = organization ? allOptions.filter(option => option.value !== recordId && !organization.descendants.has(option.value)) : allOptions
   if (options?.editable !== true) {
     const label = resolved.find((option) => option.value === text)?.label
     return createElement('span', { className: 'dsh-design-field-value' }, label ?? (field.options_from_sections && text ? referenceWarning(field, text, data, options) : text))
@@ -572,6 +577,7 @@ function renderField(
   data: DesignData,
   options?: RenderOptions,
   presentation?: { collectionGrouped?: boolean; collectionHelpInHeading?: boolean; readingSurface?: boolean },
+  manifest?: PanelManifest,
 ): ReactElement {
   const value = record[field.key]
   const text = value === undefined || value === null ? '' : String(value)
@@ -610,7 +616,7 @@ function renderField(
   } else if (field.control === 'source_list') {
     control = renderSourceList(field, record, sectionId, recordId, options)
   } else if (SINGLE_CHOICE_CONTROLS.has(field.control)) {
-    control = renderSingleChoice(field, record, data, sectionId, recordId, options)
+    control = renderSingleChoice(field, record, data, sectionId, recordId, options, manifest)
   } else if (MULTI_CHOICE_CONTROLS.has(field.control)) {
     control = renderMultiChoice(field, record, data, sectionId, recordId, options)
   } else if (field.control === 'radio') {
@@ -760,6 +766,26 @@ function removeBoundRecord(manifest: PanelManifest, data: DesignData, source: st
   options.onPanelUpdate(plan.updates)
 }
 
+/** The existing three-choice dialog applies only to organization parents;
+ * unrelated business ownership keeps its original deletion operation. */
+function BoundRecordDelete(props: { manifest: PanelManifest; data: DesignData; source: string; id: string; options?: RenderOptions;
+  className?: string; title?: string; ariaLabel: string }): ReactElement {
+  const [confirming, setConfirming] = useState(false)
+  const plan = organizationDeletionPlan(props.manifest, props.data, props.source, props.id)
+  return createElement(Fragment, null, createElement('button', {
+    type: 'button', className: props.className, title: props.title, 'aria-label': props.ariaLabel,
+    'data-testid': `record-remove-${props.id}`,
+    onClick: () => plan?.descendants.size ? setConfirming(true) : removeBoundRecord(props.manifest, props.data, props.source, props.id, props.options),
+  }, createElement(Trash2, {size: 16, 'aria-hidden': true})), confirming && plan?.descendants.size ? createElement(PanelHierarchyDeleteConfirmation, {
+    item: recordLabel(fieldValuesOf(recordsAtPath(props.data, sectionBindingOf(props.manifest, props.source).recordsPath)[props.id] ?? {}, sectionBindingOf(props.manifest, props.source).fieldsPath), props.id),
+    descendants: plan.descendants.size, onCancel: () => setConfirming(false),
+    onDelete: includeChildren => {
+      if (props.options?.editable && props.options.onPanelUpdate) props.options.onPanelUpdate(recordDeletionUpdates(props.manifest, props.data, props.source, props.id, includeChildren).updates)
+      setConfirming(false)
+    },
+  }) : null)
+}
+
 /** Row actions and disclosure are shared by every declarative record table. */
 function RecordTableRow(props: {
   id: string; label: string; cells: ReactElement[]; detail?: ReactElement;
@@ -877,7 +903,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
             const controls = column.fields.map(key => {
               const field = fields.find(field => field.key === key)
               if (!field || !fieldIsVisible(field, values)) return null
-              const control = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { readingSurface: false })
+              const control = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { readingSurface: false }, manifest)
               // Keep each editor's accessible name; the shared table heading
               // replaces only its repeated visible caption, not help or requiredness.
               return cloneElement(control, { key, className: `dsh-design-field is-label-visually_hidden${field.required ? ' has-inline-required' : ''}` },
@@ -953,7 +979,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
           if (item.field === titleField?.key && header && 'field' in header.title && header.title.editable === true) return null
           const field = fields.find(entry => entry.key === item.field)
           if (!field || !fieldIsVisible(field, values)) return null
-          const element = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { collectionGrouped, collectionHelpInHeading, readingSurface: item.label !== 'visually_hidden' })
+          const element = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { collectionGrouped, collectionHelpInHeading, readingSurface: item.label !== 'visually_hidden' }, manifest)
           const inlineRequired = field.required && item.label === 'visually_hidden' && !headingOwnsRequirement
           return cloneElement(element as ReactElement<Record<string, unknown>>, { key: item.field,
             className: `${(element.props as { className: string }).className}${item.label ? ` is-label-${item.label}` : ''}${item.width ? ` is-width-${item.width}` : ''}${inlineRequired ? ' has-inline-required' : ''}`,
@@ -1081,14 +1107,10 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
                   }, createElement(ArrowDown, { size: 16, 'aria-hidden': true })),
                 ]
                 : null,
-              createElement('button', {
-                key: 'remove',
-                type: 'button',
-                'data-testid': `record-remove-${id}`,
-                title: panelText('remove', options?.locale, { item: itemName }),
-                'aria-label': panelText('remove', options?.locale, { item: actionLabel(record, id) }),
-                onClick: () => { removeRecord(id) },
-              }, createElement(Trash2, { size: 16, 'aria-hidden': true })),
+              createElement(BoundRecordDelete, { key: 'remove', manifest, data, source: sectionId, id, options,
+                title: panelText('remove', options?.locale, {item: itemName}),
+                ariaLabel: panelText('remove', options?.locale, {item: actionLabel(record, id)}),
+              }),
             )
             : null,
         )
@@ -2298,7 +2320,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     renderBodyField: (id, field, values, change, editable) => renderField(field, values, node.source!, id, data, {
       ...options, editable, compactFields: true,
       onEdit: edit => change(edit.value), onRecordPatch: patch => change(patch[field.key]),
-    }),
+    }, undefined, manifest),
     renderActions: (id, siblings) => {
       const section = manifest.sections.find(section => section.id === node.source)
       if (!options?.editable || !options.onPanelUpdate || section?.add_mode === 'none') return null
@@ -2323,10 +2345,9 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
           title: panelText(delta < 0 ? 'moveUp' : 'moveDown', options.locale),
           disabled: !siblings.includes(id) || siblings[siblings.indexOf(id) + delta] === undefined, onClick: () => move(delta),
         }, createElement(delta < 0 ? ArrowUp : ArrowDown, { size: 16, 'aria-hidden': true }))) : null,
-        createElement('button', { type: 'button', 'data-testid': `record-remove-${id}`,
-          'aria-label': panelText('remove', options.locale, { item: label }), title: panelText('remove', options.locale, { item: label }),
-          onClick: () => removeBoundRecord(manifest, data, node.source!, id, options),
-        }, createElement(Trash2, { size: 16, 'aria-hidden': true })))
+        createElement(BoundRecordDelete, {manifest, data, source: node.source!, id, options,
+          ariaLabel: panelText('remove', options.locale, {item: label}), title: panelText('remove', options.locale, {item: label}),
+        }))
     },
     renderDetails: node.board?.detail_sources ? (id, overrides) => {
       const detailOptions = overrides ?? options

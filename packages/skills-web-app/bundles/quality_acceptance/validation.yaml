@@ -41,3 +41,14 @@ rules:
     code: quality_acceptance.missing_pass_criteria
     message: "acceptance requirement {key} has no 'pass_criteria'"
     check: { for_each_in_map: requirements, non_empty_string: pass_criteria }
+
+  - id: parent_reference
+    scope: [state, completion]
+    code: quality_acceptance.invalid_parent
+    message: "Organization parent must reference an existing item."
+    check: { for_each_in_map: requirements, member_of_map: { value: parent, map: requirements, allow_empty: true } }
+  - id: parent_acyclic
+    scope: [state, completion]
+    code: quality_acceptance.parent_cycle
+    message: "Organization parents must not form a cycle."
+    check: { acyclic_record_edges: { map: requirements, source: id, target: parent } }

@@ -1285,7 +1285,8 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
           || new Set(board.body_fields).size !== board.body_fields.length || !board.body_fields.includes(board.description)
           || board.body_fields.some(key => {
             const field = fieldOf(component.source, key)
-            return !field || field.hidden || !['text', 'textarea'].includes(field.control)
+            return !field || field.hidden || (!['text', 'textarea'].includes(field.control)
+              && !(key === component.navigation_hierarchy?.field && field.control === 'record_select'))
               || [board.label, board.group, board.badge, board.rejected].includes(key)
               || board.detail_fields?.includes(key)
           }))) errors.push(`${path}: board body_fields requires unique visible text fields including description, separate from header/group/details`)
@@ -1386,13 +1387,12 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
       const hierarchy = component.navigation_hierarchy
       const questionHierarchy = ['question_workspace', 'question_rounds'].includes(component.component)
         && typeof component.rounds_source === 'string'
-      const canvasHierarchy = component.component === 'canvas_workspace'
+      const canvasHierarchy = ['canvas_workspace', 'record_board'].includes(component.component)
       const sources = questionHierarchy ? [component.rounds_source!] : canvasHierarchy ? [component.source!] : component.sources ?? []
       const family = hierarchy && typeof hierarchy === 'object' ? [...new Set([hierarchy.root_source, hierarchy.child_source])] : []
       if ((!questionHierarchy && !canvasHierarchy && component.component !== 'record_workspace') || !hierarchy || typeof hierarchy !== 'object'
         || Object.keys(hierarchy).some(key => !['field','root_source','child_source'].includes(key))
         || !sources.includes(hierarchy.root_source) || !sources.includes(hierarchy.child_source)
-        || component.navigation_group_by !== undefined
         || family.some(source => {
           const field = fieldOf(source, hierarchy.field)
           const targets = field?.options_from_sections ?? (field?.options_from_section ? [field.options_from_section] : [])

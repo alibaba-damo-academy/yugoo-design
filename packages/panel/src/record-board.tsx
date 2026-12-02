@@ -1,3 +1,4 @@
+import { RecordHierarchyTree } from './record-hierarchy-tree.tsx'
 import { preferredNavigationEntries } from './navigation-order.ts'
 import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { Fragment, useCallback, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
@@ -280,9 +281,9 @@ export function RecordBoard(props: { node: ComponentNode; manifest: PanelManifes
     if (input && !input.disabled && !input.readOnly) input.focus()
   }, [data, manifest, options?.editable, selected, map, detailsOpen])
   const canAdd = options?.editable && (binding.request_create ? !!options.sendPrompt : !!options.onPanelUpdate) && definition.add_mode !== 'none'
-  const addRecord = () => {
+  const addRecord = (parent?: string, sibling?: string) => {
     if (binding.request_create) { setAdding(true); return }
-    const id = insertVisualRecord({ node, manifest, data, options }, section, {})
+    const id = insertVisualRecord({ node, manifest, data, options }, section, {...(parent && node.navigation_hierarchy ? {[node.navigation_hierarchy.field]: parent} : {}), ...(binding.group && (sibling ?? parent) && records[(sibling ?? parent)!]?.[binding.group] !== undefined ? {[binding.group]: records[(sibling ?? parent)!]![binding.group]} : {})})
     if (id) { setFilter('active'); open(id); pendingNameFocus.current = id }
   }
   const recordFilter = binding.rejected ? <PanelSelect aria-label={t('recordFilter')} title={`${t('recordFilter')}: ${t(filter === 'active' ? 'activeRecords' : filter === 'rejected' ? 'rejectedRecords' : 'allRecords')}`}
@@ -297,16 +298,31 @@ export function RecordBoard(props: { node: ComponentNode; manifest: PanelManifes
           options={[{ value: 'active', label: t('activeRecords') }, { value: 'rejected', label: t('rejectedRecords') }, { value: 'all', label: t('allRecords') }]} /> : null}</PanelCanvasToolbar><BoardMap groups={groups} binding={binding} onSelect={open} label={node.title ?? definition.title} manifest={manifest} section={section} /></div> : null}>
     <PanelWorkspace guidance={node.guidance} autoSaveId={`board:${manifest.panel_kind}:${node.id}`} sidebar={<>
       <PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={node.title ?? definition.title} actions={recordFilter}>
-        {[...groups].map(([name, canonicalEntries]) => { const entries = preferredNavigationEntries(options, section, canonicalEntries); return !binding.group ? entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, entries.map(([key]) => key))} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>) : <PanelWorkspaceTreeRecord key={name} label={name} ariaLabel={name} selected={currentGroup === name && expanded[name] !== true} expanded={expanded[name] === true}
+        {node.navigation_hierarchy ? <RecordHierarchyTree
+          entries={preferredNavigationEntries(options, section, [...groups.values()].flat()).map(([id, record]) => ({section, id, parent: record[node.navigation_hierarchy!.field]}))}
+          rootSource={section} childSource={section} selected={selected ? {section, id: selected} : undefined}
+          label={entry => String(records[entry.id]?.[binding.label] || t('untitled'))} onSelect={entry => open(entry.id)}
+          canCreate={() => !!canAdd} onCreate={(_section, parent, sibling) => addRecord(parent?.id, sibling?.id)}
+          addLabel={() => t('addItem', {item: definition.item_name ?? definition.title})}
+          reorder={(entry, siblings) => sectionNavigationReorder(() => ({manifest, data, options}), section, entry.id, siblings.map(value => value.id))}
+          group={binding.group ? entry => String(records[entry.id]?.[binding.group!] || t('ungrouped')) : undefined}
+          renderGroup={binding.group ? (name, children, roots) => <PanelWorkspaceTreeRecord label={name ?? t('ungrouped')} ariaLabel={name ?? t('ungrouped')}
+            selected={currentGroup === (name ?? t('ungrouped')) && expanded[name ?? t('ungrouped')] !== true} expanded={expanded[name ?? t('ungrouped')] === true}
+            onSelect={() => { select(roots[0]?.id); showMap(false); setDetailsOpen(false); setExpanded(current => ({...current, [name ?? t('ungrouped')]: true})); requestAnimationFrame(() => content.current?.scrollTo?.({top: 0})) }}
+            onToggle={() => setExpanded(current => ({...current, [name ?? t('ungrouped')]: current[name ?? t('ungrouped')] !== true}))}>{children}</PanelWorkspaceTreeRecord> : undefined}
+        /> : <>
+        {[...groups].map(([name, canonicalEntries]) => { const entries = preferredNavigationEntries(options, section, canonicalEntries); return !binding.group ? entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, entries.map(([key]) => key))} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>) : <PanelWorkspaceTreeRecord key={name} label={name} ariaLabel={name} selected={currentGroup === (name ?? t('ungrouped')) && expanded[name ?? t('ungrouped')] !== true} expanded={expanded[name ?? t('ungrouped')] === true}
           onSelect={() => {
             select(entries[0]?.[0]); showMap(false); setDetailsOpen(false)
-            setExpanded(current => ({ ...current, [name]: true }))
+            setExpanded(current => ({ ...current, [name ?? t('ungrouped')]: true }))
             requestAnimationFrame(() => content.current?.scrollTo?.({ top: 0 }))
           }}
-          onToggle={() => setExpanded(current => ({ ...current, [name]: current[name] !== true }))}>
+          onToggle={() => setExpanded(current => ({ ...current, [name ?? t('ungrouped')]: current[name ?? t('ungrouped')] !== true }))}>
           {entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, entries.map(([key]) => key))} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>)}
         </PanelWorkspaceTreeRecord> })}
-        {canAdd ? <PanelWorkspaceTreeAdd onAdd={addRecord}>{t('addItem', { item: definition.item_name ?? definition.title })}</PanelWorkspaceTreeAdd> : null}
+        {canAdd ? <PanelWorkspaceTreeAdd onAdd={() => addRecord()}>{t('addItem', { item: definition.item_name ?? definition.title })}</PanelWorkspaceTreeAdd> : null}
+        </>}
+
       </PanelWorkspaceTree>
       {binding.overview !== false ? <PanelWorkspaceCanvasToggle className="dsh-record-board-map-toggle" label={t('mindMap')} onOpen={() => showMap(true)} /> : null}
     </>}>
@@ -320,7 +336,7 @@ export function RecordBoard(props: { node: ComponentNode; manifest: PanelManifes
               const detailOptions = { ...options, editable: !!options?.editable && !(binding.rejected && record[binding.rejected] === true) }
               const remaining = props.render(section, id, detailOptions)
               const hasDetails = remaining || props.renderDetails || binding.detail_sections?.length
-              return <BoardCard key={id} presentation="section" hidden={!groups.get(group)?.some(([shown]) => shown === id)} id={id} record={record} binding={binding} section={section} manifest={manifest} options={options} actions={props.renderActions?.(id, (groups.get(group) ?? []).map(([shown]) => shown))} renderBodyField={(field, values, change, editable) => props.renderBodyField?.(id, field, values, change, editable)} onFocusChange={active => setFocusedGroups(current => { const next = { ...current }; if (active) next[id] = group; else delete next[id]; return next })}>
+              return <BoardCard key={id} presentation="section" hidden={!groups.get(group)?.some(([shown]) => shown === id)} id={id} record={record} binding={binding} section={section} manifest={manifest} options={options} actions={props.renderActions?.(id, (groups.get(group) ?? []).filter(([shown]) => !node.navigation_hierarchy || records[shown]?.[node.navigation_hierarchy.field] === record[node.navigation_hierarchy.field]).map(([shown]) => shown))} renderBodyField={(field, values, change, editable) => props.renderBodyField?.(id, field, values, change, editable)} onFocusChange={active => setFocusedGroups(current => { const next = { ...current }; if (active) next[id] = group; else delete next[id]; return next })}>
               {binding.detail_presentation === 'cover' ? <button type="button" className="dsh-record-board-open-details" onClick={() => open(id)}>{binding.details_title ?? t('details')}<ChevronRight size={14} aria-hidden="true" /></button> : hasDetails ? <PanelDetailDisclosure className="dsh-record-board-editor" title={binding.details_title ?? t('details')}>
                 {props.renderDetails?.(id, { ...options, editable: !!options?.editable && !(binding.rejected && record[binding.rejected] === true) })}
                 {(binding.detail_sections ?? []).map(detail => {

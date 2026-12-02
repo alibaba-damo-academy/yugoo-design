@@ -1,7 +1,8 @@
 import { preferredNavigationEntries } from './navigation-order.ts'
 import { Children, Fragment, createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowUpRight, GitBranch, Plus } from 'lucide-react'
-import { hierarchyKey, projectRecordHierarchy, type HierarchyRecord } from './record-hierarchy.ts'
+import type { HierarchyRecord } from './record-hierarchy.ts'
+import { RecordHierarchyTree } from './record-hierarchy-tree.tsx'
 import { useColorScheme } from './use-color-scheme.ts'
 import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
@@ -572,57 +573,28 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   const hierarchy = props.node.navigation_hierarchy
   const hierarchySources = hierarchy ? [...new Set([hierarchy.root_source, hierarchy.child_source])] : []
   const hierarchyEntries = hierarchy ? hierarchySources.flatMap(section => Object.entries(navigationRecords(props, section)).map(([id, value]) => ({ section, id, parent: value[hierarchy.field] }))) : []
-  const hierarchyView = projectRecordHierarchy(hierarchyEntries)
   const canCreateHierarchyRecord = (section: string) => !!(props.options?.editable && props.options.onPanelUpdate
     && !['none', 'graph'].includes(props.manifest.sections.find(item => item.id === section)?.add_mode ?? 'default'))
-  const revealHierarchyEntry = (entry: HierarchyRecord) => {
-    const open: Record<string, boolean> = {}
-    let key: string | undefined = hierarchyKey(entry)
-    while (key && !open[key]) { open[key] = true; key = hierarchyView.parents.get(key) }
-    setExpandedRecords(current => ({ ...current, ...open }))
-  }
-  const addHierarchyRecord = (section: string, parent?: HierarchyRecord) => {
-    if (!hierarchy || !canCreateHierarchyRecord(section) || (parent && hierarchyEntries.filter(entry => entry.id === parent.id).length !== 1)) return
-    const id = insertVisualRecord(props, section, parent ? { [hierarchy.field]: parent.id } : {})
-    if (id) {
-      if (parent) revealHierarchyEntry(parent)
-      selectCreatedRecord(section, id)
-    }
-  }
-  const hierarchyRecord = (entry: HierarchyRecord, siblings: readonly HierarchyRecord[]): ReactElement => {
-    const key = hierarchyKey(entry), children = hierarchyView.children.get(key) ?? []
-    const label = workspaceLabel(entry.section, entry.id, navigationRecords(props, entry.section)[entry.id]!)
-    const canAdd = canCreateHierarchyRecord(hierarchy!.child_source) && hierarchyEntries.filter(value => value.id === entry.id).length === 1
-    const showChildren = children.length > 0 || (hierarchy!.root_source !== hierarchy!.child_source && canAdd)
-    const parentKey = hierarchyView.parents.get(key), parent = hierarchyEntries.find(value => hierarchyKey(value) === parentKey)
-    const contextActions = [
-      ...(canCreateHierarchyRecord(entry.section) ? [{ id: 'new-sibling', label: t('hierarchyNewSibling'), onSelect: () => addHierarchyRecord(entry.section, parent) }] : []),
-      ...(canAdd ? [{ id: 'new-child', label: t('hierarchyNewChild'), onSelect: () => addHierarchyRecord(hierarchy!.child_source, entry) }] : []),
-    ]
-    const child = props.manifest.sections.find(section => section.id === hierarchy!.child_source)
-    const addLabel = t('addItem', { item: child?.item_name ?? child?.title ?? hierarchy!.child_source })
-    return <PanelWorkspaceTreeRecord key={key} label={label} ariaLabel={label} reserveToggle contextActions={contextActions}
-      reorder={reorderBinding(entry.section, entry.id, siblings.filter(value => value.section === entry.section).map(value => value.id))}
-      selected={selected?.section === entry.section && selected.record === entry.id}
-      expanded={expandedRecords[key] ?? (selected?.section === entry.section && selected.record === entry.id)}
-      onSelect={() => {
-        select({ section: entry.section, record: entry.id })
-        revealHierarchyEntry(entry)
-      }}
-      onToggle={() => setExpandedRecords(current => ({ ...current, [key]: !(current[key] ?? (selected?.section === entry.section && selected.record === entry.id)) }))}>
-      {showChildren ? <>
-        {children.map(child => hierarchyRecord(child, children))}
-        {canAdd ? <PanelWorkspaceTreeAdd ariaLabel={addLabel} onAdd={() => addHierarchyRecord(hierarchy!.child_source, entry)}>{addLabel}</PanelWorkspaceTreeAdd> : null}
-      </> : undefined}
-    </PanelWorkspaceTreeRecord>
-  }
-  const hierarchyContent = hierarchy ? <>
-    {hierarchyView.issues.size ? <div className="dsh-relation-issues" role="alert">{hierarchyEntries.filter(entry => hierarchyView.issues.has(hierarchyKey(entry))).map(entry => <button key={hierarchyKey(entry)} type="button" onClick={() => select({ section: entry.section, record: entry.id })}>{workspaceLabel(entry.section, entry.id, navigationRecords(props, entry.section)[entry.id]!)} · {hierarchyView.issues.get(hierarchyKey(entry)) === 'cycle' ? t('graphCycle') : t(hierarchyView.issues.get(hierarchyKey(entry)) === 'ambiguous' ? 'ambiguousReference' : 'staleReference', { value: String(entry.parent) })}</button>)}</div> : null}
-    {hierarchyView.roots.map(entry => hierarchyRecord(entry, hierarchyView.roots))}
-    {canCreateHierarchyRecord(hierarchy.root_source) ? <PanelWorkspaceTreeAdd
-      ariaLabel={t('addItem', { item: props.manifest.sections.find(section => section.id === hierarchy.root_source)?.item_name ?? hierarchy.root_source })}
-      onAdd={() => addHierarchyRecord(hierarchy.root_source)}>{t('addItem', { item: props.manifest.sections.find(section => section.id === hierarchy.root_source)?.item_name ?? hierarchy.root_source })}</PanelWorkspaceTreeAdd> : null}
-  </> : null
+  const hierarchyContent = hierarchy ? <RecordHierarchyTree entries={hierarchyEntries} rootSource={hierarchy.root_source}
+    childSource={hierarchy.child_source} selected={selected ? {section: selected.section, id: selected.record} : undefined}
+    label={entry => workspaceLabel(entry.section, entry.id, navigationRecords(props, entry.section)[entry.id]!)}
+    onSelect={entry => select({section: entry.section, record: entry.id})}
+    canCreate={canCreateHierarchyRecord}
+    addLabel={section => t('addItem', {item: props.manifest.sections.find(item => item.id === section)?.item_name ?? section})}
+    reorder={(entry, siblings) => reorderBinding(entry.section, entry.id, siblings.filter(value => value.section === entry.section).map(value => value.id))}
+    onCreate={(section, parent, sibling) => {
+      if (!canCreateHierarchyRecord(section)) return
+      const context = sibling ?? parent
+      const group = context && props.node.navigation_group_by ? navigationRecords(props, context.section)[context.id]?.[props.node.navigation_group_by] : undefined
+      const id = insertVisualRecord(props, section, {...(parent ? {[hierarchy.field]: parent.id} : {}), ...(group === undefined ? {} : {[props.node.navigation_group_by!]: group})})
+      if (id) selectCreatedRecord(section, id)
+    }}
+    group={props.node.navigation_group_by ? entry => navigationGroupValue(navigationRecords(props, entry.section)[entry.id]!) : undefined}
+    renderGroup={props.node.navigation_group_by ? (name, children) => {
+      const key = JSON.stringify([hierarchy.root_source, name ?? null])
+      return <PanelWorkspaceTreeGroup label={name ?? t('ungrouped')} expanded={expandedNavigationGroups[key] ?? true}
+        onToggle={() => setExpandedNavigationGroups(current => ({...current, [key]: !(current[key] ?? true)}))}>{children}</PanelWorkspaceTreeGroup>
+    } : undefined} /> : null
   const hierarchyNavigation = hierarchy ? navigableSections.map(section => {
     if (!hierarchySources.includes(section)) return groupedNavigation(section)
     if (section !== hierarchy.root_source) return null
