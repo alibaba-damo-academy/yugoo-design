@@ -21,6 +21,7 @@ sections:
         numbered_text: $t:newRequirementNumbered
     confirm_delete: true
 fields:
+  - {key: parent, label: $t:parent, control: record_select, options_from_section: requirements, applies_to: [requirements]}
   - {key: id, label: ID, control: text, readonly: true, applies_to: [requirements]}
   - key: title
     label: $t:title
@@ -57,11 +58,12 @@ ui:
   id: acceptance-workspace
   title: $t:workspace
   source: requirements
+  navigation_hierarchy: {field: parent, root_source: requirements, child_source: requirements}
   board:
     id_field: id
     label: title
     description: pass_criteria
     group: group
-    body_fields: [condition, pass_criteria, verification]
+    body_fields: [parent, condition, pass_criteria, verification]
     overview: false
     detail_fields: []

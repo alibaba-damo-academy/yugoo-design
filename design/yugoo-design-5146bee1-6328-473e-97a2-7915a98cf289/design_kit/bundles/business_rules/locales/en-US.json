@@ -13,5 +13,6 @@
   "outcome": "What should the product decide, calculate or do?",
   "outcomeExample": "For example: require manager approval; or: sum the line amounts and subtract discounts",
   "notes": "Notes",
-  "notesExample": "For example: an order of exactly 100,000 does not require manager approval."
+  "notesExample": "For example: an order of exactly 100,000 does not require manager approval.",
+  "parent": "Parent rule"
 }

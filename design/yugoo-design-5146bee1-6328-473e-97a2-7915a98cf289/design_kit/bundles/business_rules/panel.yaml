@@ -14,6 +14,7 @@ sections:
       reorder: false
       header: {show_id: true, variant: detail, title: {field: title, editable: true}}
       body:
+        - {kind: field, field: parent}
         - {kind: group, title: '$t:condition', items: [{kind: field, field: condition}]}
         - {kind: group, title: '$t:outcome', items: [{kind: field, field: outcome}]}
         - {kind: group, title: '$t:notes', items: [{kind: field, field: notes}]}
@@ -27,6 +28,7 @@ sections:
         numbered_text: $t:newRuleNumbered
     confirm_delete: true
 fields:
+  - {key: parent, label: $t:parent, control: record_select, options_from_section: rules, applies_to: [rules]}
   - {key: id, control: text, hidden: true, readonly: true, applies_to: [rules]}
   - {key: title, label: '$t:title', control: text, required: true, applies_to: [rules]}
   - key: condition
@@ -51,6 +53,7 @@ ui:
   sidebar_icon: list-checks
   navigation_layout: list
   navigation_group_by: group
+  navigation_hierarchy: {field: parent, root_source: rules, child_source: rules}
   id: rules-workspace
   title: $t:rules
   sources: [rules]

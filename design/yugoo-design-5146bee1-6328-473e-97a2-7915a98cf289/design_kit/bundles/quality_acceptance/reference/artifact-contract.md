@@ -21,6 +21,7 @@ Acceptance records describe observable promises, not new product behavior. Durin
 Every item is one `AcceptanceRequirement`:
 
 - `title`: a short promise a user can recognize, such as “订单提交成功” or “订单详情及时打开”.
+- `parent`: optional ID of another acceptance item, for organization only; absent or empty means top level. It does not inherit criteria or determine a passing result.
 - `group`: an optional free label for organizing requirements, such as “业务流程” or “AI 能力”. It is not a category catalog, source reference or passing result. Absent or blank labels are valid; preserve existing labels and ungrouped records without assigning categories during restoration or unrelated edits.
 - `condition`: the concrete situation plus the user action or product event being checked.
 - `pass_criteria`: the observable result or measurable threshold that means the requirement passes.
@@ -123,3 +124,7 @@ Do not persist separate scenario and quality-target catalogs, evidence status, p
 - One item does not bundle unrelated actions or independently passable promises.
 - No requirement invents missing product behavior or duplicates a business rule.
 - IDs are stable, mapping keys match item IDs, and `requirement_order` contains the intended complete display order.
+
+## Organization hierarchy
+
+The optional `parent` references another item in the same collection. It only organizes reading and editing: children retain their own fields, conditions and results; they do not inherit business meaning or satisfaction from a parent. Omitted or empty `parent` means top level. Keep existing IDs, groups, order, user content and sources when arranging items. Never infer parentage from a group label. New child items use the same manual draft/save/cancel path as top-level items; the initial group follows the chosen creation context and remains independently editable. Users can change the parent or clear it to return an existing item to the top level. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.

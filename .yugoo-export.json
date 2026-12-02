@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "e9268cbbfeb09861e78deb0499a621c68bfdd18f",
+  "revision": "a98e533a3892379252ea757aefacd2c3e159146f",
   "policySha256": "63ff93e11943624049d9d978f7099a6453db4478057190a7932c58b4265141f4",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -340,39 +340,39 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/SKILL.md": {
-      "sha256": "64ed18068c40d5f09385e0201a7476db06c8da6b46c41dfca860b253ae6fcda1",
+      "sha256": "8bcc9e8827e4eb20b41ef5caaa777a9e58bc4f66aad9dbad8cd0b6906950d827",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/locales/en-US.json": {
-      "sha256": "0fbf4c9bd3536bc87a34e51df37bb5fea2a65295d3e2e7f330f5fabb64822183",
+      "sha256": "a97394f1eb944a26d54066a4df87feec54773b0682c98d42818149b852ff11d0",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/locales/zh-CN.json": {
-      "sha256": "a0e2c29542b6db993f0ca20c4995a4c40734181780513c1d716a72222f2619d5",
+      "sha256": "e61b490feeab2b133c1b5f3afa8d7e44485e66dd6997bbd543b460f20da22b02",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/panel.yaml": {
-      "sha256": "74593300a2a2dcdef4eea551c58e3abcffed087af3a42b89296b982d0f9f293e",
+      "sha256": "e228896508b24162b90b58fd9ec922deebcec001d7e1b8eb44d1d1fb79111b0d",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/reference/artifact-contract.md": {
-      "sha256": "1e4c910a2e5fc5d6a0622f80df81000ca704ac34e5bcfc585db032f7f5a450e6",
+      "sha256": "15e7365f7a46aa923180c40a4771f4f109188e098baf483d9550af29b60f4d25",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/reference/preview.json": {
-      "sha256": "01f05311dd9c6d386e4f91ec46e0c602e308118af00d4a6b22fbced690acd58f",
+      "sha256": "0d493818520b145501a5eee13f78b44d3682a4b67123ba1ac27bbfaf1d5e8b69",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/schema.yaml": {
-      "sha256": "7fb3e0c2792d08ee1428ce076c2adf6dc3f7a5ffd00c0e7cc7df2e8d273a4259",
+      "sha256": "bfb7a810394f8af8ec5cb54343293727fd8cb9c7392b8c05d212e52a20e0783e",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/skill.yaml": {
-      "sha256": "3f2ba0b534464df8c1d5a128ae1be462b5a3b0b73bb1c563761ddcc15fe28dec",
+      "sha256": "405f66d94c98bba94df5371b7b8c1259bd54cdac96e4d1cb6a37b6c81653f978",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/validation.yaml": {
-      "sha256": "e602782ac72f4117d8756d07cb9a9882c3e17f0dd79251c1ab8b2073bbcac0a5",
+      "sha256": "79ee53131cdc884e27389085a01ef6b64e90155991847ab21319aed793b08e75",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/design_style/SKILL.md": {
@@ -888,39 +888,39 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/SKILL.md": {
-      "sha256": "d5c17c6e713e5987aa4d9102c7fe57f1c81843aeffb33ac4ca47c239baf9e0d2",
+      "sha256": "04eedeb3f91c6146f5cb2323ab283ea066ca53067cb723c54ea2d4967cc6f291",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/locales/en-US.json": {
-      "sha256": "4e28dc414bee7a0d0234bc1e3630f9d1f513bf01f7c71b68a597b74041808420",
+      "sha256": "091458cae59171014958c47093ad60b082c7f1143c60f71b4992f654efcc9baa",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/locales/zh-CN.json": {
-      "sha256": "7e0e21399dc4defd6eb130a5a34469d80d1c82e7bc4dd9ec5cd7b7e251cf6f50",
+      "sha256": "c81b842c33c2a922e871e7e30ab149852bcfed1448c174f6337f2fb18233174f",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/panel.yaml": {
-      "sha256": "4d375ef9dbb0ec768f65fa6eb935b0fab7afd753b87eb65b064b82abe29f850d",
+      "sha256": "348604705f32324ae0c6e3bc19873a94eae19101cbaeec718243813cc1cb1c00",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/reference/artifact-contract.md": {
-      "sha256": "1f7a6db005d1ba619c99c6ed3f091361805c3d440c6d773579877c903a71e55c",
+      "sha256": "6cce5a3ffa29f3237f8c76e101f633f8fc90c8f41ac612fca2abc02c91d8b707",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/reference/preview.json": {
-      "sha256": "40c0a07c2025be1a02e860b2ac5d1e64000409c86f9b189c68e01752f4197b8e",
+      "sha256": "7af0c89ec39217d755d6e67c574dd0c52e8efe5839660e6dabb9e2906c7659ce",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/schema.yaml": {
-      "sha256": "0b4738c34378b56b6c4afa6fee2b2be1a19ded83c79a8d94dad99e52d96ac408",
+      "sha256": "68d628f6a517c9cdf66c2d7b89a1de8f612fcb8740828ce0c8bb6af39d748052",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/skill.yaml": {
-      "sha256": "bd838a1137876bd5487523fb0aa35b9b8b77f43caf19af723a31328d111cbf67",
+      "sha256": "0bec551a013ae45a1782c037d09ee4f8f9a89fb62c5046d7cee25903ae6cd279",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/quality_acceptance/validation.yaml": {
-      "sha256": "142dc2390a22564fbd060c91a2bfd3e58938faddad3a10f9d843bd2473e4fee5",
+      "sha256": "81fd046bdf9e7320facc0825d5dd32e7b3838e87526e31fc6f79c03f382ede51",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/research/SKILL.md": {

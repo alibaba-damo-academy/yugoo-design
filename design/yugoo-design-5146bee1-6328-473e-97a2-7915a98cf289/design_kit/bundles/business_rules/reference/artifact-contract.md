@@ -27,7 +27,7 @@ refer to that established permission without defining a second permission policy
 
 ## State contract
 
-Write `schema_version: 4`, `rules` keyed by stable rule ID, and `rule_order` containing every key exactly once. Every rule has `id`, `title`, optional `condition`, required `outcome`, optional `notes`, and optional free-text `group`. Empty optional values are `""`. Map keys equal nested IDs.
+Write `schema_version: 4`, `rules` keyed by stable rule ID, and `rule_order` containing every key exactly once. Every rule has `id`, `title`, optional `condition`, required `outcome`, optional `notes`, optional free-text `group`, and optional organization reference `parent`. Empty optional values are `""`. Map keys equal nested IDs.
 
 `group` is a navigation label for what the rule governs, not a rule type, parent, dependency or priority. Preserve existing labels; missing or blank labels remain valid and appear under the shared ungrouped label. Group order follows first appearance in `rule_order`; grouping does not change rule identity or content. Choose labels from this product rather than copying a fixed taxonomy.
 
@@ -53,3 +53,7 @@ Do not add acceptance status, other classification models, scope, parameters, st
 ## Quality gates
 
 Every rule expresses one independent decision, has a recognizable title and deterministic outcome, and includes a condition only when behavior depends on a situation, trigger, threshold, or input. Calculations identify inputs and formula/result. Notes clarify rather than add hidden branches. Similar rules do not overlap or contradict. IDs remain stable and the order is complete and duplicate-free.
+
+## Organization hierarchy
+
+The optional `parent` references another item in the same collection. It only organizes reading and editing: children retain their own fields, conditions and results; they do not inherit business meaning or satisfaction from a parent. Omitted or empty `parent` means top level. Keep existing IDs, groups, order, user content and sources when arranging items. Never infer parentage from a group label. New child items use the same manual draft/save/cancel path as top-level items; the initial classification follows the chosen creation context; classification and parent remain independently stored facts. Users can change the parent or clear it to return an existing item to the top level. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.
