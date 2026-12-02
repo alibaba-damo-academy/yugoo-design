@@ -28,4 +28,4 @@ summary:
       title: 业务规则
       order: rule_order
       title_fields: [title]
-      fields: [condition, outcome, notes]
+      fields: [group, condition, outcome, notes]

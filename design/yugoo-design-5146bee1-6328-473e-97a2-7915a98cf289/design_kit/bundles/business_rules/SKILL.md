@@ -35,6 +35,8 @@ preserve them.
 
 The saved state is authoritative. Preserve unaffected rule IDs, wording, notes, and order. After a material rule set exists, maintain the complete updated state for any change in the Producer's WorkingCopy, including the complete `rule_order` whenever membership or order changes; a removal drops the rule from the state and from the order list. Renaming changes `title`, not `id`. Split rules with independent outcomes and merge only duplicate decisions. A panel save already persists user edits.
 
+Optional `group` is a free navigation label for what a rule governs. Use useful labels from the actual product, preserve existing classifications, and leave it absent when grouping adds no value. It does not create parent rules, dependencies, priority or new policy; never invent rules to fill a group.
+
 ## Prerequisite evidence
 
 This Bundle deepens established capabilities and journey decisions from `function_modules` and `flow_design`. Use their persisted records as references and never copy them into a parallel function or flow model. When source behavior is absent, keep only rules grounded by the current request and visible design evidence; do not manufacture conditions or outcomes to fill the panel. The user may explicitly authorize reasonable assumptions, but unsupported decisions remain assumptions rather than facts attributed to another Bundle. This evidence relationship is not a fixed execution order.

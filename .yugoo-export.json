@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": "658db5090f73acd04c9223e94983b05f5aa52f82",
-  "policySha256": "97c3d1ee4d85aa3676259d2417c44cebedb0da13f690ad9eb0002d91a3e32b29",
+  "revision": "f46d9e2bb9cf9cf97136653eba70a3ed4931630a",
+  "policySha256": "151139d705c40dfd8588433747cca7ce25ea6a1ac2c9e764f56e5edbb4893285",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
       "sha256": "99c0ddca35a9a65ca9b097ee9072994a1ca2a4848ef6fe3ca07f5f29956806ed",
@@ -104,11 +104,11 @@
       "mode": "100644"
     },
     "CHANGELOG.en.md": {
-      "sha256": "dfc4d8129c862728f469667ade603d52d6bd492ad6ce806dec0733a02003fc89",
+      "sha256": "75bea27b4ae90aa308e675fd817d40ac7fe1dda67fc0545837e7947217c10d04",
       "mode": "100644"
     },
     "CHANGELOG.md": {
-      "sha256": "7f04641b8a0d2aeefdb1407d2a714aa31ef67a3690397e16dce433b06d82b629",
+      "sha256": "5e252e5f019ed57f557e30a4a3fc695eca08f3e7c17e7e0c03202a6b265288e3",
       "mode": "100644"
     },
     "CONTRIBUTING.md": {
@@ -156,7 +156,7 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_files/business_rules/business_rules.json": {
-      "sha256": "6f56ba3bcd86d65ad0f41441f142cb35cde632ad2e57bd110362b7f1a7bc6cfe",
+      "sha256": "14fcb6ed3b6cda42d57c205296bfd8306683387a5dfabc26fe4da06121305319",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_files/design_style/DESIGN.md": {
@@ -224,7 +224,7 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_files/whiteboard/boards/WB-003.json": {
-      "sha256": "fb4e088bbc3504542085a733e64101a64fb8ee33fdda90f64c087df7b467f704",
+      "sha256": "00b6dd003d4e4152a3d73960ed83f3b2028b3690197ee714aa42443268a55208",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_files/whiteboard/boards/WB-004.json": {
@@ -340,7 +340,7 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/SKILL.md": {
-      "sha256": "3616c8f721a1a96da1f865296be7ceb19d18a00146756d84713becbfe141b04c",
+      "sha256": "64ed18068c40d5f09385e0201a7476db06c8da6b46c41dfca860b253ae6fcda1",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/locales/en-US.json": {
@@ -352,23 +352,23 @@
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/panel.yaml": {
-      "sha256": "7c1da67a1090d3437b42ef330f7544830deb3abe72f0706dc759fe77e0e5cdf8",
+      "sha256": "74593300a2a2dcdef4eea551c58e3abcffed087af3a42b89296b982d0f9f293e",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/reference/artifact-contract.md": {
-      "sha256": "f4b8612269d98d3770e66d95f7b2dbb2bc226802c9ba9141b78d04d63b851f0f",
+      "sha256": "1e4c910a2e5fc5d6a0622f80df81000ca704ac34e5bcfc585db032f7f5a450e6",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/reference/preview.json": {
-      "sha256": "1f74b0a47af1d581eacd1eb3fe81ef947e2fd16398d4af7fd04c5946c5ed42c2",
+      "sha256": "01f05311dd9c6d386e4f91ec46e0c602e308118af00d4a6b22fbced690acd58f",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/schema.yaml": {
-      "sha256": "078ffe8971961e900a3c12a0b7c03b69b10e5cee3488c25f24985d43a8a752c5",
+      "sha256": "7fb3e0c2792d08ee1428ce076c2adf6dc3f7a5ffd00c0e7cc7df2e8d273a4259",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/skill.yaml": {
-      "sha256": "a91662a4dbc22a5a627f501f32485c0019e52365e7770a60eb188f56227ed575",
+      "sha256": "3f2ba0b534464df8c1d5a128ae1be462b5a3b0b73bb1c563761ddcc15fe28dec",
       "mode": "100644"
     },
     "design/yugoo-design-5146bee1-6328-473e-97a2-7915a98cf289/design_kit/bundles/business_rules/validation.yaml": {
@@ -1232,7 +1232,7 @@
       "mode": "100644"
     },
     "docs/dsl-spec.md": {
-      "sha256": "1e3d4673eccf1eba8503a3baf235def4be2b5a1b9ea3e7a2e36ae249fae0fbc9",
+      "sha256": "0335942840592611763e6646de1181c0bf56f73bf9258eeeb0b3e26737f044cd",
       "mode": "100644"
     },
     "docs/images/README.md": {
@@ -1396,7 +1396,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "f352e7fdf56386d011b292522161515c888df55de29fc543895c65e1cf9ddd62",
+      "sha256": "7046f40e52a9a6227e5020c52247fbbdff6bb447bfa74ccddf58617cb6c2dcf0",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -7144,7 +7144,7 @@
       "mode": "100644"
     },
     "packages/panel/src/excalidraw-surface.tsx": {
-      "sha256": "c888cfac9801c001131ddb7777a018351268e3ea0adc3de53f0e0ffcb29f3252",
+      "sha256": "24f519a3311ddc7c4fa7e80b877ab4ec627fd9718b483c89966f2405f3c35481",
       "mode": "100644"
     },
     "packages/panel/src/execution-log.tsx": {
@@ -7573,6 +7573,10 @@
     },
     "packages/panel/test/canvas-hierarchy.test.mjs": {
       "sha256": "943a8164dbf4a3833866d6f2ba09877497063629218304d200de9bf299b36c10",
+      "mode": "100644"
+    },
+    "packages/panel/test/canvas-initial-viewport.test.mjs": {
+      "sha256": "013b0fbcbbf1583b5f4434d070d2cd8036546b3569ab3f1244b46ed68b6ea319",
       "mode": "100644"
     },
     "packages/panel/test/canvas-scene.test.mjs": {
@@ -9620,7 +9624,7 @@
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/SKILL.md": {
-      "sha256": "09c23f4f368822977b8c6c85ebc7ebc51ed5386f0490ec3a9cc6a24b7c2923b6",
+      "sha256": "2d4ab3c1863bfb4e2754afe6863031fe9f0c06f29a6df0fbcec083a3608048ab",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/locales/en-US.json": {
@@ -9632,23 +9636,23 @@
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/panel.yaml": {
-      "sha256": "7c1da67a1090d3437b42ef330f7544830deb3abe72f0706dc759fe77e0e5cdf8",
+      "sha256": "74593300a2a2dcdef4eea551c58e3abcffed087af3a42b89296b982d0f9f293e",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/reference/artifact-contract.md": {
-      "sha256": "f4b8612269d98d3770e66d95f7b2dbb2bc226802c9ba9141b78d04d63b851f0f",
+      "sha256": "1e4c910a2e5fc5d6a0622f80df81000ca704ac34e5bcfc585db032f7f5a450e6",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/reference/preview.json": {
-      "sha256": "1f74b0a47af1d581eacd1eb3fe81ef947e2fd16398d4af7fd04c5946c5ed42c2",
+      "sha256": "01f05311dd9c6d386e4f91ec46e0c602e308118af00d4a6b22fbced690acd58f",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/schema.yaml": {
-      "sha256": "078ffe8971961e900a3c12a0b7c03b69b10e5cee3488c25f24985d43a8a752c5",
+      "sha256": "7fb3e0c2792d08ee1428ce076c2adf6dc3f7a5ffd00c0e7cc7df2e8d273a4259",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/skill.yaml": {
-      "sha256": "a91662a4dbc22a5a627f501f32485c0019e52365e7770a60eb188f56227ed575",
+      "sha256": "3f2ba0b534464df8c1d5a128ae1be462b5a3b0b73bb1c563761ddcc15fe28dec",
       "mode": "100644"
     },
     "packages/skills-web-app/bundles/business_rules/validation.yaml": {
@@ -11288,7 +11292,7 @@
       "mode": "100644"
     },
     "release/content-lock.json": {
-      "sha256": "7b8976de905fac53219e7c074a66a62520a6dc2bed71b70244b524a88b577451",
+      "sha256": "1ef6a5894603fa2951247423827b13b4c80bef87c68706b64c47f7fd18b25701",
       "mode": "100644"
     },
     "release/dsh-distribution-materials.json": {
@@ -11308,7 +11312,7 @@
       "mode": "100644"
     },
     "release/public-source-policy.json": {
-      "sha256": "9338972c0ae3b164c2d981df4ea5f00849ebc14ed52ba6ced630339e0026f643",
+      "sha256": "da031866a7a743254014efb92ba66638a322d4731f4861713d4de9aa5551566f",
       "mode": "100644"
     },
     "release/public-source-test-selection.json": {

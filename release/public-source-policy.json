@@ -11956,6 +11956,7 @@
     {"kind": "file", "path": "packages/companion/test/native-review-evidence.test.mjs", "action": "include", "reason": "Synthetic native Git-read result and identity boundary regressions."},
     {"kind": "file", "path": "packages/companion/test/review-evidence-reuse.test.mjs", "action": "include", "reason": "Synthetic Companion source-observation persistence and current-original input consumption across service reopen; no model or installed-host acceptance claim."},
     {"kind":"file","path":"packages/panel/src/navigation-order.ts","action":"include","reason":"Shared local display-order preference helper; stores record identities only, separate from canonical business order and design save/cancel."},
-    {"kind":"file","path":"packages/panel/test/tab-order-preference.test.mjs","action":"include","reason":"Synthetic tab display preference persistence, project isolation, malformed/unavailable storage and draft independence regressions."}
+    {"kind":"file","path":"packages/panel/test/tab-order-preference.test.mjs","action":"include","reason":"Synthetic tab display preference persistence, project isolation, malformed/unavailable storage and draft independence regressions."},
+    {"kind":"file","path":"packages/panel/test/canvas-initial-viewport.test.mjs","action":"include","reason":"Synthetic mounted native-canvas lifecycle regression: delayed restoration/dimensions, one-time fit, readonly/reopen, viewport independence and first drawing on an empty scene."}
   ]
 }

@@ -1240,6 +1240,12 @@ Full-height workspace components preserve scroll and navigation ownership:
 behavior through explicit data bindings rather than Kit names. These are reusable
 capabilities, not a guarantee that every record schema fits every workspace.
 
+`canvas_workspace` initially fits and centers restored content using the native
+canvas viewport once loading and its container dimensions are ready. Later user
+pan/zoom and ordinary resizing do not restart this initial fit. An empty board
+retains its ordinary initial viewport when the user begins drawing. Viewport
+changes are not serialized into the scene or treated as design edits.
+
 ### `canvas_workspace` topic hierarchy
 
 An authored native canvas workspace may reuse `navigation_hierarchy` with

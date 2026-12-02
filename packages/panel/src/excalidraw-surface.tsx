@@ -19,6 +19,7 @@ export default function ExcalidrawSurface(props: {
   const [initial, setInitial] = useState<ExcalidrawInitialDataState>(), [missing, setMissing] = useState<string[]>([]), [error, setError] = useState('')
   const api = useRef<ExcalidrawImperativeAPI>(), baseline = useRef<string>(), failure = useRef<unknown>()
   const source = useRef(props), current = useRef(props); current.current = props
+  const initialViewportFitted = useRef(false)
   useEffect(() => {
     let gone = false
     const files: Record<string, CanvasBinary> = {}, unavailable: string[] = []
@@ -67,6 +68,15 @@ export default function ExcalidrawSurface(props: {
       langCode={locale.startsWith('zh') ? 'zh-CN' : 'en'} viewModeEnabled={props.disabled}
       handleKeyboardGlobally={false} validateEmbeddable={false} onLinkOpen={(_element: unknown, event: CustomEvent) => event.preventDefault()}
       UIOptions={{ canvasActions: { loadScene: false, saveToActiveFile: false, export: false } }}
-      onChange={(elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => persist(elements, appState.viewBackgroundColor, files)} /></div>
+      onChange={(elements: readonly OrderedExcalidrawElement[], appState: AppState, files: BinaryFiles) => {
+        // Initial scrollToContent only centers at the existing zoom. Fit once
+        // after native scene restore and real container dimensions are ready.
+        // Keep content clear of the native floating toolbars and their hint row.
+        if (!initialViewportFitted.current && api.current && !appState.isLoading && appState.width > 0 && appState.height > 0) {
+          initialViewportFitted.current = true
+          if (elements.some(element => !element.isDeleted)) api.current.scrollToContent(undefined, { fitToContent: true, viewportZoomFactor: 0.8, animate: false })
+        }
+        persist(elements, appState.viewBackgroundColor, files)
+      }} /></div>
   </div>
 }

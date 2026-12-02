@@ -50,6 +50,7 @@ ui:
   guidance: "$t:guidance"
   sidebar_icon: list-checks
   navigation_layout: list
+  navigation_group_by: group
   id: rules-workspace
   title: $t:rules
   sources: [rules]
