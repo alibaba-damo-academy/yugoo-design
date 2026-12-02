@@ -1,0 +1,26 @@
+{
+  "package": "react-textarea-autosize",
+  "version": "8.5.9",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/Andarist/react-textarea-autosize.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/react-textarea-autosize/8.5.9",
+  "tarball": "https://registry.npmjs.org/react-textarea-autosize/-/react-textarea-autosize-8.5.9.tgz",
+  "integrity": "sha512-U1DGlIQN5AwgjTyOEnI1oCcMuEr1pv1qOtklB2l4nyMGbHzWrI0eFsYK0zos2YWqAolJyG0IWJaqWmWj5ETh0A==",
+  "archiveSha256": "648a3eae6d4a8708e215b7272907ba018b5f77430acbb568a2c5aebd238ce945",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "196a091a631d8addf1573dcbe2f3c09d4603f9b27309ffc2f309503664a50ee4",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1078,
+      "sha256": "2c2a938456c54cab1c4ecd38ea08230c063d9f1a478fc30ec5b172682f9fb1b1"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

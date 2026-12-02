@@ -101,8 +101,13 @@ review automatically.
 Desktop multi-agent v2 can keep the native assignment text opaque. The fresh
 Reviewer must first read its exact request through `design_read_review`; a
 successful native tool receipt for this service and review ID proves consumption.
-Let it read while unbound. If it yields before binding, bind that same child once
-the read is recorded, then resume it to read the binding and submit its own result.
+If the host supplies the reviewer with its own exact native locator, it can use
+that directly. Otherwise, as soon as each spawn returns, pass its actual run ID or unique agent path and
+review ID to that same child with one native `collaboration.followup_task`.
+The parent can return to the user immediately. The reviewer calls
+`design_bind_review` after its successful read, then uses the returned
+`nativeRun` to submit. If its request is already bound, use the stored binding.
+A follow-up reaching a settled reviewer requires only a status acknowledgment.
 Do not repeatedly bind before evidence exists or replace it with a child echo.
 
 To close, stop only the two processes owned by this opening. After a normal

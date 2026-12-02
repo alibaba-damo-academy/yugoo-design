@@ -3,6 +3,9 @@ const object = value => value !== null && typeof value === 'object' && !Array.is
 const without = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)))
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]))
 
+/** The actual MCP text envelope, also used when budgeting optional context. */
+export const modelTextResult = value => ({ content: [{ type: 'text', text: JSON.stringify(value) }] })
+
 function compactSettlement(value) {
   return object(value) && object(value.settlement)
     ? { ...value, settlement: without(value.settlement, ['state', 'diff', 'note']) } : value

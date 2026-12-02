@@ -1,0 +1,27 @@
+{
+  "package": "@radix-ui/react-use-escape-keydown",
+  "version": "1.1.6",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/radix-ui/primitives.git",
+    "type": "git",
+    "directory": "packages/react/use-escape-keydown"
+  },
+  "registryMetadata": "https://registry.npmjs.org/%40radix-ui%2Freact-use-escape-keydown/1.1.6",
+  "tarball": "https://registry.npmjs.org/@radix-ui/react-use-escape-keydown/-/react-use-escape-keydown-1.1.6.tgz",
+  "integrity": "sha512-9cRullnQRv+kqnRmFlmh0WC3kAPuGmHiQ9VwsXdrYk//sBhgCKEttcpPEPgIQbyx6TGUmooVEHYTyohwz/lSJg==",
+  "archiveSha256": "c23553c71255f197b8256246bd89f28fffe3a4904dd2b3eed8405f463d5ba472",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "a7447c06df2e4080a04eeff1e5edab53b2ac4d256e967034bbf4d6c7a93363fb",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1063,
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

@@ -1,3 +1,5 @@
+import { preferredNavigationEntries } from './navigation-order.ts'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { Fragment, useCallback, useEffect, useId, useMemo, useLayoutEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import ReactMarkdown from 'react-markdown'
 import { sidebarIcon } from './sidebar-icon.tsx'
@@ -295,15 +297,15 @@ export function RecordBoard(props: { node: ComponentNode; manifest: PanelManifes
           options={[{ value: 'active', label: t('activeRecords') }, { value: 'rejected', label: t('rejectedRecords') }, { value: 'all', label: t('allRecords') }]} /> : null}</PanelCanvasToolbar><BoardMap groups={groups} binding={binding} onSelect={open} label={node.title ?? definition.title} manifest={manifest} section={section} /></div> : null}>
     <PanelWorkspace guidance={node.guidance} autoSaveId={`board:${manifest.panel_kind}:${node.id}`} sidebar={<>
       <PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={node.title ?? definition.title} actions={recordFilter}>
-        {[...groups].map(([name, entries]) => !binding.group ? entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>) : <PanelWorkspaceTreeRecord key={name} label={name} ariaLabel={name} selected={currentGroup === name && expanded[name] !== true} expanded={expanded[name] === true}
+        {[...groups].map(([name, canonicalEntries]) => { const entries = preferredNavigationEntries(options, section, canonicalEntries); return !binding.group ? entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, entries.map(([key]) => key))} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>) : <PanelWorkspaceTreeRecord key={name} label={name} ariaLabel={name} selected={currentGroup === name && expanded[name] !== true} expanded={expanded[name] === true}
           onSelect={() => {
             select(entries[0]?.[0]); showMap(false); setDetailsOpen(false)
             setExpanded(current => ({ ...current, [name]: true }))
             requestAnimationFrame(() => content.current?.scrollTo?.({ top: 0 }))
           }}
           onToggle={() => setExpanded(current => ({ ...current, [name]: current[name] !== true }))}>
-          {entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>)}
-        </PanelWorkspaceTreeRecord>)}
+          {entries.map(([id, record]) => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, entries.map(([key]) => key))} selected={selected === id} onSelect={() => open(id)}>{String(record[binding.label] || t('untitled'))}</PanelWorkspaceTreeItem>)}
+        </PanelWorkspaceTreeRecord> })}
         {canAdd ? <PanelWorkspaceTreeAdd onAdd={addRecord}>{t('addItem', { item: definition.item_name ?? definition.title })}</PanelWorkspaceTreeAdd> : null}
       </PanelWorkspaceTree>
       {binding.overview !== false ? <PanelWorkspaceCanvasToggle className="dsh-record-board-map-toggle" label={t('mindMap')} onOpen={() => showMap(true)} /> : null}

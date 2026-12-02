@@ -168,6 +168,9 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
         applyChildComposition(producerCtx, request.parent, {
           toolFilter: { allow: [] },
         })
+        // The invocation already carries its selected project's Mindset. The
+        // inherited main entry evaluates this unbound child as a new session.
+        producerCtx.systemPrompt.section({ name: 'design:mindset', order: 550, text: '' })
         for (const definition of evidenceTools) producerCtx.tools.register(definition)
         tools = registerDshProducerDesignTools(
           producerCtx,

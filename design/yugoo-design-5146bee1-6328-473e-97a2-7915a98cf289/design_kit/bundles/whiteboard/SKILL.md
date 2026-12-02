@@ -57,3 +57,35 @@ Remove a topic only when requested. Remove its index entry and order member;
 do not delete unrelated scene/image files or garbage-collect shared attachments.
 Unreferenced old files can remain recoverable in history. Canvas pan, zoom,
 selection and editing-tool state are not durable design facts.
+
+## Topic hierarchy and deletion
+
+Use optional board `parent` only for a real organization the user requested;
+no value means a top-level board. `board_order` keeps sibling reading order,
+not parentage. Preserve IDs, scene paths, existing deeper structures and user
+wording. A hierarchy is navigation among independent boards, not Excalidraw
+shape grouping or a rule that every topic needs children. Choose useful depth
+from the material; do not generate levels to fill a template.
+
+The Panel keeps its existing top-level Add entry. A board's context menu offers
+New sibling and New child, including the first child; Shift+F10 reaches the same
+menu. An expanded child list has one trailing New child action; all creation
+entries use the same declared manual-creation capability and native transaction.
+A leaf has no empty disclosure merely to show an Add action. New boards and
+empty scenes remain ordinary drafts until Save, and Cancel
+removes their pending changes. Reordering changes siblings only, not parents.
+
+Before deleting a board with descendants, the Agent must explain the parent and
+which descendants would be affected, then obtain the user's explicit choice for
+this operation: cancel, delete only the current board and promote its direct
+children, or delete the current board with its entire subtree. Use the Host's
+existing user-question mechanism; do not silently infer cascade deletion from
+“delete this board”. Reuse the choice already confirmed for this exact scope,
+without asking again at every tool call. Changed targets require clarification.
+The Panel presents the same choice in its deletion confirmation.
+
+When retaining descendants, each direct child takes the deleted board's parent
+(or becomes a root), preserving deeper parent links, IDs, scene paths and bytes.
+When subtree deletion is explicitly confirmed, remove only those index records
+and their order members. Preserve unrelated boards and attachments. Do not run
+garbage collection on scene/image files as part of navigation removal.

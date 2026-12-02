@@ -271,7 +271,7 @@ test('typed nested records reuse conditional controls, preserve opaque ids, reor
   assert.equal(data.parents.parent.fields['field.with.dots'].extra, 17)
   await React.act(async () => show(true))
   assert.equal(child().querySelector('textarea'), null)
-  await React.act(async () => child().querySelector('button[aria-label="Move down 1"]').click())
+  await React.act(async () => child().querySelector('button[aria-label="Move down Field 1"]').click())
   assert.deepEqual(data.parents.parent.order, ['other', 'field.with.dots'])
   assert.equal(data.parents.parent.fields['field.with.dots'].id, 'field.with.dots')
   await React.act(async () => show(true))
@@ -492,7 +492,7 @@ test('declared question policy preserves first-round cards and read-only history
     historyReadonly: true, onRejectedChange: (id, value) => changes.push([id, value]) }
   await React.act(async () => root.render(React.createElement(StandardQuestionWorkspace, { ...props, questions })))
   assert.ok(container.querySelector('[data-question-id=latest] textarea'))
-  const skip = [...container.querySelectorAll('button')].find(button => button.textContent === '跳过问题')
+  const skip = [...container.querySelectorAll('button')].find(button => button.textContent === '跳过')
   await React.act(async () => skip.click())
   assert.deepEqual(changes, [['latest', true]])
   const history = [...container.querySelectorAll('button')].find(button => button.textContent.includes('第 1 轮'))
@@ -648,9 +648,8 @@ test('standard question list renders shared text, single and multiple interactio
   assert.equal(container.querySelector('[data-question-id="audience"] [data-testid="standard-question-context"]'), null)
   assert.equal(container.querySelector('[data-question-id="audience"]').textContent.includes('第一版先面向个人。'), false)
   const detail = container.querySelector('[data-question-id="boundary"] [data-testid="standard-question-detail"]')
-  assert.equal(detail.tagName, 'INPUT')
-  assert.equal(detail.type, 'text')
-  Object.getOwnPropertyDescriptor(dom.window.HTMLInputElement.prototype, 'value').set.call(detail, '新的补充说明')
+  assert.equal(detail.tagName, 'TEXTAREA')
+  Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(detail, '新的补充说明')
   await React.act(async () => { detail.dispatchEvent(new dom.window.Event('input', { bubbles: true })) })
   assert.deepEqual(detailChanges, [['boundary', '新的补充说明']])
 
@@ -710,6 +709,54 @@ test('question workspace provides round navigation and keeps one selected batch 
   assert.equal(container.querySelector('[data-question-id="current"]'), null)
   await React.act(async () => { root.unmount() })
   container.remove()
+})
+
+test('authored question themes omit inferred round captions while retaining selection and editable answers', async () => {
+  const container = document.getElementById('root'), root = createRoot(container)
+  let questions = [
+    { id: 'purpose', prompt: 'Who is this for?', kind: 'text', answer: 'Product managers', round: 3 },
+    { id: 'methods', prompt: 'What does the author decide?', kind: 'text', answer: 'How to help people think', round: 0 },
+  ]
+  const original = structuredClone(questions), writes = []
+  const rounds = {
+    '3': { title: '产品定位', description: '理解使用者与价值。' },
+    '0': { title: '方法创作', description: '理解方法作者的判断。' },
+  }
+  const show = (numberedRounds = false, context = rounds) => root.render(React.createElement(StandardQuestionWorkspace, {
+    questions, rounds: context, numberedRounds, editable: true, historyReadonly: false, collapseAnswered: false,
+    onAnswerChange(id, answer) {
+      writes.push([id, answer])
+      questions = questions.map(question => question.id === id ? { ...question, answer } : question)
+      show()
+    },
+  }))
+  const buttons = () => [...container.querySelectorAll('.dsh-panel-workspace-nav-items button')]
+  try {
+    await React.act(async () => show())
+    assert.deepEqual(buttons().map(button => button.textContent), ['产品定位', '方法创作'])
+    assert.equal(container.querySelector('.dsh-panel-workspace-nav-eyebrow'), null, 'a theme is not labelled as an interview round or base questions')
+    assert.equal(container.querySelector('.dsh-panel-header-heading').textContent, '产品定位')
+    await React.act(async () => buttons()[1].click())
+    assert.equal(container.querySelector('.dsh-panel-header-context').textContent, rounds['0'].description)
+    const editor = container.querySelector('[data-question-id="methods"] textarea')
+    assert.equal(editor.disabled, false, 'the earliest stored group is still editable when history is not read-only')
+    await React.act(async () => {
+      Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(editor, 'Compare meaningful alternatives')
+      editor.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+    await React.act(async () => buttons()[0].click())
+    await React.act(async () => buttons()[1].click())
+    assert.equal(container.querySelector('[data-question-id="methods"] textarea').value, 'Compare meaningful alternatives')
+    assert.deepEqual(writes, [['methods', 'Compare meaningful alternatives']])
+    assert.deepEqual(questions.map(({ id, round }) => ({ id, round })), original.map(({ id, round }) => ({ id, round })))
+    await React.act(async () => show(true))
+    assert.equal(container.querySelectorAll('.dsh-panel-workspace-nav-eyebrow').length, 2, 'explicit numbered interviews retain their captions')
+    assert.match(buttons()[0].textContent, /第 2 轮/)
+    assert.match(buttons()[1].textContent, /第 1 轮/)
+    await React.act(async () => show(false, {}))
+    assert.equal(container.querySelector('.dsh-panel-workspace-nav-eyebrow'), null)
+    assert.match(buttons()[1].textContent, /基础问题/, 'without an authored title the existing fallback remains readable')
+  } finally { await React.act(async () => root.unmount()) }
 })
 
 test('question rounds separate authored titles and descriptions without changing canonical introductions', async () => {
@@ -929,21 +976,31 @@ test('titled containers support question answers and board records without neste
       assert.equal(style(card).borderRadius, '8px')
       assert.equal(style(card).borderLeftWidth, '1px')
     }
-    const groups = doc.querySelectorAll('.dsh-panel-content-group')
-    assert.equal(groups.length, 4, 'three question containers and one board group share the supporting surface')
-    for (const group of groups) {
-      assert.equal(style(group).paddingLeft, '12px')
-      assert.equal(style(group).borderRadius, '12px')
-      const card = group.querySelector('.dsh-panel-content-card, .dsh-standard-question-answer-shell')
-      assert.notEqual(style(group).backgroundColor, style(card).backgroundColor, 'chapter and record cannot flatten into one surface')
-      assert.equal(style(card).borderLeftWidth, '1px', 'records and actual answer editors retain their individual boundary')
+    const questionCards = doc.querySelectorAll('[data-question-id].dsh-panel-content-group')
+    assert.equal(questionCards.length, 3)
+    for (const question of questionCards) {
+      const answer = question.querySelector('.dsh-standard-question-answer-shell')
+      assert.equal(style(question).paddingLeft, '12px')
+      assert.equal(style(question).borderRadius, '12px')
+      assert.notEqual(style(question).backgroundColor, style(answer).backgroundColor)
+      assert.equal(style(answer).borderLeftWidth, '1px')
+    }
+    const sections = doc.querySelectorAll('[data-board-record] > details.dsh-panel-content-group')
+    assert.equal(sections.length, 4, 'each board record owns a collapsible section')
+    assert.equal(doc.querySelectorAll('.dsh-panel-content-group').length, questionCards.length + sections.length)
+    for (const section of sections) {
+      const heading = section.querySelector(':scope > summary.dsh-panel-disclosure')
+      const card = section.querySelector('.dsh-design-form-group-content > .dsh-panel-content-card')
+      assert.ok(heading.querySelector('.dsh-panel-disclosure-icon'))
+      assert.ok(heading.querySelector('.dsh-panel-header-heading').textContent)
+      assert.equal(style(section).paddingLeft, '0px')
+      assert.notEqual(style(section).backgroundColor, style(card).backgroundColor)
+      assert.equal(style(heading).fontWeight, '500')
     }
     const questionGroup = doc.querySelector('[data-question-card-group="questions"]')
     assert.equal(questionGroup.classList.contains('dsh-panel-content-group'), false, 'a question collection keeps its title and ordering without nesting a second muted frame')
     assert.ok(doc.querySelector('[data-question-id="grouped1"] .dsh-standard-question-answer-shell'), 'answer boundary remains')
-    assert.ok(doc.querySelector('.dsh-record-board-group-heading.dsh-panel-disclosure .dsh-panel-disclosure-icon'), 'group keeps shared disclosure')
     assert.equal(style(doc.querySelector('[data-question-id="single"] h3')).fontWeight, '500')
-    assert.equal(style(doc.querySelector('[data-board-record] h4')).fontWeight, '500')
   } finally { page.window.close() }
 })
 
@@ -1027,12 +1084,12 @@ test('declarative card groups preserve official earliest-round placement and map
   } }
   await React.act(async () => root.render(renderManifest(localizePanelManifest(manifest, 'en-US'), data, { editable: true, locale: 'en-US' })))
   assert.deepEqual([...container.querySelectorAll('[data-question-id]')].map(node => node.dataset.questionId), ['old', 'const_auth_mode', 'const_storage_mode'])
-  assert.equal(container.querySelector('.dsh-standard-question-card-group-title').textContent, 'Application Development Configuration')
+  assert.equal(container.querySelector('.dsh-standard-question-card-group-title').textContent, manifest.i18n.messages['en-US'].configuration)
   assert.equal(container.querySelector('[role="alert"]'), null)
   const standalone = { ...manifest, ui: { component: 'question_list', source: 'questions', card_groups: manifest.ui.card_groups } }
   await React.act(async () => root.render(renderManifest(localizePanelManifest(standalone, 'zh-CN'), data, { editable: true })))
   assert.deepEqual([...container.querySelectorAll('[data-question-id]')].map(node => node.dataset.questionId), ['const_auth_mode', 'const_storage_mode', 'old'])
-  assert.equal(container.querySelector('.dsh-standard-question-card-group-title').textContent, '应用开发配置')
+  assert.equal(container.querySelector('.dsh-standard-question-card-group-title').textContent, manifest.i18n.messages['zh-CN'].configuration)
   await React.act(async () => root.unmount())
 })
 
@@ -1041,31 +1098,35 @@ test('official fixed groups use dropdowns and preserve context after a save echo
   const manifest = parsePanelManifest(await readFile(new URL('../../skills-web-app/bundles/smart_questions/panel.yaml', import.meta.url), 'utf8'))
   const choices = [{ value: 'one', label: 'One' }, { value: 'two', label: 'Two' }]
   const attachment = { type: 'file', file_md5: 'a'.repeat(32), filename: 'kept.txt', mime_type: 'text/plain', size_bytes: 4, artifact_file: 'smart_questions/attachments/kept.txt' }
-  const data = { questions: Object.fromEntries(['const_auth_mode', 'const_storage_mode'].map(id => [id,
-    { prompt: id, kind: 'single', choices, answer: 'one', detail: 'Keep the saved context', multimodal_answer: [attachment] }])) }
-  const before = structuredClone(data), edits = [], transactions = []
-  const show = collapseToken => root.render(renderManifest(manifest, data, { editable: true, collapseToken, onEdit: edit => edits.push(edit), onTransaction: changes => transactions.push(changes) }))
+  const ids = ['const_identity_needs', 'const_data_retention', 'const_usage_devices']
+  const data = { questions: Object.fromEntries(ids.map(id => [id,
+    { prompt: id, kind: 'single', choices, answer: 'one', multimodal_answer: [attachment] }])) }
+  data.questions[ids[0]].detail = 'Paragraph one\n\nParagraph two'
+  data.questions[ids[2]].detail = 'Device context'
+  const before = structuredClone(data), edits = []
+  const { applyDesignEditToDraft } = await import('../src/record-state.ts')
+  let draft = data
+  const show = collapseToken => root.render(renderManifest(manifest, draft, { editable: true, collapseToken,
+    onEdit: edit => { edits.push(edit); draft = applyDesignEditToDraft(draft, manifest, edit) } }))
+  const detail = id => container.querySelector(`[data-question-id="${id}"] textarea.dsh-standard-question-detail`)
   try {
     await React.act(async () => show(1))
-    assert.equal(container.querySelectorAll('[role=combobox]').length, 2)
-    assert.equal(container.querySelector('.dsh-standard-question-field details'), null, 'fixed fields do not create separate disclosure cards')
+    assert.equal(container.querySelectorAll('[role=combobox]').length, 3)
     assert.equal(container.querySelector('[data-testid="standard-question-edit"]'), null)
-    assert.equal(container.querySelector('[data-testid="question-group-context"]').value, 'Keep the saved context\n\nKeep the saved context')
-    assert.ok(container.querySelector('[data-testid="question-group-context"]').classList.contains('dsh-standard-question-detail'), 'fixed context reuses the ordinary question supplement')
-    assert.equal(container.querySelector('[data-question-card-group] details'), null, 'a supplement is not another disclosure or card')
+    assert.equal(container.querySelector('[data-question-card-group] details'), null)
+    assert.deepEqual(ids.map(id => detail(id).value), [data.questions[ids[0]].detail, '', 'Device context'])
     assert.equal(container.querySelector('input[type="file"]'), null)
     assert.ok(!container.textContent.includes('kept.txt'))
     await chooseSelectValue(React, container.querySelector('[role=combobox]'), 'two')
-    assert.deepEqual(edits, [{ section: 'questions', record: 'const_auth_mode', field: 'answer', value: 'two' }])
+    assert.deepEqual(edits, [{ section: 'questions', record: ids[0], field: 'answer', value: 'two' }])
     await React.act(async () => show(2))
-    assert.equal(container.querySelectorAll('[role=combobox]').length, 2)
-    const context = container.querySelector('[data-testid=question-group-context]')
-    const reactProps = context[Object.keys(context).find(key => key.startsWith('__reactProps$'))]
-    await React.act(async () => reactProps.onChange({ target: { value: 'One shared context' } }))
-    assert.deepEqual(transactions, [[
-      { section: 'questions', record: 'const_auth_mode', field: 'detail', value: 'One shared context' },
-      { section: 'questions', record: 'const_storage_mode', field: 'detail', value: '' },
-    ]], 'consolidation is one existing draft transaction, not separate saves')
+    const revised = 'Changed device note\n\nSecond paragraph'
+    Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(detail(ids[2]), revised)
+    await React.act(async () => detail(ids[2]).dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+    assert.deepEqual(edits.slice(1), [{ section: 'questions', record: ids[2], field: 'detail', value: revised }])
+    await React.act(async () => show(3))
+    assert.deepEqual(ids.map(id => detail(id).value), [before.questions[ids[0]].detail, '', revised])
+    assert.deepEqual(draft.questions[ids[1]], before.questions[ids[1]])
     assert.deepEqual(data, before, 'presentation and callbacks never mutate the canonical input')
   } finally { await React.act(async () => root.unmount()) }
 })
@@ -1089,7 +1150,7 @@ test('compact presentation retains readonly disabled rejected and restore permis
       await React.act(async () => select.click())
       assert.equal(document.querySelector('[role=listbox]'), null)
       assert.equal(container.querySelector('[data-testid="standard-question-to-multiple"]'), null)
-      const detail = container.querySelector('[data-testid="question-group-context"]')
+      const detail = container.querySelector('[data-testid="standard-question-detail"]')
       assert.ok(detail.disabled)
       await React.act(async () => reactProps(detail).onChange({ target: { value: 'Do not write' } }))
       assert.deepEqual(edits, [])
@@ -1111,7 +1172,7 @@ test('presentation switches preserve text answers and default cards while invali
   const render = cardGroups => root.render(React.createElement(StandardQuestionList, { questions, cardGroups, editable: true }))
   await React.act(async () => render([{ id: 'text', title: 'Text', questionIds: ['a'], presentation: { alwaysExpanded: true, showAttachments: false, showDetail: true } }]))
   assert.equal(container.querySelector('textarea').value, 'Saved answer')
-  assert.equal(container.querySelector('[data-testid="standard-question-context"]'), null)
+  assert.equal(container.querySelector('[data-question-id=a] [data-testid=standard-question-detail]'), null)
   assert.equal(container.textContent.includes('Saved context'), false)
   assert.ok(container.querySelector('[data-question-id="b"] [data-testid="standard-question-edit"]'))
   await React.act(async () => container.querySelector('[data-question-id="b"] [data-testid="standard-question-edit"]').click())

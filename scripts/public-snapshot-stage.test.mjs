@@ -479,3 +479,89 @@ test('source config rejects invalid committed proposal identities and fabricated
     await writeFile(join(f.source, path), f.content[path])
   }
 })
+
+async function documentUpdateFixture(t) {
+  const f = await fixture(t)
+  const git = args => execFileSync('git', ['-C', f.source, ...args], { encoding: 'utf8' }).trim()
+  await mkdir(join(f.source, 'docs/images'), { recursive: true })
+  await writeFile(join(f.source, 'README.md'), '# Before\n[Guide](docs/guide.md#guide)\n')
+  await writeFile(join(f.source, 'docs/guide.md'), '# Guide\n')
+  await writeFile(join(f.source, '__proto__'), 'retained ordinary file')
+  f.policy.rules.push({ kind: 'file', path: '__proto__', action: 'include', reason: 'existing supported path' })
+  f.policy.rules.push(...['README.md', 'docs/guide.md'].map(path => ({ kind: 'file', path, action: 'include', reason: 'public fixture' })))
+  git(['add', '.']); git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'baseline docs'])
+  f.revision = git(['rev-parse', 'HEAD'])
+  const baseline = await stagePublicSnapshot({ ...f, destination: join(f.root, 'baseline') })
+  await writeFile(join(f.source, 'README.md'), '# After\n![Concept](docs/images/concept.png)\n[Guide](docs/guide.md#guide)\n')
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64')
+  await writeFile(join(f.source, 'docs/images/concept.png'), png)
+  await writeFile(join(f.source, 'public.txt'), 'UNSELECTED RUNTIME CHANGE')
+  f.policy.rules.push({ kind: 'file', path: 'docs/images/concept.png', action: 'include', reason: 'public image fixture' })
+  git(['add', '.']); git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'new docs and unrelated runtime'])
+  f.revision = git(['rev-parse', 'HEAD'])
+  f.policy.reviewedFiles = [{ path: 'docs/images/concept.png', oid: git(['rev-parse', 'HEAD:docs/images/concept.png']),
+    bytes: png.length, findings: ['binary_manual_review'], reason: 'synthetic one pixel image' }]
+  return { ...f, baseline, git, documentBaseline: baseline.target, documentPaths: ['README.md', 'docs/images/concept.png'] }
+}
+
+test('scoped documents use fixed source and the existing full transaction without updating runtime', async t => {
+  const f = await documentUpdateFixture(t)
+  await writeFile(join(f.source, 'README.md'), 'dirty text must not leak')
+  const stage = await stagePublicSnapshot({ ...f, destination: join(f.root, 'scoped') })
+  assert.equal(stage.manifest.revision, f.baseline.manifest.revision)
+  assert.equal(stage.manifest.policySha256, f.baseline.manifest.policySha256)
+  assert.equal(stage.manifest.documentSources['README.md'].revision, f.revision)
+  assert.equal(await readFile(join(stage.target, 'public.txt'), 'utf8'), 'committed public text')
+  assert.equal(await readFile(join(stage.target, '__proto__'), 'utf8'), 'retained ordinary file')
+  assert.equal(Object.hasOwn(stage.manifest.files, '__proto__'), true)
+  assert.match(await readFile(join(stage.target, 'README.md'), 'utf8'), /# After/)
+  const plan = await inspectPublicSync({ stageRoot: stage.target, targetRoot: f.baseline.target })
+  assert.deepEqual(plan.writes, f.documentPaths)
+  assert.deepEqual(plan.deletes, [])
+  assert.equal(plan.applicable, true)
+  const { preparePublicSync } = await import('./public-sync-prepare.mjs')
+  const { applyPreparedPublicSync } = await import('./public-sync-apply.mjs')
+  const prepared = await preparePublicSync({ approvedPlan: plan, preparationRoot: join(f.root, 'prepared') })
+  const result = await applyPreparedPublicSync({ ...prepared, expectedStageManifestSha256: plan.stageManifestSha256,
+    expectedTargetStateSha256: plan.targetStateSha256 })
+  assert.equal(result.targetUpdated, true)
+  assert.equal(await readFile(join(f.baseline.target, 'public.txt'), 'utf8'), 'committed public text')
+  assert.deepEqual(JSON.parse(await readFile(join(f.baseline.target, EXPORT_MANIFEST))), stage.manifest)
+  assert.deepEqual((await inspectPublicSync({ stageRoot: stage.target, targetRoot: f.baseline.target })).writes, [])
+  // Repeated document updates replace per-path provenance, without growing a history or dropping files.
+  const again = await stagePublicSnapshot({ ...f, destination: join(f.root, 'again') })
+  assert.deepEqual(again.manifest, stage.manifest)
+})
+
+test('scoped documents reject changed baselines, code paths and links into unselected newer guides', async t => {
+  const f = await documentUpdateFixture(t)
+  const destination = join(f.root, 'rejected')
+  await assert.rejects(stagePublicSnapshot({ ...f, destination, documentPaths: ['public.txt'] }), /documentation/)
+  await assert.rejects(stagePublicSnapshot({ ...f, destination, documentPaths: ['README.md', 'README.md'] }), /explicit paths/)
+  await assert.rejects(stagePublicSnapshot({ ...f, destination, documentPaths: ['docs/missing.md'] }), /reviewed regular/)
+  await writeFile(join(f.baseline.target, 'public.txt'), 'user-owned edit')
+  await assert.rejects(stagePublicSnapshot({ ...f, destination }), /baseline must match/)
+  await assert.rejects(access(destination))
+  await writeFile(join(f.baseline.target, 'public.txt'), 'committed public text')
+  await writeFile(join(f.source, 'README.md'), '# After\n[New guide](docs/guide.md#new-guide)\n')
+  await writeFile(join(f.source, 'docs/guide.md'), '# New guide\n')
+  f.git(['add', '.']); f.git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'newer guide'])
+  f.revision = f.git(['rev-parse', 'HEAD'])
+  await assert.rejects(stagePublicSnapshot({ ...f, destination }), /links are not closed/)
+  await assert.rejects(access(join(destination, EXPORT_MANIFEST)))
+})
+
+test('scoped document provenance rejects runtime attribution and missing output entries', async t => {
+  const f = await documentUpdateFixture(t)
+  const stage = await stagePublicSnapshot({ ...f, destination: join(f.root, 'scoped') })
+  const original = structuredClone(stage.manifest)
+  for (const mutate of [
+    manifest => { manifest.documentSources['public.txt'] = manifest.documentSources['README.md'] },
+    manifest => { manifest.documentSources['docs/missing.md'] = manifest.documentSources['README.md'] },
+    manifest => { manifest.documentSources['README.md'].revision = 'not-a-fixed-commit' },
+  ]) {
+    const manifest = structuredClone(original); mutate(manifest)
+    await writeFile(join(stage.target, EXPORT_MANIFEST), JSON.stringify(manifest))
+    await assert.rejects(inspectPublicSync({ stageRoot: stage.target, targetRoot: f.baseline.target }), /document source provenance/)
+  }
+})

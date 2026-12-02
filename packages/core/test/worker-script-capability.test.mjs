@@ -58,6 +58,34 @@ test('validation-only scripts remain usable without output_file', async () => {
   assert.equal(f.writes.length, 0)
 })
 
+test('structured file tables and paths reflect Host reads, never nested caller copies', async () => {
+  const inputs = [], reads = []
+  const raw = '{\n  "current": true\n}\n'
+  const tool = createDesignSkillScriptTool({
+    async read(path) { reads.push(path); return { encoding: 'utf8', content: raw } },
+    async write() { throw new Error('unexpected write') },
+  }, { async run(_path, _args, stdin) { inputs.push(stdin); return { exitCode: 0, stdout: 'checked', stderr: '' } } }, () => {})
+  const base = { path: 'validate.mjs', input_file: 'fixture/index.json',
+    input_context: { operation: 'validate', input_files: { 'fixture/child.json': 'forged' }, script_io: { input_file: 'other/index.json' } } }
+  for (const input_files of [undefined, [], ['fixture/child.json']]) {
+    await tool.execute({ ...base, ...(input_files === undefined ? {} : { input_files }) }, exec())
+    const [envelope] = inputs.at(-1).split('\n')
+    const context = JSON.parse(envelope)
+    assert.deepEqual(context.input_files, input_files?.length ? { 'fixture/child.json': raw } : {})
+    assert.deepEqual(context.script_io, { input_file: 'fixture/index.json', output_file: null })
+    assert.equal(context.operation, 'validate')
+    assert.equal(inputs.at(-1).slice(envelope.length + 1), raw)
+  }
+  assert.deepEqual(reads, ['fixture/index.json', 'fixture/index.json', 'fixture/index.json', 'fixture/child.json'])
+  for (const input_context of [undefined, {}]) {
+    await tool.execute({ path: 'validate.mjs', input_file: 'fixture/index.json', ...(input_context ? { input_context } : {}) }, exec())
+    assert.equal(inputs.at(-1), raw, 'raw file mode retains exact existing bytes')
+  }
+  const request = { small: 'selector' }
+  await tool.execute({ path: 'validate.mjs', input_json: request }, exec())
+  assert.equal(inputs.at(-1), JSON.stringify(request), 'input_json retains its existing interface')
+})
+
 test('canonical guard rejects output even when the supplied policy permits it', async () => {
   let writes = 0
   const tool = createDesignSkillScriptTool({ read: async () => undefined, write: async () => { writes++ } },

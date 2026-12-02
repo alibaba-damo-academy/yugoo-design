@@ -79,11 +79,11 @@ function ActivityIcon({ type }: { type: DesignExecutionLogRead['entries'][number
 }
 
 const ENTRY_ICON_COLOR: Record<DesignExecutionLogRead['entries'][number]['eventType'], string> = {
-  message: '#475569',
-  search: '#6366f1',
-  fetch: '#0284c7',
-  synthesize: '#8b5cf6',
-  error: '#ef4444',
+  message: 'var(--ds-text-secondary, CanvasText)',
+  search: 'var(--ds-brand-text-primary, CanvasText)',
+  fetch: 'var(--ds-notice-text-primary, LinkText)',
+  synthesize: 'var(--ds-brand-text-primary, CanvasText)',
+  error: 'var(--ds-error-text-primary, CanvasText)',
 }
 
 /** Small tolerance prevents fractional layout pixels from disabling tail follow. */
@@ -159,11 +159,11 @@ const executionLogMarkdownComponents: Components = {
   h1: ({ node, ...props }) => <h1 style={{ margin: '7px 0 4px', fontSize: '1.08em', fontWeight: 650 }} {...props} />,
   h2: ({ node, ...props }) => <h2 style={{ margin: '7px 0 4px', fontSize: '1.04em', fontWeight: 650 }} {...props} />,
   h3: ({ node, ...props }) => <h3 style={{ margin: '6px 0 3px', fontSize: '1em', fontWeight: 650 }} {...props} />,
-  strong: ({ node, ...props }) => <strong style={{ fontWeight: 650, color: 'rgba(16,8,43,0.9)' }} {...props} />,
-  code: ({ node, ...props }) => <code style={{ borderRadius: 3, background: '#f2eff7', padding: '1px 4px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.92em' }} {...props} />,
-  pre: ({ node, ...props }) => <pre style={{ margin: '5px 0 7px', overflowX: 'auto', borderRadius: 5, background: '#f6f4f9', padding: '7px 9px', whiteSpace: 'pre' }} {...props} />,
-  blockquote: ({ node, ...props }) => <blockquote style={{ margin: '5px 0', borderLeft: '2px solid #d8d1e7', paddingLeft: 9, color: '#625879' }} {...props} />,
-  a: ({ node, ...props }) => <a style={{ color: '#663AE8', textDecoration: 'none' }} target='_blank' rel='noopener noreferrer' {...props} />,
+  strong: ({ node, ...props }) => <strong style={{ fontWeight: 650, color: 'var(--ds-text-primary, CanvasText)' }} {...props} />,
+  code: ({ node, ...props }) => <code style={{ borderRadius: 3, background: 'var(--ds-fill-3, Canvas)', color: 'var(--ds-text-primary, CanvasText)', padding: '1px 4px', fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: '0.92em' }} {...props} />,
+  pre: ({ node, ...props }) => <pre style={{ margin: '5px 0 7px', overflowX: 'auto', borderRadius: 5, background: 'var(--ds-fill-2, Canvas)', color: 'var(--ds-text-primary, CanvasText)', padding: '7px 9px', whiteSpace: 'pre' }} {...props} />,
+  blockquote: ({ node, ...props }) => <blockquote style={{ margin: '5px 0', borderLeft: '2px solid var(--ds-border-default, GrayText)', paddingLeft: 9, color: 'var(--ds-text-secondary, CanvasText)' }} {...props} />,
+  a: ({ node, ...props }) => <a style={{ color: 'var(--ds-notice-text-primary, LinkText)', textDecoration: 'none' }} target='_blank' rel='noopener noreferrer' {...props} />,
 }
 
 export function ExecutionLogMessage({ message }: { message: string }): ReactElement {
@@ -285,32 +285,32 @@ function ExecutionLogReader({
   const title = label ?? (locale === 'zh' ? '实时执行日志' : 'Live execution log')
   if (presentation === 'conversation') {
     return (
-      <section aria-label={title} aria-live='polite' data-execution-log='producer' style={{ width: '100%', maxWidth: 720, marginTop: 4, border: '1px solid #e5e1ef', borderRadius: 8, background: '#fff', overflow: 'hidden', textAlign: 'left' }}>
+      <section aria-label={title} aria-live='polite' data-execution-log='producer' style={{ width: '100%', maxWidth: 720, marginTop: 4, border: '1px solid var(--ds-border-default, GrayText)', borderRadius: 8, background: 'var(--ds-bg-white, Canvas)', color: 'var(--ds-text-primary, CanvasText)', overflow: 'hidden', textAlign: 'left' }}>
         <button
           type='button'
           className='dsh-execution-log-toggle'
           aria-expanded={conversationExpanded}
           onClick={() => { setConversationExpanded(expanded => !expanded) }}
-          style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 7, padding: '7px 10px', borderTop: 0, borderRight: 0, borderLeft: 0, borderBottom: conversationExpanded && entries.length > 0 ? '1px solid #eeeaf5' : 0, background: 'transparent', color: '#625879', font: 'inherit', fontSize: 12, fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
+          style={{ display: 'flex', width: '100%', alignItems: 'center', gap: 7, padding: '7px 10px', borderTop: 0, borderRight: 0, borderLeft: 0, borderBottom: conversationExpanded && entries.length > 0 ? '1px solid var(--ds-border-default, GrayText)' : 0, background: 'transparent', color: 'var(--ds-text-secondary, CanvasText)', font: 'inherit', fontSize: 12, fontWeight: 600, textAlign: 'left', cursor: 'pointer' }}
         >
-          {active ? <svg aria-hidden viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='#8b5cf6' strokeWidth='2'>
+          {active ? <svg aria-hidden viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='var(--ds-brand-text-primary, CanvasText)' strokeWidth='2'>
             <circle cx='8' cy='8' r='6' opacity='.24' />
             <path d='M8 2a6 6 0 0 1 6 6'><animateTransform attributeName='transform' type='rotate' from='0 8 8' to='360 8 8' dur='1s' repeatCount='indefinite' /></path>
           </svg> : null}
           <span>{title}</span>
-          {retrying ? <span role='status' style={{ marginLeft: 'auto', color: '#8b8498', fontWeight: 400 }}>{unavailableLabel ?? (locale === 'zh' ? '正在连接…' : 'Connecting…')}</span> : null}
+          {retrying ? <span role='status' style={{ marginLeft: 'auto', color: 'var(--ds-text-tertiary, CanvasText)', fontWeight: 400 }}>{unavailableLabel ?? (locale === 'zh' ? '正在连接…' : 'Connecting…')}</span> : null}
           <svg aria-hidden viewBox='0 0 16 16' width='12' height='12' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' style={{ marginLeft: retrying ? 0 : 'auto', transform: conversationExpanded ? 'rotate(180deg)' : undefined, transition: 'transform 120ms ease' }}><path d='m4 6 4 4 4-4' /></svg>
         </button>
         {conversationExpanded && entries.length > 0 ? <div ref={scrollRef} onScroll={handleScroll} style={{ maxHeight: 320, overflow: 'auto', padding: '3px 0' }}>
           {entries.map(entry => <div key={`${entry.seq}:${entry.timestamp}`} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, padding: '2px 10px', fontSize: 13, lineHeight: '19px' }}>
-            <span style={{ flex: '0 0 auto', marginTop: 2, color: ENTRY_ICON_COLOR[entry.eventType] ?? '#8b8498' }}><ActivityIcon type={entry.eventType} /></span>
-            <span style={{ flex: '0 0 auto', marginTop: 1, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, color: '#a49db2' }}>{formatExecutionTimestamp(entry.timestamp)}</span>
-            <div style={{ flex: 1, minWidth: 0, color: entry.eventType === 'error' ? 'var(--k-color-danger, #b42318)' : 'rgba(16,8,43,0.78)', overflowWrap: 'anywhere' }}>
+            <span style={{ flex: '0 0 auto', marginTop: 2, color: ENTRY_ICON_COLOR[entry.eventType] }}><ActivityIcon type={entry.eventType} /></span>
+            <span style={{ flex: '0 0 auto', marginTop: 1, fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, monospace', fontSize: 11, color: 'var(--ds-text-tertiary, CanvasText)' }}>{formatExecutionTimestamp(entry.timestamp)}</span>
+            <div style={{ flex: 1, minWidth: 0, color: entry.eventType === 'error' ? 'var(--ds-error-text-primary, CanvasText)' : 'var(--ds-text-primary, CanvasText)', overflowWrap: 'anywhere' }}>
               {entry.eventType === 'message' ? <ExecutionLogMessage message={entry.message} /> : <span style={{ whiteSpace: 'pre-wrap' }}>{executionActivityText(entry, locale)}</span>}
-              {entry.url && isHttpLogUrl(entry.url) ? <a href={entry.url} target='_blank' rel='noopener noreferrer' aria-label={locale === 'zh' ? '打开链接' : 'Open link'} style={{ marginLeft: 6, color: '#663AE8', display: 'inline-flex', verticalAlign: 'middle' }}><ExternalLinkIcon /></a> : null}
+              {entry.url && isHttpLogUrl(entry.url) ? <a href={entry.url} target='_blank' rel='noopener noreferrer' aria-label={locale === 'zh' ? '打开链接' : 'Open link'} style={{ marginLeft: 6, color: 'var(--ds-notice-text-primary, LinkText)', display: 'inline-flex', verticalAlign: 'middle' }}><ExternalLinkIcon /></a> : null}
             </div>
           </div>)}
-        </div> : conversationExpanded && active ? <div style={{ padding: '8px 10px', color: 'var(--k-color-text-light, #8b8498)', fontSize: 13 }}>
+        </div> : conversationExpanded && active ? <div style={{ padding: '8px 10px', color: 'var(--ds-text-secondary, CanvasText)', fontSize: 13 }}>
           {retrying
             ? (unavailableLabel ?? (locale === 'zh' ? '正在连接…' : 'Connecting…'))
             : (locale === 'zh' ? 'Agent 正在准备下一步…' : 'Agent is preparing the next step…')}

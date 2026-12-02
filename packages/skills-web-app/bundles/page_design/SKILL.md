@@ -54,6 +54,14 @@ before deciding the map. It defines task synthesis, navigation choices and
 bounded Worker briefs using the existing state fields. Reconstruction preserves
 observed page organization and reports its problems instead of redesigning it.
 
+For context-sensitive artifacts, use the same reference's
+[complete-record and action-intent method](reference/task-to-page-method.md#complete-records-and-action-intent).
+Resolve the selected object once and carry its identity, meaningful details,
+state and evidenced actor perspective through the whole screen and its actions.
+An edit or supplement starts from that existing object, never an empty create
+form. During reconstruction, preserve the observed conditions for each action
+and report any unknowns.
+
 ## Ownership and tools
 
 `page_design/page_design.json` is the only canonical state. The foreground
@@ -403,10 +411,12 @@ slots, or nested shells.
   and accessible interaction feedback for the actual page task. Choose layout
   techniques and token usage accordingly; do not add decoration or markup to
   satisfy a numerical quota.
-- Choose representative content by what can change the user's decision or the
-  interaction's outcome, using the confirmed task and upstream evidence. Derive
-  the starting condition, user action and observable result before implementing
-  the interaction. Vary content or conditions where that changes usability or
+- Establish the entry's selected-record or standalone-demonstration context
+  using the [shared content-selection contract](reference/artifact-contract.md#files-and-shared-inputs).
+  Then choose representative content by what can change the user's decision or
+  the interaction's outcome, using the confirmed task and upstream evidence.
+  Derive the starting condition, user action and observable result before
+  implementing the interaction. Vary content or conditions where that changes usability or
   permitted behavior; do not invent product rules, enumerate every theoretical
   state, or require a separate sample-data artifact.
 - Reuse Style's chosen icon library, semantic mapping and brand assets. Keep
@@ -445,67 +455,38 @@ the user's starting task and object context to its observable outcome, including
 whether global navigation is justified and the same object/state survives each
 transition. Function coverage and matching shell styles alone do not pass this
 review. Explain the principal route in a recognizable user situation at the
-existing map handoff; do not add another approval round. Verify the journey from
-every entry Page through real hotspots. The Page author checks local actions
+existing map handoff; do not add another approval round. For initial full
+generation or whole-prototype acceptance, verify journeys from every entry Page
+through real hotspots. The Page author checks local actions
 against the expected results derived from the brief, and the Producer checks
 the integrated journey. With an available browser/preview, perform the actions
 and inspect the visible result for the intended object and state; a handler,
 result string or valid binding in source is not evidence that the user can
 complete the task. Include alternate conditions that materially change the
 confirmed outcome, not a fixed catalogue of test cases. After a local revision,
-repeat the affected interaction and check the neighboring behavior it depends
-on. Without an execution surface, report the static review and unverified
-behavior explicitly instead of claiming a click-through pass. Repair only
-named failed Pages or map defects without disturbing successful siblings.
+use the [integrated-result review](reference/task-to-page-method.md#review-the-integrated-result)
+to scope checks by the affected user operation, not just the edited files. An
+unchanged target is still relevant when the revised source entry changes which
+object, state or action it must show. Reuse applicable unchanged journey evidence;
+do not turn every local edit into a full-site rerun. Without an execution surface,
+report the static review and unverified behavior explicitly instead of claiming
+a click-through pass. Repair only named failed Pages or map defects without
+disturbing successful siblings.
+
+In the handoff, distinguish what was actually operated and observed, what was
+only checked in source or by file validation, and what could not be tried.
+For an exercised path, identify the entry, selected object/actor/state, action
+and visible result, with the available evidence. For an untried path, state
+the concrete limitation. Do not report an interaction as repaired solely
+because its handler, context or binding exists. An isolated example does not
+establish that a generated project or installed Host passed the same path.
+Keep this in the ordinary close-out; it adds no approval step or stored status.
 
 ## Minimal initial state
 
-```json
-{
-  "schema_version": 7,
-  "stage": "mapped",
-  "common_spec": {
-    "layout": "左侧固定主导航，右侧为带顶部标题栏的主内容区。",
-    "logo": {
-      "name": "云帆订单",
-      "description": "侧边栏顶部显示统一主标记和「云帆订单」字标。",
-      "mark_ref": "primary"
-    },
-    "navigation": [
-      {
-        "id": "orders-nav",
-        "label": "订单",
-        "target_page_id": "order-list",
-        "group": "工作台",
-        "icon_ref": "navigation_orders"
-      }
-    ],
-    "shared_components": ["页面标题栏", "主按钮", "状态标签", "空状态"],
-    "visual_pattern_refs": ["primary_navigation", "page_header", "status_badge"],
-    "source": "design_style"
-  },
-  "pages": {
-    "order-list": {
-      "id": "order-list",
-      "name": "订单列表",
-      "purpose": "查找并进入需要处理的订单。",
-      "page_type": "list",
-      "uses_shared_layout": true,
-      "audience": ["销售代表"],
-      "key_content": ["订单筛选", "订单结果与状态"],
-      "key_actions": ["新建订单", "查看订单"],
-      "function_refs": ["list-orders", "create-order"],
-      "evidence_refs": ["business_data:orders", "flow_design:P-001"],
-      "style_pattern_refs": ["page_header", "status_badge"],
-      "artifact_file": ""
-    }
-  },
-  "page_order": ["order-list"],
-  "entry_page_ids": ["order-list"],
-  "connections": {},
-  "connection_order": []
-}
-```
+When a new map's field shape needs an example, consult the
+[synthetic initial state](reference/artifact-contract.md#minimal-initial-state).
+Use the current product evidence rather than the example's names or records.
 
 ## Author quality review
 

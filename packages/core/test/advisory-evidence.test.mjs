@@ -38,6 +38,7 @@ test('review reads one immutable commit and exact version resources despite live
   const evidence = await createAdvisoryEvidence({ ...input, git: {
     readBytesAt(...args) { preparationCalls.push(['readBytesAt', args[0], args[1]]); return libraryGit.readBytesAt(...args) },
     listPathsAt(...args) { preparationCalls.push(['listPathsAt', args[0]]); return libraryGit.listPathsAt(...args) },
+    blobOidAt: (...args) => libraryGit.blobOidAt(...args),
   } })
   assert.deepEqual(preparationCalls, [['readBytesAt', commit, 'project.json'], ['listPathsAt', commit]],
     'preparation stays bounded to exact committed metadata and path discovery without CLI assumptions')
@@ -46,6 +47,8 @@ test('review reads one immutable commit and exact version resources despite live
   await git.commitExact('v2', new Map([['project.json', await readFile(join(root, 'project.json'))], [file, Buffer.from('{"title":"saved v2"}')]]), await git.head())
   const old = await evidence.read(file, 0, 12000, signal())
   assert.equal(old.checkpoint, commit); assert.match(old.content, /saved v1/)
+  assert.equal(old.oid, await libraryGit.blobOidAt(commit, file))
+  assert.equal(old.offsetUnit, 'unicode-code-points')
   assert.equal(evidence.resource('example', 'schema.yaml', 0, 12000, signal()).content, 'schema 1.0')
   const newer = await createAdvisoryEvidence({ ...input, commit: await git.head() })
   assert.equal(newer.resource('example', 'schema.yaml', 0, 12000, signal()).content, 'schema 2.0')

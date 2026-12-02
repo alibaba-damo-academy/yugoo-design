@@ -309,6 +309,12 @@ export interface ComponentNode {
   /** record_workspace: group primary navigation by a direct string/enum field
    * in each section's bound record. Groups are views, never parent records. */
   navigation_group_by?: string
+  /** Authored tree projection of one fixed real parent; does not alter ownership or save authority. */
+  singleton_parent?: {
+    source: string
+    children: readonly { section: string; reference: string }[]
+    overview_label?: string
+  }
   live_preview?: {
     file_path: string
     title_path?: string
@@ -407,6 +413,11 @@ export interface ComponentNode {
   record_cards?: { label: string; description: string; details_title: string; attention_fields?: readonly string[] }
   /** An explicitly declared parent reference across workspace collections. */
   navigation_hierarchy?: { field: string; root_source: string; child_source: string }
+  /** Read-only indexed native media. Optional reference binds an existing cross-panel record_select. */
+  media?: { file: string; reference?: string; duration?: string;
+    timing?: { in: string; out: string; rate?: string; hold?: string; sequence?: string } }
+  /** Authored cross-Bundle projection; target identity and writes stay with its owner. */
+  related?: PanelSectionRef & { reference_field: string; media_field?: string; editable_fields: readonly string[] }
   /** Related editor: show ancestor-owned records read-only through the workspace's
    * declared graph hierarchy. This never copies records or grants edit authority. */
   inherit_from_graph?: true
@@ -1373,17 +1384,20 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
     }
     if (component.navigation_hierarchy !== undefined) {
       const hierarchy = component.navigation_hierarchy
-      const sources = component.sources ?? []
+      const questionHierarchy = ['question_workspace', 'question_rounds'].includes(component.component)
+        && typeof component.rounds_source === 'string'
+      const canvasHierarchy = component.component === 'canvas_workspace'
+      const sources = questionHierarchy ? [component.rounds_source!] : canvasHierarchy ? [component.source!] : component.sources ?? []
       const family = hierarchy && typeof hierarchy === 'object' ? [...new Set([hierarchy.root_source, hierarchy.child_source])] : []
-      if (component.component !== 'record_workspace' || !hierarchy || typeof hierarchy !== 'object'
+      if ((!questionHierarchy && !canvasHierarchy && component.component !== 'record_workspace') || !hierarchy || typeof hierarchy !== 'object'
         || Object.keys(hierarchy).some(key => !['field','root_source','child_source'].includes(key))
         || !sources.includes(hierarchy.root_source) || !sources.includes(hierarchy.child_source)
         || component.navigation_group_by !== undefined
         || family.some(source => {
           const field = fieldOf(source, hierarchy.field)
           const targets = field?.options_from_sections ?? (field?.options_from_section ? [field.options_from_section] : [])
-          return field?.control !== 'record_select' || field.readonly || targets.length !== family.length || family.some(value => !targets.includes(value))
-        })) errors.push(`${path}: navigation_hierarchy needs editable parent references over the workspace sources`)
+          return field?.control !== 'record_select' || (!questionHierarchy && field.readonly) || targets.length !== family.length || family.some(value => !targets.includes(value))
+        })) errors.push(`${path}: navigation_hierarchy needs declared parent references over the workspace sources (editable for record workspaces)`)
     }
     if (component.math !== undefined && component.component !== 'math_document') errors.push(`${path}: math belongs to math_document`)
     if (component.component === 'math_document') {
@@ -1439,6 +1453,46 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
           else for (const key of config.provenance) readonlyBind(key, ['text', 'textarea', 'artifact_ref'])
         }
       }
+    }
+    if (component.media !== undefined || component.component === 'record_media') {
+      const media = component.media
+      const safe = (value: unknown): value is string => typeof value === 'string' && isSafeDottedPath(value) && !value.includes('.')
+      if (component.component !== 'record_media' || !workspace?.includes(component.source ?? '') || !media
+        || typeof media !== 'object' || Array.isArray(media) || Object.keys(media).some(key => !['file', 'reference', 'duration', 'timing'].includes(key))
+        || !safe(media.file) || (media.duration !== undefined && !safe(media.duration))) errors.push(`${path}: record_media needs an in-workspace source and finite media fields`)
+      if (media) {
+        if (media.reference !== undefined) {
+          const reference = fieldOf(component.source, media.reference)
+          if (!safe(media.reference) || reference?.control !== 'record_select' || !reference.options_from_panel) errors.push(`${path}: media reference must be a cross-panel record_select`)
+        } else {
+          if (!['text', 'artifact_ref'].includes(fieldOf(component.source, media.file)?.control ?? '')) errors.push(`${path}: media file must bind text or artifact_ref`)
+          if (media.duration !== undefined && fieldOf(component.source, media.duration)?.control !== 'number') errors.push(`${path}: media duration must bind a number`)
+        }
+        const timing = media.timing
+        if (timing !== undefined) {
+          if (!timing || typeof timing !== 'object' || Array.isArray(timing) || Object.keys(timing).some(key => !['in', 'out', 'rate', 'hold', 'sequence'].includes(key))
+            || ![timing.in, timing.out].every(safe)) errors.push(`${path}: media timing needs source in/out field bindings`)
+          else {
+            for (const key of [timing.in, timing.out, timing.rate, timing.hold].filter(value => value !== undefined)) if (!safe(key) || fieldOf(component.source, key)?.control !== 'number') errors.push(`${path}: media timing must bind declared numbers`)
+            if (timing.sequence !== undefined && (!safe(timing.sequence) || fieldOf(component.source, timing.sequence)?.control !== 'record_select' || !fieldOf(component.source, timing.sequence)?.options_from_section)) errors.push(`${path}: media sequence must bind a local record_select`)
+          }
+        }
+      }
+    }
+    if (component.related !== undefined || component.component === 'related_record_workspace') {
+      if (!relatedRecordNode(manifest.ui, component.id)) errors.push(`${path}: related_record_workspace requires an unambiguous component id`)
+      const ref = component.related
+      const key = (value: unknown): value is string => typeof value === 'string' && isSafeDottedPath(value) && !value.includes('.')
+      if (component.component !== 'related_record_workspace' || !workspace?.includes(component.source ?? '')
+        || !ref || typeof ref !== 'object' || Array.isArray(ref)
+        || Object.keys(ref).some(key => !['panel_type', 'section_id', 'reference_field', 'media_field', 'editable_fields'].includes(key))
+        || !key(ref.panel_type) || !key(ref.section_id) || !key(ref.reference_field)
+        || (ref.media_field !== undefined && !key(ref.media_field))
+        || !Array.isArray(ref.editable_fields) || ref.editable_fields.some(value => !key(value))
+        || new Set(ref.editable_fields).size !== ref.editable_fields.length
+        || ref.editable_fields.includes(ref.reference_field) || (ref.media_field !== undefined && ref.editable_fields.includes(ref.media_field)))
+        errors.push(`${path}: related_record_workspace needs an in-workspace parent, exact target and finite editable_fields`)
+      if (component.children?.length || component.slots || component.sources || component.bindings || component.record_table) errors.push(`${path}: related_record_workspace cannot declare alternate write or child surfaces`)
     }
     if (component.component === 'record_related_editor') {
       const reference = fieldOf(component.source, component.bindings?.reference)
@@ -1544,6 +1598,47 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
           if (policy[key] !== undefined && typeof policy[key] !== 'boolean') errors.push(`${path}: ${key} must be boolean`)
         }
         if (policy.allow_rejection && !ownsField(component.source, 'rejected')) errors.push(`${path}: rejection needs a declared rejected field`)
+      }
+    }
+    if (component.singleton_parent !== undefined) {
+      const context = component.singleton_parent
+      const sources = Array.isArray(component.sources) ? component.sources : []
+      if (component.component !== 'record_workspace' || !context || typeof context !== 'object' || Array.isArray(context)
+        || Object.keys(context).some(key => !['source', 'children', 'overview_label'].includes(key))
+        || typeof context.source !== 'string' || !sources.includes(context.source) || !sectionIds.has(context.source)
+        || !Array.isArray(context.children) || context.children.length === 0
+        || (context.overview_label !== undefined && (typeof context.overview_label !== 'string' || !context.overview_label.trim()))) {
+        errors.push(`${path}: singleton_parent requires a workspace parent source, child bindings and optional nonempty overview_label`)
+      } else {
+        const parent = sections.find((item): item is PanelSection => isPanelSection(item) && item.id === context.source)
+        const childSections = new Set<string>(), collections = new Set([parent?.records_path ?? context.source])
+        for (const child of context.children) {
+          if (!child || typeof child !== 'object' || Array.isArray(child)
+            || Object.keys(child).some(key => !['section', 'reference'].includes(key))
+            || typeof child.section !== 'string' || child.section === context.source || !sources.includes(child.section)
+            || childSections.has(child.section)) {
+            errors.push(`${path}: singleton_parent children require unique in-workspace sections distinct from the parent`)
+            continue
+          }
+          childSections.add(child.section)
+          const section = sections.find((item): item is PanelSection => isPanelSection(item) && item.id === child.section)
+          const field = fieldOf(child.section, child.reference)
+          const targets = field?.options_from_sections ?? (field?.options_from_section ? [field.options_from_section] : [])
+          const recordsPath = section?.records_path ?? child.section
+          if (!section || section.navigation !== 'contextual' || !['context', 'none'].includes(section.add_mode ?? '')
+            || collections.has(recordsPath) || !['record_select', 'record_multi_select'].includes(field?.control ?? '')
+            || !targets.includes(context.source)) {
+            errors.push(`${path}: singleton_parent child needs a distinct canonical collection, contextual creation policy and declared parent reference`)
+          }
+          collections.add(recordsPath)
+        }
+      }
+      const graphComposition = (node: ComponentNode): boolean => !!node && typeof node === 'object' && (['relation_graph', 'reference_graph'].includes(node.component)
+        || (Array.isArray(node.children) && node.children.some(graphComposition))
+        || (!!node.slots && Object.values(node.slots).some(child => !!child && graphComposition(child))))
+      if (component.navigation_layout === 'list' || component.workspace_view === 'switch' || component.navigation_group_by !== undefined
+        || component.navigation_hierarchy !== undefined || graphComposition(component)) {
+        errors.push(`${path}: singleton_parent supports only an ungrouped tree and split workspace without a graph or hierarchy composition`)
       }
     }
     if (component.navigation_layout !== undefined && (component.component !== 'record_workspace'
@@ -1672,7 +1767,7 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
             && (!/^[a-zA-Z][\w-]*$/u.test(part) || ['__proto__', 'constructor', 'prototype'].includes(part)))))) {
       errors.push(`${path}: related_artifacts needs safe dotted path patterns`)
     }
-    if (['record_inspector', 'relation_graph', 'reference_graph', 'record_matrix', 'data_table', 'record_artifact'].includes(component.component) && !scope) {
+    if (['record_inspector', 'relation_graph', 'reference_graph', 'record_matrix', 'data_table', 'record_artifact', 'record_media'].includes(component.component) && !scope) {
       errors.push(`${path}: ${component.component} requires record_workspace`)
     }
     if (component.component === 'record_artifact') {
@@ -2020,3 +2115,59 @@ export function parsePanelManifest(text: string): PanelManifest {
 
 export { DATA_TABLE_TYPES, DATA_TABLE_LIMITS, dataTableIssues, dataTableCellIssue, dataTableId, type DataTableValue, type DataTableColumn, type DataTableType } from './data-table.ts'
 export { queryPanelAuthoringReference } from './panel-authoring-reference.ts'
+
+/** Static two-owner contract. State, files and host ports are runtime concerns. */
+export function relatedRecordBindingIssues(sourceOwner: string, node: ComponentNode, target: PanelManifest | undefined): string[] {
+  const ref = node.related
+  if (!ref || !target) return ['Related owner definition is unavailable.']
+  const section = target.sections.find(section => section.id === ref.section_id)
+  if (!section) return ['Related owner section is unavailable.']
+  const field = (key: string) => target.fields.find(field => field.key === key && field.applies_to?.includes(ref.section_id))
+  const reference = field(ref.reference_field)
+  const errors: string[] = []
+  if (reference?.control !== 'record_select' || reference.options_from_section !== undefined || reference.options_from_sections !== undefined || reference.options?.length
+    || reference.options_from_panel?.panel_type !== sourceOwner
+    || reference.options_from_panel.section_id !== node.source) errors.push('Related reference must be a scalar record_select pointing to the exact parent owner and section.')
+  if (ref.media_field !== undefined && !['text', 'artifact_ref'].includes(field(ref.media_field)?.control ?? '')) errors.push('Related media must bind a declared text or artifact_ref field.')
+  for (const key of ref.editable_fields) {
+    const selected = field(key)
+    if (!selected || selected.readonly || selected.hidden || key === ref.reference_field || key === ref.media_field
+      || relatedIdentityFields(target, ref.section_id).includes(key) || selected.control === 'artifact_ref') errors.push(`Related field ${key} is not an editable owner field.`)
+  }
+  return errors
+}
+
+/** Identity declarations can belong to another view of the same canonical values. */
+export function relatedIdentityFields(manifest: PanelManifest, sectionId: string): string[] {
+  const section = manifest.sections.find(section => section.id === sectionId)
+  if (!section) return ['id']
+  return [...new Set(['id', ...manifest.sections.filter(view => (view.records_path ?? view.id) === (section.records_path ?? section.id)
+    && view.fields_path === section.fields_path).flatMap(view => view.create?.id_field ? [view.create.id_field] : [])])]
+}
+
+/** Related grants must identify exactly one authored node, including across slots. */
+export function relatedRecordNode(root: ComponentNode, id: string): ComponentNode | undefined {
+  let matches = 0, found: ComponentNode | undefined
+  const visit = (value: unknown): void => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return
+    const node = value as ComponentNode
+    if (node.id === id) { matches++; found = node }
+    if (Array.isArray(node.children)) node.children.forEach(visit)
+    if (node.slots && typeof node.slots === 'object' && !Array.isArray(node.slots)) Object.values(node.slots).forEach(visit)
+  }
+  visit(root)
+  return matches === 1 && found?.component === 'related_record_workspace' ? found : undefined
+}
+
+/** Cross-owner media remains a read-only projection of explicitly declared fields. */
+export function mediaRecordBindingIssues(node: ComponentNode, source: PanelManifest, target: PanelManifest | undefined): string[] {
+  const media = node.media
+  if (!media?.reference) return []
+  const ref = source.fields.find(field => field.key === media.reference && field.applies_to?.includes(node.source ?? ''))?.options_from_panel
+  if (!ref || !target) return ['The referenced media owner is not loaded.']
+  const field = (key: string) => target.fields.find(field => field.key === key && field.applies_to?.includes(ref.section_id))
+  const errors: string[] = []
+  if (!['text', 'artifact_ref'].includes(field(media.file)?.control ?? '')) errors.push('Referenced media file must bind a declared text or artifact_ref field.')
+  if (media.duration !== undefined && field(media.duration)?.control !== 'number') errors.push('Referenced media duration must bind a declared number.')
+  return errors
+}

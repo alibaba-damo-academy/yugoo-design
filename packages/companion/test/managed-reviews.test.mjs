@@ -12,7 +12,7 @@ import {GitVersioning} from '../../core/lib/index.js'
 const alignment={schemaVersion:1,questions:[]}
 const api=(f,id=threadId)=>createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId:id,managedExecution:true})
 const identity=r=>({reviewId:r.reviewId,ownerId:r.execution.ownerId,attemptId:r.execution.attemptId})
-async function until(check){for(let i=0;i<300;i++){if(await check())return;await new Promise(r=>setTimeout(r,10))}throw new Error('Timed out')}
+async function until(check,attempts=300){for(let i=0;i<attempts;i++){if(await check())return;await new Promise(r=>setTimeout(r,10))}throw new Error('Timed out')}
 
 test('managed continuous cadence rechecks unchanged committed evidence with fresh requests',async t=>{
  const f=await fixture();let scheduler
@@ -26,13 +26,17 @@ test('managed continuous cadence rechecks unchanged committed evidence with fres
    execute:async request=>{calls.push(request);return {result:results[(calls.length-1)%3]}},onError:error=>{throw error}})
   await scheduler.configure()
   const settle=async expected=>{
-   const deadline=Date.now()+10000
-   while(Date.now()<deadline){
-    t.mock.timers.tick(0)
+   const start=performance.now();let advanced=0
+   // Three real Git-backed profile publications exceed 10s in this fixture;
+   // retain the exact completion assertions while mocking only the cadence.
+   while(performance.now()-start<60000){
+    // Advance real I/O lock waits too, without fast-forwarding another cadence.
+    const elapsed=Math.floor(performance.now()-start)
+    t.mock.timers.tick(elapsed-advanced);advanced=elapsed
     await new Promise(resolve=>setImmediate(resolve))
     if(calls.length===expected && await reviews.publicationQueue((_q,state)=>!state.activePublication))return
    }
-   throw new Error('Periodic reviews did not settle')
+   throw new Error(`Periodic reviews did not settle: ${JSON.stringify({calls:calls.length,state:await reviews.publicationQueue((_q,state)=>({active:state.activePublication,manual:state.manualPublications}))})}`)
   }
   t.mock.timers.tick(60000);await settle(3)
   t.mock.timers.tick(60000);await settle(6)
@@ -42,7 +46,7 @@ test('managed continuous cadence rechecks unchanged committed evidence with fres
   t.mock.timers.tick(600000)
   await new Promise(resolve=>setImmediate(resolve))
   assert.equal(calls.length,6)
- }finally{await scheduler?.close();t.mock.timers.reset();await f.close()}
+ }finally{t.mock.timers.reset();await scheduler?.close();await f.close()}
 })
 
 test('managed claim is project-wide, identity is separate, immediate output settles once',async()=>{
@@ -168,7 +172,8 @@ test('save dispatches without foreground tools; reads do not launch; close cance
   await call('readWorkspace');await call('readWorkspace');assert.equal(started,0)
   const prepared=await call('prepareReviews');assert.equal(prepared.dispatchOwner,'companion');assert.deepEqual(prepared.requests,[])
   await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'first'})
-  await until(()=>started===1)
+  // Admission now reads current Journal/worktree facts before the first child.
+  await until(()=>started===1,3000)
   assert.equal((await call('readWorkspace')).reviewDispatchOwner,'companion')
   assert.equal(f.messages.length,0)
  }finally{await f.close()}

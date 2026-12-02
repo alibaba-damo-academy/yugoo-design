@@ -136,6 +136,7 @@ export class GitVersioning {
   private readonly evidenceRevisions = new Map<string, string>()
   private readonly pinnedReads = new Map<string, { value: unknown; bytes: number }>()
   private pinnedReadBytes = 0
+  private projectFileReader?: GitVersioning
   constructor(
     private readonly spawn: SpawnFn,
     private readonly repoRoot: string,
@@ -149,7 +150,9 @@ export class GitVersioning {
   /** Reuse this project's repository/backend for files outside Design Files. */
   projectFiles(): GitVersioning {
     if (this.pathPrefix === undefined) return this
-    return new GitVersioning(this.spawn, this.repoRoot, undefined, this.cachePinnedReads, this.backend)
+    // Keep the existing immutable cache alive across derived project-file views,
+    // separately from this reader's Design Files path namespace.
+    return this.projectFileReader ??= new GitVersioning(this.spawn, this.repoRoot, undefined, this.cachePinnedReads, this.backend)
   }
 
   get projectRoot(): string { return this.repoRoot }
@@ -282,32 +285,19 @@ export class GitVersioning {
     }, signal)
   }
 
-  /** Read the immutable blob, without checkout attributes, filters or newline conversion. */
-  async readBytesAt(
-    commit: string,
-    path: string,
-    signal?: AbortSignal,
-    maxBytes?: number,
-  ): Promise<Uint8Array | undefined> {
+  /** Immutable regular-file identity, without reading its body or applying filters. */
+  async blobInfoAt(commit: string, path: string, signal?: AbortSignal): Promise<{ oid: string; size: number } | undefined> {
     requireFullCommit(commit)
     const repositoryPath = this.repositoryPath(path)
     signal?.throwIfAborted()
     if (this.nativeEnabled) {
       const value = await this.nativeValue<{ commitFound: boolean; entry?: { mode: number; oid: string } }>({ kind: 'entry', commit, path: repositoryPath }, signal)
-      if (!value.commitFound || value.entry === undefined) return undefined
-      const entry = value.entry
-      if (entry.mode !== 0o100644 && entry.mode !== 0o100755) throw new Error(`design git: committed artifact ${JSON.stringify(path)} is not a regular file`)
-      requireFullCommit(entry.oid)
-      const header = await this.nativeValue<{ found: boolean; kind?: string; size?: number }>({ kind: 'blob-header', oid: entry.oid }, signal)
+      if (!value.commitFound || !value.entry) return undefined
+      if (![0o100644, 0o100755].includes(value.entry.mode)) throw new Error(`design git: committed artifact ${JSON.stringify(path)} is not a regular file`)
+      requireFullCommit(value.entry.oid)
+      const header = await this.nativeValue<{ found: boolean; kind?: string; size?: number }>({ kind: 'blob-header', oid: value.entry.oid }, signal)
       if (!header.found || header.kind !== 'blob' || !Number.isSafeInteger(header.size) || header.size! < 0) throw new Error('design git: invalid committed blob header')
-      const size = header.size!
-      if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path, size, maxBytes)
-      const captured = await this.nativeResult({ kind: 'blob', oid: entry.oid, size }, signal)
-      signal?.throwIfAborted()
-      if (!(captured.bytes instanceof Uint8Array)) throw new Error('design git: native executor did not return exact blob bytes')
-      const bytes = Buffer.from(captured.bytes)
-      if (bytes.length !== size || createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== entry.oid) throw new Error('design git: native committed blob integrity mismatch')
-      return Uint8Array.from(bytes)
+      return { oid: value.entry.oid, size: header.size! }
     }
     // One immutable tree entry supplies mode, type, OID and size. Peeling to a
     // commit rejects tree/blob inputs; literal pathspecs and NUL framing avoid
@@ -334,7 +324,28 @@ export class GitVersioning {
     const sizeText = metadata[4]!
     const size = Number(sizeText)
     if (!Number.isSafeInteger(size) || size < 0) throw new Error(`design git: invalid blob size ${JSON.stringify(sizeText)}`)
-    if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path, size, maxBytes)
+    return { oid, size }
+  }
+
+  /** Read the immutable blob, without checkout attributes, filters or newline conversion. */
+  async readBytesAt(
+    commit: string,
+    path: string,
+    signal?: AbortSignal,
+    maxBytes?: number,
+  ): Promise<Uint8Array | undefined> {
+    const info = await this.blobInfoAt(commit,path,signal)
+    if (!info) return undefined
+    const { oid,size } = info
+    if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path,size,maxBytes)
+    if (this.nativeEnabled) {
+      const captured = await this.nativeResult({ kind: 'blob', oid, size }, signal)
+      signal?.throwIfAborted()
+      if (!(captured.bytes instanceof Uint8Array)) throw new Error('design git: native executor did not return exact blob bytes')
+      const bytes = Buffer.from(captured.bytes)
+      if (bytes.length !== size || createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== oid) throw new Error('design git: native committed blob integrity mismatch')
+      return Uint8Array.from(bytes)
+    }
     const result = await this.spawn({ argv: ['git', 'cat-file', 'blob', oid], cwd: this.repoRoot, signal, binaryStdout: { maxBytes: size } })
     signal?.throwIfAborted()
     if (result.exitCode !== 0) throw diagnostic(['git', 'cat-file', 'blob', oid], result)
@@ -1029,14 +1040,18 @@ export class GitVersioning {
   }
 
   /** Page a fixed checkpoint's newest-first history; later HEAD changes do not shift the page. */
-  async historyAt(commit: string, limit: number, path?: string, signal?: AbortSignal, offset = 0): Promise<readonly GitHistoryEntry[]> {
+  async historyAt(commit: string, limit: number, path?: string, signal?: AbortSignal, offset = 0, messageMarker?: string): Promise<readonly GitHistoryEntry[]> {
     requireFullCommit(commit)
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('design git: history limit must be a positive safe integer')
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('design git: history offset must be a non-negative safe integer')
     if (path !== undefined) requireListedPath(path)
+    if (messageMarker !== undefined && (messageMarker === '' || /[\r\n\0]/u.test(messageMarker))) {
+      throw new Error('design git: commit-message marker must be one line')
+    }
     signal?.throwIfAborted()
     if (this.nativeEnabled) {
       const result = await this.nativeValue<{ entries: GitHistoryEntry[] }>({ kind: 'history', from: commit, limit, offset,
+        ...(messageMarker === undefined ? {} : { messageMarker }),
         ...(this.pathPrefix === undefined ? {} : { pathPrefix: this.pathPrefix }), ...(path === undefined ? {} : { path }) }, signal)
       signal?.throwIfAborted()
       return Object.freeze(result.entries.map(entry => Object.freeze(entry)))
@@ -1044,6 +1059,7 @@ export class GitVersioning {
     const selected = path === undefined ? this.pathPrefix : this.repositoryPath(path)
     const result = await this.requireSuccess([
       'git', 'log', `--max-count=${limit}`, `--skip=${offset}`, '--format=%H%x09%cI%x09%s', commit,
+      ...(messageMarker === undefined ? [] : ['--fixed-strings', `--grep=${messageMarker}`]),
       ...(selected === undefined ? [] : ['--', `:(literal)${selected}`]),
     ], signal)
     signal?.throwIfAborted()

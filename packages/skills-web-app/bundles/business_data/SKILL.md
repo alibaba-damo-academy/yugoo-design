@@ -13,8 +13,6 @@ description: |-
 See the [record ID guidance](reference/artifact-contract.md#record-ids) for this Bundle's numbering suggestions and existing identity boundaries.
 
 For canvas generation or revision, read [the canvas guide](reference/canvas-guide.md).
-It supplements the existing methods and output contract; it applies to both
-new design and reconstruction without replacing domain-specific rules.
 
 Define what lasting things the product remembers, what information belongs to each thing, and which current situations users must recognize. This skill owns business identity, plain-language meaning, local information fields, optional state names, and grounded relationships between object types. It does not own actions, transitions, permissions, layouts, integrations, or storage design.
 
@@ -33,8 +31,7 @@ Use the current Host adapter's actual validate/publish or main-Bundle finish too
 In DSH, the executor runs `design_validate({outcome:"complete"})`,
 repairs every schema or declarative validation diagnostic in the same WorkingCopy,
 and repeats until valid. It then calls `design_publish({action:"complete"})` to publish the
-reviewable proposal. A panel save already persists the
-user's edits; later runs read and preserve them.
+reviewable proposal.
 
 ## Maintaining existing design
 
@@ -50,7 +47,7 @@ After material changes and before ending this skill, compare the affected busine
 
 ## When to use
 
-Use this skill when users create, receive, search for, compare, update, or refer later to the same business instance. Apply the persistence test: an order may qualify; submitting an order, an order page, an approval step, and a monthly report do not.
+Use this skill when users create, receive, search for, compare, update, or refer later to the same business instance. An order has an identity across submission and later lookup. A page, approval step or live report can show that order without creating another business object. If users file, revise or retrieve an issued document by its own identity, model the saved document and the information needed to recognize it.
 
 Keep neighboring concerns with their owners: capabilities with `function_modules`, handoffs and transitions with `flow_design`, conditions and calculations with `business_rules`, permissions with `role_access`, interactions with `page_design`, and exchange/recovery with `integration_design`. Do not invent database types, foreign keys, indexes, audit columns, or technical timestamps.
 
@@ -61,8 +58,8 @@ Keep neighboring concerns with their owners: capabilities with `function_modules
 3. Give each object a singular user-facing name and one-sentence business meaning.
 4. Add the minimum information users must recognize, enter, compare, search, decide with, or exchange.
 5. Give every field a user-facing name, meaning, natural value form, requirement, and only a useful example.
-   Distinguish an assessment of impact, a person's decision and the object's
-   current state. They answer different questions. Facts that can hold together
+   When the scenario distinguishes an assessment, a decision and a current state,
+   keep their meanings separate. Facts that can hold together
    must remain expressible together rather than becoming mutually exclusive
    because a single-choice field was selected.
 6. Add states only when users must see the current situation or product behavior depends on it. Store a fact-like name and meaning, never transitions or actions.
@@ -81,10 +78,9 @@ Keep neighboring concerns with their owners: capabilities with `function_modules
     directions. A user reads “one project may reference multiple papers; one
     paper may belong to multiple projects”, not cardinality notation alone.
     Self-associations can be legitimate, for example task-to-task dependency.
-    Revisit the same instance after a later submission or decision. When the
-    user needs each earlier submission's content, model those meaningful
-    business records, not only the latest text or accumulated reasons. Check
-    that an update still leaves earlier content identifiable. Business-relevant
+    If users revisit earlier submissions or decisions, follow one instance
+    through an update. Check that the earlier content is still identifiable;
+    retaining only the latest text or accumulated reasons can lose that history. Business-relevant
     authorship and timing are not speculative audit columns; technical Git
     history does not by itself define the product's business history.
 11. Preserve stable IDs and exact object/field/state order lists, then validate

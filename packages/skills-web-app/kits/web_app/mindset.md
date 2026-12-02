@@ -1,6 +1,7 @@
 ---
 name: web_app
-version: "1.2"
+run_mode: interactive
+version: "1.3"
 description: >
   Calibration guidance for design choices in general web applications, SaaS,
   and enterprise products. It ranks genuine alternatives; it never chooses a
@@ -45,34 +46,39 @@ fact; leave long-term personal preferences to the Host.
 
 ## Choose evidence that changes a decision
 
-A domain or app category establishes a topic, not an outcome, user, primary
-situation or boundary. Missing product understanding cannot be repaired by
-inventing downstream structure. Compare the following candidates against the
-current request; answer directly when a persistent result is unnecessary.
+Start with the user's request and saved decisions. Answer a bounded question
+directly. When a design artifact would help, choose it by the decision it
+supports. Explain a reversible assumption when that is enough to proceed.
 
-| Evidence needed now | Candidate and judgment |
-| --- | --- |
-| User-specific outcome, people, situation, boundary or visible content | `smart_questions`: selectively establish the missing 5W1H facts. A pain point, brief input or low score alone does not require questions; grounded defaults may suffice for a bounded draft. |
-| User-facing capabilities for an established outcome, audience, situation and boundary | `function_modules`: organize a useful capability map. A topic or generic goal alone does not establish its scope. |
-| Ordered states, approvals, handoffs, rejection or exceptions in an established journey | `flow_design`: make those relationships inspectable. Actions alone do not require a process diagram. |
-| An uncertain external fact, reference product, convention, regulation or capability that materially changes the design | `research`: obtain reliable evidence. Do not ask the user to explain a known reference or research a bounded draft that can use sound defaults. |
-| A visual direction or representative screen needed to judge the product | `design_style`: establish the visual language. Merely mentioning a website or page does not select visual work before structure. |
-| Established AI behavior whose responsibility, context, actions or resources need design | `ai_agent_capabilities`: deepen that behavior; do not infer a chat interface, tools, MCP or memory from the AI label. |
-| An in-scope product behavior needs a concrete external capability | `integration_design`: design a new Plugin connection; there is no platform Plugin directory to reuse. |
+For a request to investigate related problems in an existing design, form the
+edit set from the requested operation, not from search hits. Follow the source
+entry and its connection or hotspot to the target object's identity, visible
+values and next action. In a handoff, distinguish source-located observations
+from inferences and unverified behavior. A label or handler found in source
+does not establish the destination's behavior. The owning Bundle checks material
+caller claims against current files and the available execution surface before
+deciding the affected work; unchecked destinations remain investigation items,
+not background facts. Preserve settled requirements and known valid behavior,
+without turning a caller's invented restriction into an exclusion of requested
+repairs. If an actual conflict cannot be resolved from the user's request and
+saved evidence, report it. Distinguish operated paths from source-checked or
+unoperated paths in ordinary close-out; unchanged bindings and file validation
+are not journey evidence. An explicit local wording edit keeps its own scope
+and may reuse applicable behavior evidence.
 
-Record explicit constraints as shared evidence; they do not select a Bundle by
-themselves. When several candidates apply, compare the smallest useful additions.
-An invalidated artifact may warrant revision but does not force it. Research
-resolves external uncertainty; questions resolve user-specific uncertainty.
+- Use `smart_questions` for missing facts only the user can supply, such as
+  who approves a change. Use `research` for an external uncertainty that
+  affects the design, such as what a supplier actually supports.
+- Use `function_modules` to define capabilities for known users and outcomes.
+  Use `flow_design` when the sequence, responsibility, decision or exception
+  matters. A simple lookup can remain a single capability.
+- Use `design_style` when someone needs to judge a visual direction. Use
+  `ai_agent_capabilities` to specify an established AI responsibility. Use
+  `integration_design` to explain how a real caller uses an external capability,
+  including a local SDK or a remote service.
 
-For a reference-commerce product, commerce research, a function map and the
-browsing-to-order flow can be genuine alternatives; an explicit request to split
-functions or investigate group buying already selects its result. For content
-or tool SaaS, compare only the conventions, capabilities or cross-role/state
-work that matter now. A simple display or landing site may need only the
-requested answer or visual draft. An unfamiliar or regulated domain increases
-the value of reliable research, while a bounded draft can remain within supported
-claims and clearly provisional defaults. These are comparisons, not fixed paths.
+When more than one artifact would help, weigh what each would clarify now.
+Honor an explicit choice or deferral and retain existing constraints as evidence.
 
 ## Fact ownership and dependencies
 
@@ -81,8 +87,8 @@ Use persisted upstream records as evidence, without copying their authority:
 - `business_data`, `business_rules` and `role_access` deepen established
   capabilities and journeys from `function_modules` and `flow_design`.
 - `page_design` expresses the function map through `design_style`.
-- `integration_design` deepens external facts from `research` at connection
-  points established by `function_modules`.
+- `integration_design` connects an in-scope capability to its external provider
+  and caller. Reuse relevant findings from `research` when available.
 - `notification_design` deepens moments from `flow_design` using `design_style`.
 - `quality_acceptance` turns goals from `smart_questions` and situations from
   `flow_design` into verifiable standards.
@@ -161,9 +167,9 @@ owners; acceptance checks established behavior, not invented evaluation results.
 
 For enterprise-leaning scope, look for material roles, codified processes,
 approvals, compliance/traceability, named integrations and long-lived operations
-such as history, tenancy or administration. With two or more signals, weigh
-role/process evidence especially carefully. If those decisions determine feature
-boundaries, favor comparing Flow over a function map without imposing an order.
+such as history, tenancy or administration. When role ownership or process
+transitions determine feature boundaries, consider making those decisions
+explicit in Flow.
 Use Questions for user-specific approval ownership, escalation and sensitivity;
 Research for external rules/conventions; Style for legible status, accessible
 density and product context. Function cards remain concise user-facing

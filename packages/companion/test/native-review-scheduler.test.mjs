@@ -68,8 +68,8 @@ test('definite input setup failure retains exact prepared refs without an automa
   } finally { await scheduler.close() }
 })
 const state = answer => ({ questions: { goal: { prompt: 'Goal', kind: 'text', answer } } })
-async function until(check) {
-  const deadline=performance.now()+10000
+async function until(check,timeoutMs=10000) {
+  const deadline=performance.now()+timeoutMs
   while(performance.now()<deadline){ if(await check())return; await new Promise(resolve=>setTimeout(resolve,10)) }
   throw new Error('Timed out')
 }
@@ -100,7 +100,7 @@ test('native auto coalesces publications into one background notice with committ
       assert.equal(status.revisionChanged,false)
       const request=await call('readReview',{reviewId:status.reviewId})
       assert.equal(request.revision.checkpoint,last.commit)
-      assert.match(request.prompt,/Read only Design Files committed at/)
+      assert.ok(request.prompt.includes(`read only Design Files committed at ${last.commit}`))
     }
     await call('readWorkspace')
     await new Promise(resolve=>setTimeout(resolve,100))
@@ -129,22 +129,25 @@ test('native publication reviewers use library Git pins and retain historical ev
   try {
     await call('updateReviewPolicy',{policy:policy('every-publication')})
     const first=await call('savePanel',{skill:'smart_questions',state:state('historical answer'),eventId:'review-library-first'})
-    await until(()=>f.messages.length===1)
+    // Three real Git-backed requests can exceed 10s under concurrent fixture load.
+    await until(()=>f.messages.length===1,30000)
     const refs=JSON.parse(f.messages[0].match(/Exact prepared review references: (\[[^\n]+\])\./)[1])
     const manual=await call('recheckReviews',{requestId:'review-library-manual',profiles:['alignment']})
     const latest=await call('savePanel',{skill:'smart_questions',state:state('newer answer'),eventId:'review-library-later'})
-    await until(()=>f.messages.length===2)
+    await until(()=>f.messages.length===2,30000)
     assert.notEqual(first.commit,latest.commit)
     const project=f.server.project.project.metadata.id
     for(const reviewId of [refs[0].reviewId,manual.requests[0].reviewId]) {
       const request=await call('readReview',{reviewId})
       assert.equal(request.revision.checkpoint,first.commit)
-      assert.match(request.prompt,/Use design_git_read through the exact private Companion connection/)
+      assert.match(request.prompt,/Use design_git_read through the same exact private Companion connection you used for design_read_review/)
       assert.ok(request.prompt.includes(`project=${JSON.stringify(project)} and checkpoint=${JSON.stringify(first.commit)}`))
       assert.match(request.prompt,/action=list and path="design_files"/)
       assert.match(request.prompt,/action=read/)
       assert.match(request.prompt,/action=diff/)
-      assert.match(request.prompt,/page\.nextOffset as offset until page\.complete=true and page\.nextOffset=null/)
+      assert.match(request.prompt,/page\.nextOffset until page\.complete=true and page\.nextOffset=null/)
+      assert.match(request.prompt,/limit is only the history\/list entry count: 1\.\.50, default 20/)
+      assert.match(request.prompt,/Omit limit for read\/diff\/message\/status; text pages contain up to 16384 UTF-16 code units/)
       assert.match(request.prompt,/Preserve project, checkpoint, path and any from pin/)
       assert.match(request.prompt,/Do not omit or replace the checkpoint/)
       assert.match(request.prompt,/report the concrete coverage limitation/)

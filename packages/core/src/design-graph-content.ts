@@ -68,6 +68,9 @@ export function recordLabel(record: ContentRecord): string {
 
 /** Source caption is distinct from a contract's grouping label. */
 export function sourceRecordLabel(record: ContentRecord): string {
+  // A direct source title names this object. Never infer it from a descendant.
+  if (isRecord(record.value) && Object.hasOwn(record.value, 'title')
+    && typeof record.value.title === 'string' && record.value.title.trim()) return record.value.title.trim().slice(0, 100)
   return recordLabel({ ...record, schema: record.schema ? { ...record.schema, knowledge: undefined } : undefined })
 }
 

@@ -109,7 +109,8 @@ test('native activation with a missing Kit preserves the session, Panel recovery
   assert.equal(workspace.design.alpha.state.summary, JSON.parse(f.saved).summary)
   await assert.rejects(f.service.projectForAgent(f.agent, signal), /original Kit source unavailable/)
   const { nodeFs } = await import('../src/service-tools.ts')
-  await assert.rejects(f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs, signal), /restore the full exact pinned Kit/)
+  await assert.rejects(f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs, signal),
+    e => e.code === 'ENOENT' && e.path === join(f.selected.root, 'design_kit/source.json'))
   assert.equal(await readFile(f.file, 'utf8'), f.saved)
   const healthy = await f.project('healthy')
   const opened = await f.service.executeProjectCommand(f.agent, `open ${healthy.projectId}`, signal)
@@ -121,6 +122,36 @@ test('native activation with a missing Kit preserves the session, Panel recovery
   assert.deepEqual(f.counts.release, [f.selected.projectId, healthy.projectId])
   assert.equal(await f.service.currentSelection(f.agent), undefined)
   await assertStableKnowledgeRules(f)
+})
+
+test('design file access reports the unreadable Kit file and recovers on the next request', async t => {
+  const f = await activationFixture(t)
+  const { nodeFs } = await import('../src/service-tools.ts')
+  const { syncBuiltinESMExports } = await import('node:module')
+  const fs = (await import('node:fs/promises')).default
+  const dir = join(f.selected.root, 'design_kit/bundles/alpha/scripts/runtime')
+  const path = join(dir, 'serverRegistry.js')
+  await mkdir(dir, { recursive: true })
+  await writeFile(path, 'export {}')
+  await f.activate()
+  const openFiles = () => f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs)
+  const previous = await openFiles()
+  const read = fs.readFile
+  const denied = Object.assign(new Error('operation not permitted'), { code: 'EPERM', path })
+  const mock = t.mock.method(fs, 'readFile', (file, ...args) =>
+    file === path ? Promise.reject(denied) : read(file, ...args))
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(f.service.projectForAgent(f.agent), e => e === denied)
+    await assert.rejects(openFiles(), e => e === denied)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.ok(await (await openFiles()).head())
+  await assert.rejects(previous.head(), /previous content version/)
+  assert.equal((await f.service.currentSelection(f.agent)).projectId, f.selected.projectId)
+  assert.equal(await readFile(f.file, 'utf8'), f.saved)
 })
 
 for (const runtime of [true, false]) test(`healthy native activation prepares the current project Kit before prompt assembly (knowledge runtime: ${runtime})`, async t => {

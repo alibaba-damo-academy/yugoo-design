@@ -16,3 +16,12 @@ rules:
     check:
       for_each_in_order: { order: board_order, map: boards }
       non_empty_string: title
+
+  - id: parent_reference
+    scope: [state, completion]
+    code: whiteboard.invalid_parent
+    check: { for_each_in_map: boards, member_of_map: { value: parent, map: boards, allow_empty: true } }
+  - id: parent_acyclic
+    scope: [state, completion]
+    code: whiteboard.parent_cycle
+    check: { acyclic_record_edges: { map: boards, source: id, target: parent } }

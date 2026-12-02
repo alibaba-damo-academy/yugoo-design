@@ -148,8 +148,10 @@ executable permits this fallback; other launch failures are reported immediately
 
 Embedded BPMN keeps its native scale so long flows remain readable; document
 scrolling and figure-local horizontal scrolling expose the complete diagram.
-A presentation-only stylesheet revision reuses accepted, byte-unchanged
-projections and validates the complete document against current sources.
+A prose correction or presentation-only stylesheet revision after successful
+finalization can reuse figures with unchanged bytes, bindings and visual inputs.
+Validate the complete edited document against current sources. A changed visual
+input, directive or projection requires finalization.
 Read-only `validate-html-file` returns JSON diagnostics and must not use the
 script tool's `output_file`; that destination is for HTML-producing operations.
 
@@ -248,8 +250,9 @@ Retention mapping for the user-authorized round title/description separation:
   definitions, answer/detail semantics, rejection and atomic attachment rules.
   Both ordinary design and reconstruction still reach this installed resource.
 - The prior top-level `questions`-only example and prohibition on planning
-  metadata now explicitly allow optional `rounds` solely for round display copy,
-  as authorized. Hidden queues, strategies and duplicate response flags remain
+  metadata explicitly allowed optional `rounds` for round display copy at this
+  introduction-separation boundary. The later topic-navigation extension below
+  adds optional parentage and saved reading order. Hidden queues, strategies and duplicate response flags remain
   prohibited; missing legacy metadata is not synthesized from a question.
 - The old “receive the next round automatically” statement is superseded by
   executor-owned explicit round assignment: no current declarative write hook
@@ -278,10 +281,42 @@ round introductions, installed-host loading or real Agent generation.
 `node --test packages/core/test/smart-question-rounds-content.test.mjs`
 (from the repository root) runs focused checks through the source loader:
 legacy/preview schema, malformed entries, unchanged completion, declared
-readonly/localized bindings, real Kit resource projection and reconstruction
+field/localized bindings, real Kit resource projection and reconstruction
 contract discovery, optional summary separation, and real temporary Files/Git
 save/reopen for both new and legacy state. The save checks preserve introductions,
 answers, fixed definitions, rejected history, attachment bytes and neighboring
 Bundle state, including after first-question deletion; invalid round entries
 cannot change the saved bytes, HEAD or settlement count. These are source and
 canonical-persistence checks, not installed-package or native-UI parity proof.
+
+### Smart Questions topic navigation
+
+The QA Bundle owns how to organize a useful product discussion. Its method and
+readable output contract distinguish an answer revision, a question in the same
+topic, a more specific child topic and an independent sibling topic. They favor
+shallow new structures without truncating deeper existing material or requiring
+a complete planning template. Detailed design remains with its owning Bundle.
+The Kit supplies domain judgment and Bundle composition; shared navigation does
+not decide this content hierarchy or impose QA's authoring depth on other Kits.
+
+Canonical names remain in `rounds[key].title`. Optional `rounds[key].parent`
+records explicit topic parentage and optional `round_order` retains reading
+order using the existing grouping keys. These additions do not change question
+IDs, answers, attachments, saved round membership or historical-answer policy.
+Without saved ordering or parentage, legacy projection remains available;
+reading alone never initializes either field. Newly encountered actual groups
+remain reachable when a saved order has not yet listed them.
+
+The Panel declares its editable title, ordering and hierarchy bindings. Shared
+controls edit the original name and move siblings through the existing draft,
+Save and Cancel ports. Dragging changes sibling order only. Selecting a parent
+reads its own questions; expansion reveals child topics without joining every
+descendant into one long answer list. Preserving selection and unfinished
+answers is part of this interaction, independently of schema validity.
+
+This extends the earlier introduction-only representation without replacing its
+evidence, identity, fixed-card or attachment rules. Scope, 5W1H, meaningful
+question selection, deferral and source-versus-user evidence stay in the
+existing method and contract. The actual grouping, names and order saved by a
+person are inputs to the next Agent revision, not hints to regenerate a fresh
+outline.

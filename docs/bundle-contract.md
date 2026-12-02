@@ -99,6 +99,33 @@ mandatory loader slot, schema/DSL field or automatic coordinator. Current-Bundle
 write scope remains unchanged; the caller invokes target owners only under the
 existing authorization, settlement, validation/publication and human-handoff rules.
 
+### Workspace entry placement
+
+`skill.yaml.presentation.navigation` optionally declares `primary` (the default)
+or `secondary` for a Panel's workspace entry. Core validates this value in the
+existing presentation declaration. It is available with `declarative`, `native`
+or `auto`; `mode: none` still has no Panel entry, so a valid role has no effect.
+Do not duplicate this role in `panel.yaml`, a locale file or a Host setting.
+
+Primary entries retain the ordinary tab strip and new-Panel focus behavior.
+Secondary entries remain discoverable in the shared **All panels** menu even
+without overflow. Selecting one opens the same owner Panel and temporarily
+shows its active tab; switching away returns it to the menu. A newly loaded
+secondary owner does not displace an existing selection merely because it was
+loaded. An explicit existing activity target can still select that new owner;
+this role introduces no global activity gate. With only secondary
+owners or a removed selection, an available loaded owner remains reachable by
+the normal fallback. Menu and reference navigation keep the existing input
+flush and selection path.
+
+This is a presentation projection, not data lifecycle or authorization. All
+loaded owners, references, complete drafts, pending edits, dirty/unread state,
+Save/Cancel and conflict checks remain in the same store. Neither a read-only
+record nor a missing artifact implies `secondary`. Existing definitions without
+this explicit choice retain their behavior. See the
+[shared navigation guidance](panel-uiux-standard.md#集合真实父项与按需入口) and
+[DSL usage](dsl-spec.md#workspace-entry-placement).
+
 ### Choose a visual expression before binding fields
 
 #### Canvas method resources
@@ -488,10 +515,12 @@ operation metadata. Each Bundle documents the source paths it consumes and
 interprets those bytes in its own script. Core does not infer a domain graph,
 hardcode another Bundle's paths, or require new Kit configuration fields.
 
-In DSH, an already-structured file input includes Host-owned
-`script_io: { input_file, output_file }`, with the validated project-relative
+In DSH, an already-structured file input includes Host-owned `input_files`
+and `script_io: { input_file, output_file }`, with the validated project-relative
 paths and `output_file: null` when no output was requested. The Host overrides
-any caller-supplied `script_io`. This describes the current operation, not a
+any caller-supplied `input_context.input_files` and `script_io`. The file table
+contains only the additional files actually read by this invocation, including
+an empty map when none were supplied. This describes the current operation, not a
 permission token. Raw file input without structured context and `input_json`
 retain their existing bytes. Producer and file Worker tools share this behavior.
 Use `output_file` only for artifact stdout; validation and diagnostic JSON remain
@@ -639,6 +668,8 @@ check:
 
 This leaf check forbids the listed own properties for matching records, even
 when their values are empty or null. It does not invent or delete values.
+
+Use `fields_absent: [field_name]` to apply the same own-property check unconditionally.
 
 ## Optional versioned source locations
 

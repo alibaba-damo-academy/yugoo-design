@@ -1,0 +1,26 @@
+{
+  "package": "use-effect-event",
+  "version": "2.0.4",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/sanity-io/use-effect-event.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/use-effect-event/2.0.4",
+  "tarball": "https://registry.npmjs.org/use-effect-event/-/use-effect-event-2.0.4.tgz",
+  "integrity": "sha512-il5ezAwTIxg1dr+eXP+1SS1EpXe6IFy1oADvGxmiCNGCDX1X+ygERRDOFoCyzc+r6ktqag3VITmrw1ZPfoig1g==",
+  "archiveSha256": "3ef93a3e5182206009dad97500e8c2a2aef1e919e7b62e2bef08480a07e021b4",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "77b150faf23dae148b20e877b0f2753933718cb9236994ac0816f0751e9edfa7",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1063,
+      "sha256": "0c0014ad61d54783a1c7c71585fc62a8e9e4ae1c913bc8606d9b9183dfd652b4"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

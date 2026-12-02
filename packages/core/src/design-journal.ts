@@ -25,6 +25,8 @@ import { DesignBundleVersion, DesignKitVersion, type DesignChangedPayload, type 
 import { DesignExecutionInvocationId, type DesignExecutionPin } from './design-execution-runtime.ts'
 import { DesignProjectId } from './design-project.ts'
 import { DesignKnowledgeProposalDigest, DesignKnowledgeProposalId, DesignKnowledgeRevision } from './design-knowledge.ts'
+import { parseDesignRevisitChange, type DesignRevisitChange } from './design-revisit.ts'
+import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 
 /** Current serialized journal record version. */
 export const DESIGN_JOURNAL_SCHEMA_VERSION = 3 as const
@@ -148,6 +150,8 @@ export interface DesignJournalKnowledgeDecisionEntry extends DesignJournalKnowle
  * describe the actual KAG read path of the run, never its availability.
  */
 export interface DesignJournalAdvisoryReviewCompletion {
+  /** Exact method/scope/context identity; absent in historical completions. */
+  readonly reviewIdentity?: string
   readonly profile: string
   /** Stable caller request identity for an explicit same-revision recheck. */
   readonly attemptId?: string
@@ -194,6 +198,7 @@ export interface DesignJournalChangeEntry {
 
 /** The facts understood by the current journal fold. */
 export type DesignJournalFact =
+  | { readonly type: 'design/revisit-changed'; readonly data: DesignRevisitChange }
   | { readonly type: 'design/kit-selected'; readonly data: DesignKitSelectedPayload }
   | { readonly type: 'design/changed'; readonly data: DesignChangedPayload }
   | { readonly type: 'design/advisory-published'; readonly data: DesignAdvisory }
@@ -207,6 +212,7 @@ export type DesignJournalFact =
   | { readonly type: 'design/knowledge-decided'; readonly data: DesignJournalKnowledgeDecision }
   | { readonly type: 'design/clarity-reported'; readonly data: DesignClarityAuditPayload }
   | { readonly type: 'design/advisory-review-completed'; readonly data: DesignJournalAdvisoryReviewCompletion }
+  | { readonly type: 'design/advisory-evidence-observed'; readonly data: AdvisoryEvidenceBatch }
 
 /** One versioned, exactly positioned JSONL journal record. */
 export type DesignJournalRecord = DesignJournalFact & {
@@ -467,11 +473,15 @@ export function parseAdvisoryReviewCompletion(value: unknown): DesignJournalAdvi
     throw new Error('$.data.attemptId: expected a portable request identity')
   }
   const optional = [
+    ...(data.reviewIdentity === undefined ? [] : ['reviewIdentity']),
     ...(data.fallbackReason === undefined ? [] : ['fallbackReason']),
     ...(data.attemptId === undefined ? [] : ['attemptId']),
     ...(data.knowledgeSourceCheckpoint === undefined ? [] : ['knowledgeSourceCheckpoint']),
   ]
   exactFields(data, ['profile', 'designRevision', 'commit', 'itemCount', 'knowledgeUsed', 'kit', 'kitVersion', 'vocabularyRevision', ...optional], '$.data')
+  if (data.reviewIdentity !== undefined && (typeof data.reviewIdentity !== 'string' || !/^[a-f0-9]{64}$/u.test(data.reviewIdentity))) {
+    throw new Error('$.data.reviewIdentity: expected a SHA-256 review input identity')
+  }
   if (!Number.isSafeInteger(data.designRevision) || (data.designRevision as number) < 1) {
     throw new Error('$.data.designRevision: expected a positive safe integer')
   }
@@ -491,6 +501,7 @@ export function parseAdvisoryReviewCompletion(value: unknown): DesignJournalAdvi
   }
   return Object.freeze({
     profile: boundedText(data.profile, '$.data.profile', 256),
+    ...(data.reviewIdentity === undefined ? {} : { reviewIdentity: data.reviewIdentity as string }),
     ...(data.attemptId === undefined ? {} : { attemptId: boundedText(data.attemptId, '$.data.attemptId', 64) }),
     designRevision: data.designRevision as number,
     commit: boundedText(data.commit, '$.data.commit', MAX_CHECKPOINT_BYTES),
@@ -566,6 +577,8 @@ export function parseDesignJournalFact(value: unknown): DesignJournalFact {
   const fact = plainRecord(value, '$')
   exactFields(fact, ['type', 'data'], '$')
   switch (fact.type) {
+    case 'design/revisit-changed':
+      return Object.freeze({ type: fact.type, data: parseDesignRevisitChange(fact.data) })
     case 'design/kit-selected': {
       strictPayload(fact.data, ['kit', 'version', 'operation'], ['adoption'])
       return Object.freeze({ type: fact.type, data: Object.freeze(parseKitSelection(fact.data)) })
@@ -594,6 +607,8 @@ export function parseDesignJournalFact(value: unknown): DesignJournalFact {
       return Object.freeze({ type: fact.type, data: parseKnowledgeDecision(fact.data) })
     case 'design/advisory-review-completed':
       return Object.freeze({ type: fact.type, data: parseAdvisoryReviewCompletion(fact.data) })
+    case 'design/advisory-evidence-observed':
+      return Object.freeze({ type: fact.type, data: parseAdvisoryEvidenceBatch(fact.data) })
     case 'design/clarity-reported': {
       strictPayload(fact.data, ['assessedCheckpoint', 'report'])
       return Object.freeze({ type: fact.type, data: parseDesignClarityAudit(fact.data) })
@@ -712,6 +727,10 @@ export function applyDesignJournalRecord(
   if (record.revision !== state.revision + 1) {
     throw new Error(`design journal: expected revision ${state.revision + 1}, received ${record.revision}`)
   }
+  if (record.type === 'design/revisit-changed') return Object.freeze({ ...state, revision: record.revision })
+  // Observed original text is reusable input, never a new Design fact or a
+  // completion/coverage claim. Its audit payload stays in the journal records.
+  if (record.type === 'design/advisory-evidence-observed') return Object.freeze({ ...state, revision: record.revision })
   if (record.type === 'design/kit-selected') {
     return Object.freeze({
       ...state,

@@ -2,6 +2,7 @@
 import { readFile, readdir, lstat, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep, isAbsolute } from 'node:path'
 import { stringify } from 'yaml'
+import { bundleDefinitionHash, contentCaptureRevision, projectKitContentHash } from '../../core/lib/index.js'
 import { StudioManagementService } from '../../studio/src/management.ts'
 import { StudioBundleSourceService } from '../../studio/src/bundle-source.ts'
 import { StudioBinaryContentError } from '../../studio/src/types.ts'
@@ -15,8 +16,8 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
   // Existing S2 sources are independently editable even when their installation
   // is absent. Resolve installed trees only when a catalog/capture needs them.
   const root = resolve(typeof kit === 'function' ? kitRoot : kit.sourceRoot ?? kitRoot)
-  let kitSnapshot, bundleSnapshot, catalogKit
-  const invalidateCatalog = () => { kitSnapshot = undefined; bundleSnapshot = undefined }
+  let kitSnapshot, bundleSnapshot, identitySnapshot, catalogKit
+  const invalidateCatalog = () => { kitSnapshot = undefined; bundleSnapshot = undefined; identitySnapshot = undefined }
   const checkCatalogKit = async () => {
     const selected = await currentKit()
     if (selected !== catalogKit) { invalidateCatalog(); catalogKit = selected }
@@ -201,6 +202,41 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
     }
     return entries
   }
+  const engineering = new Set(['skills', 'node_modules', 'lib', 'dist', 'src', 'test', 'tests', 'scripts', '.git', '.cache', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsdown.config.ts'])
+  // One capture path for creating a working copy and for comparing it with the install.
+  const captureKitFiles = async selected => {
+    let files = await captureRegisteredTree(selected.sourceRoot ?? root)
+    if (!files.some(file => file.path === 'kit.yaml')) {
+      // Explicit embedded development sources still enter the same flat
+      // S2 Kit contract; mounted Bundles are captured independently below.
+      files = files.filter(file => !engineering.has(file.path.split('/')[0]))
+      files.push({ path: 'kit.yaml', base64: Buffer.from(stringify({ version: 1, mounts: selected.skills.map(skill => ({
+        bindingKey: skill.name, name: skill.catalogName ?? skill.name, version: String(skill.version),
+      })) })).toString('base64') })
+    }
+    return files
+  }
+  // Installed closure identity is read-only and cached until the catalog reloads.
+  const closureIdentity = async () => {
+    if (identitySnapshot) return identitySnapshot
+    return identitySnapshot = (async () => {
+      const selected = await currentKit()
+      return { kit: { name: selected.name, version: String(selected.version),
+        revision: contentCaptureRevision(await captureKitFiles(selected)), definitionHash: projectKitContentHash(selected) },
+        bundles: await Promise.all(selected.skills.map(async skill => ({
+          bindingKey: skill.name, name: skill.catalogName ?? skill.name, version: String(skill.version),
+          revision: contentCaptureRevision(await captureRegisteredTree(skill.resourceRoot ?? join(root, 'skills', skill.name))),
+          definitionHash: bundleDefinitionHash(skill), ...(skill.sourceId ? { sourceId: skill.sourceId } : {}),
+        }))) }
+    })().catch(error => { identitySnapshot = undefined; throw error })
+  }
+  const installedIdentity = async ({ kind, pin }) => {
+    await checkCatalogKit()
+    const installed = await closureIdentity()
+    if (kind === 'kit') return installed.kit.name === pin.name ? { kit: installed.kit, bundles: installed.bundles } : null
+    const bundle = installed.bundles.find(item => item.name === pin.name)
+    return bundle ? { bundle } : null
+  }
   const instances = () => {
     if (!stateRoot) throw new Error('Studio authoring storage is not configured.')
     return instanceService ??= Promise.all([import('./studio-instances.mjs'), import('./studio-instance-composition.mjs')]).then(async ([{ createStudioInstances }, { createStudioInstanceAdapters }]) => {
@@ -208,17 +244,7 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
         listBundles: async () => (await installedBundles()).map(bundleChoice),
         captureKit: async pin => {
           const selected = await selectedKit(pin)
-          let files = await captureRegisteredTree(selected.sourceRoot ?? root)
-          if (!files.some(file => file.path === 'kit.yaml')) {
-            // Explicit embedded development sources still enter the same flat
-            // S2 Kit contract; mounted Bundles are captured independently below.
-            const engineering = new Set(['skills', 'node_modules', 'lib', 'dist', 'src', 'test', 'tests', 'scripts', '.git', '.cache', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsdown.config.ts'])
-            files = files.filter(file => !engineering.has(file.path.split('/')[0]))
-            files.push({ path: 'kit.yaml', base64: Buffer.from(stringify({ version: 1, mounts: selected.skills.map(skill => ({
-              bindingKey: skill.name, name: skill.catalogName ?? skill.name, version: String(skill.version),
-            })) })).toString('base64') })
-          }
-          return { files, title: selected.title }
+          return { files: await captureKitFiles(selected), title: selected.title }
         },
         captureBundle: async pin => {
           const selected = (await installedBundles()).find(skill => (skill.catalogName ?? skill.name) === pin.name && String(skill.version) === pin.version)
@@ -227,7 +253,7 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
           return { files: await captureRegisteredTree(base), sourceId: selected.sourceId ?? 'companion:explicit-kit' }
         },
       })
-      return createStudioInstances({ stateRoot, ...ports })
+      return createStudioInstances({ stateRoot, ...ports, installedIdentity })
     }).catch(error => { instanceService = undefined; throw error })
   }
   return {
@@ -251,6 +277,7 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
     saveInstanceFile: async input => (await instances()).saveFile(input),
     prepareInstanceChanges: async input => (await instances()).prepareChanges(input),
     saveInstanceChanges: async input => (await instances()).saveChanges(input),
+    adoptInstanceBaseline: async input => (await instances()).adoptBaseline(input),
     previewInstance: async input => (await instances()).preview(input),
     workspace: ({ query = '' }) => { invalidateCatalog(); return management.workspace(query) },
     readKitFiles: async ({ name, version }) => {

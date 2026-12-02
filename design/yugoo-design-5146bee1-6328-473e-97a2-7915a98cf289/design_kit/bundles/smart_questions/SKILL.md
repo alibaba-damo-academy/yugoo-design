@@ -163,6 +163,29 @@ old settings or appending the new group automatically.
 For reconstruction, follow the shared contract's source-backed 5W1H method.
 Always describe the actual basis of a value; a non-empty answer is not user approval.
 
+## Organize follow-ups around decisions
+
+The main question list must itself carry the current task's core judgments,
+not merely introduce child topics. Reuse existing questions; deepen only where
+needed under the shared guidance below.
+
+Before opening another topic, identify the judgment its questions will help the
+reader make. A correction or new fact usually updates the original answer;
+another independently answerable question can remain in the same topic. Create
+a subtopic only when a more specific part of the parent deserves its own
+coherent discussion and reading location. An independent issue at the same
+level belongs alongside it. Follow the [topic hierarchy guidance](reference/artifact-contract.md#topic-hierarchy-and-follow-ups)
+for these choices, depth and preservation boundaries.
+
+Start from needs, purposes, situations and desired effects. Let proposed product
+concepts emerge as responses to those needs instead of presuming the product's
+own mechanism names in every question. Use an already established term when it
+is necessary to discuss the user's actual choice. A new message, another
+interview round, or a concept that can be subdivided does not by itself justify
+another navigation node. Retain the user's saved names, reading order and
+structure when continuing; explain a consequential reorganization rather than
+silently replacing it.
+
 ## Persistence and close-out
 
 The active Bundle executor (main Agent or Producer, selected by execution.mode) maintains

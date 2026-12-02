@@ -63,8 +63,9 @@ let onNotificationError = (_message: string) => {}
 let onNotice = (_message: string) => {}
 let lastNotificationFailure: string | undefined
 type SavedContinuation = { eventId: string; commit?: string; status: string; retryable: boolean }
-async function rpc<T>(method: string, params = {}): Promise<T> {
-  const response = await fetch(transport.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', ...transport.headers }, body: JSON.stringify({ method, params }) })
+async function rpc<T>(method: string, params = {}, requestedSignal?: AbortSignal): Promise<T> {
+  // A browser deadline abandons local reads without stopping their server work.
+  const response = await fetch(transport.endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json', ...transport.headers }, body: JSON.stringify({ method, params }), signal: requestedSignal })
   const result = await response.json()
   if (!response.ok) throw Object.assign(new Error(result.error ?? 'Companion request failed'), notificationDeliveryReceipt(result) ?? {})
   return result as T
@@ -123,7 +124,7 @@ const runtime: DesignRuntime = {
   nativePanels,
   readReviewPolicy: () => rpc('readReviewPolicy'),
   updateReviewPolicy: (_session, policy) => rpc('updateReviewPolicy', {policy}),
-  readWorkspace: createWorkspacePollReader((_session, knownRevision) => rpc('readWorkspace', { knownRevision, includeConversation: false })),
+  readWorkspace: createWorkspacePollReader((_session, knownRevision) => rpc('readWorkspace', { knownRevision, includeConversation: false, presentationOnly: true })),
   readGraph: () => rpc('readGraph'),
   readKnowledgeStatus: () => rpc('knowledgeStatus'),
   retryKnowledge: () => rpc('retryKnowledge'),
@@ -145,6 +146,7 @@ const runtime: DesignRuntime = {
   },
   readArtifact: (_session, path, revision, scope) => rpc('readArtifact', { path, revision, scope }),
   readBinaryArtifact: (_session, path, revision, scope) => rpc('readBinaryArtifact', { path, revision, scope }),
+  resolveMediaArtifact: (_session, path, revision, signal) => rpc('resolveMediaArtifact', { path, revision }, signal),
   readExecutionLog: (_session, runId, afterSeq, target) => rpc('readExecutionLog', { runId, afterSeq, ...target }),
   sendPrompt: async (_session, text, requestId, saved) => {
     const savedNotification = saved !== undefined
@@ -158,8 +160,8 @@ const runtime: DesignRuntime = {
         if (!panel.saving && lastNotificationFailure !== undefined && panel.error === lastNotificationFailure) setSaving(false)
         lastNotificationFailure = undefined
         onNotificationError('')
-        onNotice(notice)
       }
+      onNotice(notice)
       requestLivePoll()
     } catch (error) {
       if (savedNotification) {
@@ -194,17 +196,47 @@ const CONVERSATION_CSS = `
       .companion-conversation .companion-conversation-hint{padding:8px 16px;margin:0}
       .companion-sync-status{display:flex;align-items:center;gap:6px;background:var(--ds-fill-2,Canvas);border-bottom:1px solid var(--ds-border-default,ButtonBorder);flex-shrink:0}
       .companion-sync-status .companion-spinner{margin-right:0;flex-shrink:0}
+      .companion-prose{min-width:0;line-height:1.65;overflow-wrap:break-word}
+      .companion-prose>:first-child{margin-top:0}.companion-prose>:last-child{margin-bottom:0}
+      .companion-prose p,.companion-prose ul,.companion-prose ol,.companion-prose blockquote,.companion-prose pre,.companion-table-scroll{margin:0 0 .8em}
+      .companion-prose :is(h1,h2,h3,h4,h5,h6){margin:1em 0 .45em;line-height:1.35;color:var(--ds-text-primary)}
+      .companion-prose h1{font-size:1.35em}.companion-prose h2{font-size:1.2em}.companion-prose h3{font-size:1.08em}
+      .companion-prose ul,.companion-prose ol{padding-inline-start:1.65em}.companion-prose li+li{margin-top:.25em}
+      .companion-prose a{color:var(--ds-notice-text-primary,LinkText);text-decoration:underline}
+      .companion-prose blockquote{padding-inline-start:.9em;border-inline-start:3px solid var(--ds-border-default);color:var(--ds-text-secondary)}
+      .companion-prose code{font-family:var(--ds-font-code,monospace);font-size:.9em;border-radius:4px;background:var(--ds-fill-2);padding:.1em .3em}
+      .companion-prose pre{max-width:100%;overflow:auto;padding:.8em 1em;border:1px solid var(--ds-border-default);border-radius:6px;background:var(--ds-fill-2)}
+      .companion-prose pre code{background:none;padding:0;white-space:pre}.companion-prose img{max-width:100%}
+      .companion-table-scroll{max-width:100%;overflow-x:auto;border:1px solid var(--ds-border-default);border-radius:6px}
+      .companion-prose table{border-collapse:collapse;width:100%;text-align:start;overflow-wrap:normal}
+      .companion-prose :is(th,td){padding:.45em .7em;vertical-align:top;border-bottom:1px solid var(--ds-border-default);line-height:1.5}
+      .companion-prose th{text-align:inherit;background:var(--ds-fill-2);font-weight:600}
+      .companion-prose tr:last-child td{border-bottom:0}
+      .companion-part{margin:.35em 0;padding:.55em .8em;border:1px solid var(--ds-border-default);border-radius:6px;font-size:13px;overflow-wrap:anywhere}
+      .companion-custom-disclosure>summary{list-style:none}.companion-custom-disclosure>summary::-webkit-details-marker{display:none}
+      .companion-disclosure-icon{display:inline-block;vertical-align:-2px;margin-right:6px;transform:rotate(-90deg)}.companion-custom-disclosure[open]>summary>.companion-disclosure-icon{transform:rotate(0deg)}
+      .companion-part summary{cursor:pointer}.companion-tool-command-summary{font-family:var(--ds-font-code,monospace);display:inline-block;max-width:calc(100% - 1em);vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-inline:.5em;color:var(--ds-text-secondary)}.companion-tool-details section+section{margin-top:.75em}.companion-tool-details strong{font-weight:500}.companion-tool-details pre{max-height:20em;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;margin:.35em 0 0;padding:.5em;background:var(--ds-fill-2,Canvas);border-radius:4px;font:12px/1.5 var(--ds-font-code,monospace)}.companion-tool-details p{margin:.35em 0;color:var(--ds-text-secondary)}.companion-tool-row,.companion-document header{display:flex;align-items:baseline;justify-content:space-between;gap:.75em}
+      .companion-part small{color:var(--ds-text-secondary)}.companion-part small[data-outcome=failed]{color:var(--ds-danger)}
+      .companion-part-body{margin-top:.5em;white-space:pre-wrap}.companion-document button{font:inherit;color:var(--ds-notice-text-primary,LinkText);cursor:pointer}
+      .companion-thinking{display:flex;flex:none;align-items:center;gap:6px;margin:0;padding:8px 16px;color:var(--ds-text-secondary,CanvasText);font-size:12px}
+      .companion-thinking .companion-spinner{margin:0}
       .companion-conversation-history{flex:1;min-height:0;overflow:auto;padding:0 16px;overflow-anchor:none}
+      .companion-message-deliveries{padding:8px 16px;border-top:1px solid var(--ds-border-default);flex-shrink:0;font-size:12px;line-height:1.5}
+      .companion-message-deliveries>strong{font-weight:500}
+      .companion-message-deliveries>ul{list-style:none;margin:4px 0 0;padding:0;max-height:136px;overflow:auto}
+      .companion-message-deliveries li+li{margin-top:8px}
+      .companion-delivery-text{margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+      .companion-delivery-states{display:flex;flex-wrap:wrap;gap:4px 12px;color:var(--ds-text-secondary)}
       ${CONVERSATION_ACTIVITY_CSS}
       .companion-native-question{border:1px solid var(--ds-border-default,ButtonBorder);border-radius:8px;padding:12px;margin:10px 0;background:var(--ds-bg-white,Canvas);color:var(--ds-text-primary,CanvasText)}
       .companion-native-question ul{padding-left:20px;margin:10px 0}
       .companion-native-question li{margin:8px 0}
       .companion-native-question li p{color:var(--ds-text-secondary,GrayText);margin:3px 0;font-size:12px}
       .companion-native-question small{display:block;color:var(--ds-text-secondary,GrayText);line-height:1.5}
-      .companion-conversation form{padding:12px;border-top:1px solid var(--ds-border-default,ButtonBorder);display:flex;flex-direction:column;gap:8px}
-      .companion-input-shell{border:1px solid var(--ds-border-default,ButtonBorder);border-radius:16px;padding:10px;background:var(--ds-bg-white,Canvas);display:flex;flex-direction:column;gap:6px;min-width:0;transition:border-color .15s,box-shadow .15s}
-      .companion-input-shell:focus-within{border-color:var(--ds-brand-light-bg-default,Highlight);box-shadow:0 0 0 2px color-mix(in srgb,var(--ds-brand-bg-default,Highlight) 7%,transparent)}
-      .companion-conversation textarea{resize:vertical;box-sizing:border-box;width:100%;min-height:64px;max-height:180px;border:0;border-radius:0;padding:2px;background:transparent;font:inherit;outline:none}
+      .companion-conversation form{padding:12px var(--ds-space-4,16px);border-top:1px solid var(--ds-border-default,ButtonBorder);display:flex;flex-direction:column;gap:8px}
+      .companion-input-shell{border:1px solid var(--ds-border-default,ButtonBorder);border-radius:12px;padding:10px 12px;background:var(--ds-bg-white,Canvas);display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .15s,box-shadow .15s}
+      .companion-input-shell:focus-within{border-color:var(--ds-brand-bg-default,Highlight);box-shadow:0 0 0 2px color-mix(in srgb,var(--ds-brand-bg-default,Highlight) 7%,transparent)}
+      .companion-conversation textarea{resize:none;box-sizing:border-box;width:100%;border:0;border-radius:0;padding:2px 0;background:transparent;color:var(--ds-text-primary,CanvasText);font:inherit;font-size:var(--ygd-panel-text-size,14px);line-height:1.6;outline:none}
       .companion-composer-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
       .companion-composer-actions button{min-height:32px;border:1px solid var(--ds-border-default,ButtonBorder);border-radius:6px;padding:6px 10px;font-size:12px;line-height:18px}
       .companion-conversation button[type=submit]{flex-shrink:0;background:var(--ds-brand-bg-default,Highlight);border-color:var(--ds-brand-bg-default,Highlight);color:var(--ds-static-white,#fff)}
@@ -625,6 +657,7 @@ function App() {
     <main className="companion-main">
       <div className="companion-content" style={{ '--chat-width': `${chatWidth}%` } as CSSProperties}>
       {!trialPanelPage && !designOnly && <Conversation locale={locale} hostLabel={currentHostLabel()} value={conversation} thread={thread} visible={conversationVisible} attempts={workspace?.executionAttempts}
+        panels={workspace?.design} onOpenPanel={skill => trialControls.current?.selectPanel?.(skill)}
         readExecutionLog={(runId, afterSeq) => runtime.readExecutionLog(thread!, runId, afterSeq)}
         onClose={() => { setConversationOpen(false); document.querySelector<HTMLButtonElement>('.companion-sidebar-action')?.focus() }} send={text => runtime.sendPrompt(thread!, text)}
         beforeComposer={conversationVisible && advisoryInbox} continuation={conversationVisible && continuationBar} />}

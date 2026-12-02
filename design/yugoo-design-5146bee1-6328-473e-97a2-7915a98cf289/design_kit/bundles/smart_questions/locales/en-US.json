@@ -8,8 +8,9 @@
   "answer": "Answer",
   "detail": "Additional context",
   "skip": "Skip",
-  "rounds": "Question rounds",
-  "roundTitle": "Round title",
-  "roundDescription": "Round description",
-  "appBasics": "App basics"
+  "rounds": "Product topics",
+  "roundTitle": "Topic title",
+  "roundDescription": "Topic introduction",
+  "appBasics": "App basics",
+  "parentRound": "Parent topic"
 }

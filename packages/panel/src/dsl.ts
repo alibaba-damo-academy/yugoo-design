@@ -1,6 +1,10 @@
 /** Browser-safe re-export of the core-owned declarative panel compiler. */
 export {
   parsePanelManifest,
+  relatedRecordBindingIssues,
+  mediaRecordBindingIssues,
+  relatedIdentityFields,
+  relatedRecordNode,
   localizePanelManifest,
   panelMessagesForLocale,
   validatePanelManifest,

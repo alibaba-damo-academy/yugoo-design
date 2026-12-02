@@ -19,6 +19,12 @@ subsequent calls return that same record with `current: true`. Ordinary saves ke
 its identity. `copy` explicitly creates a new independent identity while preserving
 Bundle runtime names and data paths. Created and imported sources use the same editor.
 
+Instance reads and lists may include `freshness`, a read-only comparison with
+installed source content. Hosts without that comparison report `unverified`;
+older projections may omit it. This metadata never gates editing, copying or saving.
+The optional saved `baseline` records captured source provenance and passes through
+the same instance projection without changing the working copy.
+
 Kit membership and order belong only to `kit.yaml`; the runtime generates one
 model catalog from the loaded Bundles. Mindset retains domain methods without
 a second membership list. Mounts select stable Bundle identities. A mounted local Bundle reads its

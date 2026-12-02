@@ -294,7 +294,7 @@ test('the current Research release coexists with retained 1.0 content and its Ki
   assert.throws(() => design.registerBundleContent({ ...newContent, skill: { ...newContent.skill, version: '1.0' } }), /immutable Bundle version conflict/, 'a version collision still fails')
 
   const kit = await loadDesignKit(contentNodeFs, packageRoot, { sourceId })
-  assert.equal(kit.version, '1.2')
+  assert.equal(kit.version, '1.3')
   assert.equal(kit.skills.find(skill => skill.name === 'research').version, '1.1')
   assert.equal(kit.skills.find(skill => skill.name === 'flow_design').version, '1.1')
   assert.ok(kit.skills.filter(skill => !['research', 'flow_design'].includes(skill.name)).every(skill => skill.version === '1.0'))

@@ -213,9 +213,15 @@ settles its Bundle. Do not hide failure by substituting another file.
 | `design_delegate` | Native child spawn, followed by exact run/target registration |
 | `read_skill_resource` | Read the referenced file under returned Bundle resources |
 | `list`, `read`, `write`, `edit` and worker artifact tools | Native filesystem tools on the same Design Files project |
-| `run_skill_script` | Native shell, run the actual Bundle script with its documented file-path arguments; use Design Files as cwd |
+| `run_skill_script` | From the Design Files directory, run the pinned Bundle script using its documented arguments and stdin format. Capture stdout according to its contract. |
 | `design_validate` | Packaged `validate --project … --skill … --scope …` |
 | `design_publish`, `design_finish` | `finishNativeRun` for a Producer, `finishMainBundle` for main execution; state scope preserves the same handoff |
+
+The host tool's `input_file`, `input_context` and `output_file` describe how
+the host supplies bytes and collects results. On the shell, pass path flags
+only when the script defines them. When transforming a file via stdin/stdout,
+capture artifact output in a sibling temporary file and replace the target
+only after success. Keep validator diagnostics separate from artifact output.
 
 These mappings adapt execution, not the Bundle's schema, generation method or
 validation criteria. Native permissions remain authoritative. Never disable
@@ -392,6 +398,13 @@ pin immutable historical Git commits. Read only that checkpoint, not live files;
 historical results cannot become current advice, Clarity, or KAG observations.
 WorkBuddy requests also pin committed evidence for Agent-initiated preparation;
 follow each exact request's checkpoint and `design_git_read` pagination contract.
+Keep combined visible output bounded when batching source pages; printing whole
+MCP wrappers or many complete replies together can clip otherwise valid results.
+Use the Host's existing same-run result retention, when available, to display
+missing relevant text without repeating original reads. Retain exact source pins
+and ranges, and only reuse text actually displayed. Stored replies or
+`page.complete` alone do not prove that omitted text was seen. Preserve the
+evidence necessary for each finding and follow only the returned `nextOffset`.
 Pass `userContext` with the current user request, relevant requests to simplify
 or defer, and concrete work still being edited. Do not invent user preferences.
 Observed running targets are not exclusions: an Agent can still be alive after
@@ -400,10 +413,18 @@ in-progress output as complete. Report any coverage limitation separately to the
 parent; when that editing scope clears, check for a follow-up review even if the
 file revision did not change.
 The response supplies short request references. Reviewers use `readReview` with
-their exact `reviewId` and `connection` to obtain the full prompt and schema;
+their exact `reviewId` and `connection` to obtain the full prompt, schema and pinned input (omit `view`, or use `view: "full"`);
 the parent need not read or rewrite them. Native reviewer requests supply KAG
 query pins rather than preloading graph contents; use the existing pinned
 knowledge query and source-file readers for the evidence actually needed.
+A request may supply related original-source locators from bounded pinned graph
+queries. These are unread candidates, not read receipts or verified Design facts;
+semantic or Agent relationships do not establish source authority. Verify useful
+locators through the ordinary pinned source reader. A JSON pointer is not a text
+page offset. Partial/empty candidates preserve your existing scoped discovery;
+do not infer no dependencies, reread every file, or require an index refresh.
+Previously observed original excerpts, when supplied separately, still carry
+current-source validation and do not reuse old review conclusions.
 The reviewer starts from the project file directory and its profile's question,
 selects relevant sources and follows references as needed. Complete each source
 page it relies on, preserving the request's pins; reading every project file,
@@ -423,19 +444,46 @@ boundary and this request assignment on first binding; an old task or READY
 probe cannot become a new Reviewer, even when it belongs to the same session.
 Exact already-bound historical evidence remains readable after reopening.
 Launch independent children together when
-the host supports it. Use one `bindReviewRuns` call with
+the host supports it. On Codex Desktop, forward each actual launch locator and
+review ID to the same child with one native follow-up as soon as spawn returns.
+Skip the follow-up when the host already supplies the child with its exact locator.
+After its successful request read the reviewer uses `design_bind_review` and
+the returned `nativeRun` to submit; a settled request needs no further work.
+The parent can continue as soon as it hands over the launch receipts.
+
+For hosts where main owns binding, use one `bindReviewRuns` call with
 `{bindings:[{reviewId,nativeRun},...]}` for the exact native launch results;
 `nativeRun` can contain just the actual `runId` (or, for `host=codex` only, an exact launch reference
 as above); the service fills paths and verifies native evidence. Do not send
 reviewers to scan logs for their identity. Inspect per-entry errors: partial
 success is possible, and successful bindings must not be relaunched. Never guess
-the latest log path. The child reads the registered binding from `readReview`
-before submission, eliminating a separate parent message carrying that binding.
-It may read evidence while binding is pending. If still unbound when ready to
+the latest log path. After the first full request read, the child checks the registered binding with
+`readReview({reviewId, view: "status"})` before submission, eliminating a separate
+parent message carrying that binding. This compact read returns current request
+status, source pins, revision, changed/superseded flags and the actual `nativeRun`;
+it does not repeat the method, schema or evidence, and cannot establish initial
+full-request consumption. If the full request was unavailable or lost, explicitly
+read `view: "full"` again. Staleness never silently expands a status read into a
+full request or authorizes an automatic restart.
+Before investigation or binding, require a parseable full response containing
+the complete prompt, schema and input pins. A successful MCP call, nested wrapper,
+truncation marker or `READ_OK` text is not proof of consumption. If required
+material is missing or clipped, stop and report the transport failure to the
+parent; do not continue reasoning, submit from partial material, scan logs or
+start repeated model attempts. A later complete native receipt must still meet
+the existing child identity, lineage and current-service boundaries.
+If the session's already-loaded MCP schema lacks `view`, use the existing
+[Common bridge](#common-bridge) CLI fallback for this later read with request
+`{"method":"readReview","params":{"reviewId":"<exact reviewId>","view":"status"}}`
+and the same exact connection. Do not reload global Host configuration. The CLI
+status receipt does not replace the first successful full MCP read used to
+verify a native child's assignment.
+It may read evidence while binding is pending. On parent-bound hosts, if still unbound when ready to
 submit, report the pending binding and yield; do not poll or claim success.
 If that same child has already yielded for binding (or ended without submitting),
 after successful binding use one native follow-up/resume to tell it to read its
-registered request and submit. Reuse the same child, not a new spawn. This is
+registered binding with `view: "status"` and submit using its already-read schema.
+Reuse the same child, not a new spawn. This is
 recovery for an early finish, not a mandatory message for every running reviewer.
 If the request is superseded or its revision changed, report that limitation;
 do not present the old assessment as current. A reviewer

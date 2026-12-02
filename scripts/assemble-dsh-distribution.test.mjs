@@ -41,25 +41,25 @@ test('DSH distribution uses a compatible Host range without changing development
     const peers = Object.fromEntries(Object.entries(packed.peerDependencies).filter(([name]) => name.startsWith('@deepseek-ai/dsh-')))
     const nativeExecutor = '@deepseek-ai/dsh-tool-executor-native'
     if (Object.hasOwn(peers, nativeExecutor)) {
-      assert.equal(peers[nativeExecutor], '0.2.2-rc.3')
+      assert.ok(satisfies('0.2.2-rc.3', peers[nativeExecutor]))
       assert.equal(packed.peerDependenciesMeta[nativeExecutor].optional, true)
       const optionalContract = { name: packed.name, peerDependencies: { [nativeExecutor]: peers[nativeExecutor] }, peerDependenciesMeta: packed.peerDependenciesMeta }
       await assertRequiredPeers(optionalContract, () => { throw Object.assign(new Error('Peer absent'), { code: 'PEER_NOT_FOUND' }) }, satisfies)
       await assertRequiredPeers(optionalContract, () => '0.2.2-rc.3', satisfies)
-      await assert.rejects(assertRequiredPeers(optionalContract, () => '0.2.1-rc.3', satisfies), /incompatible peer/)
+      await assert.rejects(assertRequiredPeers(optionalContract, () => '0.3.0', satisfies), /incompatible peer/)
       delete peers[nativeExecutor]
     }
     assert.ok(Object.keys(peers).length > 0)
     for (const [name, range] of Object.entries(peers)) {
-      assert.equal(range, '0.2.0-rc.2 || ^0.2.1-rc.3')
+      assert.equal(range, original.peerDependencies[name])
       assert.equal(original.devDependencies[name], '0.2.0-rc.2', 'trial metadata does not replace the development SDK')
     }
     const hostContract = { name: packed.name, peerDependencies: peers }
-    for (const version of ['0.2.0-rc.2', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.1-rc.6', '0.2.1', '0.2.2']) {
+    for (const version of ['0.1.7-alpha.1', '0.1.7-rc.2', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-alpha.1', '0.2.1-rc.2', '0.2.2-rc.1', '0.2.3-alpha.1', '0.2.1-rc.3', '0.2.1-rc.4', '0.2.1-rc.5', '0.2.1-rc.6', '0.2.1', '0.2.2']) {
       await assertRequiredPeers(hostContract, () => version, satisfies)
       await assertRequiredPeers(hostContract, () => version, (v, r) => satisfies(v, r, { includePrerelease: true }))
     }
-    for (const wrongVersion of ['0.2.0-rc.1', '0.2.0-rc.3', '0.2.1-rc.2', '0.3.0', '1.0.0']) {
+    for (const wrongVersion of ['0.1.6-alpha.2', '0.1.6', '0.1.7-alpha.0', '0.3.0-rc.1', '0.3.0', '1.0.0']) {
       for (const check of [satisfies, (v, r) => satisfies(v, r, { includePrerelease: true })]) {
         await assert.rejects(assertRequiredPeers(hostContract, () => wrongVersion, check), /incompatible peer/)
       }

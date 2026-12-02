@@ -8,6 +8,23 @@ import { createCompanionReviews } from '../src/reviews.mjs'
 import { fork } from 'node:child_process'
 import { createHash } from 'node:crypto'
 
+test('review registry lifecycle evicts inactive observers after durable settlement', async () => {
+  const f = await fixture(), active = new Map()
+  const runId = '00000000-0000-4000-8000-000000000095'
+  try {
+    await callCompanion(f.server.connectionPath, { method: 'savePanel', params: { skill: 'smart_questions', state: { questions: {} }, eventId: 'observer-lifecycle' } })
+    const api = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId,
+      onActiveReviewRunsChanged(ids) { for (const id of active.keys()) if (!ids.has(id)) active.delete(id) } })
+    const { reviewId } = await api.prepareReview({ profile: 'alignment', userContext: 'Observer lifecycle fixture' })
+    const nativeRun = { runId, parentRunId: threadId, transcriptPath: join(f.root, 'opaque-child-locator.jsonl') }
+    await api.bindReviewRun({ reviewId, nativeRun })
+    active.set(runId, { cached: true })
+    await api.submitReview({ reviewId, nativeRun, result: { schemaVersion: 1, questions: [] } })
+    assert.equal(active.size, 0)
+    assert.equal((await api.readReview({ reviewId })).status, 'completed')
+  } finally { await f.close() }
+})
+
 test('default batch selects independent GRA without a second clarity evaluation, reuses same evidence despite paraphrased context',async()=>{
  const f=await fixture()
  const call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
@@ -172,8 +189,14 @@ test('scope A to B to A creates a current request instead of reusing superseded 
   }
 })
 
-test('review reminders are derived, scope-aware and distinguish native termination from results', async () => {
-  const f=await fixture()
+test('review reminders are derived, scope-aware and distinguish native termination from results', async t => {
+  // Publications can legitimately dispatch automatic GRA while these reads run.
+  // Keep that event channel separate from a foreground conversation wakeup.
+  const foregroundMessages = [], reviewEvents = []
+  const f=await fixture({serverOptions:{connection:{threadId,
+    async send(text) { foregroundMessages.push(text); return {accepted:true,threadId} },
+    async sendEvent(text) { reviewEvents.push(text); return {accepted:true,threadId} },
+  }}})
   try {
     const call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
     const saved=await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'start'})
@@ -236,7 +259,9 @@ test('review reminders are derived, scope-aware and distinguish native terminati
     const after=await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'after-review-failure'})
     assert.match(after.reviewStatusError,/files remain saved/)
     assert.ok(await f.server.project.store.read('smart_questions'))
-    assert.equal(f.messages.length,0,'review reads never wake foreground')
+    assert.equal(foregroundMessages.length,0,'review reads never wake foreground')
+    for (const text of reviewEvents) assert.match(text,/Background GRA rule notice/)
+    t.diagnostic(`Scheduled GRA events: ${reviewEvents.length}; foreground wakeups: ${foregroundMessages.length}`)
   } finally {await f.close()}
 })
 

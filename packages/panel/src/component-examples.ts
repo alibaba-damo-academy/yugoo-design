@@ -1,5 +1,6 @@
 /** Trusted, synthetic interaction examples; not a second component registry. */
 import { stringify } from 'yaml'
+import { parsePanelManifest } from './dsl.ts'
 import { PANEL_COMPONENT_CATALOG, type ComponentKind, type ComponentNode, type PanelManifest } from './dsl.ts'
 
 export type ComponentExampleLocale = 'zh' | 'en'
@@ -7,6 +8,7 @@ export interface PanelComponentExample {
   readonly panelYaml: string
   readonly sample: Record<string, unknown>
   readonly artifacts: Readonly<Record<string, string>>
+  readonly owners?: Readonly<Record<string, { panelYaml: string; sample: Record<string, unknown> }>>
   readonly previewLayout: 'inline' | 'navigation' | 'workspace'
   /** Finite documentation transcript, never a real Host execution reference. */
   readonly logEntries?: readonly { seq: number; timestamp: number; eventType: 'message' | 'search' | 'synthesize'; message: string }[]
@@ -17,6 +19,7 @@ const TITLES: Record<ComponentKind, string> = {
   stack: '纵向布局', tabs: '页签布局', panel_workspace: '侧栏工作区',
   text_block: '说明文字', schema_field: '单字段编辑', structured_data: '结构化数据',
   record_form: '记录表单', related_records: '关联记录',
+  record_media: '素材与剪辑预演',
   grouped_records: '分组记录', nested_collection: '嵌套集合', related_artifacts: '关联产物', artifact_gallery: '产物浏览',
   question_list: '问题清单', question_rounds: '轮次导航', question_workspace: '问题工作区',
   relation_matrix: '关系矩阵', mind_map: '思维图', bpmn_canvas: '流程图', lifecycle_canvas: '生命周期图',
@@ -24,6 +27,7 @@ const TITLES: Record<ComponentKind, string> = {
   record_workspace: '记录工作区', record_board: '记录卡片', document_workspace: '文档工作区',
   execution_log: '运行日志', artifact_workspace: '产物工作区', diagram_workspace: '流程工作区',
   canvas_workspace: '白板工作区', preview_workspace: '效果预览工作区', navigation_workspace: '导航地图',
+  related_record_workspace: '跨面板关联记录',
   record_inspector: '记录详情', record_preview: '记录预览', record_related_editor: '关联记录编辑',
   math_document: '数学表达与解释', data_table: '数据表格', relation_graph: '关系画布', reference_graph: '引用画布', record_matrix: '记录矩阵', record_artifact: '记录产物',
 }
@@ -40,9 +44,52 @@ export function panelComponentCategory(kind: ComponentKind): 'layout' | 'data' |
 }
 
 /** Return undefined rather than fabricate a working standalone preview. */
-export function createPanelComponentExample(kind: ComponentKind, locale: ComponentExampleLocale): PanelComponentExample | undefined {
+export function createPanelComponentExample(kind: ComponentKind, locale: ComponentExampleLocale, variant?: 'singleton-parent'): PanelComponentExample | undefined {
   const zh = locale === 'zh'
   const text = (chinese: string, english: string) => zh ? chinese : english
+  if (kind === 'related_record_workspace') {
+    const source: PanelManifest = { version: 1, panel_kind: 'document',
+      sections: [{ id: 'items', title: text('主题', 'Topics'), add_mode: 'none' }],
+      fields: [{ key: 'title', label: text('主题', 'Topic'), control: 'text', applies_to: ['items'] }],
+      ui: { id: 'topics', component: 'record_workspace', sources: ['items'], children: [
+        { id: 'overview', component: 'record_inspector', children: [{ id: 'related', component: kind, source: 'items', title: text('候选材料', 'Candidate Materials'),
+          related: { panel_type: 'sample_materials', section_id: 'materials', reference_field: 'topic', editable_fields: ['observation'] } }] },
+      ] } }
+    const target: PanelManifest = { version: 1, panel_kind: 'document',
+      sections: [{ id: 'materials', title: text('材料', 'Materials'), order: 'material_order', add_mode: 'none' }],
+      fields: [
+        { key: 'title', label: text('名称', 'Name'), control: 'text', applies_to: ['materials'] },
+        { key: 'topic', label: text('主题', 'Topic'), control: 'record_select', readonly: true, options_from_panel: { panel_type: 'component_example', section_id: 'items' }, applies_to: ['materials'] },
+        { key: 'observation', label: text('审阅意见', 'Review'), control: 'textarea', applies_to: ['materials'] },
+        { key: 'excerpt', label: text('材料摘录', 'Source excerpt'), control: 'textarea', readonly: true, applies_to: ['materials'] },
+      ], ui: { id: 'form', component: 'record_form', source: 'materials' } }
+    parsePanelManifest(stringify(source)); parsePanelManifest(stringify(target))
+    return { panelYaml: stringify(source), sample: { items: { a: { title: text('准备阅读材料', 'Prepare reading materials') }, b: { title: text('后续计划', 'Follow-up plan') } } }, artifacts: {}, previewLayout: 'workspace',
+      owners: { sample_materials: { panelYaml: stringify(target), sample: { material_order: ['two', 'one', 'other'], materials: {
+        one: { title: text('正文草案', 'Draft text'), topic: 'a', observation: text('确认内容后补充修改意见。', 'Review the content and record changes.') },
+        two: { title: text('替代版本', 'Alternative'), topic: 'a', observation: '', excerpt: Array.from({ length: 12 }, (_, index) => text(`材料摘录 ${index + 1}：阅读原文、比较表达，并在审阅意见中确认需要保留或改写的内容。`, `Source excerpt ${index + 1}: Read the original, compare the wording, and use the review to confirm what to keep or revise.`)).join('\n\n') },
+        other: { title: text('后续材料', 'Next material'), topic: 'b', observation: '' },
+      } } } } }
+  }
+  if (variant === 'singleton-parent') {
+    if (kind !== 'record_workspace') return undefined
+    const base = createPanelComponentExample(kind, locale)!
+    const manifest = parsePanelManifest(base.panelYaml)
+    manifest.sections = [{ id: 'projects', title: text('项目', 'Projects'), add_mode: 'none',
+      form: { header: { variant: 'detail', title: { field: 'title', editable: true } } } },
+      ...manifest.sections.map(section => section.id === 'items' ? { ...section, navigation: 'contextual' as const, add_mode: 'context' as const, order: 'item_order' } : section)]
+    manifest.fields = [...manifest.fields.map(field => ['title', 'description'].includes(field.key)
+      ? { ...field, applies_to: [...field.applies_to ?? [], 'projects'] } : field),
+      { key: 'project', label: text('所属项目', 'Project'), control: 'record_select', options_from_section: 'projects', applies_to: ['items'] }]
+    manifest.ui = { ...manifest.ui!, sources: ['projects', 'items'],
+      singleton_parent: { source: 'projects', children: [{ section: 'items', reference: 'project' }] } }
+    const items = base.sample.items as Record<string, Record<string, unknown>>
+    for (const item of Object.values(items)) item.project = 'example'
+    return { ...base, panelYaml: stringify(manifest), sample: { ...base.sample,
+      projects: { example: { title: text('阅读计划', 'Reading plan'), description: text('确认整份计划的目标。', 'Confirm the goal of the complete plan.') } },
+      item_order: Object.keys(items),
+    } }
+  }
   const note: ComponentNode = { id: 'note', component: 'text_block', text: text('这是固定样例，可以切换视图或展开内容；不会修改真实设计。', 'This fixed example supports navigation and expansion without changing a real design.') }
   const field: ComponentNode = { id: 'name', component: 'schema_field', title: text('名称', 'Name'), path: 'name', control: 'text' }
   const form: ComponentNode = { id: 'form', component: 'record_form', source: 'items' }
@@ -83,6 +130,7 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     case 'reference_graph': ui = { ...workspace(inspector), sources: ['items', 'notes'], children: [{ id: 'references', component: kind, references: { nodes: [{ source: 'items', label_field: 'title', description_field: 'description' }, { source: 'notes', label_field: 'title' }], links: [{ source: 'notes', field: 'owner', target: 'items', label: text('属于', 'Belongs To') }] } }, inspector] }; break
     case 'data_table': ui = workspace({ id: 'table', component: kind, source: 'items', table: { field: 'table' } }); break
     case 'record_matrix': ui = workspace({ id: 'matrix', component: kind, source: 'items', matrix: { field: 'cells', row: 'material', column: 'progress', value: 'value' } }); break
+    case 'record_media': ui = workspace({ id: 'media', component: kind, source: 'items', media: {file:'file'}, description: text('通过真实宿主的受限媒体读取器查看已关联素材。', 'Open linked media through the native Host scoped reader.') }); ui = {...ui, children: [...ui.children!, inspector]}; break
     case 'record_artifact': ui = workspace({ id: 'artifact', component: kind, source: 'items', artifact: { field: 'file' } }); break
     case 'artifact_workspace': ui = { id: 'artifacts', component: kind, sidebar_icon: 'search', artifacts: {
       records_path: 'reports', show_ids: true, title_field: 'title', file_field: 'file', artifact_kind: 'report',
@@ -175,6 +223,13 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     manifest.fields = [...manifest.fields, { key: 'cells', label: text('阅读进度', 'Reading Progress'), control: 'rows', applies_to: ['items'], columns: [{ key: 'material', label: text('材料', 'Material'), control: 'text' }, { key: 'progress', label: text('阶段', 'Stage'), control: 'text' }, { key: 'value', label: text('进度', 'Progress'), control: 'text' }] }]
     items.first!.cells = [{ material: text('文章', 'Articles'), progress: text('计划', 'Planned'), value: '3' }, { material: text('文章', 'Articles'), progress: text('完成', 'Completed'), value: '2' }, { material: text('书籍', 'Books'), progress: text('计划', 'Planned'), value: '1' }, { material: text('书籍', 'Books'), progress: text('完成', 'Completed'), value: '1' }]
   }
+  if (kind === 'record_media') {
+    manifest.fields = [...manifest.fields, {key:'file',label:text('素材','Media'),control:'text',readonly:true,applies_to:['items']},
+      ...['start','end','rate','hold'].map(key=>({key,label:key,control:'number' as const,applies_to:['items']}))]
+    items.first!.file='component_example/artifacts/review.mp4';Object.assign(items.first!,{start:1,end:4,rate:1,hold:.5})
+    manifest.ui!.children![0]!.media!.timing={in:'start',out:'end',rate:'rate',hold:'hold'}
+    delete items.second!.file
+  }
   if (['record_artifact', 'diagram_workspace', 'canvas_workspace'].includes(kind)) {
     manifest.fields = [...manifest.fields, { key: 'file', label: text('文件', 'File'), control: 'artifact_ref', applies_to: ['items'] }]
     // Keep the document surface focused on a populated example, not an empty sibling.
@@ -188,7 +243,14 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     manifest.fields = [...manifest.fields, { key: 'id', label: text('编号', 'Record number'), control: 'text', readonly: true, hidden: true, applies_to: ['items'] }]
     items['WB-001'] = { ...items.first!, id: 'WB-001', file: 'component_example/scenes/WB-001.json' }
     delete items.first
-    sample.item_order = ['WB-001']
+    for (const [id, title, parent] of [
+      ['WB-002', text('资料整理', 'Organize materials'), 'WB-001'],
+      ['WB-003', text('访谈笔记', 'Interview notes'), 'WB-002'],
+      ['WB-004', text('后续想法', 'Further ideas'), undefined],
+    ] as const) items[id] = { id, title, file: `component_example/scenes/${id}.json`, ...(parent ? { parent } : {}) }
+    manifest.fields = [...manifest.fields, { key: 'parent', control: 'record_select', options_from_section: 'items', hidden: true, applies_to: ['items'] }]
+    ui.navigation_hierarchy = { field: 'parent', root_source: 'items', child_source: 'items' }
+    sample.item_order = ['WB-001', 'WB-002', 'WB-003', 'WB-004']
   }
   if (kind === 'diagram_workspace') {
     items.existing = { title: text('已有阅读流程', 'Existing reading flow'), description: text('此合成样例保留已有图，还没有节点补充说明。', 'This synthetic example keeps an existing diagram without step supplements.'), file: 'component_example/existing-reading.bpmn' }
@@ -229,9 +291,12 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
       points: [text('比较主题整理和标题检索。\n保留各自适用的场景。', 'Compare topic organization with title search.\nKeep the contexts in which each is useful.')] },
   } } }
   if (kind === 'record_workspace') {
+    manifest.sections[0]!.order = 'item_order'
+    manifest.sections[0]!.form!.reorder = true
     manifest.sections[0]!.form!.header!.show_id = true
     manifest.fields = [...manifest.fields, { key: 'id', label: text('编号', 'Record number'), control: 'text', readonly: true, hidden: true, applies_to: ['items'] }]
     sample.items = { 'REC-001': { ...items.first!, id: 'REC-001' }, 'REC-002': { ...items.second!, id: 'REC-002' } }
+    sample.item_order = ['REC-001', 'REC-002']
     const links = sample.links as Record<string, Record<string, unknown>>
     links.relation = { title: text('形成', 'Produces'), from: 'REC-001', to: 'REC-002', kind: text('关联', 'Related') }
   }
@@ -250,6 +315,7 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     'component_example/card.html': `<html><head><style>body{margin:0;padding:36px;font:16px/1.6 system-ui,sans-serif;background:#f6f4fa;color:#292333}article{max-width:480px;margin:auto;background:white;padding:28px;border:1px solid #e6e0ee;border-radius:12px}h1{font-size:24px;margin:0 0 12px}p{margin:0;color:#695f75}small{display:block;margin-top:24px;color:#663ae8}</style></head><body><article><h1>${text('阅读计划', 'Reading Plan')}</h1><p>${text('每天十五分钟，积累可回顾的知识。', 'Fifteen minutes a day to build reusable knowledge.')}</p><small>${text('固定组件样例', 'Fixed Component Example')}</small></article></body></html>`,
     'component_example/reading.bpmn': readingBpmn,
     'component_example/existing-reading.bpmn': readingBpmn,
+    ...Object.fromEntries(['WB-002', 'WB-003', 'WB-004'].map(id => [`component_example/scenes/${id}.json`, JSON.stringify({ elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} })])),
     'component_example/scenes/WB-001.json': JSON.stringify({ elements: [
       { id: 'reading-card', type: 'rectangle', x: 60, y: 60, width: 320, height: 140, angle: 0, strokeColor: '#663ae8', backgroundColor: '#f1eafd', fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: { type: 3 }, seed: 1, version: 1, versionNonce: 1, isDeleted: false, boundElements: null, updated: 1, link: null, locked: true },
       { id: 'reading-text', type: 'text', x: 88, y: 108, width: 264, height: 50, angle: 0, strokeColor: '#292333', backgroundColor: 'transparent', fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100, groupIds: [], frameId: null, roundness: null, seed: 2, version: 1, versionNonce: 2, isDeleted: false, boundElements: null, updated: 1, link: null, locked: true, text: text('阅读计划\n每天十五分钟', 'Reading Plan\nFifteen minutes each day'), originalText: text('阅读计划\n每天十五分钟', 'Reading Plan\nFifteen minutes each day'), fontSize: 20, fontFamily: 6, textAlign: 'left', verticalAlign: 'top', containerId: null, autoResize: true, lineHeight: 1.25 },

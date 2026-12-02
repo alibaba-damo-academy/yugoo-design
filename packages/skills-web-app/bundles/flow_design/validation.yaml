@@ -63,6 +63,13 @@ rules:
       non_empty_string: description
 
   # ---- validate_completion ----
+  - id: step_supplements_at_root
+    scope: [completion]
+    code: flow_design.misplaced_step_supplements
+    message: "Process {key} contains nodes or node_order that the step inspector cannot read."
+    repair_hint: "Merge the step records into root nodes and their IDs into root node_order. Preserve text and existing records, resolve ID collisions, and keep process_ref on each step."
+    check: { for_each_in_map: processes, fields_absent: [nodes, node_order] }
+
   - id: completed_artifact_ref
     scope: [completion]
     code: flow_design.incomplete

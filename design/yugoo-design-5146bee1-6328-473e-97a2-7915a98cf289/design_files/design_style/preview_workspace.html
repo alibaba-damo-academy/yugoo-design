@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>规则阅读与改写 · 语构设计系统</title>
+<link rel="stylesheet" href="./tokens.css">
+<style>
+*{box-sizing:border-box}body{margin:0;background:var(--ds-background);color:var(--ds-text);font-family:var(--ds-body-font);font-size:var(--ds-font-size-md);line-height:var(--ds-line-height)}
+main{max-width:840px;margin:auto;padding:var(--ds-space-5)}header{display:flex;align-items:center;justify-content:space-between;gap:var(--ds-space-3);border-bottom:1px solid var(--ds-border);padding-bottom:var(--ds-space-3)}
+h1,h2{font-size:var(--ds-font-size-md);font-weight:var(--ds-heading-weight);margin:0}h2{margin-bottom:var(--ds-space-2)}p{margin:0 0 var(--ds-space-3)}.context{color:var(--ds-text-secondary);font-size:var(--ds-font-size-xs);margin-top:var(--ds-space-3)}
+article{margin-top:var(--ds-space-5);border:1px solid var(--ds-border);border-radius:var(--ds-radius);padding:var(--ds-space-4)}article>header{border:0;padding:0;margin-bottom:var(--ds-space-4)}.id{font-size:var(--ds-font-size-xs);color:var(--ds-text-secondary)}
+.section{margin-top:var(--ds-space-4)}.field{padding:var(--ds-space-3);background:var(--ds-surface);border-radius:var(--ds-radius-sm)}
+button{font:inherit;color:inherit;min-height:32px;padding:0 var(--ds-space-3);border:1px solid var(--ds-border);border-radius:var(--ds-radius-sm);background:var(--ds-background);cursor:pointer}button:focus-visible,textarea:focus-visible{outline:2px solid var(--ds-primary);outline-offset:2px}.primary{background:var(--ds-primary);color:var(--ds-background);border-color:var(--ds-primary)}
+textarea{display:block;width:100%;min-height:120px;resize:vertical;font:inherit;line-height:var(--ds-line-height);color:var(--ds-text);background:var(--ds-background);border:1px solid var(--ds-border);border-radius:var(--ds-radius-sm);padding:var(--ds-space-3)}label{display:block;margin-bottom:var(--ds-space-2)}
+.actions{display:flex;justify-content:flex-end;gap:var(--ds-space-2);margin-top:var(--ds-space-3)}[hidden]{display:none!important}footer{margin-top:var(--ds-space-5);color:var(--ds-text-secondary);font-size:var(--ds-font-size-xs)}
+</style></head>
+<body><main>
+<header><h1>业务规则</h1><span class="id">Yugoo Design</span></header>
+<p class="context">样式参照 · 保留既有共享工作区的阅读层级与原位改写。下方操作只改变当前预览。</p>
+<article aria-labelledby="rule-title">
+<header><div><span class="id">BR-002</span><h2 id="rule-title">内容库更新不覆盖项目</h2></div><button id="edit" type="button">编辑</button></header>
+<div id="reading"><div class="section"><h2>适用条件</h2><p>项目已经采用一套完整设计定义，随后内容库中的同名方法发生变化。</p></div>
+<div class="section"><h2>规则</h2><p class="field" id="value">已有项目继续使用自己的完整定义；库更新不静默覆盖项目定制。</p></div>
+<div class="section"><h2>备注</h2><p>库内挂载读取Bundle身份的当前保存内容；已有项目是独立副本。独立定制某Bundle时，复制它并调整Kit挂载。对应F-002/F-011、BO-002/011/012、AC-002。</p></div></div>
+<form id="editing" hidden><label for="draft">规则</label><textarea id="draft"></textarea><div class="actions"><button id="cancel" type="button">取消</button><button class="primary" type="submit">保存</button></div></form>
+</article>
+<footer role="status" id="status">这份样式参照不写入设计文件；实际产品行为与页面在PG-001～006分别设计。</footer>
+</main><script>
+const reading=document.querySelector('#reading'),editing=document.querySelector('#editing'),edit=document.querySelector('#edit'),draft=document.querySelector('#draft'),value=document.querySelector('#value'),status=document.querySelector('#status');
+function finish(){reading.hidden=false;editing.hidden=true;edit.hidden=false;edit.focus()}
+edit.addEventListener('click',()=>{draft.value=value.textContent;reading.hidden=true;editing.hidden=false;edit.hidden=true;draft.focus()});
+document.querySelector('#cancel').addEventListener('click',()=>{finish();status.textContent='已取消当前预览的修改，原文保留。'});
+editing.addEventListener('submit',event=>{event.preventDefault();value.textContent=draft.value;finish();status.textContent='当前预览已更新；未写入设计文件、未通知Agent。'});
+</script></body></html>

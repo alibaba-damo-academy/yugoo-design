@@ -17,6 +17,7 @@ const { parseValidationYaml, evaluateValidationRules } = await import('../src/va
 const { renderDeclarativeState } = await import('../src/renderer.ts')
 const { localizePanelManifest } = await import('../src/panel-i18n.ts')
 const { reconstructionContractPrompt } = await import('../src/reconstruction-prompt.ts')
+const { registerDshProducerDesignTools } = await import('../src/dsh-producer-design-tools.ts')
 const { DesignFilesStore } = await import('../src/design-files.ts')
 // Native Git owns a package-built JS worker; reuse the unchanged Core build.
 const { GitVersioning } = await import('../lib/index.js')
@@ -61,13 +62,15 @@ const preview = JSON.parse(resources['reference/preview.json'])
 const validate = validatorFromSchemaYaml(skill.metadata.schemaYaml)
 const rules = parseValidationYaml(skill.metadata.validationYaml)
 
-test('real source loader retains policy, fixed protection and readonly round declarations', () => {
+test('real source loader retains policy and fixed protection while binding editable round titles and optional hierarchy', () => {
   assert.equal(skill.name, 'smart_questions')
   assert.equal(skill.version, '1.0')
   assert.deepEqual(skill.execution, { mode: 'main', handoff: 'must_edit' })
   const panel = skill.metadata.panelManifest
   assert.equal(panel.ui.source, 'questions')
   assert.equal(panel.ui.rounds_source, 'rounds')
+  assert.equal(panel.sections.find(section => section.id === 'rounds').order, 'round_order')
+  assert.deepEqual(panel.ui.navigation_hierarchy, { field: 'parent', root_source: 'rounds', child_source: 'rounds' })
   assert.ok(panel.sections.some(section => section.id === 'rounds'))
   assert.deepEqual(panel.ui.question_policy.first_round_ids, fixedIds)
   assert.deepEqual(panel.ui.card_groups.map(group => group.question_ids), [appBasicsIds, oldSettingIds])
@@ -78,10 +81,24 @@ test('real source loader retains policy, fixed protection and readonly round dec
     const localized = localizePanelManifest(panel, locale)
     for (const key of ['title', 'description']) {
       const field = localized.fields.find(field => field.key === key && field.applies_to.includes('rounds'))
-      assert.equal(field.readonly, true)
+      assert.equal(field.readonly === true, key !== 'title')
       assert.ok(field.label && !field.label.startsWith('$t:'))
     }
   }
+})
+
+test('optional saved topic order and parent references do not rename question identities or rewrite round chronology', () => {
+  const value = structuredClone(preview)
+  const before = structuredClone(value.questions)
+  value.round_order = [...value.round_order].reverse()
+  value.rounds['2'].parent = '1'
+  assert.deepEqual(validate(value), { ok: true })
+  assert.deepEqual(value.questions, before)
+  assert.equal(validate({ ...value, round_order: [0] }).ok, false)
+  assert.equal(validate({ ...value, rounds: { '0': { title: 'Topic', description: '', parent: [] } } }).ok, false)
+  const rendered = renderDeclarativeState(value, skill).join('\n')
+  assert.ok(rendered.indexOf('使用情境') < rendered.indexOf('阅读材料整理'), 'summary follows the saved order rather than map insertion')
+  assert.match(rendered, /parent=1/)
 })
 
 test('preview and legacy files share the same schema without automatic backfill', () => {
@@ -95,7 +112,7 @@ test('preview and legacy files share the same schema without automatic backfill'
   assert.deepEqual(validate(oldState), { ok: true })
   assert.equal(JSON.stringify(oldState), oldBytes, 'old settings are not replaced or backfilled')
   assert.match(preview.rounds['0'].description, /合成预览示例.*不代表用户需求或已确认事实/)
-  assert.notEqual(preview.rounds['0'].title, preview.questions.preview_main_outcome.prompt)
+  assert.notEqual(preview.rounds['0'].title, preview.questions['Q-001'].prompt)
   for (const id of appBasicsIds) {
     assert.equal(preview.questions[id].answer, '', 'a new template does not invent user answers')
     assert.equal(Object.hasOwn(preview.questions[id], 'round'), false)
@@ -123,7 +140,7 @@ test('round metadata does not change completion or fabricate an answer', async (
   for (const state of [preview, legacy]) {
     assert.deepEqual(await evaluateValidationRules(rules, { skill: skill.name, state }, 'state'), [])
     assert.deepEqual(await evaluateValidationRules(rules, { skill: skill.name, state }, 'completion'), [])
-    assert.equal(state.questions.preview_main_outcome.answer, '')
+    assert.equal(state.questions['Q-001'].answer, '')
   }
   const issues = await evaluateValidationRules(rules,
     { skill: skill.name, state: { rounds: preview.rounds, questions: {} } }, 'completion')
@@ -138,7 +155,9 @@ test('both entry points can reach the retained shared contract through loaded re
     'Kit resource projection excludes fixed slots; Bundle loading retains their source')
   assert.match(reconstructionContractPrompt(skill, kit.resources),
     /read "reference\/artifact-contract\.md" with read_skill_resource/)
-  for (const boundary of [/5W1H as lenses rather than six mandatory cards/, /Preserve actual user answers/,
+  assert.match(contract, /\]\(context-inquiry\.md\)/)
+  assert.match(kit.resources['smart_questions/reference/context-inquiry.md'], /5W1H as lenses rather than six mandatory cards/)
+  for (const boundary of [/Preserve actual user answers/,
     /Fixed cards cannot be rejected/, /supplementary `detail` alone does not answer/,
     /same\n  atomic checkpoint as this JSON/, /Do not rely on automatic write-time allocation/,
     /Both ordinary design and reconstruction follow/]) assert.match(contract, boundary)
@@ -150,16 +169,115 @@ test('both entry points can reach the retained shared contract through loaded re
   assert.doesNotMatch(contract, /receive the next round automatically/)
 })
 
+// Read through the actual Bundle-bound resource transport, including pagination.
+// This verifies source resources, not native prepare, model use or installed parity.
+async function transportedResource(name, path) {
+  const registered = new Map()
+  registerDshProducerDesignTools({ tools: { register(tool) { registered.set(tool.name, tool) } } }, {
+    async read() { throw new Error('method reads must not access project files') },
+    async write() { throw new Error('method reads must not mutate project files') },
+  }, { async read(relative) { return kit.resources[`${name}/${relative}`] } }, 'none')
+  let content = '', offset = 0
+  while (true) {
+    const page = await registered.get('read_skill_resource').execute({ path, offset, max_chars: 1200 },
+      { signal: new AbortController().signal })
+    content += page.content
+    if (page.complete) break
+    assert.ok(page.next_offset > offset, 'resource pagination must advance')
+    offset = page.next_offset
+  }
+  assert.equal(content, kit.resources[`${name}/${path}`])
+  return content
+}
+
+test('selectable QA methods survive Bundle loading and both entry routes without new state fields', async () => {
+  const contract = await transportedResource('smart_questions', 'reference/artifact-contract.md')
+  for (const name of ['context-inquiry', 'outcome-backtracking', 'five-planes', 'question-craft']) {
+    assert.ok(skill.content.includes(`reference/${name}.md`), name)
+    assert.ok(contract.includes(`](${name}.md)`), name)
+    const method = await transportedResource('smart_questions', `reference/${name}.md`)
+    assert.ok(method.length > 0)
+  }
+  const context = await transportedResource('smart_questions', 'reference/context-inquiry.md')
+  assert.match(context, /5W1H as lenses rather than six mandatory cards/)
+  assert.match(context, /not a required\nthree-question interview/)
+  const craft = await transportedResource('smart_questions', 'reference/question-craft.md')
+  assert.match(craft, /trace prefilled answers to direct user input or saved user edits/)
+  assert.match(skill.content, /When the user wants a result, offer explicit reversible defaults/)
+  assert.match(skill.content, /Do not rephrase rejected\/deferred questions/)
+  assert.match(contract, /never to\nstart an interview, redesign behavior or fabricate user intent/)
+  const before = JSON.stringify(preview)
+  const saved = structuredClone(preview)
+  const question = saved.questions['Q-001']
+  question.answer = 'Synthetic explicit user answer retained on revision.'
+  assert.deepEqual(validate(saved), { ok: true })
+  assert.equal(JSON.stringify(preview), before, 'reading methods does not change saved facts')
+  const invalid = { ...saved, framework: 'five-planes' }
+  assert.equal(validate(invalid).ok, false, 'a professional lens is not a new persisted field')
+})
+
+test('moved Page, Research, Flow and Role details remain reachable through actual Bundle resources', async () => {
+  for (const [name, path, anchor] of [
+    ['page_design', 'reference/artifact-contract.md', 'minimal-initial-state'],
+    ['research', 'reference/artifact-contract.md', 'new-plan-example'],
+    ['flow_design', 'reference/flow-examples.md', 'descriptor-details'],
+    ['role_access', 'reference/permission-inheritance.md', ''],
+  ]) {
+    const loaded = kit.skills.find(item => item.name === name)
+    assert.ok(loaded.content.includes(`${path}${anchor ? `#${anchor}` : ''}`), name)
+    assert.match(reconstructionContractPrompt(loaded, kit.resources), /reference\/artifact-contract.md/)
+    const content = await transportedResource(name, path)
+    assert.ok(content.length > 0)
+    if (name === 'role_access') {
+      const shared = await transportedResource(name, 'reference/artifact-contract.md')
+      assert.ok(shared.includes('](permission-inheritance.md)'))
+      assert.match(content, /Do not infer that a local rule overrides a parent/)
+    } else if (name === 'flow_design') {
+      const shared = await transportedResource(name, 'reference/artifact-contract.md')
+      assert.ok(shared.includes('flow-examples.md#descriptor-details'))
+      assert.match(content, /An unknown\nresponse remains a decision gap/)
+    } else {
+      const example = JSON.parse(content.slice(content.indexOf(name === 'page_design'
+        ? '## Minimal initial state' : '## New plan example')).match(/```json\n([\s\S]*?)\n```/)[1])
+      const validator = validatorFromSchemaYaml(loaded.metadata.schemaYaml)
+      assert.equal(validator(example).ok, true, name)
+    }
+  }
+})
+
+test('the basic contract and optional worked question both load without supplying user decisions', () => {
+  const contract = resources['reference/artifact-contract.md']
+  const basic = JSON.parse(contract.match(/```json\n([\s\S]*?)\n```/)[1])
+  assert.deepEqual(Object.keys(basic.questions), appBasicsIds)
+  assert.equal(basic.rounds, undefined, 'basic definitions do not invent a dynamic interview')
+  const examplePath = contract.match(/\[synthetic question example\]\(([^)]+)\)/)[1]
+  const example = JSON.parse(resources[`reference/${examplePath}`])
+  assert.deepEqual(validate(example), { ok: true })
+  const question = example.questions.ai_interaction_method
+  assert.equal(question.answer, '', 'a recommended choice is not an answer')
+  assert.ok(question.choices.some(choice => choice.recommended))
+  assert.notEqual(example.rounds['0'].title, question.prompt)
+  const saved = structuredClone(example)
+  saved.questions.ai_interaction_method.answer = 'conversation_request'
+  saved.questions.ai_interaction_method.detail = 'The user explicitly chose conversation.'
+  const before = JSON.stringify(saved)
+  assert.deepEqual(validate(JSON.parse(before)), { ok: true })
+  assert.equal(JSON.stringify(saved), before, 'validation does not replay or replace a saved choice')
+  const invalid = structuredClone(saved)
+  invalid.questions.ai_interaction_method.kind = 'invented-kind'
+  assert.equal(validate(invalid).ok, false)
+})
+
 test('optional summary projects introductions separately from untouched question fields', () => {
   const state = structuredClone(preview)
   state.rounds['7'] = { title: 'Later topic', description: 'New context, not approval' }
-  state.questions.preview_situation.round = 7
-  state.questions.preview_situation.answer = 'A real example'
-  state.questions.preview_situation.detail = 'A saved explanation'
+  state.questions['Q-002'].round = 7
+  state.questions['Q-002'].answer = 'A real example'
+  state.questions['Q-002'].detail = 'A saved explanation'
   const before = JSON.stringify(state)
   const output = JSON.stringify(renderDeclarativeState(state, skill))
   for (const text of ['Later topic', 'New context, not approval', 'A real example',
-    'A saved explanation', state.questions.preview_situation.prompt]) assert.ok(output.includes(text), text)
+    'A saved explanation', state.questions['Q-002'].prompt]) assert.ok(output.includes(text), text)
   assert.equal(JSON.stringify(state), before)
   const legacy = structuredClone(state)
   delete legacy.rounds
@@ -197,10 +315,10 @@ for (const oldGeneration of [false, true]) for (const withRounds of [true, false
   assert.deepEqual(await open().read(skill.name), original)
 
   let edited = applyDesignEditToDraft(original, panel, {
-    section: 'questions', record: 'preview_situation', field: 'answer', value: 'Find the source while reviewing a saved claim',
+    section: 'questions', record: 'Q-002', field: 'answer', value: 'Find the source while reviewing a saved claim',
   })
   edited = applyDesignEditToDraft(edited, panel, {
-    section: 'questions', record: 'preview_main_outcome', field: 'prompt', value: 'An explicitly revised first question',
+    section: 'questions', record: 'Q-001', field: 'prompt', value: 'An explicitly revised first question',
   })
   assert.deepEqual(edited.rounds, original.rounds)
   assert.deepEqual(edited.questions.saved_history, original.questions.saved_history)
@@ -210,11 +328,11 @@ for (const oldGeneration of [false, true]) for (const withRounds of [true, false
   edited = applyDesignEditToDraft(edited, panel, { section: 'questions', record: editedId, field: 'answer', value: nextAnswer })
   assert.equal(edited.questions[editedId].answer, nextAnswer)
   for (const id of fixedIds.filter(id => id !== editedId)) assert.deepEqual(edited.questions[id], original.questions[id])
-  assert.equal(original.questions.preview_situation.answer, '', 'draft editing must not mutate its baseline')
+  assert.equal(original.questions['Q-002'].answer, '', 'draft editing must not mutate its baseline')
   await applyPanelEdit(store, { skill: skill.name, state: edited }, settle, validate)
   assert.deepEqual(await open().read(skill.name), edited)
 
-  const { updates } = recordDeletionUpdates(panel, edited, 'questions', 'preview_main_outcome')
+  const { updates } = recordDeletionUpdates(panel, edited, 'questions', 'Q-001')
   const removed = applyPanelUpdatesToDraft(edited, updates)
   await applyPanelEdit(store, { skill: skill.name, state: removed }, settle, validate)
   const reopened = await open().read(skill.name)

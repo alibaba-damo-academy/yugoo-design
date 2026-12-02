@@ -413,6 +413,8 @@
 .dsh-design-panel .dsh-design-related-artifact-group { min-width: 0; padding: 12px; border: 1px solid var(--ds-line-1, #e8e8e8); border-radius: 8px; background: var(--ds-fill-1, #fff); }
 .dsh-design-panel .dsh-design-related-artifact-group h4 { margin: 0 0 8px; overflow-wrap: anywhere; }
 :where(.dsh-design-panel :is(.dsh-design-record, .dsh-design-record-form, .dsh-design-source-list)) button,
+.dsh-design-panel .dsh-record-create-sheet > footer button,
+.dsh-design-panel .dsh-native-media-actions > button,
 .dsh-design-panel .dsh-design-record-add { font-family: inherit; font-size: inherit; font-weight: inherit; line-height: inherit; cursor: pointer; color: var(--ds-text-secondary, #4c4c4c); border: 1px solid var(--ds-fill-5, #dfdfdf); border-radius: 8px; background: var(--ds-bg-white, #fff); padding: 5px 10px; }
 .dsh-design-panel :is(input, textarea, select, button, summary):focus-visible { outline: 2px solid var(--ygd-panel-control-focus, var(--ds-brand-bg-default, #7c5af6)); outline-offset: 2px; }
 .dsh-design-panel button.dsh-panel-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; height: 36px; padding: 4px 12px; border: 1px solid var(--ds-fill-5, #dfdfdf); border-radius: 8px; background: var(--ds-bg-white, #fff); color: inherit; font: inherit; font-size: var(--ygd-panel-text-size, 14px); line-height: 20px; text-align: start; cursor: pointer; }
@@ -439,14 +441,8 @@
 summary.dsh-panel-disclosure { list-style: none; }
 summary.dsh-panel-disclosure::-webkit-details-marker { display: none; }
 details[open] > summary.dsh-panel-disclosure > .dsh-panel-disclosure-icon { transform: rotate(90deg); }
-/* A compact form already begins with a field heading. Its collapse control uses
-   that row, with space reserved for the control rather than an empty title row.
-   Full forms without this heading keep their named disclosure. */
+/* A named disclosure retains its heading while its content is expanded. */
 .dsh-panel-detail-disclosure { position: relative; }
-.dsh-panel-detail-disclosure[open] { padding-top: 8px; }
-.dsh-panel-detail-disclosure[open]:has(> summary + .dsh-compact-record-details > section:first-child > header) > summary { position: absolute; inset-block-start: 8px; inset-inline-end: 0; width: 28px; height: 28px; box-sizing: border-box; justify-content: flex-end; }
-.dsh-panel-detail-disclosure[open]:has(> summary + .dsh-compact-record-details > section:first-child > header) > summary > .dsh-panel-disclosure-label { display: none; }
-.dsh-panel-detail-disclosure[open] > summary + .dsh-compact-record-details > section:first-child > header { min-height: 28px; padding-inline-end: 36px; }
 .dsh-design-panel .dsh-design-question-list { padding: 18px; }
 .dsh-design-panel .dsh-design-node-description { color: var(--ds-text-tertiary, #6d6d6d); margin: 0 0 18px; }
 /* Preserve a usable editor beside navigation; horizontal overflow belongs here. */
@@ -484,6 +480,11 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-panel-workspace-nav-icon svg { width: 16px; height: 16px; }
 .dsh-panel-workspace-navigation header p { margin: 5px 0 0; color: var(--ds-text-tertiary, #6d6d6d); font-size: 12px; line-height: 1.55; }
 .dsh-panel-workspace-nav-items { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; padding: 0 16px 16px; }
+.dsh-panel-navigation-reorder { position: relative; min-width: 0; cursor: grab; }
+.dsh-panel-navigation-reorder:active { cursor: grabbing; }
+.dsh-panel-navigation-reorder[data-drop-position]::after { content: ''; position: absolute; left: 0; right: 0; height: 2px; background: var(--ds-brand-6, #6950e8); pointer-events: none; z-index: 1; }
+.dsh-panel-navigation-reorder[data-drop-position=before]::after { top: -2px; }
+.dsh-panel-navigation-reorder[data-drop-position=after]::after { bottom: -2px; }
 .dsh-panel-workspace-nav-items button { display: block; width: 100%; min-width: 0; min-height: 36px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ds-text-primary, #272727); text-align: left; cursor: pointer; }
 .dsh-panel-workspace-nav-items button:hover { background: var(--ds-bg-gary-hover, #f0f0f3); }
 .dsh-panel-workspace-nav-items button[aria-current=page] { background: var(--ds-brand-light-bg-default); color: var(--ds-text-primary); }
@@ -499,34 +500,36 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-panel-workspace-nav-items button[data-status=partial] .dsh-panel-workspace-nav-status { background: var(--ds-warning-6, #d98b00); }
 .dsh-artifact-status-dot { flex: none; width: 6px; height: 6px; border-radius: 50%; box-sizing: border-box; background: transparent; border: 1px solid var(--ds-brand-text-primary, #8b5cf6); }
 [data-execution-status=completed] > .dsh-artifact-status-dot { background: var(--ds-success-6, #10b981); border: 0; }
-.dsh-panel-workspace-tree { min-width: 0; padding: 0 16px 18px; }
+.dsh-panel-workspace-tree { --dsh-tree-indent: 24px; --dsh-tree-structure-width: 20px; --dsh-tree-bend: 8px; --dsh-tree-axis: calc(var(--dsh-tree-structure-width) / 2); --dsh-tree-parent-axis: calc(var(--dsh-tree-axis) - var(--dsh-tree-indent)); --dsh-tree-first-line: 18px; min-width: 0; padding: 0 16px 18px; }
 .dsh-panel-workspace-tree > header { position: relative; display: flex; box-sizing: border-box; flex-wrap: nowrap; align-items: center; gap: 8px; min-height: 44px; padding: 0; border-bottom: 1px solid transparent; }
 .dsh-panel-workspace-tree-actions { display: flex; flex: none; align-items: center; min-width: 0; max-width: 100%; margin-inline-start: auto; }
 .dsh-panel-workspace-tree > header[data-actions-overflow] > .dsh-panel-workspace-tree-actions { position: absolute; inset-inline-end: 0; visibility: hidden; pointer-events: none; }
 .dsh-panel-workspace-tree-actions .dsh-panel-select-trigger { min-width: 0; max-width: 100%; }
-.dsh-panel-workspace-tree > header > svg { flex: none; width: 16px; height: 16px; color: var(--ds-text-tertiary, #777); }
+.dsh-panel-workspace-tree > header > svg { flex: none; margin-inline: 2px; width: 16px; height: 16px; color: var(--ds-text-tertiary, #777); }
 .dsh-panel-workspace-tree > header h2 { margin: 0; min-width: 0; flex: 0 1 auto; color: var(--ds-text-primary, #272727); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .dsh-panel-workspace-tree-body { display: grid; gap: 4px; }
 .dsh-panel-workspace-tree-group { min-width: 0; }
-.dsh-panel-workspace-tree-group-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 8px; overflow: hidden; border: 0; border-radius: 8px; background: transparent; color: var(--ds-text-primary, #272727); text-align: left; cursor: pointer; }
+.dsh-panel-workspace-tree-group-toggle { position: relative; display: grid; grid-template-columns: var(--dsh-tree-structure-width) minmax(0, 1fr); align-items: start; gap: 0; width: 100%; height: auto; min-height: 36px; padding: 0; overflow: hidden; border: 0; border-radius: 8px; background: transparent; color: var(--ds-text-primary, #272727); text-align: left; cursor: pointer; }
 .dsh-panel-workspace-tree-group-toggle:hover { background: var(--ds-fill-3, #f0f0f3); }
-.dsh-panel-workspace-tree-group-toggle svg { width: 16px; height: 16px; flex: none; fill: none; stroke: var(--ds-text-tertiary, #777); stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
-.dsh-panel-workspace-tree-group-toggle span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.dsh-panel-workspace-tree-children { min-width: 0; margin-left: 16px; padding-left: 16px; }
+.dsh-panel-workspace-tree-group-toggle svg { width: 16px; height: 16px; margin: 10px auto 0; flex: none; fill: none; stroke: var(--ds-text-tertiary, #777); stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
+.dsh-panel-workspace-tree-group-toggle span { min-width: 0; padding: 8px; white-space: normal; overflow-wrap: anywhere; }
+/* Each level advances once. Wires and disclosures occupy the same structural
+ * gutter; none of their geometry participates in the label's content box. */
+.dsh-panel-workspace-tree-level { min-width: 0; margin-left: var(--dsh-tree-indent); padding-left: 0; }
 .dsh-panel-workspace-tree-branch { position: relative; min-width: 0; }
-/* Only children of an expanded collection have incoming branches. */
-:is(.dsh-panel-workspace-tree-children, .dsh-panel-workspace-tree-subgroup-children) > .dsh-panel-workspace-tree-branch,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-branch,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-subgroup { position: relative; --dsh-tree-row-height: 36px; }
-:is(.dsh-panel-workspace-tree-children, .dsh-panel-workspace-tree-subgroup-children) > .dsh-panel-workspace-tree-branch::before,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-branch::before,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-subgroup::before { content: ''; position: absolute; top: -10px; height: 100%; left: -16px; width: 1px; background: var(--ds-border-default, #dfdfdf); pointer-events: none; }
-:is(.dsh-panel-workspace-tree-children, .dsh-panel-workspace-tree-subgroup-children) > .dsh-panel-workspace-tree-branch:last-child::before,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-branch:last-child::before,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-subgroup:last-child::before { height: 18px; }
-:is(.dsh-panel-workspace-tree-children, .dsh-panel-workspace-tree-subgroup-children) > .dsh-panel-workspace-tree-branch::after,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-branch::after,
-.dsh-panel-workspace-tree-record-children > .dsh-panel-workspace-tree-subgroup::after { content: ''; position: absolute; top: calc(var(--dsh-tree-row-height) * .35 - 6px); left: -16px; width: 16px; height: 12px; border-bottom: 1px solid var(--ds-border-default, #dfdfdf); border-left: 1px solid var(--ds-border-default, #dfdfdf); border-radius: 0 0 0 12px; pointer-events: none; }
+/* Incoming arms share the parent's disclosure axis. Stop the final spine at
+ * the curve's start rather than extending a straight tail through the bend. */
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-branch,
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-subgroup { position: relative; --dsh-tree-row-height: 36px; }
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-branch::before,
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-subgroup::before { content: ''; position: absolute; top: 0; height: 100%; left: var(--dsh-tree-parent-axis); width: 1px; background: var(--ds-border-default, #dfdfdf); pointer-events: none; }
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-branch:last-child::before,
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-subgroup:last-child::before { height: calc(var(--dsh-tree-first-line) - var(--dsh-tree-bend)); }
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-branch::after,
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-subgroup::after { box-sizing: border-box; content: ''; position: absolute; top: calc(var(--dsh-tree-first-line) - var(--dsh-tree-bend)); left: var(--dsh-tree-parent-axis); width: calc(var(--dsh-tree-indent) + 8px); height: var(--dsh-tree-bend); border-bottom: 1px solid var(--ds-border-default, #dfdfdf); border-left: 1px solid var(--ds-border-default, #dfdfdf); border-bottom-left-radius: var(--dsh-tree-bend); pointer-events: none; }
+/* Stop before a real glyph. Leaves retain the same gutter and text origin. */
+.dsh-panel-workspace-tree-level > .is-expandable::after,
+.dsh-panel-workspace-tree-level > .dsh-panel-workspace-tree-subgroup::after { width: calc(var(--dsh-tree-indent) - 8px); }
 .dsh-panel-workspace-tree-item,
 .dsh-panel-workspace-choice,
 .dsh-panel-workspace-tree-add { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 36px; padding: 8px; border: 0; border-radius: 8px; background: transparent; color: var(--ds-text-secondary, #4c4c4c); text-align: left; white-space: normal; overflow-wrap: anywhere; cursor: pointer; }
@@ -539,25 +542,35 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 :is(.dsh-panel-workspace-tree-item[aria-current=page], .dsh-panel-workspace-tree-group-toggle[aria-current=location]) { background: var(--ds-brand-1, #f3f0ff); color: var(--ds-text-primary, #272727); }
 .dsh-panel-workspace-tree-add { color: var(--ds-text-tertiary, #6d6d6d); }
 .dsh-panel-workspace-tree-add:hover { color: var(--ds-brand-8, #5032bc); }
-.dsh-panel-workspace-tree-add > span { flex: none; font-size: 15px; line-height: 20px; }
+.dsh-panel-workspace-tree-add-icon { flex: none; font-size: 15px; line-height: 20px; }
 .dsh-panel-workspace-choice:disabled,
 .dsh-panel-workspace-tree-add:disabled { opacity: .45; cursor: not-allowed; }
 .dsh-panel-workspace-choice { flex-direction: column; gap: 6px; }
 .dsh-panel-workspace-choice + .dsh-panel-workspace-choice { margin-top: 4px; }
 
 .dsh-panel-workspace-choice small { font-size: 12px; line-height: 18px; color: var(--ds-text-secondary, #666); }
-.dsh-panel-workspace-tree-record-row { display: grid; grid-template-columns: 32px minmax(0, 1fr); align-items: start; min-width: 0; }
-.dsh-panel-workspace-tree-record-row > .dsh-panel-workspace-tree-item { min-width: 0; }
-.dsh-panel-workspace-tree-record-toggle { display: grid; place-items: center; width: 32px; height: 36px; padding: 0 !important; border: 0; border-radius: 6px; background: transparent; color: var(--ds-text-tertiary, #777); cursor: pointer; }
-.dsh-panel-workspace-tree-record-toggle:hover { background: var(--ds-fill-3, #f0f0f3); }
-.dsh-panel-workspace-tree-record-toggle svg,
+.dsh-panel-workspace-tree-record-row { display: grid; grid-template-columns: var(--dsh-tree-structure-width) minmax(0, 1fr); align-items: start; min-width: 0; }
+.dsh-panel-workspace-tree-record-row > .dsh-panel-workspace-tree-item { grid-column: 2; min-width: 0; }
+.dsh-panel-workspace-tree-record-slot { box-sizing: border-box; position: relative; display: grid; place-items: start center; align-self: stretch; width: var(--dsh-tree-structure-width); height: auto; min-height: 36px; padding: 10px 0 0; color: var(--ds-text-tertiary, #777); }
+.dsh-panel-workspace-tree-record-toggle { appearance: none; padding: 10px 0 0 !important; border: 0; border-radius: 0; background: transparent; box-shadow: none; color: var(--ds-text-tertiary, #777); cursor: pointer; }
+.dsh-panel-workspace-tree-record-toggle:is(:hover, :active) { background: transparent; box-shadow: none; color: var(--ds-text-primary, #272727); }
+.dsh-panel-workspace-tree-record-slot svg,
 .dsh-panel-workspace-tree-subgroup-toggle svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 2; }
-.dsh-panel-workspace-tree-record-children { margin-left: 16px; padding-left: 16px; }
 .dsh-panel-workspace-tree-subgroup { min-width: 0; }
 .dsh-panel-workspace-tree-subgroup-toggle:hover { background: var(--ds-fill-3, #f0f0f3); }
-.dsh-panel-workspace-tree-subgroup-toggle span { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
-.dsh-panel-workspace-tree-subgroup-toggle small { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--ds-fill-3, #f0f0f3); color: var(--ds-text-tertiary, #777); font-size: 10px; line-height: 18px; text-align: center; }
-.dsh-panel-workspace-tree-subgroup-children { margin-left: 16px; padding-left: 16px; }
+.dsh-panel-workspace-tree-subgroup-toggle span { min-width: 0; padding: 8px; white-space: normal; overflow-wrap: anywhere; }
+.dsh-panel-workspace-tree-subgroup-toggle small { min-width: 18px; margin: 9px 8px 0 0; padding: 0 5px; border-radius: 999px; background: var(--ds-fill-3, #f0f0f3); color: var(--ds-text-tertiary, #777); font-size: 10px; line-height: 18px; text-align: center; }
+/* Continue the parent's spine through its own wrapped row, then let the child
+ * collection draw the incoming arms. Expanded descendants never move its icon. */
+.dsh-panel-workspace-tree-record-toggle[aria-expanded=true]::after,
+.dsh-panel-workspace-tree-group-toggle[aria-expanded=true]::after,
+.dsh-panel-workspace-tree-subgroup-toggle[aria-expanded=true]::after { content: ''; position: absolute; top: calc(var(--dsh-tree-first-line) + 8px); bottom: 0; left: var(--dsh-tree-axis); width: 1px; background: var(--ds-border-default, #dfdfdf); pointer-events: none; }
+.dsh-panel-workspace-tree-leaf .dsh-panel-workspace-tree-item { display: grid; grid-template-columns: var(--dsh-tree-structure-width) minmax(0, 1fr) auto; padding: 0; gap: 0; }
+.dsh-panel-workspace-tree-item-structure { display: block; width: var(--dsh-tree-structure-width); }
+.dsh-panel-workspace-tree-leaf .dsh-panel-workspace-tree-label { padding: 8px; }
+.dsh-panel-workspace-tree-leaf .dsh-panel-workspace-tree-trailing { margin: 8px 8px 0 0; }
+/* Add belongs to the content column; its plus never impersonates disclosure. */
+.dsh-panel-workspace-tree-add { padding-inline-start: calc(var(--dsh-tree-structure-width) + 8px); }
 .dsh-panel-workspace-tip { display: flex; align-items: flex-start; gap: 9px; margin: 12px 0 4px; padding: 9px 11px; border: 1px solid var(--ds-notice-3, #d2e4ff); border-radius: 8px; background: var(--ds-notice-1, #f8f9ff); color: var(--ds-text-secondary, #4c4c4c); font-size: 12px; line-height: 1.55; }
 .dsh-panel-workspace-tip-icon { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 18px; height: 18px; color: var(--ds-notice-7, #2365a7); }
 .dsh-panel-workspace-tip-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.5; }
@@ -619,7 +632,6 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-standard-question-text::placeholder { color: var(--ds-text-placeholder, #999); opacity: 1; }
 .dsh-standard-question-detail { display: block; box-sizing: border-box; width: 100%; min-width: 0; height: 36px; min-height: 36px; padding: 7px 12px; border: 1px solid var(--ds-fill-5, #e3e3e8); border-radius: 8px; background: var(--ds-bg-white,light-dark(#fff,#19191c)); color: inherit; font: inherit; font-size: 14px; line-height: 20px; }
 .dsh-standard-question-detail-label { display: block; margin-top: 12px; }
-.dsh-standard-question-card-group > .dsh-standard-question-detail-label { margin-top: 0; }
 .dsh-question-attachment-controls .dsh-standard-question-detail-label { margin-top: 0; }
 .dsh-question-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; border: 0; }
 .dsh-standard-question-options { display: grid; gap: 12px; }
@@ -765,7 +777,9 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-artifact-markdown img { max-width:100%; } .dsh-artifact-markdown pre { overflow:auto; }
 .dsh-artifact-markdown table { border-collapse:collapse; width:max-content; min-width:100%; } .dsh-artifact-markdown th,.dsh-artifact-markdown td { border:1px solid var(--ds-line-1,#e4e1e9); padding:8px; max-width:28em; }
 .dsh-artifact-warning { flex:none; margin:8px 16px 0; padding:8px 12px; border-left:3px solid #ba8510; }
-.dsh-design-save-error { flex:none; margin:8px 16px; padding:8px 12px; border-radius:6px; color:var(--ds-error-text-primary, light-dark(#b42318,#ff9c91)); background:var(--ds-error-light-bg-default, light-dark(#fff1f0,#3a2020)); font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.dsh-design-save-error, .dsh-design-run-notice { flex:none; margin:8px 16px; padding:8px 12px; border-radius:6px; font-size:12px; line-height:1.5; overflow-wrap:anywhere; }
+.dsh-design-save-error { color:var(--ds-error-text-primary, light-dark(#b42318,#ff9c91)); background:var(--ds-error-light-bg-default, light-dark(#fff1f0,#3a2020)); }
+.dsh-design-run-notice { color:var(--ds-warning-text-primary); background:var(--ds-warning-light-bg-default); max-height:25%; overflow:auto; white-space:pre-line; }
 .dsh-record-workspace { position: relative; container-type: inline-size; height: 100%; min-width: 0; min-height: 0; color: var(--ds-text-primary, #272727); }
 .dsh-board-detail-workspace .dsh-record-workspace-frame { height: auto; }
 .dsh-board-detail-workspace .dsh-panel-workspace-main { overflow: visible; }
@@ -785,12 +799,9 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-design-panel .dsh-design-record-actions > button.dsh-panel-disclosure { width: auto; padding: 0 6px; gap: 4px; white-space: nowrap; }
 /* Anchor branches to the first 36px row, not the height of expanded descendants.
  * Long labels grow the row instead of clipping or overlapping the next row. */
-.dsh-panel-workspace-tree button:is(.dsh-panel-workspace-tree-group-toggle, .dsh-panel-workspace-tree-item, .dsh-panel-workspace-tree-add, .dsh-panel-workspace-tree-subgroup-toggle) { box-sizing: border-box; height: auto; min-height: 36px; padding: 8px; border: 0; gap: 8px; border-radius: 8px; }
-.dsh-panel-workspace-tree-subgroup-toggle { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; width: 100%; overflow: hidden; background: transparent; color: var(--ds-text-secondary, #4c4c4c); text-align: left; cursor: pointer; }
-.dsh-panel-workspace-tree-record-row:has(> .dsh-panel-workspace-tree-record-spacer) { grid-template-columns: minmax(0, 1fr); }
-.dsh-panel-workspace-tree-record-spacer { width: 22px; display: none; }
-.dsh-panel-workspace-tree-record-row.has-toggle-column { grid-template-columns: 32px minmax(0, 1fr); }
-.dsh-panel-workspace-tree-record-row.has-toggle-column > .dsh-panel-workspace-tree-record-spacer { display: block; width: 32px; }
+.dsh-panel-workspace-tree button:is(.dsh-panel-workspace-tree-item, .dsh-panel-workspace-tree-add) { box-sizing: border-box; height: auto; min-height: 36px; border: 0; border-radius: 8px; }
+.dsh-panel-workspace-tree-subgroup-toggle { position: relative; display: grid; grid-template-columns: var(--dsh-tree-structure-width) minmax(0, 1fr) auto; align-items: start; gap: 0; width: 100%; height: auto; min-height: 36px; padding: 0; border: 0; border-radius: 8px; overflow: hidden; background: transparent; color: var(--ds-text-secondary, #4c4c4c); text-align: left; cursor: pointer; }
+.dsh-panel-workspace-tree-subgroup-toggle > svg { margin: 10px auto 0; }
 .dsh-record-workspace-body { display: flex; flex-direction: column; flex: 1; gap: 0; min-width: 0; min-height: 0; overflow: auto; }
 .dsh-record-workspace-body.is-split-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(270px, 31%); overflow: hidden; }
 .dsh-record-workspace-body > .dsh-record-inspector { flex: 1; }
@@ -922,6 +933,13 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-design-panel .dsh-design-record-header > strong { flex: 1; min-width: 0; overflow-wrap: anywhere; white-space: normal; }
 .dsh-design-panel .dsh-design-record-header:has(> .dsh-record-board-id) { flex-wrap: wrap; align-items: first baseline; align-content: center; }
 .dsh-design-panel .dsh-panel-header-meta { flex: 0 1 auto; max-width: 100%; margin-inline-start: auto; font-size: 12px; line-height: 20px; font-weight: 400; color: var(--ds-text-secondary, #666); text-align: end; overflow-wrap: anywhere; }
+/* A fixed parent is context in the existing title bar, not a second toolbar.
+ * Let long context wrap before it can squeeze the editable record title. */
+.dsh-design-panel .dsh-design-record-title:has(> .dsh-panel-parent-overview) { flex-wrap: wrap; }
+.dsh-design-panel .dsh-design-record-title:has(> .dsh-panel-parent-overview) > .dsh-design-record-header-content { flex: 1 0 min(12rem, 100%); }
+.dsh-design-panel .dsh-panel-parent-overview { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; margin-inline-start: auto; }
+.dsh-design-panel .dsh-panel-parent-overview > .dsh-panel-header-meta { min-width: 0; text-align: start; }
+.dsh-design-panel .dsh-panel-parent-overview > button { flex-shrink: 0; }
 .dsh-design-panel .dsh-panel-header-context { flex: 0 0 100%; min-width: 0; margin: 0; font-size: 12px; line-height: 1.6; font-weight: 400; color: var(--ds-text-secondary, #666); white-space: pre-wrap; overflow-wrap: anywhere; }
 .dsh-design-panel .dsh-design-record-header > [role=status] { font-size: 12px; font-weight: 400; color: var(--ds-text-secondary, #666); }
 .dsh-design-panel .dsh-design-record-title.has-record-id { flex-wrap: wrap; }
@@ -1068,7 +1086,7 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-record-board-footer { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; }
 .dsh-record-board-editor { font-size: 14px; }
 .dsh-panel-content-card[data-board-record] > :is(.dsh-record-board-footer, .dsh-record-board-editor) { margin-top: var(--ygd-panel-detail-control-gap, 8px); }
-.dsh-record-board-editor[open] { border-top: 1px solid var(--ds-line-1, #e8e8e8); }
+.dsh-record-board-editor[open] > summary { border-bottom-width: 1px; border-bottom-style: solid; border-bottom-color: var(--ds-line-1, #e8e8e8); margin-bottom: 8px; }
 .dsh-record-board-editor summary { cursor: pointer; padding: 4px 0; }
 .dsh-record-board-editor .dsh-design-record { padding: 0; border: 0; background: transparent; }
 .dsh-record-board-map { flex: 1; min-height: 0; margin: var(--ygd-panel-content-gutter, 16px); }
@@ -1149,7 +1167,7 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-design-panel .dsh-related-record-table :is(th,td):not(.dsh-related-record-actions):not(.dsh-related-record-actions-heading) { min-width:170px; }
 .dsh-design-panel .dsh-related-record-table .dsh-design-field { margin:0; }
 .dsh-design-panel .dsh-related-record-table .dsh-design-field + .dsh-design-field { margin-top:8px; }
-.dsh-design-panel .dsh-related-record-table .dsh-design-field-input { min-width:140px; }
+.dsh-design-panel .dsh-related-record-table .dsh-design-field-input { min-width:0; max-width:100%; }
 .dsh-design-panel .dsh-related-record-table .dsh-design-field-choices { min-width:210px; }
 .dsh-design-panel .dsh-related-record-table :is(.dsh-related-record-actions,.dsh-related-record-actions-heading) { width:1%; white-space:nowrap; }
 .dsh-design-panel .dsh-related-record-table .dsh-related-record-detail[hidden] { display:none; }
@@ -1219,7 +1237,7 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-relation-connect-guide { margin: 0 0 8px; padding: 8px 10px; border: 1px solid var(--ds-brand-3, #ddd3ff); border-radius: 7px; background: var(--ds-brand-1, #f7f4fe); color: var(--ds-text-secondary, #4c4c4c); font-size: 12px; }
 .dsh-relation-connect-guide strong { color: var(--ds-brand-8, #5335b7); }
 .dsh-relation-graph { box-sizing: border-box; display: flex; flex-direction: column; min-width: 0; min-height: 0; padding: 12px 16px 0; }
-.dsh-visual-canvas { flex: 1; height: auto; min-height: 300px; position: relative; border: 1px solid #dce0e8; border-radius: 10px; overflow: hidden; background: #fafbfe; }
+.dsh-visual-canvas { flex: 1; height: auto; min-height: 300px; position: relative; border: 1px solid var(--ds-line-1, #dce0e8); border-radius: 10px; overflow: hidden; background: var(--ds-fill-2, light-dark(#fafbfe, #232326)); }
 .dsh-visual-canvas .react-flow__node { border-radius: 8px; border: 1px solid var(--ds-line-3); padding: 12px; font-size: 13px; line-height: 1.5; background: var(--ds-bg-white,light-dark(#fff,#19191c)); color: var(--ds-text-primary); }
 .dsh-visual-canvas .react-flow__node.selected { border: 2px solid #7154bf; box-shadow: 0 0 0 3px #eee9fc; }
 .dsh-visual-canvas .react-flow__edge.selected .react-flow__edge-path { stroke: #7154bf; stroke-width: 3; }
@@ -1234,11 +1252,11 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-business-node-symbol { grid-row: 1 / span 2; color: var(--ds-brand-7, #6745e4); font-size: 17px; line-height: 1; }
 .dsh-business-node-title { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .dsh-business-node-kind { color: var(--ds-text-tertiary, #6d6d6d); font-size: 10px; line-height: 1.3; }
-.dsh-business-edge-label { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; max-width: 200px; width: max-content; padding: 4px 8px; border: 1px solid #dce0e8; border-radius: 6px; background: var(--ds-fill-1, #fff); color: #38445a; white-space: normal; overflow-wrap: anywhere; box-shadow: 0 1px 3px rgb(35 47 73 / 6%); }
+.dsh-business-edge-label { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; max-width: 200px; width: max-content; padding: 4px 8px; border: 1px solid var(--ds-line-1, #dce0e8); border-radius: 6px; background: var(--ds-fill-1, light-dark(#fff, #1e1e21)); color: var(--ds-text-primary, #38445a); white-space: normal; overflow-wrap: anywhere; box-shadow: 0 1px 3px rgb(35 47 73 / 6%); }
 .dsh-business-edge-label strong { font-size: 12px; line-height: 18px; font-weight: 500; }
 .dsh-business-edge-label small { font-size: 12px; line-height: 18px; color: var(--ds-text-tertiary, #666); }
 .dsh-business-edge-annotation { box-sizing: border-box; max-width: 150px; width: max-content; padding: 2px 4px; border-radius: 3px; background: var(--ds-fill-1, #fff); color: var(--ds-text-primary, #333); font-size: 12px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
-.dsh-business-edge-label.is-pending { border-style: dashed; color: #626a78; }
+.dsh-business-edge-label.is-pending { border-style: dashed; color: var(--ds-text-tertiary, #626a78); }
 .dsh-visual-empty { position: absolute; top: 42%; width: 100%; text-align: center; pointer-events: none; color: #737b8b; }
 .dsh-auto-panel-notice { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 12px 16px; padding: 8px 12px; border: 1px solid var(--ds-divider-default, #ddd); border-radius: 8px; background: var(--ds-fill-2, #f5f7fa); color: var(--ds-text-secondary, #444); font-size: 12px; }
 .dsh-auto-panel-notice p, .dsh-auto-panel-notice details { flex-basis: 100%; margin: 0; overflow-wrap: anywhere; }
@@ -1515,6 +1533,10 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-navigation-preview-title { flex: 1 0 auto; flex-wrap: wrap; max-width: 100%; }
 .dsh-navigation-preview-title strong { min-width: 0; overflow-wrap: anywhere; }
 .dsh-navigation-preview-actions, .dsh-navigation-binding-controls { flex-wrap: wrap; max-width: 100%; }
+/* Toolbar choices are actions, even inside a workspace-title header. Match the
+   shared Select trigger's specificity without changing its control geometry. */
+.dsh-design-panel .dsh-navigation-preview-actions button,
+.dsh-design-panel .dsh-navigation-preview-actions select { font-size: 12px; font-weight: 400; }
 .dsh-navigation-binding-controls select { max-width: 224px; min-width: 80px; height: 32px; }
 .dsh-navigation-binding-controls button { display: inline-flex; align-items: center; gap: 6px; }
 .dsh-navigation-binding-hint { order: 1; padding: 8px 16px; font-size: 13px; background: var(--ds-brand-light-bg-default, #f3edff); color: var(--ds-brand-text-primary, #7c3aed); }
@@ -1749,3 +1771,34 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-design-panel .dsh-artifact-plan[hidden], .dsh-design-panel .dsh-artifact-output[hidden] { display: none; }
 
 .dsh-design-panel .dsh-artifact-output { display: flex; flex-direction: column; flex: 1; min-height: 0; gap: var(--ygd-panel-detail-control-gap, 8px); }
+
+/* Resource feedback belongs to the common Panel frame, independently of Kit. */
+.dsh-design-artifact-preview video, .dsh-design-artifact-preview img { display: block; max-width: 100%; max-height: 70vh; object-fit: contain; }
+.dsh-design-artifact-preview audio { width: 100%; }
+
+/* Cross-owner views reuse their parent workspace scroll and ordinary controls. */
+.dsh-related-owner { min-width: 0; }
+.dsh-related-owner-choices { display: flex; flex-wrap: wrap; gap: var(--ygd-panel-detail-control-gap); }
+.dsh-related-owner-detail { min-width: 0; }
+
+/* Indexed native media and derived timing reuse ordinary workspace controls. */
+.dsh-design-panel .dsh-record-media { display: grid; gap: 8px; min-width: 0; padding: 12px; }
+.dsh-design-panel .dsh-record-media p { margin: 0; }
+.dsh-design-panel .dsh-record-media-timing { display: grid; grid-template-columns: minmax(120px, 1fr) minmax(100px, 1fr); gap: 4px 12px; margin: 0; }
+.dsh-design-panel .dsh-record-media-timing dt { color: var(--ds-text-secondary, #747474); }
+.dsh-design-panel .dsh-record-media-timing dd { margin: 0; overflow-wrap: anywhere; }
+.dsh-design-panel .dsh-native-media { min-width: 0; }
+.dsh-design-panel .dsh-native-media video { display: block; width: 100%; max-height: 50vh; background: #000; }
+.dsh-design-panel .dsh-native-media audio { width: 100%; }
+.dsh-design-panel .dsh-native-media-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.dsh-design-panel .dsh-native-media-actions span { color: var(--ds-text-secondary, #747474); font-variant-numeric: tabular-nums; }
+
+/* Portalled navigation actions inherit their actual trigger theme. */
+.dsh-panel-context-menu { z-index: 1000; min-width: 168px; max-width: calc(100vw - 16px); padding: 4px; border: 1px solid var(--ds-line-1, #dfdfdf); border-radius: 8px; background: var(--ds-bg-white, #fff); color: var(--ds-text-primary, #272727); box-shadow: var(--ds-shadow-2-center, 0 4px 16px #0002); }
+.dsh-panel-context-menu > button { display: block; width: 100%; min-height: 32px; padding: 6px 10px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.dsh-panel-context-menu > button:is(:hover, :focus-visible) { background: var(--ds-bg-white-hover, light-dark(#f7f7f7, #232326)); outline: 2px solid var(--ygd-panel-control-focus, var(--ds-brand-bg-default, #7c5af6)); outline-offset: -2px; }
+.dsh-panel-context-menu > button:disabled { opacity: .5; cursor: default; }
+
+.dsh-record-create-sheet > footer button.is-danger { border-color: var(--ds-error-text-primary, #b42318); color: var(--ds-error-text-primary, #b42318); }
+.dsh-hierarchy-delete-sheet .dsh-record-create-sheet-body > p { margin: 0; line-height: 1.65; }
+.dsh-hierarchy-delete-sheet > footer { flex-wrap: wrap; }

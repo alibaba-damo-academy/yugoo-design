@@ -1,0 +1,649 @@
+{
+  "skill_name": "page_design",
+  "schema_version": 7,
+  "stage": "completed",
+  "pages": {
+    "PG-001": {
+      "id": "PG-001",
+      "name": "设计工作区（Design Panel）",
+      "purpose": "围绕当前产品中的一个设计判断，看懂对象、关系与取舍，在同一份设计中改写，并把保存后的判断交回原生Agent继续。这里定义共享设计工作区；PG-002承载它，不另维护一套设计。",
+      "page_type": "workspace",
+      "uses_shared_layout": false,
+      "parent_id": null,
+      "audience": [
+        "产品经理",
+        "参与共同设计的领域专家"
+      ],
+      "key_content": [
+        "当前项目与项目自有的完整Kit方法；Mindset统筹专业判断，按当前目标与真实缺口选用Bundle，不把方法目录当成固定步骤。选中对象、详情和图形指向同一记录。",
+        "适合任务的表格、卡片、图形或白板；标题、字段、可选备注和必要帮助就地呈现。人可以先直接创作，再让Agent读取变化；图和详情改写同一事实，不能各自维护一份。",
+        "设计面板、场景体验与关联图谱是工作区既有视图。场景、页面和媒体用于比较表达，图谱用于追溯关联来源；均不复制业务事实。",
+        "待保存修改、保存结果、通知失败分别可见；取消恢复原保存值，失败保留输入。缺设计或产物时只在受影响区域说明并保留可用入口。",
+        "构思评估与建议解释真实缺口和取舍；U/S/T不是客观完成率或继续工作的门槛，未评估、过期与不可用各有含义。建议、人的处理决定和实际设计修改分别理解。",
+        "不同Host沿已有入口呈现同一设计工作区；缺少可选能力时在受影响操作说明，保留原资料与普通修改。不能用单个宿主画面推断所有宿主都具备同一能力。"
+      ],
+      "key_actions": [
+        "选中设计对象，阅读上下文并在原记录修改；切换图与详情仍是同一对象。",
+        "保存并继续，让原Agent读回真实变更，说明人的哪项判断被采用、影响哪些设计及哪些保持不变；通知失败不撤销已保存设计，也不自动重复投信。",
+        "取消编辑、回到来源或查看关联设计，再按当前问题比较与修改。",
+        "切到场景体验或图谱核对表达与关系，再返回原设计；知识能力缺失仍能阅读原资料。",
+        "沿既有入口阅读评估与建议，处理、拒绝或延后；切换界面语言/主题保留设计、草稿和工作位置。"
+      ],
+      "function_refs": [
+        "F-001",
+        "F-002",
+        "F-003",
+        "F-004",
+        "F-005",
+        "F-006",
+        "F-007",
+        "F-008",
+        "F-009",
+        "F-010",
+        "F-012",
+        "F-014",
+        "F-015"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-003",
+        "smart_questions:Q-005",
+        "smart_questions:Q-008",
+        "business_data:BO-003",
+        "business_rules:BR-003",
+        "business_rules:BR-004",
+        "business_rules:BR-008",
+        "business_rules:BR-009",
+        "business_rules:BR-010",
+        "ai_agent_capabilities:A-001",
+        "quality_acceptance:AC-003",
+        "quality_acceptance:AC-005",
+        "quality_acceptance:AC-008",
+        "quality_acceptance:AC-011",
+        "quality_acceptance:AC-029",
+        "smart_questions:Q-034",
+        "smart_questions:Q-040",
+        "smart_questions:Q-047",
+        "smart_questions:Q-048",
+        "smart_questions:Q-050",
+        "smart_questions:Q-052",
+        "smart_questions:Q-033"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "record_read_edit",
+        "workspace_preferences",
+        "feedback",
+        "canvas"
+      ],
+      "artifact_file": "page_design/pages/PG-001.html"
+    },
+    "PG-002": {
+      "id": "PG-002",
+      "name": "Companion设计工作区",
+      "purpose": "在原生CLI或客户端缺少嵌入区域时，用浏览器一边阅读和改写同一产品设计，一边向原会话表达意图，辨认消息入队、原会话接收和实际结果。不是另一套模型或开发控制台。",
+      "page_type": "workspace",
+      "uses_shared_layout": false,
+      "parent_id": null,
+      "audience": [
+        "产品经理",
+        "参与共同设计的领域专家"
+      ],
+      "key_content": [
+        "当前项目身份、项目采用的自有Kit方法和原会话绑定。设计区域复用PG-001；领域记录组织与保存语义只在共享Panel定义，不另复制。",
+        "完整模式含侧栏、原会话公开消息、可折叠工作记录、输入区及可调宽度的设计区域；面板模式保留设计与原有侧栏。展开/收起对话是本页视图变化。",
+        "发送后短反馈与独立消息状态分开：入队只证明桥接接受，原生记录匹配才证明进入原会话。公开回复与工具活动来自Host；缺少消费证据时显示未确认。",
+        "项目浮层、后台评审对话框、设计建议区和设置属于本页。模型、账号、凭据和通用开发工具仍由原Host负责。",
+        "断线或服务失效在受影响区域说明；从原Host打开当前项目恢复有效页面，保留原设计和原会话历史，未知提交不自动重放。",
+        "单项目服务中的项目列表不等于本服务可直接切换项目；消息消费证据由实际Host提供，未确认接收不冒充执行完成。"
+      ],
+      "key_actions": [
+        "向同一原会话发送当前意图，观察入队反馈、消费证据和公开回复，区分延迟与失败。",
+        "在设计区域修改并保存，再通过同一对话要求解释影响、调整方案或继续已授权工作。",
+        "展开/收起对话、调整区域或切换语言/主题，保持草稿和当前对象。",
+        "查看后台评审状态、处置建议或调整既有偏好；读取状态本身不启动审查。",
+        "在原会话提出从新想法或已有材料继续、缩小范围、延后、停止、交给开发或迁移恢复的意图；页面仅发送本轮请求，不替Host执行，也不新增对应控制台。",
+        "在设置中打开沿当前服务连接的Studio独立页；返回原窗口时继续原项目与会话，不把方法库编辑当作项目成果修改。"
+      ],
+      "function_refs": [
+        "F-003",
+        "F-005",
+        "F-007",
+        "F-010",
+        "F-012",
+        "F-013",
+        "F-014",
+        "F-015",
+        "F-016"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-007",
+        "smart_questions:Q-008",
+        "business_rules:BR-001",
+        "business_rules:BR-004",
+        "business_rules:BR-005",
+        "business_rules:BR-006",
+        "business_rules:BR-012",
+        "business_rules:BR-017",
+        "ai_agent_capabilities:M-001",
+        "ai_agent_capabilities:A-001",
+        "quality_acceptance:AC-005",
+        "quality_acceptance:AC-006",
+        "quality_acceptance:AC-008",
+        "quality_acceptance:AC-023",
+        "business_rules:BR-020",
+        "quality_acceptance:AC-030",
+        "smart_questions:Q-017",
+        "smart_questions:Q-019",
+        "smart_questions:Q-020",
+        "smart_questions:Q-021",
+        "smart_questions:Q-028",
+        "smart_questions:Q-030",
+        "smart_questions:Q-042",
+        "smart_questions:Q-050"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "record_read_edit",
+        "workspace_preferences",
+        "feedback"
+      ],
+      "artifact_file": "page_design/pages/PG-002.html"
+    },
+    "PG-003": {
+      "id": "PG-003",
+      "name": "Studio内容库",
+      "purpose": "找到能帮助当前领域作判断的Kit或Bundle，了解其方法与表达，再打开、编辑、复制或创建要维护的对象。Kit与Bundle是同一内容库的栏目，不增加版本发布流程。",
+      "page_type": "list",
+      "uses_shared_layout": true,
+      "parent_id": null,
+      "audience": [
+        "产品经理",
+        "领域方法作者"
+      ],
+      "key_content": [
+        "既有Kit/Bundle导航、搜索、匹配数量与内容卡；区分已安装来源和已保存本地定义，默认从Kit开始。",
+        "卡片说明方法解决什么问题、适用情境与成果；Kit组织专业立场与Bundle组合，Mindset统筹何时、怎样使用或不用某项方法。Bundle的Kit引用数量进入既有挂载管理，不是质量分数。",
+        "打开用于读取；编辑明确进入当前对象创作；复制产生独立副本并先打开阅读；新建产生真实空白定义后进入作者工作区。名称相同不代替对象身份。",
+        "导入/导出交换完整方法、契约、面板和资源。导出当前保存内容，不保存或丢弃人工/AI草稿。官方套件链接只浏览文档，不自动安装或更新项目。",
+        "底部组件库仅在Host提供能力时出现。内容库修改不会静默替换项目采用的完整定义，也不管理Host插件卸载。",
+        "内容可读或可保存不等于方法已有效、试运行已成功或包已发布；在进入实际操作时呈现当前Host的真实可用条件。"
+      ],
+      "key_actions": [
+        "在Kit或Bundle栏目搜索并读取用途、来源和引用，打开所选对象。",
+        "明确选择编辑、新建或复制，进入同一对象或新副本的工作区。",
+        "导入完整定义或导出当前保存内容；失败沿现有反馈修正，保留输入。",
+        "通过官方套件文档了解共享内容，或在Host提供时进入组件库比较表达。"
+      ],
+      "function_refs": [
+        "F-002",
+        "F-007",
+        "F-011"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-006",
+        "business_data:BO-002",
+        "business_rules:BR-002",
+        "business_rules:BR-003",
+        "quality_acceptance:AC-002",
+        "quality_acceptance:AC-017",
+        "quality_acceptance:AC-020",
+        "quality_acceptance:AC-022",
+        "business_data:BO-011",
+        "business_data:BO-012",
+        "smart_questions:Q-011",
+        "smart_questions:Q-012",
+        "smart_questions:Q-013",
+        "smart_questions:Q-044"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "workspace_preferences",
+        "feedback"
+      ],
+      "artifact_file": "page_design/pages/PG-003.html"
+    },
+    "PG-004": {
+      "id": "PG-004",
+      "name": "Studio Kit工作区",
+      "purpose": "在当前Kit上下文理解由Mindset统筹的专业立场、方法选择与停止判断，结合完整源文件和挂载方法修订当前库定义或独立副本，保留项目采用定义的隔离边界。",
+      "page_type": "workspace",
+      "uses_shared_layout": true,
+      "parent_id": "PG-003",
+      "audience": [
+        "产品经理",
+        "领域方法作者"
+      ],
+      "key_content": [
+        "当前Kit的名称、用途、来源和读取/编辑状态；保留Studio导航、标题与返回。读取态可有介绍，编辑态保留完整文件树及当前对象。",
+        "原始文件与挂载管理是同一Kit的工作平面。Mindset与其他源文件按富文本/源码读取；编辑仍是当前源草稿，不由渲染输出覆盖原文。",
+        "挂载管理双栏比较未挂载候选与已挂载Bundle，搜索并增加/移除，显示未保存的变动；缺失来源不被静默丢弃。",
+        "从挂载Bundle查看其源文件或面板预览，保留实际Kit、来源和版本，能返回当前Kit；不会复制成另一份独立Bundle。",
+        "统一保存/还原及编辑/差异视图保持原位置。AI源候选与人工修改进入同一草稿，审阅后由编辑器明确保存。",
+        "未完成方法可保存并在原对象修正；内容库保存不静默替换既有项目定义，方法效果仍需在实际任务判断。"
+      ],
+      "key_actions": [
+        "阅读Mindset与源文件，推敲服务谁、依据什么、何时采用或不用某项方法以及何时足够；在原文编辑并通过差异核对变化，不把技能挂载数量当成专家能力。",
+        "在挂载管理搜索并增加/移除Bundle，用Kit同一保存操作提交变动。",
+        "从已挂载Bundle查看内容/预览后返回原Kit，继续同一对象。",
+        "Host提供原生创作时，在当前对象会话提出意图、审阅候选并人工修正；只读打开不自动启动创作。",
+        "保存、还原、导出或返回；准备读取失败时沿既有“重试读取”恢复原草稿，离开前按现有提示处理未保存内容。"
+      ],
+      "function_refs": [
+        "F-002",
+        "F-007",
+        "F-011"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-006",
+        "business_data:BO-002",
+        "ai_agent_capabilities:A-006",
+        "business_rules:BR-002",
+        "business_rules:BR-003",
+        "quality_acceptance:AC-017",
+        "quality_acceptance:AC-021",
+        "quality_acceptance:AC-022",
+        "business_data:BO-011",
+        "smart_questions:Q-012",
+        "smart_questions:Q-013",
+        "smart_questions:Q-023",
+        "smart_questions:Q-024",
+        "smart_questions:Q-044"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "record_read_edit",
+        "workspace_preferences",
+        "feedback"
+      ],
+      "artifact_file": "page_design/pages/PG-004.html"
+    },
+    "PG-005": {
+      "id": "PG-005",
+      "name": "Studio Bundle工作区",
+      "purpose": "围绕同一技能包推敲专业方法、成果契约和可交互表达，比较原文与真实样例预览，再在同一源草稿中修正保存；示例操作不等于项目设计保存。",
+      "page_type": "workspace",
+      "uses_shared_layout": true,
+      "parent_id": "PG-003",
+      "audience": [
+        "产品经理",
+        "领域方法作者"
+      ],
+      "key_content": [
+        "当前Bundle用途、来源及从内容库或Kit挂载进入的上下文；原始文件、面板预览和试运行留在同一工作区。",
+        "完整源文件树呈现实际SKILL、契约、schema、校验、面板、翻译和示例等文件。方法解释依据、专业推理与取舍，契约规定成果表达，面板让人操作同一成果；不为填写数量造文件。Markdown与源码是同一原文的两种读取。",
+        "面板预览左侧为原panel.yaml源码/当前差异，右侧为实际样例渲染；工具栏基线与分割线对齐。翻译注入只供渲染，不覆盖原始源码或其字节数。",
+        "预览使用当前源草稿；示例编辑不是另一保存目标。文件切换与预览往返保留同一草稿，保存/还原属于当前Bundle。",
+        "试运行需要实际Kit上下文及Host能力。不具备时如实说明具体条件，不能为点亮按钮编造Kit或模拟原生成功；运行结果与源文件保存分开理解。",
+        "样例可用不证明方法对实际产品有效；未保存候选、当前保存内容与执行结果分清。缺样例或渲染失败时，保留已读到的源码供继续修复。"
+      ],
+      "key_actions": [
+        "选文件阅读方法与契约，明确进入编辑后就地修改，用Diff核对实际差异。",
+        "切到真实面板预览检查人能否理解和改写；有问题回到同一源文件修正，保留对象和草稿。",
+        "Kit上下文及Host能力可用时沿既有试运行观察执行；不可用时显示缺少的具体条件。",
+        "审阅原生Agent准备的源候选，与人工修正合并后明确保存；取消/还原沿原草稿语义。",
+        "查看挂载关系、导出当前保存内容，或返回原Kit/Bundle目录，不换成无关对象。"
+      ],
+      "function_refs": [
+        "F-002",
+        "F-006",
+        "F-007",
+        "F-011"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-006",
+        "business_data:BO-002",
+        "ai_agent_capabilities:A-006",
+        "business_rules:BR-002",
+        "business_rules:BR-003",
+        "quality_acceptance:AC-011",
+        "quality_acceptance:AC-017",
+        "quality_acceptance:AC-021",
+        "quality_acceptance:AC-022",
+        "quality_acceptance:AC-027",
+        "quality_acceptance:AC-028",
+        "business_data:BO-012",
+        "smart_questions:Q-013",
+        "smart_questions:Q-014",
+        "smart_questions:Q-040",
+        "smart_questions:Q-043",
+        "smart_questions:Q-044"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "record_read_edit",
+        "workspace_preferences",
+        "feedback"
+      ],
+      "artifact_file": "page_design/pages/PG-005.html"
+    },
+    "PG-006": {
+      "id": "PG-006",
+      "name": "Studio面板组件库",
+      "purpose": "在Host提供组件库时，比较共享组件的实际例子和阅读/编辑方式，为领域方法选择合适表达。它是既有辅助入口，不是新Kit或业务设计事实来源。",
+      "page_type": "content",
+      "uses_shared_layout": true,
+      "parent_id": "PG-003",
+      "audience": [
+        "产品经理",
+        "领域方法作者"
+      ],
+      "key_content": [
+        "从Studio底部工具入口进入，选择共享组件并查看维护中的目录说明与真实样例组合。",
+        "样例里的对象选择、阅读/编辑与长内容滚动帮助理解表达；不保存到当前产品，也不替代Bundle的专业方法。",
+        "普通导航、文字、控件、帮助、状态和滚动沿共享Panel基础。作者选择业务对象和关系，不复制控件或局部皮肤重建基础交互。",
+        "入口随Host能力提供；组件注册、DSL有效或截图不证明任意Bundle组合可用。选好表达仍回到所属Bundle源文件和真实预览核对。"
+      ],
+      "key_actions": [
+        "选一个现有组件及维护中的样例，比较阅读与编辑表达。",
+        "在样例内选择记录、展开详情并滚动到长内容末尾，判断是否适合当前任务。",
+        "返回Kit或Bundle栏目，再进入原对象继续创作；不另生成产品设计数据。"
+      ],
+      "function_refs": [
+        "F-007",
+        "F-011"
+      ],
+      "evidence_refs": [
+        "smart_questions:Q-006",
+        "quality_acceptance:AC-003",
+        "quality_acceptance:AC-010",
+        "quality_acceptance:AC-011",
+        "quality_acceptance:AC-028",
+        "smart_questions:Q-014",
+        "smart_questions:Q-036",
+        "smart_questions:Q-043"
+      ],
+      "style_pattern_refs": [
+        "workspace_navigation",
+        "record_read_edit",
+        "workspace_preferences",
+        "feedback"
+      ],
+      "artifact_file": "page_design/pages/PG-006.html"
+    }
+  },
+  "page_order": [
+    "PG-001",
+    "PG-002",
+    "PG-003",
+    "PG-004",
+    "PG-005",
+    "PG-006"
+  ],
+  "entry_page_ids": [
+    "PG-001",
+    "PG-002",
+    "PG-003"
+  ],
+  "connections": {
+    "PC-001": {
+      "id": "PC-001",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-004",
+      "label": "打开所选Kit，阅读当前保存定义",
+      "preview_context": {
+        "entry": "open",
+        "selection": "web_app",
+        "source": "installed",
+        "version": "1.2"
+      },
+      "source_element_id": "jump-pc-001",
+      "source_element_label": "打开"
+    },
+    "PC-002": {
+      "id": "PC-002",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-004",
+      "label": "编辑当前Kit，进入同一库对象的源草稿",
+      "preview_context": {
+        "entry": "edit",
+        "selection": "web_app",
+        "source": "installed",
+        "version": "1.2"
+      },
+      "source_element_id": "jump-pc-002",
+      "source_element_label": "编辑"
+    },
+    "PC-003": {
+      "id": "PC-003",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-004",
+      "label": "复制Kit，创建独立副本后打开阅读",
+      "preview_context": {
+        "entry": "copy",
+        "selection": "web_app-copy",
+        "source": "local-copy",
+        "sourceSelection": "web_app",
+        "version": "1.2"
+      },
+      "source_element_id": "jump-pc-003",
+      "source_element_label": "复制"
+    },
+    "PC-004": {
+      "id": "PC-004",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-004",
+      "label": "新建设计套件，打开真实空白Kit",
+      "preview_context": {
+        "entry": "create",
+        "selection": "blank-kit",
+        "source": "local-new"
+      },
+      "source_element_id": "jump-pc-004",
+      "source_element_label": "新建设计套件"
+    },
+    "PC-005": {
+      "id": "PC-005",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-005",
+      "label": "打开所选Bundle，保留当前来源",
+      "preview_context": {
+        "entry": "open",
+        "selection": "smart_questions",
+        "source": "installed",
+        "version": "1.0"
+      },
+      "source_element_id": "jump-pc-005",
+      "source_element_label": "打开"
+    },
+    "PC-006": {
+      "id": "PC-006",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-005",
+      "label": "编辑当前Bundle，进入同一对象源草稿",
+      "preview_context": {
+        "entry": "edit",
+        "selection": "smart_questions",
+        "source": "installed",
+        "version": "1.0"
+      },
+      "source_element_id": "jump-pc-006",
+      "source_element_label": "编辑"
+    },
+    "PC-007": {
+      "id": "PC-007",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-005",
+      "label": "复制Bundle，创建独立副本后打开阅读",
+      "preview_context": {
+        "entry": "copy",
+        "selection": "smart_questions-copy",
+        "source": "local-copy",
+        "sourceSelection": "smart_questions",
+        "version": "1.0"
+      },
+      "source_element_id": "jump-pc-007",
+      "source_element_label": "复制"
+    },
+    "PC-008": {
+      "id": "PC-008",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-005",
+      "label": "新建技能包，打开真实空白Bundle",
+      "preview_context": {
+        "entry": "create",
+        "selection": "blank-bundle",
+        "source": "local-new"
+      },
+      "source_element_id": "jump-pc-008",
+      "source_element_label": "新建技能包"
+    },
+    "PC-009": {
+      "id": "PC-009",
+      "source_page_id": "PG-004",
+      "target_page_id": "PG-005",
+      "label": "从挂载内容打开Bundle，保留当前Kit及来源",
+      "preview_context": {
+        "origin": "kit-mounted",
+        "entry": "open",
+        "selection": "business_rules",
+        "source": "kit-mounted",
+        "kit": "web_app",
+        "kitVersion": "1.2",
+        "version": "1.0"
+      },
+      "source_element_id": "mounted-business-rules-preview",
+      "source_element_label": "面板预览"
+    },
+    "PC-010": {
+      "id": "PC-010",
+      "source_page_id": "PG-004",
+      "target_page_id": "PG-003",
+      "label": "返回Kit栏目，按原提示处理未保存内容",
+      "preview_context": {
+        "section": "kits"
+      },
+      "source_element_id": "workbench-back",
+      "source_element_label": "←"
+    },
+    "PC-011": {
+      "id": "PC-011",
+      "source_page_id": "PG-005",
+      "target_page_id": "PG-004",
+      "label": "从Kit挂载进入时返回原Kit",
+      "preview_context": {
+        "origin": "kit-mounted",
+        "entry": "open",
+        "selection": "web_app",
+        "source": "installed",
+        "version": "1.2",
+        "view": "mounts"
+      },
+      "source_element_id": "kit-back",
+      "source_element_label": "← 返回原 Kit"
+    },
+    "PC-012": {
+      "id": "PC-012",
+      "source_page_id": "PG-005",
+      "target_page_id": "PG-003",
+      "label": "从Bundle目录进入时返回原栏目",
+      "preview_context": {
+        "section": "bundles"
+      },
+      "source_element_id": "workbench-back",
+      "source_element_label": "←"
+    },
+    "PC-013": {
+      "id": "PC-013",
+      "source_page_id": "PG-003",
+      "target_page_id": "PG-006",
+      "label": "Host提供时从底部工具打开组件库",
+      "source_element_id": "nav-components",
+      "source_element_label": "面板组件库"
+    },
+    "PC-014": {
+      "id": "PC-014",
+      "source_page_id": "PG-006",
+      "target_page_id": "PG-003",
+      "label": "返回Kit栏目继续选择方法",
+      "preview_context": {
+        "section": "kits"
+      },
+      "source_element_id": "nav-kits",
+      "source_element_label": "设计套件"
+    },
+    "PC-015": {
+      "id": "PC-015",
+      "source_page_id": "PG-006",
+      "target_page_id": "PG-003",
+      "label": "返回Bundle栏目继续选择方法",
+      "preview_context": {
+        "section": "bundles"
+      },
+      "source_element_id": "nav-bundles",
+      "source_element_label": "技能包"
+    },
+    "PC-016": {
+      "id": "PC-016",
+      "source_page_id": "PG-002",
+      "target_page_id": "PG-003",
+      "label": "在设置中打开Studio，沿当前连接维护设计方法",
+      "source_element_id": "jump-pc-016",
+      "source_element_label": "打开 Studio"
+    }
+  },
+  "connection_order": [
+    "PC-001",
+    "PC-002",
+    "PC-003",
+    "PC-004",
+    "PC-005",
+    "PC-006",
+    "PC-007",
+    "PC-008",
+    "PC-009",
+    "PC-010",
+    "PC-011",
+    "PC-012",
+    "PC-013",
+    "PC-014",
+    "PC-015",
+    "PC-016"
+  ],
+  "common_spec": {
+    "source": "design_style",
+    "layout": "按当前已实现界面整理，保留现有页面组织，地图待用户审改；此说明不增加产品文案。PG-001是原生Host承载的共享Design Panel，PG-002是Companion对同一工作区的浏览器承载；两者各有入口，不存在通用的相互跳转按钮，故不造连接。PG-003至PG-006沿Studio现有顶部面包屑/刷新、左侧Kit和Bundle栏目、底部工具入口、右侧内容舞台；读取/编辑、文件/挂载/样例/试运行在当前对象内切换。不同Host chrome保持各自已确认布局，不强制全产品共用Studio侧栏。项目自有web_app@1.2不被内容库更新替换。",
+    "logo": {
+      "name": "Yugoo Design",
+      "description": "复用Design Style的Yugoo Design文字标识，按当前Host和Studio已有位置呈现，不新增图形Logo或替代资产。"
+    },
+    "navigation": [
+      {
+        "id": "studio-kits",
+        "label": "设计套件",
+        "target_page_id": "PG-003",
+        "group": "Studio",
+        "icon_ref": "studio_kits"
+      },
+      {
+        "id": "studio-bundles",
+        "label": "技能包",
+        "target_page_id": "PG-003",
+        "group": "Studio",
+        "icon_ref": "studio_bundles"
+      },
+      {
+        "id": "panel-components",
+        "label": "面板组件库",
+        "target_page_id": "PG-006",
+        "group": "Studio工具",
+        "icon_ref": "panel_components"
+      }
+    ],
+    "shared_components": [
+      "共享Panel的项目/方法导航、记录阅读与就地编辑、图与详情、保存/取消、帮助和状态反馈",
+      "Studio现有内容卡、完整文件树、源文件编辑与差异、挂载管理和样例预览",
+      "对象内统一保存/还原与离开前草稿处理；标签和对话框不拆成独立页",
+      "Host已有语言/外观控件与公开消息/工具工作记录，不复制模型或会话权威"
+    ],
+    "visual_pattern_refs": [
+      "workspace_navigation",
+      "record_read_edit",
+      "icon_action",
+      "workspace_preferences",
+      "feedback",
+      "canvas"
+    ]
+  },
+  "style_theme": "让人看清方案、表达取舍并连续改写的设计工作区",
+  "style_epoch": 0
+}

@@ -100,13 +100,12 @@ function validateDimension(field: string, dimension: DesignClarityDimensionInput
 export function registerDesignClarityTool(ctx: Context, design: DesignService): void {
   ctx.tools.register(defineTool({
     name: 'report_design_clarity',
-    description: 'Record the main Agent assessment of the selected project and saved Design commit. Score U (intent), S (structure), and T (observable checks) with evidence-based integers from 0 to 100. Explain the relevant user scope and evidence. Reassessment and correction are allowed, including in the same turn. The tool saves project records, not Design Files, and does not authenticate native execution or run another model.',
+    description: 'Record the main Agent assessment of the selected project and saved Design commit. Normally submit summary and evidence-based U/S/T only: the Host binds this call to the Design evidence in its model request. Score U (intent), S (structure), and T (observable checks) with integers from 0 to 100. Explain user scope and evidence. Reassessment and correction are allowed in the same turn. The tool saves project records, not Design Files, and does not run another model.',
     parameters: {
       input: {
         type: 'object',
         additionalProperties: false,
-        required: true,
-        description: 'Copy the selected project, assessed saved Design commit and Kit content from current Design context. Obsolete Design evidence is rejected; conversational scope is explained in the assessment, not authenticated through native logs.',
+        description: 'Legacy explicit evidence pins, only needed when no native request binding is available. Ordinary native calls omit this field; do not retype the Kit hash. If supplied, these pins must still match both the native binding (when present) and current saved evidence.',
         properties: {
           projectId: { type: 'string', required: true },
           selectionRevision: { type: 'integer' },
@@ -167,6 +166,14 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
       validateDimension('s', args.s)
       validateDimension('t', args.t)
       if (args.nextGap !== undefined) boundedText('nextGap', args.nextGap, DESIGN_CLARITY_TEXT_LIMITS.nextGapMaxBytes)
+      const boundInput = design.clarityInputForExecution(exec)
+      if (boundInput && args.input && (args.input.projectId !== boundInput.projectId
+        || args.input.kitContentHash !== boundInput.kitContentHash
+        || (args.input.selectionRevision !== undefined && args.input.selectionRevision !== boundInput.selectionRevision))) {
+        throw new Error('report_design_clarity: explicit input differs from this native request evidence')
+      }
+      const input = boundInput ?? args.input
+      if (!input) throw new Error('report_design_clarity: no native request evidence; use complete explicit input or reassess in the next native request')
       const project = await design.selectedProjectForAgent(agent, exec.signal)
       if (project === undefined) throw new Error('report_design_clarity: no selected Design Project')
       const kit = design.requireKitForAgent(agent)
@@ -174,12 +181,14 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
       const files = await design.designFilesForProject(agent, project.projectId, nodeFs, exec.signal)
       const assessedCheckpoint = await files.head(exec.signal)
       if (assessedCheckpoint === undefined) throw new Error('report_design_clarity: a committed Design checkpoint is required')
-      if (!args.input || args.input.projectId !== project.projectId
-        || args.input.kitContentHash !== kitContentHash
-        || !await files.sameDesignEvidenceAt(args.input.assessedCheckpoint, assessedCheckpoint, exec.signal)) {
+      if (input.projectId !== project.projectId
+        || input.kitContentHash !== kitContentHash
+        || !await files.sameDesignEvidenceAt(input.assessedCheckpoint, assessedCheckpoint, exec.signal)
+        || (boundInput && args.input && args.input.assessedCheckpoint !== input.assessedCheckpoint
+          && !await files.sameDesignEvidenceAt(args.input.assessedCheckpoint, assessedCheckpoint, exec.signal))) {
         throw new Error('report_design_clarity: assessed project, Kit or saved Design evidence is no longer current')
       }
-      design.assertProjectSelection(agent, project.projectId, args.input.selectionRevision)
+      design.assertProjectSelection(agent, project.projectId, input.selectionRevision)
         const digest: DesignClarityDigest = designClarityDigest(
           {
             summary: args.summary,
@@ -205,7 +214,7 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
           ...(args.nextGap === undefined ? {} : { nextGap: args.nextGap }),
         })
         await design.reportClarity(agent, report, { expectedProjectId: project.projectId,
-          expectedSelectionRevision: args.input.selectionRevision, assessedCheckpoint: args.input.assessedCheckpoint, signal: exec.signal })
+          expectedSelectionRevision: input.selectionRevision, assessedCheckpoint: input.assessedCheckpoint, signal: exec.signal })
         return {
           digest: String(report.digest),
           ...(report.callId === undefined ? {} : { callId: report.callId }),

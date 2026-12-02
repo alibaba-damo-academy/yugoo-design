@@ -2,7 +2,7 @@
 
 ## 唯一维护源
 
-开发仓根 `README.md`（中文首页）、`README.en.md`（完整英文对应版）、`CHANGELOG.md` 与 `CHANGELOG.en.md`（对应的主要版本更新日志）、`CONTRIBUTING.md`、`SECURITY.md`、`docs/README.md`（文档总览）和按策略选入的 Wiki、架构与技术参考是正式公共文档。公开目录使用相同相对路径及字节，从一个经过审查的固定 main 提交导出。产品定位、宿主兼容、安装和贡献说明不维护内部/公开两套正文。
+开发仓根 `README.md`（中文首页）、`README.en.md`（完整英文对应版）、`CHANGELOG.md` 与 `CHANGELOG.en.md`（对应的主要版本更新日志）、`CONTRIBUTING.md`、`SECURITY.md`、`docs/README.md`（文档总览）和按策略选入的 Wiki、架构与技术参考是正式公共文档。公开目录使用相同相对路径及字节，从一个经过审查的固定提交导出。正式版本沿 `main` 同步；尚未发布的候选沿内外仓库同名特性分支（如 `feat/release-0.4.0`）同步，允许在开发和验证尚未全部结束时公开，并在更新日志或拉取请求中区分已合并、已验证及未完成的内容。特性分支同步不推进正式 `main`，也不代表 npm 发布。产品定位、宿主兼容、安装和贡献说明不维护内部/公开两套正文。
 
 `docs/README.md` 按阅读任务索引原文，`docs/wiki/README.md` 聚焦使用与内容创作；独立架构和契约文档保留稳定路径。入口可以相互链接，不复制正文或为公开目录维护第二套文档。
 
@@ -41,6 +41,8 @@
 ## 分类
 
 `release/public-source-policy.json` 是现有分类 authority；规则按顺序匹配，新文件必须有明确分类及理由。
+
+公共编码规范由根 `AGENTS.md` 的简短原则与任务路由、`docs/contributor-guidance.md` 的完整贡献要求，以及现有开发指南和契约组成；分别按正式路径原字节导出，不在公开树维护副本。根入口提及的内部维护者上下文是仅在内部 checkout 提供的可选路由，不是公开贡献的前置条件。内部 `docs/internal/agent-guidance.md` 维护规范分工、Host 加载与协作入口，连同内部操作正文按既有策略明确排除。机器配置和凭据不进入公共正文；源码导出分类不代替安装包文件选择。
 
 产品发布工作流 `.github/workflows/publish-product.yml`、产品清单 `release/product.json`、安装包模板 `release/product-package-template.json` 及准备、原生材料获取和定点检查脚本按精确路径选入。维护者操作说明集中在 [CONTRIBUTING.md](../CONTRIBUTING.md#publish-a-product-release)。它们与文档一起从固定提交导出，不在公开目录维护另一份。
 
@@ -124,6 +126,25 @@ node scripts/public-export.mjs prepare --stage /absolute/NEW_STAGE --target /abs
 node scripts/public-export.mjs verify --preparation /absolute/NEW_PREPARATION --receipt-sha256 PREPARED_HASH
 node scripts/public-export.mjs apply --preparation /absolute/NEW_PREPARATION --receipt-sha256 PREPARED_HASH --stage-sha256 STAGE_HASH --target-sha256 TARGET_HASH
 ```
+
+For a documentation-only update, add `--document-baseline /absolute/TARGET`
+and `--document-paths '["README.md","README.en.md","docs/images/concept.png"]'`
+to `stage`. List the exact approved Markdown and documentation image paths;
+this mode does not delete files or select runtime code. Each selected file must
+be an included regular blob in the reviewed fixed source. The baseline's managed
+files must match its manifest; unrelated unmanaged files stay outside the stage.
+Current canonical documents are copied unchanged, and their local links and
+anchors are checked against the merged output, including retained older guides.
+The existing complete `inspect` → `prepare` → `verify` → `apply` transaction then
+handles the result. Review that only the listed paths change and `deletes` is empty.
+
+The manifest's original `revision`, policy hash and configuration projection
+continue to describe retained files. `documentSources` records the fixed source
+revision, policy hash and Git blob for each updated document or image; its content
+hash and mode remain in `files`. Later updates replace those per-path entries,
+and a complete source export replaces the map. This is provenance for the mixed
+export, not a claim that all files came from the newest source or that a product
+release was approved. Neither mode commits, pushes or publishes packages.
 
 Before `prepare`, review `inspect`'s `writes`, `deletes` and `conflicts`; require
 `applicable: true`. Use its exact `stageManifestSha256` and `targetStateSha256`

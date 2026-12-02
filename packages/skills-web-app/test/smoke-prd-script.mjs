@@ -614,11 +614,37 @@ const manyPageSkeleton = withDistributedMarkers(
   'all_page_prototypes',
   manyPageState.page_order.map(id => manyPageState.pages[id].artifact_file),
 )
-const manyPages = run('materialize-visuals', manyPageSkeleton, { input_files: manyPageSources })
+const manyPages = run('finalize-html-file', manyPageSkeleton, { state, input_files: manyPageSources })
 assert.equal(manyPages.status, 0, manyPages.stderr || manyPages.stdout)
 for (let index = 1; index <= 12; index += 1) assert.match(manyPages.output, new RegExp(`data-prd-source-ref="page_design/pages/page-${index}\\.html"`))
 const manyPagesValidation = run('validate-html-file', manyPages.output, { state, template, input_files: manyPageSources })
 assert.equal(manyPagesValidation.status, 0, manyPagesValidation.stderr || manyPagesValidation.stdout)
+
+// Reopen the assembled multi-page document and revise one description between
+// embedded figures. Validate without re-rendering and compare all other bytes.
+const revisionRoot = await mkdtemp(join(tmpdir(), 'prd-single-page-revision-'))
+try {
+  const target = join(revisionRoot, 'prd.html')
+  await writeFile(target, manyPages.output)
+  const saved = await readFile(target, 'utf8')
+  const heading = '<h3>说明 page_design/pages/page-7.html</h3>'
+  const passage = heading + '<p>该实体的目标、行为、边界和异常说明。</p>'
+  const revision = heading + '<p>第七页展示研究进展，供研究者核对。</p>'
+  const start = saved.indexOf(passage)
+  assert.ok(start >= 0 && saved.lastIndexOf(passage) === start, 'page description is uniquely addressable')
+  const before = saved.slice(0, start)
+  const after = saved.slice(start + passage.length)
+  assert.ok(before.includes('data:image/png;base64,') && after.includes('data:image/png;base64,'))
+  await writeFile(target, saved.replace(passage, revision))
+  const reopened = await readFile(target, 'utf8')
+  const checked = run('validate-html-file', reopened, { state, input_files: manyPageSources })
+  assert.equal(checked.status, 0, checked.output.diagnostics.join('\n'))
+  assert.equal(reopened.indexOf(revision), start)
+  assert.equal(sha(reopened.slice(0, start)), sha(before), 'earlier chapters and figures retain their bytes')
+  assert.equal(sha(reopened.slice(start + revision.length)), sha(after), 'later chapters and figures retain their bytes')
+} finally {
+  await rm(revisionRoot, { recursive: true, force: true })
+}
 
 const missingPageTokensSources = { ...visualSources }
 delete missingPageTokensSources['design_style/tokens.css']
@@ -663,6 +689,18 @@ const changedPageSource = { ...visualSources, 'page_design/pages/home.html': `${
 const tamperedOwnerHtml = run('validate-html-file', materialized.output, { state, template, input_files: changedPageSource })
 assert.equal(tamperedOwnerHtml.status, 1)
 assert.match(tamperedOwnerHtml.output.diagnostics.join('\n'), /stale relative to its owner artifact/)
+
+const revisedPageSources = {
+  ...visualSources,
+  'page_design/pages/home.html': visualSources['page_design/pages/home.html']
+    .replace('<h1>研究首页</h1>', '<h1>更新后的研究首页</h1>'),
+}
+const refreshedPage = run('finalize-html-file', materialized.output, { state, input_files: revisedPageSources })
+assert.equal(refreshedPage.status, 0, refreshedPage.stderr || refreshedPage.output.diagnostics?.join('\n'))
+const pagePng = /<img\b[^>]*class="prd-page-image"[^>]*src="(data:image\/png;base64,[^"]+)"/u
+assert.notEqual(sha(pagePng.exec(refreshedPage.output)[1]), sha(pagePng.exec(materialized.output)[1]))
+const refreshedValidation = run('validate-html-file', refreshedPage.output, { state, input_files: revisedPageSources })
+assert.equal(refreshedValidation.status, 0, refreshedValidation.output.diagnostics.join('\n'))
 
 const extraFrame = run('validate-html-file', materialized.output.replace('</body>', '<iframe sandbox=""></iframe></body>'), { state, template, input_files: visualSources })
 assert.equal(extraFrame.status, 1)

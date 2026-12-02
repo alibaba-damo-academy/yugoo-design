@@ -116,7 +116,7 @@ Do not persist separate scenario and quality-target catalogs, evidence status, p
 
 ## Quality gates
 
-- At least one acceptance requirement proves an established core behavior.
+- A whole-product list covers at least one established core behavior. A scoped requirement can address a single material quality or behavior promise without adding unrelated cases.
 - Every requirement has a clear title, concrete condition, and observable or measurable pass criteria.
 - Any requirement about experience or quality is material and avoids a vague adjective-only target.
 - Optional verification explains how to demonstrate the result without prescribing test code.

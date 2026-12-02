@@ -10,6 +10,27 @@ semantic border. Table cells, complete record cards and specialist canvases keep
 their existing boundaries. Record headers can place brief read-only metadata at
 the end of their title row; long context retains its separate reading line.
 
+Static HTML in record references, document readers and artifact reports resolves
+relative `img src` PNG/JPEG/WebP files through the existing indexed binary reader,
+within the HTML file's own Bundle. The per-file 10 MiB operation limit, CSP and
+iframe sandbox remain in force. New image data-URL text has a 32 MiB per-preview
+budget, including repeated image occurrences; this is neither a project capacity
+limit nor an exact physical-memory limit. Missing, invalid or excess images use
+their local fallback while the HTML and other images remain readable. Container
+signature checks do not prove pixel decoding; verify the actual rendered image.
+This path does not hydrate CSS resources or `srcset`. Interactive and frozen
+Scenario previews retain their existing resource scopes and reading adapters.
+Known invalid containers and excess projected text settle for the current image
+identity; a changed file version or the existing refresh action retries them.
+Transient read failures keep the existing bounded recovery window.
+
+Authored `record_media` projects a selected record's actual indexed media and,
+optionally, its source bounds, speed, final hold and within-sequence output time.
+Its on-demand audition uses the original file and writes no state or render.
+Existing result files remain a separate review. It reuses the same owner-scoped
+media readers, local failure feedback and ordinary form/save boundaries; see the
+[DSL contract](../../docs/dsl-spec.md#record_media--selected-source-and-edit-audition).
+
 ## Import entry points
 
 | Import | Purpose | Runtime requirements |
@@ -44,6 +65,12 @@ the same popup stylesheet used by the control's open Portal, so standalone pages
 can include it in their own DOM lifetime. Trigger geometry stays with the owning
 scene stylesheet. Shared surfaces inherit the Host's resolved `color-scheme`
 and semantic colors, with scoped light/dark defaults in `visual-components.css`.
+Hierarchy navigation uses the shared context-menu primitive and collection-tail
+Add. Context popups escape sidebar clipping while copying the actual trigger
+theme with `panelPopupTheme`; their dedicated `.dsh-panel-context-menu` root
+styles only the popup. First children of organization leaves are reachable by
+right-click or Shift+F10; existing child collections retain one trailing Add.
+All entries honor the same declared creation capability and draft operation.
 The ported utility stylesheet includes this same foundation, including load-error
 surfaces. The initial client-owned styles entry also loads that foundation, so
 host-level shared controls such as advisory help do not depend on opening the
@@ -90,6 +117,16 @@ Companion's panel-only scene places the same controls in its right sidebar and
 omits that toolbar. Relationship canvases can override appearance and
 return to following the page without rearranging the graph.
 
+Graph record labels prefer the same source record's title when the owning Panel
+has an exact record binding. Root file containers show their Bundle/file identity;
+a descendant's caption is never the container's source name. Original graph IDs,
+pointers, excerpts and relationships are retained. DesignWorkspace remembers
+record-workspace selection for its current session/project while the active
+Panel is unmounted for the global graph. Return restores the still-existing
+record and the existing draft; this view memory neither saves data nor keeps old
+media playing. Bundle-level `selectPanel` remains the existing navigation port;
+there is no general global-graph-to-record locator API in this change.
+
 Page title bars share `PanelRecordHeader` across forms, questions, diagrams,
 reports, previews and canvases. The common frame has a 44px minimum, the shared
 content gutter, centered title and actions, and one background/divider treatment.
@@ -111,6 +148,19 @@ process in an outer disclosure. Saved identity fields are not automatically
 promoted into visible business numbers; presentation uses explicit number
 bindings and preserves technical element identities.
 
+Authored record workspaces may opt into `singleton_parent` to place one explicitly
+non-addable real parent in the existing header and overview action while navigating
+its ordered children directly. The parent keeps its original inspector and save
+channel. Missing singleton eligibility falls back to the ordinary tree; individual
+bad child references keep selectable recovery entries. Creation uses the current
+real parent identity and the existing atomic record/order update. Ordinary trees,
+read-only navigation and lifecycle permissions do not change without the opt-in.
+See the [DSL contract](../../docs/dsl-spec.md#singleton-parent-context) for bindings
+and supported compositions. The shared
+`createPanelComponentExample('record_workspace', locale, 'singleton-parent')`
+provides a synthetic example. Empty its child collection or use the existing
+preview's `readOnly` option to inspect those states.
+
 In record boards, save, failure and retry retain the chosen view, group, selection, disclosures and
 scroll position. Saving locks editing without becoming a Bundle execution;
 the board's automatic overview transition follows actual execution completion.
@@ -127,6 +177,19 @@ use the shared dropdown, multiple choices wrap inline, and fields adapt from two
 columns to one at narrow reading widths. Answers, context, ordering and editing
 permissions retain their original draft/save channel. Ordinary question cards
 retain their independent disclosures.
+
+Editable card and record sidebars reorder siblings using drag/drop with a
+position indicator or Alt+Up / Alt+Down on the navigation button. Panel tab and
+sidebar order are local project display preferences, remembered immediately
+through refresh and reopen without editing canonical business order. Cancel
+does not revert reading order. New records append; missing records stay absent.
+Read-only, missing order and explicit `form.reorder: false` keep their existing
+navigation. Moves retain selection and active editors. Explicit form ordering
+continues through the ordinary draft, Save and Cancel flow.
+Question workspaces reuse their original round metadata for editable titles and
+optional parent references. Display ordering and hierarchy do not change actual
+round chronology, historical answer permissions or question prompts; orphaned
+introductions do not create question groups. See the [DSL contract](../../docs/dsl-spec.md#question_list-question_workspace-question_rounds--questions-and-answers).
 
 Static document readers derive chapter-end source links from the existing heading
 annotations. These links inherit the document’s reading style and use the shared
@@ -321,6 +384,12 @@ usual create/delete/save ports are retained. Optional single-parent header
 placement edits the same hierarchy edge. See the [DSL contract](../../docs/dsl-spec.md)
 for these authored extensions.
 
+Bundle authors can set `skill.yaml.presentation.navigation: secondary` for an
+occasional inventory or audit view. It remains in the shared All panels menu and
+opens its original owner Panel on demand. The store, related editing, drafts and
+normal Save/Cancel remain intact; omission keeps ordinary primary tabs. See the
+[Bundle presentation contract](../../docs/bundle-contract.md#workspace-entry-placement).
+
 ## DSH dock and project navigation
 
 On DSH Web and Desktop, the Yugoo Design toggle (「Yugoo设计」 in Chinese) occupies
@@ -408,3 +477,10 @@ run the same test against an installed candidate. Source rendering and isolated
 browser/store tests cover their own boundaries. Verify native rendering, durable
 save/reopen, assessment and main-Agent consumption separately in the installed
 host; the import test does not cover these interactions.
+
+Sidebar ordering uses the shared whole-row drag and Alt+Arrow actions without a
+separate drag icon. Parent disclosure remains independent from selection; leaf
+rows reserve its space. Record, question, canvas, diagram, navigation-map and
+artifact sidebars share the local project reading-order preference described
+above; explicit form move actions retain their canonical draft semantics. Explicit reorder opt-outs, read-only views
+and derived navigation without an order binding remain unchanged.

@@ -6,111 +6,269 @@
       "title": "只按明确项目解析设计",
       "condition": "任何设计读写、Panel操作或执行需要项目上下文",
       "outcome": "使用当前会话明确选择的项目；工作目录变化和最近打开的目录不自动替代该选择。",
-      "notes": "对应F-001；依据架构基线项目绑定。"
+      "notes": "对应F-001；依据架构基线项目绑定。\n\n现有源码/方法契约；来源：packages/core/src/design-project-adapter.ts；docs/system-design-baseline.md。"
     },
     "BR-002": {
       "id": "BR-002",
       "title": "内容库更新不覆盖既有项目",
       "condition": "Studio库或安装Kit定义发生变化",
-      "outcome": "已采用项目继续读取自己完整的design_kit；后续调整由获准的比较和项目文件修订完成。",
-      "notes": "对应F-002/F-011；不是另设版本升级gate。"
+      "outcome": "既有项目继续使用自己的完整方法定义；库更新不静默替换项目内容，采用新方法时沿原有比较、编辑和保存路径保留项目定制与设计事实。",
+      "notes": "现状及已确认原则；对应F-002/F-011。来源：packages/core/src/project-kit-source.ts（ensureProjectKit/loadProjectKit）；docs/bundle-contract.md「Current content and project definitions」。Studio复制/共享挂载另见BR-028。"
     },
     "BR-003": {
       "id": "BR-003",
-      "title": "按实际保存状态区分校验与草稿",
-      "condition": "作者保存尚未完成的本地定义或草稿",
-      "outcome": "允许保留未完成内容；实际解析或执行问题在依赖它的操作中说明，不用无关发布或升级阻断修复。",
-      "notes": "对应F-004/F-011；不取消防止数据丢失的原子保存和冲突检查。"
+      "title": "未完成草稿与可执行结果分开",
+      "condition": "作者保存未完成的方法源码，或用户保存尚未完成业务设计的Panel内容",
+      "outcome": "Studio允许保留未完成作者源；Panel通过当前保存校验的内容可保留为未完成设计，不冒充完成或人的确认。预览或执行缺少的内容在实际依赖操作中说明，不以另行发布或升级阻止本地修订。",
+      "notes": "现状；对应F-004/F-011。未完成不等于任意非法内容均可保存；状态结构检查与完成校验不同。来源：packages/studio/src/node/studio-instances.mjs（saveChanges）；packages/core/src/panel-save.ts；business_rules/validation.yaml 的state/completion分层。"
     },
     "BR-004": {
       "id": "BR-004",
       "title": "通知失败不撤销保存",
       "condition": "本次设计已持久保存，但原生通知打开失败或确定尚未提交",
       "outcome": "保留已保存内容和同一通知引用；通道恢复后处理该通知，不重复保存。",
-      "notes": "对应F-005；已保存不等于主Agent已响应。"
+      "notes": "对应F-005；已保存不等于主Agent已响应。\n\n现有源码/方法契约；来源：packages/core/src/design-files.ts；packages/companion/src/notification-result.mjs。"
     },
     "BR-005": {
       "id": "BR-005",
       "title": "未知提交不自动重放",
       "condition": "真实发送已开始，但不能确定原生接收结果",
       "outcome": "保留未知结果及可核对的原始提交信息，不自动再次发送或重复执行业务。",
-      "notes": "对应F-005；与确定未提交情形分开。"
+      "notes": "对应F-005；与确定未提交情形分开。\n\n现有源码/方法契约；来源：packages/companion/src/notification-delivery.mjs；packages/core/src/dsh-advisory-acceptance.ts。"
     },
     "BR-006": {
       "id": "BR-006",
       "title": "界面语言不改写设计内容",
       "condition": "用户切换系统界面语言",
       "outcome": "只切换系统公共文案；保留用户输入、Agent产物、规范设计事实和当前工作位置。",
-      "notes": "对应F-007；翻译产品产物是另一个明确设计任务。"
+      "notes": "对应F-007；翻译产品产物是另一个明确设计任务。\n\n既有已确认交互原则；来源：docs/wiki/usage.md；docs/panel-uiux-standard.md。"
     },
     "BR-007": {
       "id": "BR-007",
       "title": "关系画布默认跟随页面",
       "condition": "关系画布尚未选择独立外观，页面明暗变化",
       "outcome": "画布跟随页面；用户选择已有局部外观后保留该选择，直至恢复跟随，不改相机、选择或布局。",
-      "notes": "对应F-007；专业图形领域配色不被工具品牌色替代。"
+      "notes": "对应F-007；专业图形领域配色不被工具品牌色替代。\n\n既有已确认交互原则；来源：docs/panel-uiux-standard.md。"
     },
     "BR-008": {
       "id": "BR-008",
-      "title": "派生汇总不增加独立事实源",
-      "condition": "PRD、规格组装或模型摘要汇总已有设计",
-      "outcome": "保留其派生关系；事实核对返回原生DesignFiles和原始产物，不把汇总反向覆盖原事实。",
-      "notes": "对应F-006/F-008/F-013；AGENTS KAG来源约定。"
+      "title": "不同表达不增加独立事实源",
+      "condition": "同一设计被图、表、详情或PRD和摘要等不同形式表达",
+      "outcome": "图、表与详情共同操作原记录，核对回到原始来源，修订回到所属设计，并沿人的新保存值继续工作；PRD汇编和模型摘要等派生表达不能反向覆盖原始设计或取代人的判断。",
+      "notes": "已确认事实归属；对应F-004/F-006/F-008/F-013。来源：docs/system-design-baseline.md「Design projects and persistence」及docs/panel-uiux-standard.md；scenarios/也是派生体验材料。旧备注中的Film专项原文留存CHANGE-MAP，不作为自身产品新增业务政策。"
     },
     "BR-009": {
       "id": "BR-009",
       "title": "缺少知识能力时继续读源",
       "condition": "KAG不可用、部分或过期，但原生设计文件可读",
       "outcome": "允许直接查阅原文件继续当前工作，并明确知识覆盖限制；不把未命中当成事实不存在。",
-      "notes": "对应F-008；不要求无关重建或语义模型下载才能读文件。"
+      "notes": "对应F-008；不要求无关重建或语义模型下载才能读文件。\n\n现有源码/方法契约；来源：packages/companion/src/reviews.mjs；docs/system-design-baseline.md。"
     },
     "BR-010": {
       "id": "BR-010",
       "title": "待处理建议不等于采纳",
       "condition": "后台建议已生成或保存，但用户未决定接受",
-      "outcome": "建议作为待处理材料保留，不直接改变规范设计；处理决定与后续授权修订分开记录。",
-      "notes": "对应F-010；建议数量和运行状态不证明设计正确。"
+      "outcome": "建议作为待处理材料保留，不直接改变规范设计；处理决定与后续授权修订分开记录。暂缓保持该提议未解决但推迟处理，只有用户明确重新考虑或实质相关新证据改变其必要性时才重提；无关修改与新版本本身不构成重提依据。",
+      "notes": "现有源码/方法契约；对应F-010。建议数量和运行状态不证明设计正确。重提时在现有说明中写清具体新依据。来源：packages/core/src/advisory-review-memory.ts；packages/core/src/official-advisory-profiles.ts。"
     },
     "BR-011": {
       "id": "BR-011",
       "title": "过期评估保留原始依据",
       "condition": "当前设计变化使已有U/S/T评估不再对应当前输入",
       "outcome": "保留原结果并标识其依据和失效；新评估成功前不冒充当前结果，从未评估不填虚假数值。",
-      "notes": "对应F-009；评分不是流程gate。"
+      "notes": "对应F-009；评分不是流程gate。\n\n现有源码/方法契约；来源：packages/core/src/design-clarity-authority.ts；packages/core/src/design-clarity-report.ts。"
     },
     "BR-012": {
       "id": "BR-012",
       "title": "派生错误限制在受影响操作",
       "condition": "Kit缺失、输入通道未就绪或审阅恢复失败",
-      "outcome": "具体依赖操作说明问题；原生会话、项目身份和不依赖该能力的浏览、人工修订仍可使用。",
-      "notes": "对应F-001/F-003/F-010；不把错误静默显示为健康空态。"
+      "outcome": "在实际依赖该能力的操作说明具体问题；保留项目身份，以及不依赖该能力的会话、浏览、人工修订和修复路径，不把错误显示成健康空态。",
+      "notes": "已确认局部失败原则，需按各Host实际接线验证；对应F-001/F-003/F-010。来源：docs/system-design-baseline.md及packages/companion/README.md的项目源与宿主边界。执行中目标的保存限制按现有逐目标声明，不扩为全项目门禁。"
     },
     "BR-013": {
       "id": "BR-013",
       "title": "复制保留事实而非活跃执行权",
       "condition": "项目被复制或在另一Host打开",
       "outcome": "已保存设计和持久记录可继续读取；旧连接、执行句柄、后台队列及凭据不因复制而恢复。",
-      "notes": "对应F-014/F-015；需携带design_records/knowledge/archive.json，保留人的关系、提议与决定。Ladybug数据库与向量缓存属于可重建数据；重建结构以DesignFiles及archive为依据，原生文件不能恢复全部人的处置，语义重建还依赖实际模型能力。不能把archive当缓存丢弃。"
+      "notes": "对应F-014/F-015；需携带design_records/knowledge/archive.json，保留人的关系、提议与决定。Ladybug数据库与向量缓存属于可重建数据；重建结构以DesignFiles及archive为依据，原生文件不能恢复全部人的处置，语义重建还依赖实际模型能力。不能把archive当缓存丢弃。\n\n现有源码/方法契约；来源：docs/system-design-baseline.md；packages/core/src/design-project-registry.ts。"
     },
     "BR-014": {
       "id": "BR-014",
       "title": "普通说明优先由同一备注承载",
       "condition": "补充依据、假设、理由、未决点或其他普通说明",
       "outcome": "合并到所属对象现有备注；只有真实独立业务含义且备注不能承载时，才考虑独立输入。",
-      "notes": "对应F-004；独立业务规则、专用问答和证据产物保留实际语义；本轮不扩schema。"
+      "notes": "既有已确认交互原则；对应F-004。独立业务规则、专用问答和证据产物保留其实际语义，普通备注不拆成重复输入。来源：docs/panel-uiux-standard.md的独立字段价值约定。"
     },
     "BR-015": {
       "id": "BR-015",
       "title": "显式缺失不靠回退猜测",
       "condition": "绑定、来源记录或目标资源失效且无法确认原对象",
-      "outcome": "保留可追溯的原标识并报告具体缺失，不猜另一个目标、最新资源或相似内容来伪造成功。",
-      "notes": "对应F-002/F-008/F-012；普通修复仍可在授权范围内进行。"
+      "outcome": "保留可追溯的原标识，报告具体缺失；不擅自改用另一项目、最新版本或相似对象来伪造成功。普通授权修复仍可继续。",
+      "notes": "现状及确认要求；对应F-002/F-008/F-012。来源：packages/core/src/project-kit-source.ts（loadProjectKit无库回退）；docs/dsl-spec.md 的related_record_workspace定位契约。具体字段/媒体实现旧文留存CHANGE-MAP。"
+    },
+    "BR-016": {
+      "id": "BR-016",
+      "title": "专业判断与实际执行各有归属",
+      "condition": "项目采用某一Kit并执行其Bundle",
+      "outcome": "Mindset提供领域判断，指导Agent选择何时用或不用技能；实际调用、执行与交接遵循当前项目的Bundle声明和Host/Core边界。生成的内容不能冒充人的回答、编辑或确认，未满足本项真实交接条件时保持未完。",
+      "notes": "当前方法/执行声明及已确认产品意图；对应F-002/F-003。来源：design-core-prompt.ts、kit-loader.ts及QA006/012/023。旧Mindset“never chooses ... by itself”仅能指文本自身不执行，不能解释成专业立场不参与选择；措辞冲突在盘点报告标注，未改方法。"
+    },
+    "BR-017": {
+      "id": "BR-017",
+      "title": "待交接事项不锁住新的用户意图",
+      "condition": "一个Bundle等待用户改写或确认，用户明确提出另一项任务",
+      "outcome": "保留原事项的未完状态、输入与来源，处理新请求；不伪造旧答案、保存或继续操作，也不先要求完成或放弃旧事项。",
+      "notes": "对应F-003/F-005。等待期间不主动推荐另一Bundle，与响应用户主动改向是两件事。来源：DESIGN_INTERACTIVE_GUIDANCE。\n\n现有源码/方法契约；来源：packages/core/src/design-core-prompt.ts。"
+    },
+    "BR-018": {
+      "id": "BR-018",
+      "title": "下一步推荐来自真实缺口而非固定席位",
+      "condition": "当前Bundle真正完成，用户下一步仍未明确",
+      "outcome": "综合当前目标、已存设计、明确项目待办、相关建议和场景提出具体事项与动作；尊重延后条件，用户跳过后不自动重开选择。",
+      "notes": "对应F-003/F-010/F-012。初次选择Kit、发布一个中间阶段、继续按钮、宿主回合边界及重复保存通知，都不自动构成新的推荐时机。来源：DESIGN_INTERACTIVE_GUIDANCE。\n\n现有源码/方法契约；来源：packages/core/src/design-core-prompt.ts。"
+    },
+    "BR-019": {
+      "id": "BR-019",
+      "title": "明确回访约定与空白问题分开保存",
+      "condition": "用户真实约定以后回访一个具体事项",
+      "outcome": "把真实约定的事项、原意、来源、何时回访及关联设计保存到当前项目；再次讨论时能回查。只有对应事项实际解决才结清，未回答问题与可选空字段不自动成为承诺。",
+      "notes": "对应F-003/F-014、BO-010。沿既有design-revisit.ts与项目Journal保存，成功后才承诺跨会话保留；不是另建待办系统、提醒定时器或新的执行权限。\n\n现有源码/方法契约；来源：packages/core/src/design-revisit.ts。"
+    },
+    "BR-020": {
+      "id": "BR-020",
+      "title": "消息进入原会话不等于设计任务完成",
+      "condition": "Companion发送意图或设计保存通知后，需要反馈本次发送进展。",
+      "outcome": "已保存设计、消息提交、原生接收和Agent执行结果分别按实际证据理解。仅对同一消息、同一原会话的真实记录确认接收；无法确认时保留未知或等待状态，不由队列消失推断成功。",
+      "notes": "现状：0.4.0候选Codex可观察独立投递与接收阶段；其他Host按实际接线范围表达。对应F-005/F-015、PG-002、AC-030。既有BR-004/005保留：通知失败不回滚设计，结果未知不自动重发。\n\n现有源码/方法契约；来源：packages/companion/src/notification-result.mjs；packages/companion/src/notification-delivery.mjs。"
+    },
+    "BR-021": {
+      "id": "BR-021",
+      "title": "取消未保存改动回到保存值",
+      "condition": "用户取消当前工作区尚未保存的编辑",
+      "outcome": "撤销该工作区的未保存改动并恢复其已保存内容，不把取消当成一次设计保存。",
+      "notes": "现状；对应F-004。来源：packages/panel/src/client/store.ts（revertAll）与workspace.tsx（retract）。只说明当前编辑范围，不撤销其他已完成保存。"
+    },
+    "BR-022": {
+      "id": "BR-022",
+      "title": "旧草稿不覆盖后来修改",
+      "condition": "保存时，目标设计内容已经不同于该草稿建立时的保存基准",
+      "outcome": "拒绝静默覆盖并保留可处理的冲突；用户核对目标的新旧内容后再沿原保存路径修订。无关设计的版本变化不单独构成本项内容冲突。",
+      "notes": "现状；对应F-004/F-005。来源：packages/core/src/design-files.ts（before比较/PANEL_SAVE_CONFLICT）；Studio对象也有自身revision检查。冲突检查不是新增用户审批。"
+    },
+    "BR-023": {
+      "id": "BR-023",
+      "title": "按真实提交区分保存结果",
+      "condition": "当前设计保存或其后续处理返回错误",
+      "outcome": "未成功提交时不宣称已保存；已提交后保留完整结果与确切回执，后续记录或反馈失败不撤销该事实。先核对已有结果再恢复相同操作，不把一个错误响应当作重复保存的理由。",
+      "notes": "现状；对应F-005。来源：packages/core/src/design-files.ts（write/settleCommitted）、git.ts的精确提交及git-publication-integrity.test.mjs已有用例。本规则只认已提交结果，不承诺所有未发布工作区写入失败均整树回滚，也不是多Bundle全局事务或断电保证。"
+    },
+    "BR-024": {
+      "id": "BR-024",
+      "title": "打开设计入口不扩大Host授权",
+      "condition": "在既有Agent Host中使用语构的Panel、Companion或设计工具",
+      "outcome": "默认沿用原生会话提供的模型、工具与执行授权；展示或保存设计不额外授权通用执行，也不隐式建立另一套模型账号或权限体系。",
+      "notes": "已确认产品边界；对应F-015、QA007/017/028。来源：docs/system-design-baseline.md「Agent Host and user-interface integration」「Trust and extension rules」。显式配置的独立后台运行属另有授权的能力，不能被隐式启用；不保证所有Host能力相同。"
+    },
+    "BR-025": {
+      "id": "BR-025",
+      "title": "自动审查节奏考虑建议负荷与前台等待",
+      "condition": "准备发起自动审查时，已有待处理/近期建议，或原会话确实等待人的输入或恢复",
+      "outcome": "按当前自动策略评估新审查时机；真实前台等待时保留待审目标并暂缓派发，恢复后合并到当前目标，不补跑一串过时审查。",
+      "notes": "现状实现及确认要求；对应F-010、QA032。来源：packages/core/src/advisory-review-feedback.ts及Companion reviews.mjs/readAutomaticFeedback。待处理和近期实际产出共同影响有间隔模式；每次发布/零窗口模式不被统一加冷却，已有健康审查可完成。实际各Host效果未在本盘点重测。"
+    },
+    "BR-026": {
+      "id": "BR-026",
+      "title": "关闭自动检查仍可主动手动检查",
+      "condition": "自动审查关闭，或自动策略正在等待下一次运行时机，用户明确请求本次检查",
+      "outcome": "通过既有手动入口检查本次选定范围，不因自动节奏而禁止，也不擅自重新开启自动策略；同一请求重试不启动重复审查。",
+      "notes": "现状；对应F-010。来源：packages/core/src/design-service.ts 的手动重查指导/requestManualReviews与advisory-review-feedback.ts（manual分支）。手动入口保留原Host能力和范围限制，不是Agent自主绕过关闭策略。"
+    },
+    "BR-027": {
+      "id": "BR-027",
+      "title": "旧建议需用当前证据核对",
+      "condition": "人或Agent准备处理一条依据旧版本的建议",
+      "outcome": "先核对当前设计是否仍有该问题；只有来源证明已解决或被取代时才按该事实处理，不把版本变化、接受或任务启动本身当作修复完成。",
+      "notes": "现有审查与执行指导；对应F-010。来源：packages/core/src/official-advisory-profiles.ts 的接受后核验指令，advisory-review-memory.ts及Companion reviews.mjs的证据时效。核对不是要求用户重复确认已授权行为。"
+    },
+    "BR-028": {
+      "id": "BR-028",
+      "title": "复制Kit不自动复制共享Bundle身份",
+      "condition": "在Studio中复制Kit或为一项方法建立独立定制",
+      "outcome": "复制Kit创建独立Kit身份，但其已有显式Bundle挂载仍指向原来源；要使某Bundle独立演进，需要复制该Bundle并明确调整挂载。",
+      "notes": "现状；对应F-011、QA011/024。来源：packages/studio/src/node/studio-instances.mjs（copy/mounts）；docs/wiki/usage.md「编辑与独立定制」。导入Kit已保留的未绑定快照继续使用自身材料，不按相同名称变成实时共享绑定。"
+    },
+    "BR-029": {
+      "id": "BR-029",
+      "title": "源码导入保留材料但不授予执行信任",
+      "condition": "在Studio导入Bundle或Kit源码",
+      "outcome": "按实际必需入口和可读文件创建独立内容身份，保留源文件、资源和现有许可说明；辅助定义未完可继续编辑，不因导入而执行脚本、信任本机贡献或改写既有项目。",
+      "notes": "现状；对应F-011/F-014。来源：packages/studio/src/node/studio-instances.mjs（importSources）及docs/wiki/usage.md「组件与分享」。Bundle需要SKILL.md，Kit需要mindset.md和kit.yaml；实际路径/解析错误仍报告，不另设发布或版本门禁。"
+    },
+    "BR-030": {
+      "id": "BR-030",
+      "title": "导出最近保存的完整方法内容",
+      "condition": "在Studio导出当前Kit或Bundle",
+      "outcome": "导出该对象最近保存的源码与资源；Kit还带出其实际挂载Bundle的完整内容，不用安装基线或同名库条目替换已保存来源。",
+      "notes": "现状；对应F-011/F-014。来源：packages/studio/src/node/studio-instances.mjs（exportArchive）与content-archive.ts。未保存编辑不属于这次导出；未完成作者源也可分享，已有许可证与署名保留。体积/格式错误按实际输入处理，不承诺任意体量都能导出。"
+    },
+    "BR-031": {
+      "id": "BR-031",
+      "title": "样例预览不写入真实设计",
+      "condition": "在Studio使用样例预览、演示保存或撤销编辑",
+      "outcome": "这些操作只作用于当前预览样例；不发布项目设计、不通知真实Agent续作，也不把展示成功当作耐久保存或真实生成有效。",
+      "notes": "现状；对应F-011。来源：packages/studio/src/panel-preview.ts、packages/studio/README.md「Inspection and preview」及Panel workspace.tsx的demonstrationSave分支。真实试运行和正式项目另走既有Host执行/保存路径。"
+    },
+    "BR-032": {
+      "id": "BR-032",
+      "title": "局部修订保留无关用户事实",
+      "condition": "用户或Agent修改现有设计中的一个明确范围",
+      "outcome": "保留未受影响记录的身份、人的原意、答案和来源；改名称不另建身份，不因整理、模板或框架变化重置已有事实。跨设计影响交由相应所属设计按授权修订。",
+      "notes": "已确认产品要求与现有方法约束；对应F-004/F-012、QA027/047。来源：项目business_rules/SKILL.md「Maintaining existing design」及相关Bundle维护契约。不是宣称运行时能自动验证任意语义变化均正确。"
+    },
+    "BR-033": {
+      "id": "BR-033",
+      "title": "当前目标满足或明确延后时停止",
+      "condition": "当前用途已有足够结果，或用户已明确延后剩余事项",
+      "outcome": "结束或暂缓相关工作，保留决定与未决点；不为补空字段、拉高分数或完成技能目录继续追加任务。只有新的目标、实际相关新依据或原回访条件使该事项再次相关时才重访。",
+      "notes": "已确认意图及当前共享Agent指导；对应F-003、QA005/021/033。来源：packages/core/src/design-core-prompt.ts（DESIGN_INTERACTIVE_GUIDANCE）与design-revisit.ts；用户直接请求优先于缺口推荐。未执行新的模型行为验收。"
+    },
+    "BR-034": {
+      "id": "BR-034",
+      "title": "后台不可用不悄然改为前台审查",
+      "condition": "选定审查需要的后台能力不可用，且前台同步方式会占用原对话",
+      "outcome": "如实保留该能力限制；只有用户已明确接受本次同步方式时才用现有前台入口执行，不因后台失败自行占用主线或修改项目审查策略。",
+      "notes": "现有产品边界；对应F-010/F-015。来源：docs/system-design-baseline.md「Explicit foreground GRA fallback」及docs/wiki/usage.md「处理建议」。复用已有用户授权；不新增独立通用审批体系。"
+    },
+    "BR-035": {
+      "id": "BR-035",
+      "title": "删除父项先明确子项去向",
+      "condition": "在支持组织层级的工作区中删除一个有直接子项的节点",
+      "outcome": "在同一次影响说明与确认中选择：取消则不改；仅删当前节点则提升直接子项并保留其后代；明确一起删除时才删除该子树。Agent执行同类操作也说明影响并作一次确认。",
+      "notes": "已确认产品规则，共享组织树已实现对应交互。来源：用户经cx2 82b952ac93a2确认，cx4消息3fea12b7e6ab。仅适用明确的组织层级；不把任意QA业务引用或关系图边当作删除树，不额外叠加审批/权限。"
+    },
+    "BR-036": {
+      "id": "BR-036",
+      "title": "所有手动新增入口遵循同一能力声明",
+      "condition": "用户从面板的集合尾部、子列表或右键菜单手动新增记录",
+      "outcome": "是否允许新增，按目标记录所属集合既有的手动新增能力声明与当前可编辑状态共同判断；同一类记录的根集合尾部、子列表尾部和右键入口不得互相绕过该声明。仅禁止该集合新增，不改变原本允许的现有字段编辑；可编辑不等于允许新增。",
+      "notes": "已确认产品规则及共享源实现；对应F-004。来源：docs/panel-uiux-standard.md、docs/dsl-spec.md及6d32b92e的canvas-workspace.tsx/visual-components.tsx。各集合沿自身声明，不另建全局开关、权限体系或改变Host授权；专用图或业务创建协议仍由所属Bundle决定。"
+    },
+    "BR-037": {
+      "id": "BR-037",
+      "title": "新增保持真实集合归属和草稿上下文",
+      "condition": "在允许手动新增的集合或组织层级中提供新增操作",
+      "outcome": "已呈现的所属集合在末尾提供一个新增入口，即使该业务集合暂为空。纯组织叶尚无同类子集合时，首次子项从父项右键菜单或Shift+F10进入；已有子列表展开后提供尾部新增，菜单保持可用，不为入口虚构空分组或展开箭头。新记录按所选集合或父项确定归属，不由排序位置推断。打开或取消菜单不切走当前编辑对象、不创建记录；新项进入同一草稿后才选中它、展开祖先并聚焦名称，沿原保存与取消处理。",
+      "notes": "已确认产品规则及共享源实现；对应F-004、BR-021。来源：docs/panel-uiux-standard.md、docs/dsl-spec.md及6d32b92e的层级创建实现。仅针对已声明的集合和组织关系；具体领域的父子含义、支持层次与专用创建协议仍由所属Bundle决定。"
     }
   },
   "rule_order": [
     "BR-001",
     "BR-002",
     "BR-003",
+    "BR-021",
+    "BR-022",
+    "BR-023",
+    "BR-032",
     "BR-004",
     "BR-005",
     "BR-006",
@@ -118,10 +276,28 @@
     "BR-008",
     "BR-009",
     "BR-010",
+    "BR-025",
+    "BR-026",
+    "BR-027",
+    "BR-034",
     "BR-011",
     "BR-012",
     "BR-013",
     "BR-014",
-    "BR-015"
+    "BR-015",
+    "BR-016",
+    "BR-024",
+    "BR-017",
+    "BR-018",
+    "BR-033",
+    "BR-019",
+    "BR-020",
+    "BR-028",
+    "BR-029",
+    "BR-030",
+    "BR-031",
+    "BR-035",
+    "BR-036",
+    "BR-037"
   ]
 }

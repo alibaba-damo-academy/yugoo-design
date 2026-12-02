@@ -1,18 +1,32 @@
 /** Native Hook process identity, without the optional cross-session registry. */
-import { readFile, readlink } from 'node:fs/promises'
+import { findNativeAncestor, readNativeProcess } from './native-process.mjs'
+
+export function isQoderExecutable(exe) {
+  if (typeof exe !== 'string' || !exe.startsWith('/') || exe.includes('/../') || exe.endsWith(' (deleted)')) return false
+  return /\/qodercli-\d+\.\d+\.\d+$/.test(exe)
+}
+
+/** The Electron main process has no worker/plugin script argument; Helpers use another executable. */
+export function isQoderDesktopApplication(exe, args = exe) {
+  if (typeof exe !== 'string' || !exe.startsWith('/') || exe.includes('/../') || exe.endsWith(' (deleted)')) return false
+  if (!/\/Qoder\.app\/Contents\/MacOS\/Qoder$/.test(exe)) return false
+  return typeof args === 'string' && args.trim() === exe
+}
+
+function qoderIdentity(identity) {
+  return isQoderExecutable(identity.exe) || isQoderDesktopApplication(identity.exe, identity.args)
+}
 
 export async function qoderProcess(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 2) throw new Error('Invalid native PID.')
-  const [exe, stat] = await Promise.all([readlink(`/proc/${pid}/exe`), readFile(`/proc/${pid}/stat`, 'utf8')])
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-  return { pid, procStart: fields[19], parent: Number(fields[1]), qoder: /\/qodercli-\d+\.\d+\.\d+$/.test(exe) }
+  const identity = await readNativeProcess(pid)
+  return { pid, parent: identity.parent, procStart: identity.procStart, qoder: qoderIdentity(identity) }
 }
+
 export async function nativeQoderHookProcess() {
-  let pid = process.ppid
-  for (let i = 0; i < 8 && pid > 1; i++) {
-    const current = await qoderProcess(pid)
-    if (current.qoder) return { pid, procStart: current.procStart }
-    pid = current.parent
+  try {
+    const found = await findNativeAncestor(process.ppid, readNativeProcess, identity => qoderIdentity(identity) ? identity : undefined)
+    return { pid: found.pid, procStart: found.procStart }
+  } catch {
+    throw new Error('Hook is not running under a supported native Qoder process.')
   }
-  throw new Error('Hook is not running under a supported native Qoder process (Linux).')
 }

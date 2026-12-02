@@ -44,8 +44,10 @@ test('normal builder native module output relocates with both Windows dependenci
       assert.equal(result.status, 0, result.stderr)
     }
     const prefix = host === 'qwenwork' ? 'qwenwork' : host === 'qoder' ? 'qoder' : 'claude'
-    const result = isolatedImport(join(target, 'scripts', `${prefix}-hook-transport.mjs`), root)
-    assert.equal(result.status, 0, result.stderr)
+    for (const name of ['native-process.mjs', `${prefix}-connection.mjs`, `${prefix}-hook-transport.mjs`]) {
+      const result = isolatedImport(join(target, 'scripts', name), root)
+      assert.equal(result.status, 0, result.stderr)
+    }
   }
 })
 

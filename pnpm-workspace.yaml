@@ -1,6 +1,8 @@
 packages:
   - packages/*
 overrides:
+  "@assistant-ui/store@^0.2.9": 0.2.9
+  "@assistant-ui/tap@^0.5.10": 0.5.10
   dsh-design-core@0.0.0>@deepseek-ai/dsh-tool-executor-native: "-"
   hast-util-raw@^9.0.0: 9.1.0
   mdast-util-gfm-task-list-item@^2.0.0: 2.0.0

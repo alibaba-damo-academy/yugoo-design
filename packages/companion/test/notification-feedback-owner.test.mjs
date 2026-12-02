@@ -44,10 +44,10 @@ test('ordinary chat failure stays with its composer and cannot replace saved-not
   assert.equal(h.context.lastNotificationFailure, 'Earlier save delivery failed')
 })
 
-test('ordinary accepted chat and denied review requests preserve notification state', async () => {
+test('ordinary accepted chat shows its receipt while preserving saved-notification recovery', async () => {
   const accepted = harness({ accepted: true, status: 'submitted_unverified' })
   await accepted.send('', 'Continue reviewing')
-  assert.deepEqual(accepted.notices, [])
+  assert.deepEqual(accepted.notices, [[requireNotificationAccepted({ accepted: true, status: 'submitted_unverified' }, 'Codex')]])
   assert.deepEqual(accepted.notificationErrors, [])
   assert.deepEqual(accepted.polls, [true])
   assert.equal(accepted.context.lastNotificationFailure, 'Earlier save delivery failed')

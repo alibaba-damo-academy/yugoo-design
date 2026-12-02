@@ -32,6 +32,27 @@ async function producerBarrierFixture(t) {
   return { f, call, log, producerPath, directory }
 }
 
+test('presentation pending never rereads whole Worker artifacts or changes native completion into failure', async t => {
+  const { f, call, log, directory } = await producerBarrierFixture(t)
+  const workerPath = await log(worker, producer)
+  await call('registerNativeRun', { role: 'worker', runId: worker, parentRunId: producer, transcriptPath: workerPath,
+    skill: 'research', artifactId: 'D-001', artifactFile: 'research/R-001/D-001.md' })
+  await writeFile(join(directory, 'D-001.md'), '# Retained Worker output\n')
+  await call('finishNativeRun', { runId: worker })
+  await appendFile(workerPath, event('task_complete'))
+  await writeFile(join(directory, 'new.md'), 'invalidate the exact snapshot')
+  const originalRead = f.server.project.store.readWorktreeBytes
+  f.server.project.store.readWorktreeBytes = () => assert.fail('presentation must not reread whole media for Worker receipts')
+  try {
+    const snapshot = await call('readWorkspace', { presentationOnly: true, includeConversation: false })
+    const row = snapshot.executionAttempts.find(row => row.runId === worker)
+    assert.equal(snapshot.evidenceVerification, 'pending')
+    assert.equal(row.phase, 'completed')
+    assert.equal(row.receipt, undefined, 'unverified receipt is not represented as current evidence')
+    assert.ok(row.diagnostics.some(value => value.includes('verification is pending')))
+  } finally { f.server.project.store.readWorktreeBytes = originalRead }
+})
+
 for (const mode of ['active', 'unobservable']) test(`Producer settlement rejects a ${mode} Worker even after its file receipt`, async t => {
   const { f, call, log, directory } = await producerBarrierFixture(t)
   const workerPath = await log(worker, producer)

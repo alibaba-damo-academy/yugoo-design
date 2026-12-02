@@ -1,18 +1,21 @@
 /** One explicit project and one explicit Host conversation, using existing Core. */
 import { readFile, writeFile, mkdir, readdir, stat, realpath, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import {
+  DESIGN_INTERACTIVE_GUIDANCE,
   DesignProjectManager, DesignFilesStore, GitVersioning, DesignJournalStorage, DesignExecutionHandoffJournal, nodeDesignProjectSpawn,
-  applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, projectWorktreeDesign, validateSkillDesign, validatorFromSchemaYaml,
+  openRegularFile, resolveConfinedFilePath, digestRegularFile, fingerprintRegularFile, readRegularFileBounded,
+  PANEL_ARTIFACT_MAX_BYTES, applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, projectWorktreeDisplay, projectWorktreeDesign, validateSkillDesign, validatorFromSchemaYaml,
   deriveCurrentDesignExecutionGate, deriveDesignContinuation, pendingMustEditAuthorityForSave,
   parseSchemaYaml, resolveAutoPanel, assertResolvedAutoPanelSave, retainResolvedAutoPanel,
   autoPanelGenerationPrompt, publishAutoPanelComponents,
   projectKitContentHash, sameProjectContentPin,
   ensureProjectKit,
   readDesignGit, projectKitResource, operateExperience,
+  DesignRevisitJournal, parseDesignRevisitChange, designProjectRecordsRoot, commitDesignProjectRecords,
 } from '../../core/lib/index.js'
 import { createCompanionContentLibrary } from './content-library.mjs'
 import { createAutoPanelTickets } from './auto-panel-tickets.mjs'
@@ -26,6 +29,7 @@ const optionalRead = async (path, encoding) => {
   }
 }
 export const companionFs = {
+  openRead: openRegularFile, digestFile: digestRegularFile, fingerprintFile:fingerprintRegularFile, readBytesBounded: readRegularFileBounded,
   readText: path => optionalRead(path, 'utf8'), readBytes: path => optionalRead(path),
   readResource: async path => {
     const bytes = await optionalRead(path)
@@ -93,9 +97,15 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     read: operation => operation(), mutate,
   })
   const journal = new DesignJournalStorage(join(stateRoot, project.metadata.id))
+  const revisit = new DesignRevisitJournal(new DesignJournalStorage(join(designProjectRecordsRoot(project.root), 'journal'), {}, {
+    projectRoot: project.root,
+    afterAppend: file => commitDesignProjectRecords({ projectRoot: project.root,
+      paths: [relative(project.root, file).replaceAll('\\', '/')], message: 'Record project revisit agreement' }),
+  }))
   const handoffs = new DesignExecutionHandoffJournal(journal)
   const journalId = `${connection.host ?? 'codex'}:${connection.threadId}`
-  let projection
+  let projection, displayProjection, fingerprintJob, fingerprintFailure
+  const readLifetime = new AbortController()
   let continuationCache
   let publishedSnapshot
   const pendingNotes = new Map()
@@ -139,10 +149,21 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
   })
   const api = {
     readDesignJournal() { return journal.read(journalId) },
+    async projectRevisit(params = {}) {
+      if (params.action === 'read') return revisit.read()
+      const change = parseDesignRevisitChange(params)
+      return mutate(async () => {
+        const current = await new DesignProjectManager().open(projectRoot)
+        if (current.metadata.id !== project.metadata.id) throw new Error('The selected Design Project changed before saving the revisit agreement.')
+        return change.action === 'remember' ? revisit.remember(change.agreement) : revisit.resolve(change)
+      })
+    },
     get project() { return project }, get installedKit() { return kit }, get kit() { return assertWritable() }, store, refreshAccess, requireWritable, contentLibrary,
     get definitionRevision() { return kitRevision },
     mutateKnowledge: mutate,
     mutateAssessment: mutate,
+    closeReads() { readLifetime.abort(new Error('Project reader closed.')) },
+    retryResourceVerification() { if (readLifetime.signal.aborted) throw Error('Project reader closed.'); fingerprintFailure = undefined; return { pending: true } },
     async readGit(params, signal) {
       signal?.throwIfAborted()
       await refreshAccess()
@@ -237,7 +258,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         })
       })
     },
-    async readWorkspace({ displayOnly = false } = {}) {
+    async readWorkspace({ displayOnly = false, presentationOnly = false } = {}) {
       return mutate(async () => {
       const currentAccess = await refreshAccess(displayOnly)
       const skills = currentAccess.writable ? kit.skills : []
@@ -261,7 +282,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           if (checkpoint) for (const path of await store.listPathsAt(checkpoint)) {
             const parts = path.split('/')
             if (parts.length !== 2 || parts[1] !== `${parts[0]}.json`) continue
-            const text = await store.readTextAt(checkpoint, path)
+            const text = await store.readBytesAt(checkpoint, path, undefined, 1024 * 1024).then(bytes => bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8'))
             const bytes = Buffer.byteLength(text ?? '')
             totalBytes += bytes
             if (++count > 128 || bytes > 1024 * 1024 || totalBytes > 8 * 1024 * 1024) throw new Error('Published Bundle snapshot exceeds display limits')
@@ -276,12 +297,37 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         publicationError = String(error.message ?? error)
         checkpoint = undefined
       }
-      const nextProjection = await projectWorktreeDesign(store, publicationError ? {} : publication.states,
-        skills, `${checkpoint ?? ''}\u0000${kitRevision}`, projection?.accessKey === accessKey ? projection : undefined)
+      const baseRevision = `${checkpoint ?? ''}\u0000${kitRevision}`
+      const display = presentationOnly ? await projectWorktreeDisplay(store, publicationError ? {} : publication.states,
+        skills, baseRevision, displayProjection?.accessKey === accessKey ? displayProjection : undefined, readLifetime.signal) : undefined
+      if (display) displayProjection = { ...display, accessKey }
+      const exactCached = display && projection?.kind === 'exact' && projection.accessKey === accessKey
+        && projection.baseRevision === baseRevision && projection.metadataFingerprint === display.metadataFingerprint
+      const nextProjection = presentationOnly ? exactCached ? projection : display : await projectWorktreeDesign(store,
+        publicationError ? {} : publication.states, skills, baseRevision, projection?.accessKey === accessKey ? projection : undefined, readLifetime.signal)
+      const verificationKey = `${accessKey}:${baseRevision}:${nextProjection.metadataFingerprint}`
+      if (presentationOnly && !exactCached && !fingerprintJob && fingerprintFailure?.key !== verificationKey && !readLifetime.signal.aborted) {
+        // First paint never waits for media hashing. One task per project, no
+        // mutation fence held; the next read verifies the complete metadata key.
+        const job = { key: verificationKey }
+        fingerprintJob = job
+        setImmediate(async () => {
+          try {
+            const result = await projectWorktreeDesign(store, publicationError ? {} : publication.states, skills,
+              baseRevision, projection?.accessKey === accessKey ? projection : undefined, readLifetime.signal)
+            if (!readLifetime.signal.aborted && result.metadataFingerprint === nextProjection.metadataFingerprint) {
+              projection = { ...result, accessKey }
+              fingerprintFailure = undefined
+            }
+          } catch (error) {
+            if (!readLifetime.signal.aborted) fingerprintFailure = { key: verificationKey, error: String(error.message ?? error) }
+          } finally { if (fingerprintJob === job) fingerprintJob = undefined }
+        })
+      }
       const artifactFiles = Object.fromEntries([...nextProjection.fileDigests].map(([path, digest]) => [path, digest.sha256]))
       const autoPanelManifests = {}, autoPanelDefinitions = {}
       for (const skill of skills) {
-        if (skill.metadata.skillManifest?.presentation?.mode !== 'auto') continue
+        if (skill.metadata.skillManifest?.presentation?.mode !== 'auto' || nextProjection.kind !== 'exact') continue
         const state = nextProjection.design[skill.name]?.state
         if (!state || typeof state !== 'object' || Array.isArray(state)) continue
         const context = {
@@ -316,7 +362,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       if (JSON.stringify(await refreshAccess(displayOnly)) !== accessKey) throw new Error('Project Kit changed while reading workspace')
       // No partially assembled shared arrays across await boundaries. A late
       // older read may replace a cache hint, but never another response's facts.
-      projection = { ...nextProjection, accessKey }
+      if (nextProjection.kind === 'exact') projection = { ...nextProjection, accessKey }
       if (!publicationError) {
         publishedSnapshot = publication
         continuationCache = { key, value: continuations }
@@ -327,9 +373,15 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       return {
         projectId: project.metadata.id, projectName: project.metadata.name, projectPath: project.root,
         kitReload: { ...kitReload },
-        checkpoint: checkpoint ?? null, worktreeRevision: nextProjection.revision,
+        checkpoint: checkpoint ?? null, worktreeRevision: nextProjection.kind === 'exact' ? nextProjection.revision : null,
+        ...(presentationOnly ? {
+          displayRevision: display.revision, artifactVersions: display.fileVersions,
+          resourceErrors: display.displayErrors,
+          evidenceVerification: exactCached ? 'ready' : fingerprintFailure?.key === verificationKey ? 'unavailable' : 'pending',
+          ...(fingerprintFailure?.key === verificationKey ? { evidenceVerificationError: fingerprintFailure.error } : {}),
+        } : {}),
         experienceFiles: publicationError ? {} : publication.experienceFiles,
-        evidenceWorktreeRevision: nextProjection.evidenceRevision,
+        ...(nextProjection.kind === 'exact' ? { evidenceWorktreeRevision: nextProjection.evidenceRevision } : {}),
         artifactFiles, autoPanelManifests, autoPanelDefinitions, autoPanelStates: autoTickets.states(),
         executionRevision: 0, executionAttempts: [],
         access: publicationError && currentAccess.writable
@@ -462,13 +514,37 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       saves.set(eventId, { payload, promise })
       try { return await promise } catch (error) { saves.delete(eventId); throw error }
     },
+    async openMediaArtifact(path, signal) {
+      await refreshAccess(true)
+      const relative = requireArtifact(path)
+      const absolute = await resolveConfinedFilePath(project.designFilesRoot, relative)
+      const file = await fs.openRead(absolute, signal)
+      if (!file) return undefined
+      const verify = async () => {
+        await resolveConfinedFilePath(project.designFilesRoot, relative)
+        await file.verify()
+        await resolveConfinedFilePath(project.designFilesRoot, relative)
+      }
+      return { ...file, verify, async withDescriptor(operation) {
+        await verify()
+        const value = await file.withDescriptor(operation)
+        await verify()
+        return value
+      }, async *chunks(start, end) {
+        for await (const chunk of file.chunks(start, end)) {
+          signal?.throwIfAborted()
+          await resolveConfinedFilePath(project.designFilesRoot, relative)
+          yield chunk
+        }
+      } }
+    },
     async readArtifact({ path, revision, scope = 'design-files' }) {
       if (scope !== 'design-files' && scope !== 'scenarios') throw new Error('Unknown artifact scope')
       if (scope === 'scenarios' && !path?.startsWith('scenarios/')) throw new Error('Scenario path must be below scenarios/')
       const files = scope === 'scenarios' ? store.projectFiles() : store
       const content = revision === undefined || revision.startsWith('worktree:')
-        ? await files.readWorktreeText(requireArtifact(path))
-        : await files.readTextAt(revision, requireArtifact(path))
+        ? await files.readWorktreeText(requireArtifact(path), PANEL_ARTIFACT_MAX_BYTES)
+        : await files.readBytesAt(revision, requireArtifact(path), undefined, PANEL_ARTIFACT_MAX_BYTES).then(bytes => bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8'))
       return { found: content !== undefined, content: content ?? '' }
     },
     async readBinaryArtifact({ path, revision, scope = 'design-files' }) {
@@ -479,7 +555,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       const mediaType = types[path?.split('.').pop()?.toLowerCase()]
       if (!mediaType) throw new Error('Unsupported binary preview format.')
       const bytes = revision === undefined || revision.startsWith('worktree:')
-        ? await files.readWorktreeBytes(requireArtifact(path))
+        ? await files.readWorktreeBytes(requireArtifact(path), 10 * 1024 * 1024)
         : await files.readBytesAt(revision, requireArtifact(path), undefined, 10 * 1024 * 1024)
       if (bytes?.length > 10 * 1024 * 1024) throw new Error('Preview exceeds 10 MiB.')
       return { found: bytes !== undefined, mediaType, base64: bytes ? Buffer.from(bytes).toString('base64') : '', byteLength: bytes?.length ?? 0 }
@@ -501,6 +577,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       // Resolve only when notifying: the server creates its private connection
       // file after opening the project. Never discover a latest/global binding.
       const connectionPath = getConnectionPath?.()
+      const compactCliContext = ['codex', 'claude-code', 'qoder'].includes(connection.host) && connection.inputMode !== 'desktop'
       const assessment = getMainAssessmentContext && attempt.entries.length ? await getMainAssessmentContext(attempt.entries) : undefined
       await refreshAccess()
       if (notificationKitHash() !== kitHash) throw Error('Project Kit changed before notification. Reopen the current project.')
@@ -520,20 +597,25 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         text,
       ] : undefined
       result = await connection.send(studioPrompt ? studioPrompt.join('\n\n') : [
+        ...(compactCliContext ? [
+          `<yugoo-context>\nProject: ${project.metadata.name}\nDesign Files: ${project.designFilesRoot}\nKit: ${project.metadata.kit ? `${project.metadata.kit.name}@${project.metadata.kit.version}` : 'not selected'}; Access: ${access.mode}\n${connectionPath ? `Exact Companion connection file: ${JSON.stringify(connectionPath)}. Pass this path only; never read its contents or discover another connection.` : ''}\nFor design work, follow installed Yugoo native-execution guidance for Bundle mode, saved files, U/S/T and GRA. Automatic GRA must not block foreground work; synchronous GRA requires the user's informed choice.${connectionPath && statusEntryPath ? `\nIf design_status is unavailable, use node ${JSON.stringify(statusEntryPath)} call --connection <exact file above> --request <request.json> with {"method":"readWorkspace","params":{}}.` : ''}\n</yugoo-context>`,
+          ...(!access.writable ? ['Select an available Kit for an unconfigured project, or restore the exact pinned Kit for recovery. Do not start Bundle generation or reviews until workspace access is writable.'] : []),
+        ] : [
         `Design Project: ${project.metadata.name}\nDesign Files: ${project.designFilesRoot}\nKit: ${project.metadata.kit ? `${project.metadata.kit.name}@${project.metadata.kit.version}` : 'not selected'}\nAccess: ${access.mode}`,
         ...(!access.writable ? ['Select an available Kit for an unconfigured project, or restore the exact pinned Kit for recovery. Do not start Bundle generation or reviews until workspace access is writable.'] : []),
         connection.host === 'workbuddy' && workbuddyProducer ? 'WorkBuddy supports serial foreground native Producers through its yugoo Skill bootstrap/register/resume sequence. Follow the exact declared Bundle execution mode. Workers remain unsupported; GRA follows the shared execution choice, not Bundle placement. Do not launch replacement models.' : connection.host === 'workbuddy' ? 'WorkBuddy adapter currently supports explicitly main-mode Bundles only. Native Producer/Worker execution is unavailable; do not launch replacements or change Bundle execution mode. Use the exact connection for main Bundle prepare/begin/finish and saved-state readback. GRA follows the separate shared execution choice.' : connection.host === 'qwenwork' ? 'Follow the QwenWork native-execution reference for the declared foreground Bundle path and GRA. Read this exact connection\'s design_status.hostCapabilities and reviewPolicy; only current ready capability and an authorized dispatch reference permit a background launch.' : 'Use the Design Panel plugin native-execution reference for Bundle work: native Producer/Worker subagents, not DSH-only tool names. GRA is never a prerequisite for foreground design work.',
         'If background GRA is unavailable or occupies this Host\'s main conversation, offer the user a choice: turn off automatic GRA while retaining manual checks, or accept this manual synchronous check here with a warning that it temporarily occupies the conversation. Until the user chooses, keep requests and policy unchanged. For explicit synchronous acceptance, follow design_recheck_reviews with executionMode="foreground" in the shared reference; do not require a native child or background proof. Manual checks remain available while automatic GRA is off. Never run synchronous GRA automatically.',
+        ]),
         ...notes.map(([, note]) => note),
         ...(assessment ? [assessment] : []),
-        ...(connectionPath ? [
+        ...(connectionPath && !compactCliContext ? [
           `Exact Companion connection file: ${JSON.stringify(connectionPath)}. Pass the path only; do not read, print, or copy its token or file contents. Never search for a latest/global connection.`,
           ...(statusEntryPath ? [`If design_status is not available in this host, use the existing installed CLI: node ${JSON.stringify(statusEntryPath)} call --connection ${JSON.stringify(connectionPath)} --request /absolute/temporary-status-request.json. The temporary request must contain {"method":"readWorkspace","params":{}}; inspect reviews and reviewPolicy once. Do not install tools or scan unrelated connections.`] : []),
         ] : []),
         ...(notes.length ? [...(assessment ? [] : [DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE]), 'After this Panel save, read design_status once. Complete planned edits before preparing a manual review batch. A due review is not an instruction to start another review or repeatedly ask for consent. Follow the native-execution reference and the user\'s execution choice; do not wait for background GRA, busy-poll, or automatically retry failed reviews.'] : []),
-        'Read the current Design Files when this notification has no save diff (for example after restarting the companion). File bytes are authoritative; do not reapply already saved edits.',
+        ...(!compactCliContext ? ['Read the current Design Files when this notification has no save diff (for example after restarting the companion). File bytes are authoritative; do not reapply already saved edits.'] : []),
         text,
-      ].join('\n\n'), { requestId: attempt.requestId, saved: attempt.entries.map(({ eventId, commit }) => ({ eventId, commit })) })
+      ].join('\n\n'), { requestId: attempt.requestId, messageText: text, saved: attempt.entries.map(({ eventId, commit }) => ({ eventId, commit })) })
       } catch (error) {
         if (attempt.entries.length) await savedContinuation.settle(attempt.requestId, { accepted: false, status: 'unknown', notSubmitted: !dispatched || error?.notSubmitted === true })
         throw error
@@ -549,6 +631,8 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     async listSkills() {
       await refreshAccess()
       return { mindset: access.writable ? kit.name : undefined,
+        runMode: access.writable ? kit.runMode : undefined,
+        interactionGuidance: access.writable && kit.runMode === 'interactive' ? DESIGN_INTERACTIVE_GUIDANCE : undefined,
         mindsetMethod: access.writable ? kit.sourceLocation?.mindsetPath ?? join(kit.sourceRoot ?? kitRoot, 'mindset.md') : undefined,
         skills: (access.writable ? kit.skills : []).map(skill => ({ id: skill.name, description: skill.description,
           manifest: skill.metadata.skillManifest, execution: { ...skill.execution, mode: skill.execution.mode ?? 'subagent' } })) }

@@ -16,6 +16,26 @@ function proxy() {
   return child
 }
 
+test('Codex history transport keeps the frame cap and categorizes overflow without forced proxy termination', async () => {
+  const child = proxy()
+  child.kill = signal => { child.signals.push(signal) }
+  class Socket extends EventEmitter {
+    constructor(url, options) { super(); assert.equal(options.maxPayload, 1024 * 1024); queueMicrotask(() => this.emit('open')) }
+    terminate() {}
+    send() { this.emit('error', Object.assign(Error('SECRET native body'), { code: 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' })) }
+  }
+  const client = await openNativeConnection(['app-server', 'proxy'], { WebSocket: Socket, spawnProxy: () => child, forceProxyTermination: false })
+  await assert.rejects(client.request('thread/items/list', { threadId }), error => {
+    assert.equal(error.transportCategory, 'message-too-large')
+    assert.doesNotMatch(error.message, /SECRET/)
+    return true
+  })
+  await new Promise(resolve => setTimeout(resolve, 1100))
+  assert.deepEqual(child.signals, ['SIGTERM'])
+  child.signalCode = 'SIGTERM'; child.emit('exit')
+  client.close()
+})
+
 test('Codex proxy exit and real WebSocket handshake rejection report setup without exposing stderr', async () => {
   for (const mode of ['proxy-exit', 'proxy-error', 'handshake-rejected']) {
     const child = new EventEmitter()
@@ -157,7 +177,7 @@ test('Codex queue response remains pending beyond the former fifteen-second conn
   assert.equal(request.params.threadId, threadId)
   assert.match(request.params.clientUserMessageId, /^[0-9a-f-]{36}$/)
   socket.emit('message', Buffer.from(JSON.stringify({ id: request.id, result: { queuedSubmission: { id: 'queued-after-old-deadline' } } })))
-  assert.deepEqual((await outcome).value, { accepted: true, threadId, queuedSubmissionId: 'queued-after-old-deadline', status: 'queued' })
+  assert.deepEqual((await outcome).value, { accepted: true, threadId, queuedSubmissionId: 'queued-after-old-deadline', clientUserMessageId: request.params.clientUserMessageId, status: 'queued' })
   assert.equal(methods.filter(method => method === 'thread/queue/add').length, 1)
   assert.equal(methods.some(method => ['thread/resume', 'turn/start', 'thread/queue/start'].includes(method)), false)
   assert.deepEqual(child.signals, ['SIGTERM'])

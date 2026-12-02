@@ -265,3 +265,37 @@ test('the sole native entry leaves with its owning scope and never registers des
   assert.ok(root.commands.find(agent, 'yugoo'))
   assert.equal(root.commands.find(agent, 'design'), undefined)
 })
+
+test('DSH revisit tool uses the selected project journal across conversations', async t => {
+  const { mkdtemp, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join } = await import('node:path')
+  const { DesignJournalRegistry } = await import('../src/design-journal-registry.ts')
+  const { registerServiceTools } = await import('../src/service-tools.ts')
+  const root = await mkdtemp(join(tmpdir(), 'dsh-revisit-'))
+  const journals = new DesignJournalRegistry(project => join(project, 'design_records', 'journal'))
+  t.after(async () => { journals.dispose(); await rm(root, {recursive: true, force: true}) })
+  const first = {projectId: 'one', root: join(root, 'one')}
+  const other = {projectId: 'two', root: join(root, 'two')}
+  const service = {
+    journals,
+    projectRevisit: DesignService.prototype.projectRevisit,
+    projectIdentityForAgent: async agent => agent.project,
+    serializeProjectMutation: (agent, id, authority, operation) => {
+      assert.equal(agent.project.projectId, id)
+      assert.equal(authority, 'selection')
+      return operation()
+    },
+  }
+  const tools = new Map()
+  registerServiceTools({ tools: { register: definition => tools.set(definition.name, definition) } }, service)
+  const tool = tools.get('design_revisit')
+  const run = async (project, args) => JSON.parse((await tool.execute(args, {agent: {project}})).content)
+  const agreement = {id: 'approver', subject: '确定审批人', userIntent: '看完原型再定', source: '用户对话', revisitWhen: '看完原型'}
+  const saved = await run(first, {action: 'remember', agreement})
+  assert.deepEqual(await run(first, {action: 'read'}), saved)
+  assert.deepEqual((await run(other, {action: 'read'})).agreements, [])
+  const resolved = await run(first, {action: 'resolve', id: agreement.id,
+    expectedRevision: saved.agreements[0].journalRevision, resolution: '用户已选定审批人'})
+  assert.deepEqual(resolved.agreements, [])
+})

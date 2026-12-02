@@ -6,8 +6,10 @@ import type { DesignKit } from './types.ts'
 import type { DesignBundleContent } from './kit-loader.ts'
 import { pageDesignSkillResource, type DesignSkillResourcePage } from './dsh-producer-design-tools.ts'
 
-const MAX_FILE_BYTES = 1_048_576
-const MAX_TOTAL_BYTES = 8_388_608
+import { ADVISORY_SOURCE_READ_LIMITS } from './advisory-evidence-reuse.ts'
+
+const MAX_FILE_BYTES = ADVISORY_SOURCE_READ_LIMITS.fileBytes
+const MAX_TOTAL_BYTES = ADVISORY_SOURCE_READ_LIMITS.totalBytes
 const MAX_FILES = 2048
 const MAX_READS = 256
 const MAX_DISCOVERY_BYTES = 131_072
@@ -36,7 +38,7 @@ export interface AdvisoryFactSnapshot {
   readonly project: string
   readonly checkpoint: string
   readonly complete: true
-  readonly files: readonly Readonly<DesignSkillResourcePage & { checkpoint: string; path: string }>[]
+  readonly files: readonly Readonly<DesignSkillResourcePage & { checkpoint: string; path: string; oid?: string; offsetUnit?: 'unicode-code-points' }>[]
 }
 
 export interface AdvisoryEvidence {
@@ -61,7 +63,7 @@ function path(value: string): string {
 
 /** Resolve the commit's own content pin through the existing immutable catalog. */
 export async function createAdvisoryEvidence(input: {
-  git: Pick<GitVersioning, 'listPathsAt' | 'readBytesAt'>
+  git: Pick<GitVersioning, 'listPathsAt' | 'readBytesAt'> & Partial<Pick<GitVersioning, 'blobOidAt'>>
   commit: string
   projectId: string
   resolveKit(pin: DesignProjectKitPin): DesignKit | undefined
@@ -157,6 +159,8 @@ export async function createAdvisoryEvidence(input: {
       instruction: 'Use list with kind=files or bundles, then kind=resources and the exact bindingKey. Follow nextOffset until complete=true. Resource pages retain original paths, representations and SHA256; read_skill_resource reads their exact bytes.' },
   })
   if (Buffer.byteLength(JSON.stringify(manifest)) > MAX_DISCOVERY_BYTES) throw new Error('advisory evidence: discovery identity exceeds limit')
+  const pageIdentity = async (name: string, signal: AbortSignal) => input.git.blobOidAt
+    ? { oid: await input.git.blobOidAt(input.commit, name, signal), offsetUnit: 'unicode-code-points' as const } : {}
   return Object.freeze({
     manifest,
     discover(options: Parameters<NonNullable<AdvisoryEvidence['discover']>>[0], signal: AbortSignal) {
@@ -219,7 +223,7 @@ export async function createAdvisoryEvidence(input: {
         if (rawBytes > SMALL_SNAPSHOT_RAW_BYTES) return undefined
         const page = pageDesignSkillResource(text)
         if (!page.complete) return undefined
-        files.push(Object.freeze({ checkpoint: input.commit, path: name, ...page }))
+        files.push(Object.freeze({ checkpoint: input.commit, path: name, ...await pageIdentity(name, signal), ...page }))
       }
       const snapshot: AdvisoryFactSnapshot = Object.freeze({ project: input.projectId, checkpoint: input.commit,
         complete: true, files: Object.freeze(files) })
@@ -234,7 +238,8 @@ export async function createAdvisoryEvidence(input: {
     },
     async read(name: string, offset: number, maxChars: number, signal: AbortSignal) {
       charge()
-      return { checkpoint: input.commit, path: name, ...pageDesignSkillResource(await textAt(name, signal), offset, maxChars) }
+      const page = pageDesignSkillResource(await textAt(name, signal), offset, maxChars)
+      return { checkpoint: input.commit, path: name, ...await pageIdentity(name, signal), ...page }
     },
     async search(text: string, signal: AbortSignal) {
       charge()

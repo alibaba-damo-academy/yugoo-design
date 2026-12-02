@@ -54,13 +54,26 @@ On a runtime supporting this contract, the Host resolves context from the
 current canonical connection and injects a single reserved
 `<script type="application/json" id="dsh-design-preview-context">` into the
 target preview. Never author that element or send context in frame messages.
-Target artifact code may read the block's `textContent` and `JSON.parse` it to
-select already-present synthetic/accepted content. Use DOM text operations,
-not `innerHTML`, URL routing, storage, network requests or executable string
-interpolation. Without a block (including manual Page selection), show an
-honest default or a request to select an item, never an unrelated item's
-details. Unknown selections must show a clear unavailable state. Returning,
-manual selection or a source revision/reader change clears inbound context.
+For an entry that selects an object, target artifact code reads the block's
+`textContent` and `JSON.parse` to resolve that object from the supplied
+synthetic/accepted facts. Its identity, established values (including totals
+when present), and continuation actions belong to that selection. An existing
+HTML artifact that ignores the selector is an unfinished binding, not a
+standalone demonstration to preserve for pattern coverage. Repair the binding
+and record lookup within the authorized scope, or report that operation as
+unimplemented; labeling the fixed result as illustrative does not fulfill the
+selected entry. A brief's illustrative wording alone cannot downgrade an
+explicit incoming selection to a standalone demonstration. The Producer
+reconciles a genuine disagreement with the current task and evidence, or
+reports it unresolved, without silently substituting the default record.
+
+Only a genuinely unselected entry, including manual Page selection, may use an
+honest representative default or a request to select an item. That demonstration
+remains valid in its own context; it cannot replace an incoming selected object.
+An unknown selection shows a clear unavailable state, not the default record.
+Use DOM text operations, not `innerHTML`, URL routing, storage, network requests
+or executable string interpolation. Returning, manual selection or a source
+revision/reader change clears inbound context.
 This is preview selection, not application persistence or a business-data
 model. Older installed runtimes without this capability remain a disclosed
 limitation; source declarations alone do not upgrade them.
@@ -143,6 +156,46 @@ For reconstruction, preserve observed behavior and identify unverified actions
 instead of implementing a new product rule. On revision, repair only the
 affected action/context path and preserve unrelated content and controls.
 
+### Complete records, action intent and visible conditions
+
+Select the established object by its stable identity, then project that same
+object into the heading, repeated metadata, line items, totals, state messages
+and applicable actions. Updating a title alone does not bind a detail screen.
+When one fact appears more than once, update every intended occurrence; do not
+leave a second occurrence as a dash or another sample's value. Known data must
+not become empty or zero merely because the destination uses a different field
+name. Preserve an unknown as unknown, without substituting another record.
+
+Keep entry intent and actor perspective with the selected identity. Editing or
+supplementing an existing object retains its ID and supported saved values;
+only an explicit creation entry starts a blank object. Use the existing
+`preview_context` for selectors when needed, with keys chosen for the actual
+task, not a new required context shape. It does not carry object facts, drafts
+or permissions. Resolve those selectors against the same supplied evidence in
+each affected artifact. A role selector demonstrates an evidenced perspective;
+it does not authenticate a user or grant a product permission.
+
+Derive visibility and enabled behavior from the current object's established
+state and actor conditions. A completed object cannot retain a different
+sample's return-for-changes banner or action. Verify rendered/computed visibility:
+authored `display:flex` can override the browser's default `[hidden]` rule.
+Use the artifact's existing state styling consistently, without changing the
+shared Panel or inventing a new workflow condition.
+
+The Host intercepts a bound outgoing hotspot before the artifact's ordinary
+click listener. Do not initialize the next Page through that listener or rely
+on it to validate a form before navigation. Give the canonical connection its
+correct existing-object/intent selection, and let the target read the reserved
+context block. Keep local validation and edits on their current surface; a
+continuation hotspot may become available only after the established local
+conditions succeed. Preserve the confirmed interaction; a genuinely unsupported
+combined action goes back to the executor rather than being simulated with a
+second routing channel or a silently changed control.
+
+Use the [complete-record review path](task-to-page-method.md#complete-records-and-action-intent)
+to check the source and destination together. During reconstruction, apply it to the
+observed product, preserving its actual objects, roles, states and navigation.
+
 ## Validate and integrate each file
 
 For every serial or delegated Page artifact, call `run_skill_script` with
@@ -169,6 +222,14 @@ intermediate Git publication, then run `design_validate` and close through
 into a publication payload.
 
 The checks establish mechanical integrity, not source fidelity. If shared source-based Style is missing or wrong, report that exact owning-Bundle issue to the main Agent; do not change Style files or invent a Page-private replacement.
+
+When handing off, separate observed interaction results from source/file-only
+checks and actions that could not be exercised. State the tested entry,
+object/actor/state and visible outcome, or the concrete reason it remains
+unverified. A valid binding or edited handler does not prove a repaired
+interaction, and a synthetic preview does not prove the same behavior in the
+user's project or installed Host. This is evidence reporting in the existing
+close-out, not a new runtime gate, status field or approval round.
 
 ## Native CLI equivalent (Codex, Claude Code, Qoder)
 
@@ -218,3 +279,54 @@ frontier tool is unavailable; native hosts use their documented subagent adapter
 Integrate every successful receipt, then address failed/not-started pages within
 the remaining budget. Neither a receipt nor a normal Worker exit substitutes for
 the Producer's file validation and canonical integration.
+
+## Minimal initial state
+
+This is a synthetic shape example, not the current product or confirmed user facts.
+
+```json
+{
+  "schema_version": 7,
+  "stage": "mapped",
+  "common_spec": {
+    "layout": "左侧固定主导航，右侧为带顶部标题栏的主内容区。",
+    "logo": {
+      "name": "云帆订单",
+      "description": "侧边栏顶部显示统一主标记和「云帆订单」字标。",
+      "mark_ref": "primary"
+    },
+    "navigation": [
+      {
+        "id": "orders-nav",
+        "label": "订单",
+        "target_page_id": "order-list",
+        "group": "工作台",
+        "icon_ref": "navigation_orders"
+      }
+    ],
+    "shared_components": ["页面标题栏", "主按钮", "状态标签", "空状态"],
+    "visual_pattern_refs": ["primary_navigation", "page_header", "status_badge"],
+    "source": "design_style"
+  },
+  "pages": {
+    "order-list": {
+      "id": "order-list",
+      "name": "订单列表",
+      "purpose": "查找并进入需要处理的订单。",
+      "page_type": "list",
+      "uses_shared_layout": true,
+      "audience": ["销售代表"],
+      "key_content": ["订单筛选", "订单结果与状态"],
+      "key_actions": ["新建订单", "查看订单"],
+      "function_refs": ["list-orders", "create-order"],
+      "evidence_refs": ["business_data:orders", "flow_design:P-001"],
+      "style_pattern_refs": ["page_header", "status_badge"],
+      "artifact_file": ""
+    }
+  },
+  "page_order": ["order-list"],
+  "entry_page_ids": ["order-list"],
+  "connections": {},
+  "connection_order": []
+}
+```

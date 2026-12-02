@@ -264,6 +264,53 @@ test('main handoff and resume reinstall the same scoped files and Worker delegat
   assert.equal(published, 2)
 })
 
+for (const steering of ['none', 'during-prepare', 'before-publish', 'during-publish', 'plugin']) {
+  test(`main handoff conclusion preserves ${steering} input against the original invocation`, async () => {
+    const definitions = new Map()
+    const history = [
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Prepare the plan.' }] } },
+      { type: 'tool/call', data: { turn: 7, step: 1, callId: 'start', name: 'run_design_skill' } },
+    ]
+    const message = (kind = 'user') => history.push({ type: 'user/message', data: {
+      source: { kind }, content: [{ type: 'text', text: 'Leave this for later; do the flow.' }],
+    } })
+    const agent = { session: { snapshotEvents: () => history }, ctx: {
+      on() { return () => {} },
+      plugin({ apply }) {
+        apply({ tools: { restrict() {}, register(tool) { definitions.set(tool.name, tool) } },
+          systemPrompt: { section() {} }, on() {} })
+        return Object.assign(Promise.resolve(), { async dispose() { definitions.clear() } })
+      },
+    } }
+    const workspace = { async publish() {
+      if (steering === 'during-publish') message()
+      return { kind: 'published', stateRevision: 'published-plan', diff: 'plan' }
+    } }
+    const bridge = createMainBundleBridge({ run() { throw new Error('No child Producer for main work') } })
+    const port = bridge.wrap({ async run(request) {
+      await bridge.runtime.run({ parent: agent, workspace, resources: {}, handoff: 'must_edit',
+        allowedInheritedTools: [], systemPrompt: 'method', prompt: 'plan', signal: request.signal, activity: {} })
+      return { kind: 'await_user', summary: 'Edit the plan.' }
+    } }, () => true, async () => {
+      if (steering === 'during-prepare') message()
+      return 'project'
+    })
+    const signal = new AbortController().signal
+    assert.equal((await port.run({ agent, signal, name: 'research', rootCallId: 'start', invocationId: 'main-plan' })).kind,
+      'in_progress')
+    if (steering === 'before-publish') message()
+    if (steering === 'plugin') message('plugin')
+    history.push({ type: 'tool/call', data: { turn: 7, step: 2, callId: 'publish', name: 'design_publish' } })
+    let concluded = 0
+    const receipt = await definitions.get('design_publish').execute({ action: 'handoff' }, {
+      agent, signal, concludeTurn() { concluded++ },
+    })
+    assert.equal(receipt.kind, 'published')
+    assert.equal(concluded, ['none', 'plugin'].includes(steering) ? 1 : 0)
+    assert.equal(activeMainBundleWork(agent), undefined, 'a settled handoff does not retain the main writing scope')
+  })
+}
+
 test('main assembly shares Core evidence rules while preserving methods, fallback and invocation scope', async t => {
   const { default: ToolRuntime } = await import('@deepseek-ai/dsh-tools')
   const { createScope } = await import('@deepseek-ai/dsh-scope')

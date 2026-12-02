@@ -35,6 +35,15 @@ const missing = (name = 'example', brief = 'Original bounded task.') => response
 })
 const stop = () => response([], { text: 'Reported the result without another Design invocation.' })
 
+function handoff(request, kind = 'must_edit') {
+  return { kind: 'await_user', summary: 'Review the saved result.', gate: { kind,
+    invocationId: request.invocationId, pin: { invocationId: request.invocationId,
+      projectId: '11111111-1111-4111-8111-111111111111', kitName: 'fixture', kitVersion: '1.0',
+      skillName: request.name, bundleVersion: '1.0', stateRevision: 'a'.repeat(40) },
+    ...(kind === 'user_continue' ? { action: { routeId: 'execute_plan', label: { en: 'Execute plan', zh: '执行计划' } } } : {}),
+  } }
+}
+
 async function fixture(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'design-invocation-sdk-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -42,6 +51,9 @@ async function fixture(t, options = {}) {
   t.after(() => ctx.fiber.dispose())
   for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default, { persona: 'bounded fixture' }],
     [tools.default], [projections.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
+  if (typeof ctx.tools.setExecutor === 'function') {
+    await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  }
   const requests = [], runs = [], results = []
   class Scripted extends llm.LlmAdapter {
     async resolveModel(provider, model) { return { provider, id: model, name: model } }
@@ -58,10 +70,7 @@ async function fixture(t, options = {}) {
     async run(request) {
       runs.push(request)
       if (options.run) return options.run(request)
-      return { kind: 'await_user', summary: 'Edit the saved result.', gate: { kind: 'must_edit',
-        invocationId: request.invocationId, pin: { invocationId: request.invocationId,
-          projectId: '11111111-1111-4111-8111-111111111111', kitName: 'fixture', kitVersion: '1.0',
-          skillName: request.name, bundleVersion: '1.0', stateRevision: 'a'.repeat(40) } } }
+      return handoff(request)
     },
   })
   ctx.on('tools/result', (exec, result) => {
@@ -79,7 +88,7 @@ async function fixture(t, options = {}) {
 test('an invocation without visible assistant text starts once and retains must_edit conclusion', { timeout: 15000 }, async t => {
   const f = await fixture(t, { step: () => missing() })
   await f.turn()
-  assert.equal(f.requests.length, 1)
+  assert.equal(f.requests.length, 1, JSON.stringify(f.events().filter(event => event.type === 'turn/end')))
   assert.equal(f.runs.length, 1)
   assert.equal(f.results.length, 1)
   assert.equal(f.results[0].value.kind, 'await_user')
@@ -142,4 +151,45 @@ test('a declared user_continue waits for a new human turn and preserves its exac
   assert.equal(f.runs.length, 2)
   assert.deepEqual(f.runs[1].action, { routeId: 'execute_plan' })
   assert.deepEqual(f.events().filter(e => e.type === 'turn/start').map(e => e.data.turn), [1, 2])
+})
+
+for (const kind of ['must_edit', 'user_continue']) test(`native ${kind} lets queued direct steering select another Bundle in the same turn`, { timeout: 15000 }, async t => {
+  let f
+  f = await fixture(t, {
+    step: n => n === 0 ? missing() : n === 1 ? missing('flow_design', 'The user explicitly asked for the flow.') : stop(),
+    run(request) {
+      if (request.name === 'example') {
+        // This is the native inbox, not a fabricated Session event or caller brief.
+        f.agent.inject(f.user('Leave the questions for later; design the flow now.'))
+        return handoff(request, kind)
+      }
+      return { kind: 'in_progress', summary: 'Flow design started.' }
+    },
+  })
+  await f.turn()
+  assert.deepEqual(f.runs.map(request => request.name), ['example', 'flow_design'])
+  assert.deepEqual(f.events().filter(e => e.type === 'turn/start').map(e => e.data.turn), [1])
+  assert.equal(f.results[0].value.kind, 'await_user', 'the old Bundle remains incomplete')
+  assert.equal(f.runs[1].action, undefined, 'a new task never consumes the old continuation route')
+  assert.ok(f.results.every(result => !result.isError))
+})
+
+test('native same-turn direct acceptance retains the exact user_continue action', { timeout: 15000 }, async t => {
+  let f
+  f = await fixture(t, {
+    step: n => n === 0 ? missing() : n === 1
+      ? response([{ name: 'example', action: { routeId: 'execute_plan' } }]) : stop(),
+    run(request) {
+      if (!request.action) {
+        f.agent.inject(f.user('Execute plan'))
+        return handoff(request, 'user_continue')
+      }
+      return { kind: 'in_progress', summary: 'Accepted plan executing.' }
+    },
+  })
+  await f.turn()
+  assert.equal(f.runs.length, 2)
+  assert.deepEqual(f.runs[1].action, { routeId: 'execute_plan' })
+  assert.deepEqual(f.events().filter(e => e.type === 'turn/start').map(e => e.data.turn), [1])
+  assert.ok(f.results.every(result => !result.isError))
 })

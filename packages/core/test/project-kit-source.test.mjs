@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadDesignKit, loadDesignBundle } from '../src/kit-loader.ts'
 import { contentNodeFs, DesignContentStore } from '../src/content-store.ts'
-import { ensureProjectKit, loadProjectKit } from '../src/project-kit-source.ts'
+import { ensureProjectKit, loadProjectKit, projectKitStatus } from '../src/project-kit-source.ts'
 import { composeProjectKit, projectKitContentHash } from '../src/project-content.ts'
 import { apply as applyKitLoader } from '../src/kit-loader-plugin.ts'
 import { writeContentCatalog, writeContentBundle } from './fixtures/content-catalog.mjs'
@@ -170,4 +170,64 @@ test('a cached snapshot cannot supply another project resource root', async t =>
   const loaded = await loadProjectKit(otherRoot, first)
   assert.notEqual(loaded.kit, first.kit)
   assert.equal(loaded.kit.sourceRoot, join(otherRoot, 'design_kit/kit'))
+})
+
+test('new project sources record format-2 identity without pinning the working copy', async t => {
+  const f = await fixture(t)
+  const saved = await ensureProjectKit(f.project, { loadSource: async () => f.kit })
+  const layout = JSON.parse(await readFile(join(f.project, 'design_kit/source.json'), 'utf8'))
+  assert.equal(layout.format, 2)
+  assert.equal(layout.kit.name, saved.kit.name)
+  assert.equal(layout.kit.version, String(saved.kit.version))
+  assert.match(layout.kit.revision, /^[a-f0-9]{64}$/)
+  assert.equal(layout.kit.definitionHash, projectKitContentHash(saved.kit))
+  assert.equal(layout.bundles.length, 1)
+  const bundle = layout.bundles[0]
+  assert.equal(bundle.name, 'alpha')
+  assert.equal(bundle.version, String(saved.kit.skills[0].version))
+  assert.match(bundle.revision, /^[a-f0-9]{64}$/)
+  assert.equal(bundle.definitionHash.length, 64)
+  assert.deepEqual(layout.baseline.bundleRevisions, { alpha: bundle.revision })
+  assert.equal(layout.baseline.kitRevision, layout.kit.revision)
+  assert.match(layout.baseline.capturedAt, /^\d{4}-\d{2}-\d{2}T/u)
+  const status = await projectKitStatus(f.project)
+  assert.equal(status.state, 'current')
+  assert.equal(status.origin, 'imported')
+  assert.deepEqual(status.changedBundles, [])
+  assert.equal(status.recorded.definitionHash, layout.kit.definitionHash)
+})
+
+test('project status distinguishes local edits, updates and conflicts without rewriting files', async t => {
+  const f = await fixture(t)
+  const saved = await ensureProjectKit(f.project, { loadSource: async () => f.kit })
+  const sourcePath = join(f.project, 'design_kit/source.json')
+  const before = await readFile(sourcePath, 'utf8')
+  const bundleRoot = saved.kit.skills[0].resourceRoot
+  await writeFile(join(bundleRoot, 'SKILL.md'), (await readFile(join(bundleRoot, 'SKILL.md'), 'utf8')) + '\nLocal instruction.\n')
+  const modified = await projectKitStatus(f.project)
+  assert.equal(modified.state, 'locally-modified')
+  assert.deepEqual(modified.changedBundles, ['alpha'])
+  assert.equal((await projectKitStatus(f.project, { ...f.kit, version: '99.0' })).state, 'content-conflict')
+  await writeFile(join(bundleRoot, 'SKILL.md'), await readFile(join(f.source.bundlesRoot, 'alpha/SKILL.md')))
+  assert.equal((await projectKitStatus(f.project, { ...f.kit, version: '99.0' })).state, 'update-available')
+  const diverged = { ...f.kit, skills: [{ ...f.kit.skills[0], description: 'diverged at the same version' }] }
+  assert.equal((await projectKitStatus(f.project, diverged)).state, 'content-conflict')
+  assert.equal(await readFile(sourcePath, 'utf8'), before, 'status observation must not rewrite source identity')
+})
+
+test('legacy format-1 project sources remain readable and are reported unverified', async t => {
+  const f = await fixture(t)
+  const saved = await ensureProjectKit(f.project, { loadSource: async () => f.kit })
+  const sourcePath = join(f.project, 'design_kit/source.json')
+  const current = JSON.parse(await readFile(sourcePath, 'utf8'))
+  const legacy = { format: 1, kit: { sourceId: current.kit.sourceId, mindset: current.kit.mindset, manifest: current.kit.manifest },
+    bundles: current.bundles.map(({ name, sourceId }) => ({ name, sourceId })) }
+  await writeFile(sourcePath, JSON.stringify(legacy))
+  const loaded = await loadProjectKit(f.project)
+  assert.equal(loaded.kit.skills[0].name, saved.kit.skills[0].name)
+  const status = await projectKitStatus(f.project)
+  assert.equal(status.state, 'unverified')
+  assert.equal(status.origin, undefined)
+  assert.equal(status.recorded, undefined)
+  assert.equal(status.actual.definitionHash, projectKitContentHash(loaded.kit))
 })

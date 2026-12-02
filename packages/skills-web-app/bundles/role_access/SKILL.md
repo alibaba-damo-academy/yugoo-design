@@ -136,36 +136,39 @@ belong in `applies_when`. Neither implies `confirm`.
 Restoration preserves the evidenced grants and verification even when a better
 policy could be proposed; policy improvements are separate design work.
 
+### Compare conditions for the same operation
+
+Compare the meaning of the protected resource and operation, role, target range
+and runtime condition together; matching titles alone do not establish the
+same scope. Include local policies of the same role, not only inheritance.
+Walk a concrete eligible target and action through every relevant allow and
+deny, then vary the ownership, state or other material predicate. A conditional
+allow can overlap an unconditional-looking deny precisely on its intended
+success path, even when each sentence looks reasonable on its own.
+
+Use the output contract's [overlap examples](reference/artifact-contract.md#overlapping-allow-and-deny)
+to distinguish a real overlap from disjoint conditions. If the same role can
+both allow and deny the same action on the same target under one established
+condition, name the policy IDs and that concrete witness. Find the relevant
+user decision, business rule, configuration or observed behavior that actually
+defines an exception or priority. Neither `policy_order`, specificity, a deny
+label, nor a local/ancestor relationship supplies one. Report its source when
+known; preserve a consequential unknown and ask through the existing
+conversation rather than choosing a winner. Valid drafts remain saveable.
+
+With an authorized clarification, refine only the affected conditions while
+preserving IDs, owners, original evidence and extra verification. Recheck both
+the intended allowed case and the cases that must remain denied. This is
+professional design review, not a new permission evaluator, mandatory test
+matrix, completion gate or reason to add confirmation requirements.
+
 ### Optional permission inheritance
 
-Start with flat roles. Add `inheritances` only when the request or observed access
-behavior establishes that one role receives another role's permission set. A job
-title, seniority, flow lane, larger scope, or similar capability names do not prove
-inheritance. An administrator needing a wider target range does not inherit a
-member's narrower grant merely because the administrator looks more senior.
-
-Use one edge from child `source` to parent `target`, with `kind="inherits"`.
-Each child has at most one parent; a parent may have multiple children, and
-chains may span multiple levels. Reject self-links, cycles, missing endpoints
-and duplicate parent edges. Never add `roles.parent_ref` as a second authority.
-
-Local policies remain attached through their original singular `role_ref`.
-Show inherited policies read-only with the originating role, preserving the
-original `effect`, target range and `applies_when`, `requirements`, and
-`custom_requirement` at every level. Do not copy those policies to the child,
-remove verification, rewrite “own records” as “all records”, or inherit the
-parent's `assignment_rule`. Edit a sourced policy at its owning role only when
-that change and its descendant impact are authorized.
-
-Walk a concrete protected action for the child through the entire parent chain.
-If local and ancestor decisions might overlap or contradict, explain the source
-roles, conditions and unresolved decision in the handoff and ask when needed.
-Do not infer that a local rule overrides a parent, that deny always wins, or that
-identical natural-language capability text establishes the same authorization
-scope. This Bundle designs inspectable access facts, not an enterprise ACL
-evaluator. Do not claim the inheritance design is resolved while a consequential
-allow/deny conflict remains unclear. Reconstruction preserves supported source
-semantics and reports unsupported composition rather than inventing precedence.
+Start with flat roles. A job title, seniority or similar capability name does
+not establish inheritance. When inheritance is evidenced or an existing chain
+is affected by a revision, read [the inheritance method](reference/permission-inheritance.md)
+before authoring or resolving its conditions. Preserve the original policy owner,
+verification and uncertainty; do not invent a precedence evaluator.
 
 ### 4. Reconcile coverage and least privilege
 

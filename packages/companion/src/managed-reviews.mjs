@@ -40,7 +40,7 @@ export async function reviewSnapshot(projectRoot, checkpoint, signal) {
   } catch(error) {await rm(root,{recursive:true,force:true});throw error}
 }
 
-export function createManagedReviewScheduler({reviews,project,knowledge,execute,debounceMs=30000,getPolicy=async()=>({mode:'auto',autoMergeWindowMs:debounceMs}),onError=()=>{}}) {
+export function createManagedReviewScheduler({reviews,project,knowledge,execute,debounceMs=30000,getPolicy=async()=>({mode:'auto',autoMergeWindowMs:debounceMs}),getFeedback=async()=>({}),onError=()=>{}}) {
   const ownerId=randomUUID(), active=new Map()
   let publications=new DesignReviewPublicationQueue({mode:'auto',autoMergeWindowMs:debounceMs})
   let timer, closed=false, draining=false, generation=0, notifyTail=Promise.resolve(), clarityPending=false
@@ -97,31 +97,53 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       await reviews.finishManagedReview({...identity,status:controller.signal.aborted?'interrupted':'failed',error:String(error.message??error)}).catch(onError)
     } finally {active.delete(request.reviewId);await snapshot?.close()}
   }
+  const manual = target => !!target?.manualRequestId && !target.periodic
+  const pending = (queue,state) => {
+    const explicit=state.manualPublications?.find(manual)
+    const target=manual(state.activePublication) ? state.activePublication
+      : explicit??state.activePublication??state.manualPublications?.[0]??state.agentPublications?.[0]
+    return {target,size:queue.size+(state.activePublication?1:0)+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),
+      delay:target?0:queue.delay(Date.now())}
+  }
   async function drain() {
     if(closed||draining)return
     draining=true
-    let target
-    try {
-      target=await reduceQueue((queue,state)=>{
-        const next=state.activePublication??state.manualPublications?.shift()??state.agentPublications?.shift()??queue.take(Date.now(),true)
-        if(next)state.activePublication={...next,remainingProfiles:next.remainingProfiles??next.profiles??['grounding','reflection','alignment']}
-        return state.activePublication
-      })
-    } catch(error){draining=false;onError(error);return}
-    if(!target&&!clarityPending){draining=false;return}
+    let target,feedback,failed=false,skipGra=false
+    const readFeedback=async input=>{
+      try{return await getFeedback(input)}catch(error){failed=true;throw error}
+    }
     const epoch=generation
     try {
+      const next=await reduceQueue(pending)
+      if(next.size)feedback=await readFeedback({manual:manual(next.target),policy:await getPolicy()})
+      if(!feedback?.waitForChange && !(feedback?.notBefore>Date.now()) && !next.delay) {
+        target=await reduceQueue((queue,state)=>{
+          const explicit=manual(state.activePublication)?-1:(state.manualPublications??[]).findIndex(manual)
+          let next
+          if(explicit>=0) {
+            // A manual request can pass a held automatic pass after its current
+            // finite child ends. Preserve that pass in the existing pending list.
+            if(state.activePublication){state.agentPublications??=[];state.agentPublications.unshift(state.activePublication)}
+            next=state.manualPublications.splice(explicit,1)[0]
+          } else next=state.activePublication??state.manualPublications?.shift()??state.agentPublications?.shift()??queue.take(Date.now())
+          if(next)state.activePublication={...next,remainingProfiles:next.remainingProfiles??next.profiles??['grounding','reflection','alignment']}
+          return next ? state.activePublication : undefined
+        })
+      }
       // Bounded sequential execution avoids four simultaneous account requests.
       // Profiles remain independent; one failure does not block the others.
       for(const profile of ['grounding','reflection','alignment','clarity']) {
         if(closed||epoch!==generation||!await writable())break
+        if(target&&!manual(target)&&await reduceQueue((_queue,state)=>(state.manualPublications??[]).some(manual)))break
         const policy=await getPolicy()
         if(profile!=='clarity' && (!target || (target.periodic && policy.mode!=='continuous') || policy.mode==='off'&&!target.manualRequestId)) {
           if(target&&(!target.manualRequestId || target.periodic))await reduceQueue((_queue,state)=>{delete state.activePublication})
           continue
         }
         if(profile!=='clarity') {
-          if(!target.remainingProfiles.includes(profile))continue
+          if(skipGra||!target.remainingProfiles.includes(profile))continue
+          feedback=await readFeedback({manual:manual(target),policy})
+          if(feedback.waitForChange||feedback.notBefore>Date.now()){skipGra=true;continue}
           // Persist dispatch admission before process launch. On restart,
           // resume only profiles that never entered an attempted dispatch.
           await reduceQueue((_queue,state)=>{
@@ -147,14 +169,18 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         await run(request)
         if(profile!=='clarity')await reduceQueue((_queue,state)=>{if(state.activePublication)delete state.activePublication.runningProfile})
       }
-    } catch(error) {onError(error)}
+    } catch(error) {if(!target)failed=true;onError(error)}
     finally {
-      draining=false
-      const next=await reduceQueue((queue,state)=>{
-        if(state.activePublication?.remainingProfiles.length===0)delete state.activePublication
-        return {size:queue.size+(state.activePublication?1:0)+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),delay:state.activePublication||state.manualPublications?.length||state.agentPublications?.length?0:queue.delay(Date.now())}
-      })
-      if(!closed&&(next.size||clarityPending)&&await writable())schedule(next.size?next.delay:0)
+      try {
+        const next=await reduceQueue((queue,state)=>{
+          if(state.activePublication?.remainingProfiles.length===0)delete state.activePublication
+          return pending(queue,state)
+        })
+        if(!closed&&!failed&&(next.size||clarityPending)&&await writable()) {
+          if(manual(next.target)||clarityPending)schedule(0)
+          else if(!feedback?.waitForChange)schedule(Math.max(next.delay,(feedback?.notBefore??0)-Date.now(),0))
+        }
+      } finally {draining=false}
     }
   }
   function schedule(delay=debounceMs){clearTimeout(timer);timer=setTimeout(()=>void drain().catch(onError),delay);timer.unref?.()}
@@ -189,9 +215,9 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       const next=await reduceQueue((queue,state)=>{
         queue.configure(policy)
         if (policy.mode !== 'continuous') state.manualPublications = (state.manualPublications ?? []).filter(item=>!item.periodic)
-        if(policy.mode==='off'&&!state.activePublication?.manualRequestId)delete state.activePublication
+        if(policy.mode==='off'&&!manual(state.activePublication)||policy.mode!=='continuous'&&state.activePublication?.periodic)delete state.activePublication
         if(policy.mode==='off')state.agentPublications=[]
-        return {size:queue.size+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),delay:state.manualPublications?.length||state.agentPublications?.length?0:queue.delay(Date.now())}
+        return pending(queue,state)
       })
       if(policy.mode==='off'){clearTimeout(timer);if(clarityPending||next.size)schedule(0)}
       else if(next.size)schedule(next.delay)
@@ -202,12 +228,14 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       const next=await reduceQueue((queue,state)=>{
         queue.configure(policy)
         if (policy.mode !== 'continuous') state.manualPublications = (state.manualPublications ?? []).filter(item=>!item.periodic)
-        if(policy.mode==='off'&&!state.activePublication?.manualRequestId)delete state.activePublication
+        if(policy.mode==='off'&&!manual(state.activePublication)||policy.mode!=='continuous'&&state.activePublication?.periodic)delete state.activePublication
         if(policy.mode==='off')state.agentPublications=[]
         return {size:queue.size+(state.activePublication?1:0)+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),delay:state.activePublication||state.manualPublications?.length||state.agentPublications?.length?0:queue.delay(Date.now())}
       })
       if(next.size&&!closed){clarityPending=true;schedule(next.delay)}
     },
+    // Ordinary input/disposition recovery must not manufacture a clarity job.
+    async resumeAutomatic() { return api.configure() },
     async requestDue({profiles=['grounding','reflection','alignment','clarity'],userContext=''}) {
       if(closed||!await writable())throw new Error('Background reviewer is not available')
       if(typeof userContext!=='string'||userContext.length>8192)throw new Error('Invalid review context')
@@ -241,7 +269,10 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       const joined=await reduceQueue(async(_queue,state)=>{
         if (periodic && (closed || draining || active.size)) return true
         const current=state.activePublication
-        if(current?.checkpoint===revision.checkpoint && profiles.every(profile=>[current.runningProfile,...current.remainingProfiles].includes(profile)))return true
+        // Pending automatic profiles may be held by feedback. They cannot
+        // satisfy an explicit recheck; join only a running child or a manual pass.
+        if(current?.checkpoint===revision.checkpoint && profiles.every(profile=>
+          current.runningProfile===profile || (manual(current)||periodic)&&current.remainingProfiles.includes(profile)))return true
         state.manualTargets??={}
         const previousTarget=state.manualTargets[requestId]
         if(previousTarget&&previousTarget!==revision.checkpoint
@@ -259,6 +290,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       closed=true;clearTimeout(timer);clearInterval(heartbeat)
       clock.close()
       for(const controller of active.values())controller.abort(new Error('Companion closed'))
+      await notifyTail
       await ownerRenewal
       // Executor owns its bounded cancellation; wait for cleanup, never kill
       // arbitrary PIDs discovered in another process's registry.

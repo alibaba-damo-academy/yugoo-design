@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "productVersion": "0.4.0",
+  "contentRevision": "f0b84c6efe15619331057e36db8f9405dc8556a378670757b1d80c096b191d29",
+  "kits": {
+    "web_app": {
+      "version": "1.3",
+      "revision": "6cdb04c16f56db97390752ab801d20fe05da1f5c6fccba4e220108c83c46fd44"
+    }
+  },
+  "bundles": {
+    "ai_agent_capabilities": {
+      "version": "1.0",
+      "revision": "6266bd71f06c77cdf3d8a7608d6097f3a996f51da0ae7fe0803edb083aa6dbcf"
+    },
+    "business_data": {
+      "version": "1.0",
+      "revision": "c4f5edeb0e422183dfd807f1951d7d07b18f499b2973171bf9b46236d82f9553"
+    },
+    "business_rules": {
+      "version": "1.0",
+      "revision": "8e765ebf6d66bbbd111ea4a800bd50fd572605634b8c230164f0bc68a1a8917d"
+    },
+    "design_style": {
+      "version": "1.0",
+      "revision": "b5cd7095d1f7ce9f6b3126c1ef9327f76618be99cf631464abb6d8c7315878f6"
+    },
+    "flow_design": {
+      "version": "1.1",
+      "revision": "20f4e9d7fe66731b86d35d507b2a0b8ab089ef8660e4eac5b4efc006c97172a0"
+    },
+    "function_modules": {
+      "version": "1.0",
+      "revision": "0564fa42ce266b72c597c0e81f1ada9a60698e67e26eed90c1ac1ab90da75754"
+    },
+    "integration_design": {
+      "version": "1.0",
+      "revision": "88a57a375ae6b010aa1989ebb2166f2c786d2bc6ca610679e10e4d8a7cb329ac"
+    },
+    "notification_design": {
+      "version": "1.0",
+      "revision": "d14de9824f8b15664681eaa6f9a76d2f30fa459f15b52030a6fd96f6dc8f1548"
+    },
+    "page_design": {
+      "version": "1.0",
+      "revision": "a57594dafcebb996df1b40a9f0f471c1035870718cefccfe39c3000f0e5c2ee9"
+    },
+    "quality_acceptance": {
+      "version": "1.0",
+      "revision": "68e1234333a8badedfa14de18dedb77b9fe7666cacfe54e590e118f4a65621d5"
+    },
+    "research": {
+      "version": "1.1",
+      "revision": "50a5324eb69dcb000125787ee18c0963a2378c8fbe4535a7fdf42d1f9918638c"
+    },
+    "role_access": {
+      "version": "1.0",
+      "revision": "f560f4da3d850ecc3bf8f4e27d95b07ba2872699cb78ff08928cea90dcc174f2"
+    },
+    "smart_questions": {
+      "version": "1.0",
+      "revision": "99e207bdc1eaf0cfd52caedbef126f3f344bfa1771b902ef9312ee6ef79d4a70"
+    },
+    "web_app_prd_assembly": {
+      "version": "1.0",
+      "revision": "c32ed3039882837de23322d3fb20e37f3163f8deb66c692cdb640566c782be8a"
+    },
+    "whiteboard": {
+      "version": "1.0",
+      "revision": "39bd0f18383dd7103de8a219949081a25c8343416fba442ff94948645b1ef4a6"
+    }
+  }
+}

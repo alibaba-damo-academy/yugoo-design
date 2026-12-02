@@ -5,6 +5,7 @@ import { registerDshProducerDesignTools, type DesignProducerFinishReceipt } from
 import { renderResult, type RunDesignSkillPort, type RunDesignSkillResult } from './dsh-run-design-skill-tool.ts'
 import { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_SKILL_RESOURCE_GUIDANCE } from './design-generation-guidance.ts'
 import { KNOWLEDGE_AGENTIC_GUIDANCE } from './design-knowledge-query.ts'
+import { designDirectUserInputCount, hasNewDesignDirectUserInput } from './dsh-session-events.ts'
 
 /** Omit only known shared pre-method blocks actually supplied by Core here. */
 function withoutRepeatedCoreGuidance(prompt: string, progression: string): string {
@@ -34,6 +35,7 @@ type Slot = {
   projectId?: string
   invocationId?: string
   brief?: string
+  directUserInputs?: number
   settled: boolean
 }
 const slots = new WeakMap<Agent, Slot>()
@@ -79,7 +81,7 @@ export function createMainBundleBridge(fallback: DshProducerSkillAgentRuntime) {
             slot.receipt.resolve(receipt)
             // Includes the existing failed outcome as well as successful publication/handoff.
             return renderResult(await slot.outcome)
-          })
+          }, () => hasNewDesignDirectUserInput(request.parent.session, slot.directUserInputs))
         request.delegation?.install(ctx)
         ctx.on('tools/post-execute', async (exec, result, next) => {
           const decision = await next()
@@ -119,6 +121,7 @@ export function createMainBundleBridge(fallback: DshProducerSkillAgentRuntime) {
           const abort = new AbortController()
           const slot: Slot = { ready: deferred(), receipt: deferred(), skillName: request.name,
             projectId, invocationId: request.invocationId,
+            directUserInputs: designDirectUserInputCount(request.agent.session, request.rootCallId),
             brief: request.brief?.slice(0, 8192), settled: false,
             outcome: Promise.resolve({ kind: 'invalid', summary: 'Not started' }) }
           // Installation can fail before runtime reaches the receipt await.

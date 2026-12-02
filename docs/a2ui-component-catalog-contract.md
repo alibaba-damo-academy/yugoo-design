@@ -23,6 +23,8 @@ Auto Panel 是 Design JSON `schema.yaml` 与当前 Design Files / 同 Bundle 产
 
 `tabs` 使用专属 `.dsh-component-tabs` 根及其后代选择器，是这一独立挂载例外。不得复用宿主的 `.dsh-design-tabs`、全局 `button` 或其他无范围选择器；只允许影响组件自身控件。隐藏面板的规则也必须限于该根的直接子面板，防止其他组件的 `display` 覆盖其 `hidden` 状态。使用 `renderNode` 的宿主仍须加载共享样式层；这个例外不意味着组件自行注入样式或生成式面板可以生成 CSS。
 
+共享树的上下文操作使用 `PanelContextMenu` 的 `.dsh-panel-context-menu` 专属弹出根。弹出层位于所属原生对话框或文档中，以避开侧栏滚动裁切；通过现有 `panelPopupTheme` 复制触发项的语义 token、字体和已解析 color-scheme。选择器仅作用于菜单自身，不影响宿主。支持右键与 Shift+F10、方向键、Esc 返回焦点；视口变化关闭菜单。它是共享导航原语，不是新的 DSL 组件或 Kit 专属菜单。
+
 新增例外必须明确公开挂载入口，保持独立命名空间，并补充宿主样式隔离、嵌套/重复实例、焦点和隐藏内容的正反例。普通业务面板仍遵守默认父级范围，不得以独立挂载为由增加 Kit 专属或全局样式。
 
 ## 数据到 UI 的选择规则
@@ -38,6 +40,13 @@ Auto Panel 是 Design JSON `schema.yaml` 与当前 Design Files / 同 Bundle 产
 通道工作，不拥有模型生成、数学校验或求解能力。绑定契约见
 [DSL 的数学解释视图](dsl-spec.md#mathematical-explanations-in-a-record-workspace)。
 目录中提供双语固定样例；当前不设 `autoOrder`，因此不进入生成式 A2UI 子集。
+
+`record_media` 供声明式作者在当前记录旁审看显式引用的真实媒体，并投影当前草稿的
+源/输出时间关系。按需载入、局部错误和切换停止播放复用共享媒体读取；剪辑预演
+不等同实际渲染或帧数验收。文件和时间字段的有限绑定见
+[DSL 契约](dsl-spec.md#record_media--selected-source-and-edit-audition)。
+它不设 `autoOrder`，不开放生成式权限；固定样例可显示字段与时间投影，缺少真实
+宿主媒体读取时明确显示限制，不能把该样例当成播放验收。
 
 ### Studio 组件库查看与扩展入口
 

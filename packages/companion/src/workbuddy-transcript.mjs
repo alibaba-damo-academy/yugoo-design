@@ -1,3 +1,4 @@
+import { nativeToolDetails } from './tool-details.mjs'
 /** WorkBuddy native flat JSONL; observation never grants execution authority. */
 import {open} from 'node:fs/promises'
 import {constants} from 'node:fs'
@@ -28,7 +29,7 @@ export async function readWorkBuddyHeader(file, {threadId, projectRoot, transcri
 export function createWorkBuddyTranscript({path, threadId, projectRoot, startBoundary, mainOnly = false}) {
   let offset=startBoundary.startOffset, partial=Buffer.alloc(0), skip=startBoundary.anchor.partial, rows=[], omitted=0, busy
   let activityEpoch, lastEventAt, recordedStatus='unknown',cursorGuard,userTurn=0
-  const callStates=new Map()
+  const callStates=new Map(),pendingResults=new Map()
   const read=async()=>{
     let file
     try {
@@ -71,14 +72,16 @@ export function createWorkBuddyTranscript({path, threadId, projectRoot, startBou
           if(prior) {
             // Native streaming updates may complete arguments for the same call.
             // Never revive a completed call; only its running evidence can update.
-            if(prior.role==='tool'&&prior.status==='running')prior.mainReportOperation=operation
-          } else if(!mainOnly||operation) rows.push({id:event.callId,role:'tool',label:event.name??'工具',text:'',timestamp,status,childRunIds:[],mainReportOperation:operation})
+            if(prior.role==='tool'){if(prior.status==='running')prior.mainReportOperation=operation;if(event.name)prior.label=event.name;prior.toolDetails={...prior.toolDetails,...nativeToolDetails({name:event.name,input:event.arguments})}}
+          } else if(!mainOnly||operation) rows.push({id:event.callId,role:'tool',label:event.name??'工具',text:'',timestamp,status,childRunIds:[],mainReportOperation:operation,toolDetails:{...pendingResults.get(event.callId),...nativeToolDetails({name:event.name,input:event.arguments})}})
+          pendingResults.delete(event.callId)
           recordedStatus='unknown'
-        } else if(event.type==='function_call_result') {
+        } else if(event.type==='function_call_result' && typeof event.callId==='string') {
           callStates.set(event.callId,event.status==='completed'?'completed':event.status==='failed'?'failed':'unknown')
           if(callStates.size>2048)callStates.delete(callStates.keys().next().value)
           const row=rows.find(item=>item.role==='tool'&&item.id===event.callId)
-          if(row)row.status=event.status==='completed'?'completed':event.status==='failed'?'failed':'unknown'
+          if(row){row.status=callStates.get(event.callId);row.toolDetails={...row.toolDetails,...nativeToolDetails({output:event.output})}}
+          else if(!mainOnly){pendingResults.set(event.callId,nativeToolDetails({output:event.output}));if(pendingResults.size>200)pendingResults.delete(pendingResults.keys().next().value)}
         }
         if(mainOnly)rows=rows.filter(row=>row.role==='user'||row.mainReportOperation)
         if(rows.length>200){omitted+=rows.length-200;rows=rows.slice(-200)}
@@ -89,7 +92,7 @@ export function createWorkBuddyTranscript({path, threadId, projectRoot, startBou
       return {available:true,source:'workbuddy-native-transcript',threadId,designSessionStartedAt:startBoundary.activatedAt,rows:rows.map(row=>({...row})),omitted,catchingUp,
         recordedStatus:catchingUp?'unknown':recordedStatus,activityEpoch,lastEventAt}
     } catch(error) {
-      offset=startBoundary.startOffset;partial=Buffer.alloc(0);skip=startBoundary.anchor.partial;rows=[];omitted=0;recordedStatus='unknown';activityEpoch=undefined;lastEventAt=undefined;userTurn=0;callStates.clear()
+      offset=startBoundary.startOffset;partial=Buffer.alloc(0);skip=startBoundary.anchor.partial;rows=[];omitted=0;recordedStatus='unknown';activityEpoch=undefined;lastEventAt=undefined;userTurn=0;callStates.clear();pendingResults.clear()
       return {available:false,threadId,recordedStatus:'unknown',rows:[],omitted:0,error:`WorkBuddy 原生日志暂不可读：${error.code??error.message}`}
     } finally {await file?.close()}
   }

@@ -12,7 +12,7 @@ const coreRoot = new URL(`../../core/${process.env.DESIGN_CORE_TEST_BUILD ?? 'li
 const core = await import(new URL('index.js', coreRoot))
 const source = (await readFile(new URL('../src/project.mjs', import.meta.url), 'utf8'))
   .replaceAll('../../core/lib/', coreRoot.href)
-  .replaceAll('./auto-panel-tickets.mjs', new URL('../src/auto-panel-tickets.mjs', import.meta.url).href)
+  .replace(/from '(\.\/[^']+)'/g, (_match, relative) => `from '${new URL(relative, new URL('../src/project.mjs', import.meta.url)).href}'`)
 const { openCompanionProject } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
 
 for (const host of ['codex', 'claude-code', 'qoder']) test(`${host}: live files do not replace publication authority`, { timeout: 15000 }, async () => {

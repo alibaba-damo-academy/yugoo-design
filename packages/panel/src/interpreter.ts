@@ -1,3 +1,6 @@
+import { createNavigationOrderPreferences, preferredNavigationIds, type NavigationOrderPreferences } from './navigation-order.ts'
+import { RelatedRecordWorkspace } from './related-record-workspace.tsx'
+import { ArtifactGallery } from './artifact-gallery.tsx'
 import { StringList } from './string-list.tsx'
 import { PanelTextarea } from './panel-textarea.tsx'
 /**
@@ -6,7 +9,7 @@ import { PanelTextarea } from './panel-textarea.tsx'
  * the edit handlers that round-trip changes back to Design Files. Kept free of
  * dsh client plumbing so it is independently renderable and testable (SSR).
  */
-import { Children, Fragment, cloneElement, createElement, useId, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Children, Fragment, cloneElement, createElement, useId, useMemo, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react'
 import type { ComponentKind, ComponentNode, EditorField, FieldOption, FormField, FormRow, FormGroup, FormTabs, PanelManifest, RowColumn } from './dsl.ts'
 import { useRecordSelection, RecordWorkspace, RecordInspector, RecordPreview, RecordRelatedEditor, RelationGraph, ReferenceGraph, RecordMatrix, RecordArtifact, WorkspaceTextBlock } from './visual-components.tsx'
@@ -15,6 +18,7 @@ import { MathDocument } from './math-document.tsx'
 import { CustomChoice } from './custom-choice.tsx'
 import { NavigationWorkspace } from './navigation-workspace.tsx'
 import { CompactRecordDetails } from './compact-record-details.tsx'
+import { RecordMedia } from './record-media.tsx'
 import { RecordMap, isCompactRecordMap } from './record-map.tsx'
 import { recordMapItemManifest } from './record-map-state.ts'
 import { BoardCard, RecordBoard } from './record-board.tsx'
@@ -35,7 +39,8 @@ import { PanelSelect } from './panel-select.tsx'
 import { PanelLocaleContext, panelText } from './panel-i18n.tsx'
 import { localizePanelManifest } from './dsl.ts'
 import { WORKSPACE_COMPONENT_KINDS, declarativePanelOwnsWorkspace } from './dsl.ts'
-import { StandardQuestionList, StandardQuestionWorkspace, type StandardQuestionItem, type StandardQuestionWorkspaceProps } from './question-list.tsx'
+import { StandardQuestionList, StandardQuestionWorkspace, inferredQuestionGroups, type StandardQuestionItem, type StandardQuestionWorkspaceProps } from './question-list.tsx'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { PanelWorkspace, PanelContentGroup, PanelDetailDisclosure, PanelDisclosureIcon, PanelEditableTitle, PanelRecordHeader, PanelRecordId, PanelWorkspaceGuidance, PanelHelp, PanelRequiredMark, PanelFieldCaption, PanelCollectionActions } from './panel-workspace.tsx'
 import {
   DECLARATIVE_PANEL_ARTIFACTS_KEY,
@@ -59,10 +64,21 @@ export {
 
 /** Rendering options: editable mode reports field changes through onEdit. */
 export interface RenderOptions {
-  /** Interpreter-owned unprojected draft for atomic bound collection edits.
+  /** Host project identity for local display preferences; never design data. */
+  navigationOrderScope?: string
+  navigationOrder?: NavigationOrderPreferences
+  /** Trusted Host view memory survives Panel/graph unmount; never a DSL field. */
+  recordSelections?: import('./client/panels/shared.ts').RecordSelectionMemory
+  relatedOwners?: import('./related-record-state.ts').RelatedOwnerPort
+  beforeNavigate?: (navigate: () => void) => void
+  /** Interpreter-owned canonical draft within the current editing scope.
    * Display aliases can filter malformed records; never use them as write input.
+   * A nested editing scope may filter this map; canonicalDataIsScoped marks
+   * that it cannot establish complete-collection presentation facts.
    */
   canonicalData?: DesignData
+  /** Internal projection provenance, never a DSL option or write grant. */
+  canonicalDataIsScoped?: boolean
   /** Explicit user requests only; unavailable to generated/artifact content. */
   sendPrompt?: (text: string) => void | Promise<void>
   running?: boolean
@@ -106,6 +122,7 @@ export interface RenderOptions {
   onAppendAttachments?: (section: string, record: string, additions: readonly { ref: StandardQuestionAttachment; pending: PendingDeclarativeArtifact }[]) => void
   /** Owning Bundle id, used only to create Bundle-relative attachment paths. */
   skill?: string
+  resolveMediaArtifact?: import('./client/panels/shared.ts').SkillPanelProps['resolveMediaArtifact']
   readBinaryArtifact?: (path: string) => Promise<BinaryArtifactRead>
   pendingArtifacts?: readonly PendingDeclarativeArtifact[]
 }
@@ -640,7 +657,7 @@ function renderField(
       ? createElement('input', {
         type: 'number',
         className: 'dsh-design-field-input',
-        defaultValue: text,
+        value: text,
         onChange: (event: { target: { value: string } }) => {
           const parsed = Number(event.target.value)
           const next = event.target.value.trim() !== '' && Number.isFinite(parsed) ? parsed : undefined
@@ -783,6 +800,9 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
     : undefined)
   const fields = fieldsForSection(manifest.fields, sectionId).filter(field => !omittedFields.includes(field.key))
   const sectionMeta = manifest.sections.find((section) => section.id === sectionId)
+  const parentFields = sectionMeta?.navigation === 'contextual' ? fieldsForSection(manifest.fields, sectionId).filter(field => field.control === 'record_select' && field.options_from_section && field.options_from_section !== sectionId) : []
+  const siblingIds = (id: string): readonly string[] => parentFields.length === 1
+    ? ids.filter(key => String(fieldValuesOf(records[key]!, binding.fieldsPath)[parentFields[0]!.key] ?? '') === String(fieldValuesOf(records[id]!, binding.fieldsPath)[parentFields[0]!.key] ?? '')) : ids
   const lifecycle = options?.editable === true && options?.onPanelUpdate !== undefined && sectionMeta?.add_mode !== 'none'
   const itemName = sectionMeta?.item_name ?? sectionMeta?.title ?? sectionId
   const pathMode = options?.onPanelUpdate !== undefined
@@ -815,12 +835,11 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
   }
   const removeRecord = (id: string): void => removeBoundRecord(manifest, data, sectionId, id, options)
   const moveRecord = (id: string, delta: number): void => {
-    const index = ids.indexOf(id)
-    const target = index + delta
-    if (index < 0 || target < 0 || target >= ids.length) return
+    const siblings = siblingIds(id), neighbor = siblings[siblings.indexOf(id) + delta]
+    const index = ids.indexOf(id), target = neighbor === undefined ? -1 : ids.indexOf(neighbor)
+    if (index < 0 || target < 0) return
     const next = ids.slice()
-    next.splice(index, 1)
-    next.splice(target, 0, id)
+    ;[next[index], next[target]] = [next[target]!, next[index]!]
     emitRecords(records, next)
   }
   const fieldOptions = (recordId: string, record: Record<string, unknown>, values: Record<string, unknown>): RenderOptions | undefined => {
@@ -1048,7 +1067,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
                     'data-testid': `record-up-${id}`,
                     title: panelText('moveUp', options?.locale),
                     'aria-label': `${panelText('moveUp', options?.locale)} ${actionLabel(record, id)}`,
-                    disabled: ids.indexOf(id) === 0,
+                    disabled: siblingIds(id).indexOf(id) === 0,
                     onClick: () => { moveRecord(id, -1) },
                   }, createElement(ArrowUp, { size: 16, 'aria-hidden': true })),
                   createElement('button', {
@@ -1057,7 +1076,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
                     'data-testid': `record-down-${id}`,
                     title: panelText('moveDown', options?.locale),
                     'aria-label': `${panelText('moveDown', options?.locale)} ${actionLabel(record, id)}`,
-                    disabled: ids.indexOf(id) === ids.length - 1,
+                    disabled: siblingIds(id).indexOf(id) === siblingIds(id).length - 1,
                     onClick: () => { moveRecord(id, 1) },
                   }, createElement(ArrowDown, { size: 16, 'aria-hidden': true })),
                 ]
@@ -1246,12 +1265,9 @@ function standardQuestionComponent(
       else options.onEdit?.(edit)
     } : undefined,
     onDetailChange: (id: string, detail: string) => {
-      options?.onEdit?.({ section: sectionId, record: id, field: 'detail', value: detail })
-    },
-    onDetailChanges: (changes: readonly { id: string; detail: string }[]) => {
-      const edits: DesignEdit[] = changes.map(change => ({ section: sectionId, record: change.id, field: 'detail', value: change.detail }))
-      if (options?.onTransaction) options.onTransaction(edits, {})
-      else edits.forEach(edit => options?.onEdit?.(edit))
+      const edit: DesignEdit = { section: sectionId, record: id, field: 'detail', value: detail }
+      if (options?.onEdit) options.onEdit(edit)
+      else options?.onTransaction?.([edit], {})
     },
     onAttachmentsChange: options?.allowAttachments === false ? undefined : replaceAttachments,
     onUploadFiles: options?.allowAttachments === false || options?.skill === undefined ? undefined : async (id: string, files: readonly File[]) => {
@@ -1283,14 +1299,46 @@ function renderQuestionList(node: ComponentNode, _manifest: PanelManifest, data:
   )
 }
 
-function questionWorkspaceProps(node: ComponentNode, sectionId: string, options?: RenderOptions, data?: DesignData): Partial<StandardQuestionWorkspaceProps> {
+function questionWorkspaceProps(node: ComponentNode, sectionId: string, manifest: PanelManifest, options?: RenderOptions, data?: DesignData): Partial<StandardQuestionWorkspaceProps> {
   const roundsSource = typeof node.rounds_source === 'string' ? node.rounds_source : undefined
+  const storage = roundsSource ? sectionBindingOf(manifest, roundsSource) : undefined
+  const rawRecords = storage ? pathGet(data ?? {}, storage.recordsPath) : undefined
+  const completeRecords = rawRecords && typeof rawRecords === 'object' && !Array.isArray(rawRecords) ? rawRecords : {}
+  const records = storage ? recordsAtPath(data ?? {}, storage.recordsPath) : {}
+  const rawOrder = storage?.orderPath ? pathGet(data ?? {}, storage.orderPath) : undefined
+  const order = Array.isArray(rawOrder) ? rawOrder.filter((value): value is string => typeof value === 'string') : undefined
+  const parentField = node.navigation_hierarchy?.field
+  const parents = parentField ? Object.fromEntries(Object.entries(records).flatMap(([key, value]) =>
+    typeof value[parentField] === 'string' ? [[key, value[parentField] as string]] : [])) : undefined
+  const titleField = roundsSource ? fieldsForSection(manifest.fields, roundsSource).find(field => field.key === 'title') : undefined
+  const questionKeys = () => inferredQuestionGroups(Object.entries(data?.[sectionId] ?? {}).map(([id, value]) => standardQuestionFromRecord(id, value)),
+    node.question_policy?.first_round_ids).map(group => group.roundKey!)
   return {
     title: node.title ?? panelText('questions', options?.locale),
     sidebarIcon: node.sidebar_icon,
     description: node.guidance,
-    rounds: roundsSource === undefined ? undefined : Object.fromEntries(Object.entries(data?.[roundsSource] ?? {}).flatMap(([id, value]) =>
+    rounds: roundsSource === undefined ? undefined : Object.fromEntries(Object.entries(records).flatMap(([id, value]) =>
       value && typeof value.title === 'string' && typeof value.description === 'string' ? [[id, { title: value.title, description: value.description }]] : [])),
+    roundOrder: roundsSource ? preferredNavigationIds(options, roundsSource, order ?? questionKeys()) : order,
+    roundParents: parents,
+    roundTitleLabel: titleField?.label,
+    roundTitleRequired: titleField?.required,
+    isRoundTitleEditable: titleField ? id => fieldIsVisible(titleField, records[id] ?? {}) : undefined,
+    onRoundTitleChange: roundsSource && storage && titleField && !titleField.readonly && !titleField.hidden
+      && options?.editable && options.onPanelUpdate ? (id, title) => {
+        if (!questionKeys().includes(id) || !fieldIsVisible(titleField, records[id] ?? {})) return
+        // Seed only this explicitly edited legacy introduction; never rewrite
+        // questions, sibling metadata or fields unknown to this presentation.
+        const previous = records[id] ?? {}
+        options.onPanelUpdate?.({ [storage.recordsPath]: { ...completeRecords,
+          [id]: applyRecordFieldEdit(manifest, roundsSource, { description: '', ...previous }, 'title', title) } })
+      } : undefined,
+    onRoundMove: storage?.orderPath && manifest.sections.find(section => section.id === roundsSource)?.form?.reorder !== false
+      && options?.editable && options.navigationOrder ? (id, target, placement) => {
+      const keys = preferredNavigationIds(options, roundsSource!, questionKeys())
+      const siblings = keys.filter(key => (parents?.[key] || undefined) === (parents?.[id] || undefined))
+      sectionNavigationReorder(() => ({ manifest, data: data ?? {}, options }), roundsSource!, id, siblings)?.onMove(id, target, placement)
+    } : undefined,
     cardGroups: node.card_groups?.map(group => ({ id: group.id, title: group.title, questionIds: group.question_ids,
       presentation: group.presentation ? { alwaysExpanded: group.presentation.always_expanded, showDetail: group.presentation.show_detail, showAttachments: group.presentation.show_attachments } : undefined })),
     firstRoundIds: node.question_policy?.first_round_ids,
@@ -1303,14 +1351,14 @@ function questionWorkspaceProps(node: ComponentNode, sectionId: string, options?
   }
 }
 
-function renderQuestionWorkspace(node: ComponentNode, _manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+function renderQuestionWorkspace(node: ComponentNode, manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
   const sectionId = node.source ?? ''
   const records = data[sectionId] ?? {}
   const questions = Object.entries(records).map(([id, question]) => standardQuestionFromRecord(id, question))
   return createElement(
     'div',
     { className: 'dsh-design-question-workspace', 'data-section': sectionId },
-    standardQuestionComponent(StandardQuestionWorkspace, sectionId, questions, options, questionWorkspaceProps(node, sectionId, options, data)),
+    standardQuestionComponent(StandardQuestionWorkspace, sectionId, questions, options, questionWorkspaceProps(node, sectionId, manifest, options, data)),
   )
 }
 
@@ -1532,7 +1580,7 @@ function renderLifecycleCanvas(node: ComponentNode, _manifest: PanelManifest, da
   )
 }
 
-function renderQuestionRounds(node: ComponentNode, _manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+function renderQuestionRounds(node: ComponentNode, manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
   const sectionId = node.source ?? ''
   const records = data[sectionId] ?? {}
   return createElement(
@@ -1543,7 +1591,7 @@ function renderQuestionRounds(node: ComponentNode, _manifest: PanelManifest, dat
       sectionId,
       Object.entries(records).map(([id, question]) => standardQuestionFromRecord(id, question)),
       options,
-      questionWorkspaceProps({ ...node, title: node.title ?? '问题轮次' }, sectionId, options, data),
+      questionWorkspaceProps({ ...node, title: node.title ?? '问题轮次' }, sectionId, manifest, options, data),
     ),
   )
 }
@@ -2082,35 +2130,6 @@ function keyed(element: ReactElement, key: string): ReactElement {
   return cloneElement(element, { key })
 }
 
-function ArtifactGallery({ paths, options }: { paths: readonly string[]; options?: RenderOptions }): ReactElement {
-  const [preview, setPreview] = useState<{ path: string; text?: string; dataUrl?: string; error?: string;
-    errorKey?: 'galleryArtifactMissing' | 'galleryArtifactUnreadable' }>()
-  const open = async (path: string): Promise<void> => {
-    if (!options?.artifactFiles?.[path]) return
-    try {
-      if (/\.(?:png|jpe?g|webp|pdf)$/iu.test(path) && options.readBinaryArtifact) {
-        const result = await options.readBinaryArtifact(path)
-        setPreview(result.found ? { path, dataUrl: `data:${result.mediaType};base64,${result.base64}` }
-          : { path, errorKey: 'galleryArtifactMissing' })
-      } else {
-        const result = await options.readArtifact?.(path)
-        setPreview(result?.found ? { path, text: result.content } : { path, errorKey: 'galleryArtifactUnreadable' })
-      }
-    } catch (error) { setPreview({ path, error: error instanceof Error ? error.message : String(error) }) }
-  }
-  return createElement('section', { className: 'dsh-design-artifact-gallery' },
-    createElement('div', { className: 'dsh-design-artifact-list' }, paths.map(path => createElement('button', {
-      key: path, type: 'button', onClick: () => { void open(path) }, disabled: options?.artifactFiles?.[path] === undefined,
-    }, path.split('/').pop() ?? path))),
-    preview === undefined ? null : createElement('div', { className: 'dsh-design-artifact-preview' },
-      createElement('strong', null, preview.path),
-      preview.errorKey ? createElement('p', null, panelText(preview.errorKey, options?.locale))
-        : preview.error ? createElement('p', null, preview.error)
-        : preview.dataUrl ? (/\.pdf$/iu.test(preview.path)
-          ? createElement('iframe', { src: preview.dataUrl, title: preview.path })
-          : createElement('img', { src: preview.dataUrl, alt: preview.path }))
-          : createElement('pre', null, preview.text ?? '')))
-}
 
 function renderSchemaField(node: ComponentNode, data: DesignData, options?: RenderOptions): ReactElement {
   const path = node.path ?? ''
@@ -2315,6 +2334,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
       const scope = boardDetailScope(manifest, data, node.board!.detail_sources, id)
       const scopedOptions = { ...detailOptions,
         canonicalData: scope.data as DesignData,
+        canonicalDataIsScoped: true,
         onRecordPatch: undefined,
         onEdit: writable && detailOptions?.onEdit ? (edit: DesignEdit) => {
           if (!scope.allowsEdit(edit.section, edit.record, edit.field)) throw Error('Out-of-scope board detail edit')
@@ -2364,7 +2384,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
   grouped_records: renderGroupedRecords,
   nested_collection: (node, _manifest, data, options) => renderNestedCollection(node, data, options),
   record_workspace: (node, manifest, data, options) => createElement(RecordWorkspace, { node, manifest, data, options, key: node.id,
-    renderHeader: selected => renderRecordForm({ component: 'record_form', id: `${node.id}-header`, source: selected.section }, manifest, data, options, selected.record, false, [], undefined, undefined, 'header'),
+    renderHeader: (selected, accessory) => renderRecordForm({ component: 'record_form', id: `${node.id}-header`, source: selected.section }, manifest, data, options, selected.record, false, [], undefined, accessory, 'header'),
     children: (node.children ?? []).map(child => keyed(renderNode(child, manifest, data, options), child.id)) }),
   record_inspector: (node, manifest, data, options) => createElement(RecordInspector, { node, manifest, data, options,
     render: (selected, headerAccessory, headerOutside) => {
@@ -2392,6 +2412,8 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     })
   } }),
   record_preview: (node, manifest, data, options) => createElement(RecordPreview, { node, manifest, data, options }),
+  related_record_workspace: (node, manifest, data, options) => createElement(RelatedRecordWorkspace, { node, manifest, data, options,
+    render: (target, draft, id, targetOptions) => renderRecordForm({ component: 'record_form', id: `${node.id}-target`, source: node.related!.section_id }, target, draft, targetOptions, id) }),
   record_related_editor: (node, manifest, data, options) => createElement(RecordRelatedEditor, { node, manifest, data, options,
     render: (ids, readonly = false) => {
       const editOptions = readonly ? { ...options, editable: false, onEdit: undefined, onPanelUpdate: undefined, onTransaction: undefined } : options
@@ -2416,6 +2438,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     return field ? renderField(field, record, selection.section, selection.record, data, options) : createElement('p', null, panelText('matrixSelectRecord', options?.locale))
   } }),
   record_matrix: (node, manifest, data, options) => createElement(RecordMatrix, { node, manifest, data, options }),
+  record_media: (node, manifest, data, options) => createElement(RecordMedia, {node,manifest,data,options}),
   record_artifact: (node, manifest, data, options) => createElement(RecordArtifact, { node, manifest, data, options }),
   question_list: renderQuestionList,
   question_workspace: renderQuestionWorkspace,
@@ -2473,6 +2496,14 @@ function logicalSectionData(manifest: PanelManifest, data: DesignData): DesignDa
  * @returns the panel element tree.
  */
 export function renderManifest(manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+  return createElement(ManifestView, { manifest, data, options })
+}
+
+function ManifestView({ manifest, data, options }: { manifest: PanelManifest; data: DesignData; options?: RenderOptions }): ReactElement {
+  const [, refresh] = useState(0)
+  const scope = options?.navigationOrderScope ? JSON.stringify([options.navigationOrderScope, options.skill ?? manifest.panel_kind]) : undefined
+  const navigationOrder = useMemo(() => createNavigationOrderPreferences(scope, () => refresh(value => value + 1)), [scope])
+  options = { ...options, navigationOrder: options?.navigationOrder ?? navigationOrder }
   manifest = localizePanelManifest(manifest, options?.locale)
   const logical = logicalSectionData(manifest, data)
   return createElement(PanelLocaleContext.Provider, { value: options?.locale ?? 'zh-CN' }, createElement(

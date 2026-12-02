@@ -7,13 +7,13 @@ import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod/v4'
 import { callCompanion } from './connection-file.mjs'
-import { modelRequest, modelResponse } from './model-response.mjs'
+import { modelRequest, modelResponse, modelTextResult } from './model-response.mjs'
 import { runCompanionCommand } from './project-commands.mjs'
 import { PANEL_COMPONENT_CATALOG, GENERATED_COMPONENT_KINDS } from '../../core/src/panel-component-catalog.ts'
 import { queryPanelAuthoringReference } from '../../core/src/panel-authoring-reference.ts'
 import { DESIGN_GIT_READ_ACTIONS, DESIGN_GIT_READ_DESCRIPTION, designGitReadArguments,
   DESIGN_CLARITY_OUTPUT_SCHEMA, OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE,
-  OFFICIAL_ALIGNMENT_PROFILE, officialAdvisoryProfile } from '../../core/lib/index.js'
+  OFFICIAL_ALIGNMENT_PROFILE, officialAdvisoryProfile, DESIGN_REVISIT_DESCRIPTION } from '../../core/lib/index.js'
 
 async function readPackagedAuthoringReference() {
   const bytes = await readFile(new URL('../authoring/panel-components.json', import.meta.url))
@@ -85,7 +85,7 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
   })
   const nativeRunId = nativeId.describe('Actual native child ID returned by this host\'s launch tool (WorkBuddy: agent-...). Never a custom task name, Bundle invocationId, parent session ID or transcript filename.')
   const nativeParentRunId = nativeId.describe('Actual native parent ID. Where optional, omit to use the bound main conversation; a nested Worker must supply its real Producer parent ID. WorkBuddy supports only a Producer of the bound main conversation.')
-  const nativeTranscriptPath = path.describe('Exact child transcript path, never the parent/main transcript. Where optional, omit and let the adapter resolve it from the bound session and actual runId. WorkBuddy derives its canonical child path and rejects foreign paths.')
+  const nativeTranscriptPath = path.describe('Exact Host-supplied child history locator, never the parent/main path. Where optional, omit and let the adapter resolve it from the actual runId. Codex paginated history uses the typed Host API, not this file, for identity and proof. WorkBuddy derives its canonical child path and rejects foreign paths.')
   const nativeTaskPath = path.describe('Exact native task metadata path for Qoder or QwenWork only; normally resolved from their bound session. Not a transcript path. Omit for WorkBuddy, Codex and Claude Code.')
   const nativeRun = z.object({ runId: nativeRunId, parentRunId: nativeParentRunId, transcriptPath: nativeTranscriptPath, taskPath: nativeTaskPath.optional() }).strict()
   const nativeLaunch = z.object({runId:nativeRunId.optional(),parentRunId:nativeParentRunId.optional(),transcriptPath:nativeTranscriptPath.optional(),taskPath:nativeTaskPath.optional(),
@@ -98,7 +98,7 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
         const { details, ...operationParams } = params
         const operation = typeof method === 'function' ? method(operationParams) : method
         const result = modelResponse(operation, project(await callCompanion(file, modelRequest({ method: operation, params: mapParams(operationParams) }))), { details })
-        return { content: [{ type: 'text', text: JSON.stringify(result) }] }
+        return modelTextResult(result)
       } catch (error) {
         // Never expose malformed connection-file bytes or an access token.
         const message = error instanceof SyntaxError ? 'Invalid JSON in local connection or server response.' : String(error.message ?? error).replace(/[a-f0-9]{64}/gi, '[redacted]')
@@ -140,6 +140,12 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
     details: z.boolean().optional(),
   }, true)
   register('design_main_context', 'mainContext', 'Read the current main-Agent Design evidence context, exact U/S/T input and current assessment plus KAG status. Reuse useful current reasoning or report an updated assessment for the agreed scope. Assessment never gates authorized Design work. Never starts indexing, GRA or a model.', {}, true)
+  register('design_revisit', 'projectRevisit', DESIGN_REVISIT_DESCRIPTION, {
+    action: z.enum(['read', 'remember', 'resolve']),
+    agreement: z.object({ id: z.string().min(1), subject: z.string().min(1), userIntent: z.string().min(1),
+      source: z.string().min(1), revisitWhen: z.string().min(1).optional(), references: z.array(z.string().min(1)).optional() }).strict().optional(),
+    id: z.string().min(1).optional(), expectedRevision: z.number().int().positive().optional(), resolution: z.string().min(1).optional(),
+  })
   const dimension = z.object({ score: z.number().int().min(0).max(100), evidence: z.string().min(1).max(65536) }).strict()
   register('report_design_clarity', 'reportMainClarity', 'Record evidence-based U/S/T for the project, Kit and saved Design evidence from design_main_context. Persists project records and their Git history without changing Design Files. Different Design evidence or Kit is rejected; identical current reports are reused, corrected reasoning may be reported again. No native log, turn or background capability is required.', {
     input: z.object({ projectId: z.string().uuid(), assessedCheckpoint: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
@@ -152,10 +158,10 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
     checkpoint: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/).optional(),
     from: z.string().regex(/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/).optional(),
     path: z.string().min(1).max(4096).optional(),
-    limit: z.number().int().min(1).max(50).optional(),
+    limit: z.number().int().min(1).max(50).optional().describe('Entry count for history/list only: 1–50, default 20. Omit for read/diff/message/status; text pages are fixed at 16,384 UTF-16 code units.'),
     offset: z.number().int().min(0).optional(),
   }, true, value => value, designGitReadArguments)
-  register('design_list_bundles', 'listSkills', 'Discover exact Bundle IDs, descriptions, declared execution modes and the Mindset method path from the selected project’s current Kit. Read the Mindset method before selecting a Bundle. Kit IDs and panel component names are not Bundle IDs. Catalog declarations do not prove host execution capability. Does not spawn, generate or modify Design Files.', {}, true)
+  register('design_list_bundles', 'listSkills', 'Discover the current Kit’s runMode, shared interactionGuidance, Mindset method, and exact Bundle IDs, descriptions and execution declarations. Follow the returned interactionGuidance and read the Mindset method before selecting a Bundle. Kit IDs and panel component names are not Bundle IDs. Catalog declarations do not prove host execution capability. Does not spawn, generate or modify Design Files.', {}, true)
   register('design_prepare_bundle', 'prepareBundle', 'Get the selected Bundle’s existing method and resource paths. Use an exact Bundle ID from design_list_bundles. Does not spawn or generate.', { skill: z.string().min(1) }, true)
   register('design_submit_trial_input', 'submitTrialInput', 'Record the actual generated Studio test input once, before Bundle execution, on the exact owned isolated trial connection. Include the tested Bundle name. Not available on an ordinary project or for manual input; cannot overwrite a receipt.', { trialId: z.string().uuid(), task: z.string().min(1).max(32768) })
   register('design_knowledge_context', 'knowledgeContext', 'Read the selected project KAG pins and bounded context. Verified source facts remain readable without a complete semantic publication; coverage and status distinguish them. Unavailable/partial is not evidence of missing design. Does not start maintenance or reviews.', {}, true,
@@ -215,7 +221,10 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
     profiles: z.array(z.enum(['grounding', 'reflection', 'alignment', 'clarity'])).min(1).max(4).optional().describe('Normally omit: service selects G/R/A, without another U/S/T evaluator. Explicit subsets are for scoped reviews or diagnostics.'),
     userContext: z.string().max(8192).optional(),
   })
-  register('design_read_review', 'readReview', 'Reviewer reads its exact request, schema and registered binding directly. Changed or superseded evidence must not be presented as current. Does not create or start work.', { reviewId: z.string().min(1) }, true)
+  register('design_read_review', 'readReview', 'Read the full exact review request and schema initially (default/full). After that, use view=status to check its current pins, changed/superseded flags and registered nativeRun without repeating the prompt, schema or evidence. Status alone is not proof of complete request consumption. Full remains available for recovery. Changed or superseded evidence must not be presented as current. Does not create or start work.', {
+    reviewId: z.string().min(1),
+    view: z.enum(['full','status']).optional().describe('Omit or full for the complete initial method/schema/input. status is a compact later binding/freshness read; it does not substitute for the first full request.'),
+  }, true)
   register('design_bind_reviews', 'bindReviewRuns', 'Bind up to four exact native reviewers in one call. Each binding is independently verified; inspect per-item errors. Does not discover or guess identities.', {
     bindings: z.array(z.object({ reviewId: z.string().min(1), nativeRun:nativeLaunch }).strict()).min(1).max(4),
   })

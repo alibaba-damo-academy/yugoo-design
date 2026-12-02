@@ -28,7 +28,9 @@ export default withNormalBuildEvidence('dsh-release-core', defineConfig([
     // depending on the protocol module's private SRC marker table.
     // Keep the native backend's loader and platform addon in Node's
     // installed dependency tree. Never inline its .node lookup into a chunk.
-    external: [/^@deepseek-ai\/dsh-typert-protocol/, /^@deepseek-ai\/dsh-session/, /^@deepseek-ai\/dsh-subprocess-local(?:\/|$)/, /^yugoo-design-git-native(?:\/|$)/],
+    // The LLM request marker is a Host-owned WeakSet. Do not bundle a second
+    // copy whose identity would reject the actual AgentLoop request objects.
+    external: [/^@deepseek-ai\/dsh-typert-protocol/, /^@deepseek-ai\/dsh-session/, /^@deepseek-ai\/dsh-llm(?:\/|$)/, /^@deepseek-ai\/dsh-subprocess-local(?:\/|$)/, /^yugoo-design-git-native(?:\/|$)/],
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',

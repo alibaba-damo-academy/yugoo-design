@@ -88,8 +88,79 @@ Source contradictions and missing shared decisions are reported for integration.
 
 Mechanical checks validate files and bindings. The executor separately checks
 that a user can recognize their task, identify the primary action, retain the
-right object/state across pages and reach the outcome. Inspect the relevant
-preview/content for this review; receipts and CSS token consistency alone are
-insufficient. Check material alternate conditions without displaying every
-exception permanently. Repair only affected pages. Report browser behavior as
-unverified if only static inspection was possible.
+right object/state across pages and reach the outcome. For a local revision,
+start from the current saved diff, accepted artifacts and applicable prior
+repair evidence. Determine the affected user operations before deciding which
+files need changing: a list-only edit does not exclude its destination from
+review when the revised row, state or action relies on that destination. Keep
+previously accepted repairs; an older artifact is not a safer baseline merely
+because it needs fewer edits.
+
+Trace each materially affected operation through the actual source hotspot or control,
+its canonical connection and selection/intent context, the resolved target
+record and state, and the necessary continuation or return. Inspect all relevant
+presentations of that record, including repeated metadata below the heading and
+conditional messages/actions. A correct list badge or destination heading does
+not establish that the rest of the route still represents the same object.
+For a changed form action, check that invalid input stays on the form with its
+values and useful feedback; then check the established valid outcome and any
+continuation. Do not bind the local submit control as an unconditional Host jump
+and expect its ordinary click handler to run first.
+
+With an available supported preview, perform the operation from its real entry
+and inspect the visible result. Opening the destination manually or injecting a
+test context checks only that destination, not the source-to-target route. Choose
+alternate records, actor perspectives or input conditions where they materially
+change selection, permitted behavior or outcome; there is no every-row quota.
+Reuse prior interaction evidence only while its relevant inputs, bindings and
+artifacts remain applicable. A presentation-only edit with those facts unchanged
+need not repeat unrelated routes or all pages. Keep rare conditions out of the
+normal UI unless the task calls for them, and repair only affected artifacts.
+
+In the ordinary close-out, distinguish operated routes and observed outcomes
+from source/file-only checks and untried behavior, including the concrete limit.
+Receipts, a passing validator, CSS consistency, a clarity score or a journal's
+completion claim do not establish interaction success. Report browser behavior
+as unverified when only static inspection was possible; this review adds no
+stored checklist, quality score, approval round or publication mechanism.
+
+## Complete records and action intent
+
+Before separate authors work on a contextual list, detail or form, put the
+relevant record identity, facts, actor perspective, starting state and requested
+action in their existing bounded briefs. Use source locators plus the necessary
+excerpts, rather than making each author invent a different sample. A repeated
+label or a matching page title is not evidence that the rest of a record is
+bound. Render every intended occurrence of known identity, ownership, line-item
+and total fields from the selected record. Keep initial input values from it
+when editing or supplementing; do not fall through to a blank creation form.
+This is ordinary Page reasoning, not a required data store, new schema or
+separate sample-data artifact.
+
+Choose a local action or an existing cross-page connection from its actual
+meaning. A source control with only `data-prototype-page` does not navigate.
+For a cross-page supplement entry, bind its unique outgoing connection and
+carry the existing record and intent selectors through `preview_context`;
+resolve them in the target. A source `onclick` cannot prepare the target or
+cancel Host navigation. Local form validation must succeed before exposing an
+established continuation hotspot, without inventing an extra user step or
+replacing the confirmed interaction.
+
+Use selectors grounded in the current project. When a source offers distinct
+choices, bind each to its intended destination and context. The target reads
+the Host-supplied context and resolves the selected record. Its actions follow
+the role and state established by the product. A preview can demonstrate a
+local state change; only claim an external write when it has been verified.
+
+Review the actual source entry and destination together: from the list and any
+existing detail entry, the same record and action must arrive; all known detail
+fields must agree, not just the heading or a top-level amount. Exercise another
+record whose state changes the available action, and the relevant other actor
+perspective. Inspect computed visibility, including banners whose CSS uses flex
+or grid. Check absent and unknown selections without a first-record or zero-value
+fallback, then valid/invalid local input, cancellation and the affected return
+path. After a local source revision, repeat the route and confirm the revised
+facts reach every repeated field while unrelated records remain unchanged.
+These checks do not prescribe a fixed number of records or introduce a quality
+gate. A mechanically valid file can still contain a dead button, stale banner
+or partial binding; repair that artifact rather than adding another validator.

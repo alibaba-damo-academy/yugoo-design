@@ -30,6 +30,8 @@ const load = (source, changeMounts) => loadDesignKit(fs(source, changeMounts), s
 
 test('official Web App keeps ordered membership while mounted descriptions supply the full routing catalog', async () => {
   const kit = await load(original)
+  assert.match(original, /^run_mode: interactive$/m)
+  assert.equal(kit.runMode, 'interactive')
   const mounts = parse(await readFile(`${sourceLocation.rootDir}/kit.yaml`, 'utf8')).mounts
   const names = mounts.map(mount => mount.bindingKey)
   assert.equal(names.length, 15)
@@ -59,6 +61,16 @@ test('official Web App keeps ordered membership while mounted descriptions suppl
   }
   assert.match(descriptions.whiteboard, /same scene file as the user/)
   assert.match(descriptions.whiteboard, /do not substitute.*explicitly requested formal BPMN/)
+})
+
+test('omitted collaboration mode defaults to interactive and an unsupported declaration identifies the source to fix', async () => {
+  const omitted = original.replace(/^run_mode: interactive\n/m, '')
+  assert.equal((await load(omitted)).runMode, 'interactive')
+  for (const value of ['unsupported', 'false', 'null']) {
+    const invalid = original.replace('run_mode: interactive', `run_mode: ${value}`)
+    await assert.rejects(load(invalid), error => error.message.includes('run_mode')
+      && error.message.includes(value) && error.message.includes(mindsetPath))
+  }
 })
 
 test('custom Mindset catalog prose remains saved and model-visible without generic stripping', async () => {

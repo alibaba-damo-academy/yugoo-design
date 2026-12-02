@@ -31,9 +31,11 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
         b.onResolve({ filter: /excalidraw-surface\.tsx$/ }, () => ({ path: 'canvas', namespace: 'not-exercised' }))
         b.onResolve({ filter: /\.css$/ }, () => ({ path: 'css', namespace: 'not-exercised' }))
         b.onResolve({ filter: /^\.\/graph-panel\.tsx$/ }, () => ({ path: 'graph', namespace: 'not-exercised' }))
+        b.onResolve({ filter: /^katex$/ }, () => ({ path: 'math', namespace: 'not-exercised' }))
         b.onLoad({ filter: /.*/, namespace: 'not-exercised' }, args => ({ contents: args.path === 'css' ? ''
           : args.path === 'bpmn' ? 'export class Modeler { constructor() { throw new Error("BPMN is not exercised") } }; export class NavigatedViewer extends Modeler {}'
           : args.path === 'canvas' ? 'export default function Canvas() { throw new Error("Canvas is not exercised") }'
+          : args.path === 'math' ? 'export default { renderToString() { throw new Error("Math is not exercised") } }'
           : 'export function GraphPanel({footer}) { return React.createElement("div", {"data-testid": "graph-chrome-probe"}, footer) }' }))
       } }] })
     const { DesignWorkspace, editDraft, setSaving, bindDesignHostLocale } = await import(pathToFileURL(join(output, 'workspace.mjs')).href)
@@ -80,6 +82,18 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
     assert.equal(container.querySelector('[role="menu"]'), null, 'overflow returning does not reopen an old menu')
     available = 520
     await resizeTabs()
+    props.evidenceVerification = 'pending'; props.displayRevision = 'display:first'
+    props.resourceErrors = { 'broken/broken.json': 'Current JSON is invalid.' }
+    await render(undefined)
+    assert.ok(container.querySelector('[data-testid="original-renderer"]'), 'a separate bad Bundle must not hide readable Panels')
+    assert.equal(container.querySelector('.dsh-design-resource-notice'), null, 'resource state must not insert global chrome')
+    assert.doesNotMatch(container.textContent, /broken\/broken.json/, 'unrelated resource errors stay out of the active Panel')
+    props.evidenceVerification = 'unavailable'
+    await render('panel-only')
+    assert.ok(container.querySelector('[data-testid="original-renderer"]'))
+    assert.equal(container.querySelector('.dsh-design-resource-notice'), null)
+    delete props.evidenceVerification; delete props.displayRevision; delete props.resourceErrors
+    await render(undefined)
     const fullButtons = container.querySelectorAll('button').length
     const hint = () => container.querySelector('[data-testid="design-must-edit-hint"]')
     assert.equal(hint(), null, 'the workspace does not repeat the existing save action in a fixed hint')
@@ -150,11 +164,11 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
     assert.equal(saved.length, 1)
     assert.deepEqual(saved[0].slice(0, 3), ['fixture-session', 'example', { title: 'Saved through original control' }])
     assert.equal(prompts.length, 1); assert.deepEqual(cancels, ['fixture-session'])
-    assert.equal(controls.dirty, true, 'only the authoritative host projection can confirm the saved baseline')
+    assert.equal(controls.dirty, false, 'successful owner save acknowledges the exact wire state before the projection refresh')
     assert.equal(controls.saving, false)
     await React.act(async () => root.render(React.createElement(DesignWorkspace, { ...props, presentation: 'panel-only',
       design: { example: { ...props.design.example, state: { title: 'Saved through original control' } } } })))
-    assert.equal(controls.dirty, false)
+    assert.equal(controls.dirty, false, 'the subsequent Host projection retains the confirmed saved baseline')
     const demoProps = { ...props, presentation: 'panel-only', demonstrationSave: true }
     await React.act(async () => root.render(React.createElement(DesignWorkspace, demoProps)))
     await React.act(async () => editDraft('example', { title: 'Demonstration only' }))

@@ -364,6 +364,32 @@ test('read scope deduplicates concurrently, detects identity changes and never e
   }, controller.signal), { name: 'AbortError' })
 }))
 
+test('project file views reuse pinned paths without mixing Design Files scope or enabling an uncached reader', async () => fixture(async ({ project, spawn, calls }) => {
+  await mkdir(join(project.designFilesRoot, 'research'))
+  await writeFile(join(project.designFilesRoot, 'research/research.json'), '{"title":"original"}')
+  await mkdir(join(project.root, 'scenarios'))
+  await writeFile(join(project.root, 'scenarios/example.json'), '{}')
+  for (const argv of [['add', 'design_files', 'scenarios'], ['-c', 'user.name=Test', '-c', 'user.email=test@local', 'commit', '-qm', 'Fixture files']]) {
+    const result = await spawn({ argv: ['git', ...argv], cwd: project.root })
+    assert.equal(result.exitCode, 0, result.stderr)
+  }
+  const scoped = new GitVersioning(spawn, project.root, 'design_files', true, 'cli')
+  const head = await scoped.head()
+  assert.ok(head)
+  const projectPaths = await scoped.projectFiles().listPathsAt(head)
+  assert.ok(projectPaths.includes('design_files/research/research.json'))
+  assert.ok(projectPaths.includes('scenarios/example.json'))
+  assert.deepEqual(await scoped.listPathsAt(head), ['research/research.json'], 'root and Design Files lists have separate cache namespaces')
+  calls.length = 0
+  assert.deepEqual(await scoped.projectFiles().listPathsAt(head), projectPaths)
+  assert.deepEqual(await scoped.listPathsAt(head), ['research/research.json'])
+  assert.equal(calls.length, 0, 'both immutable views retain their warmed path lists')
+  const uncached = new GitVersioning(spawn, project.root, 'design_files', false, 'cli')
+  await uncached.projectFiles().listPathsAt(head)
+  await uncached.projectFiles().listPathsAt(head)
+  assert.equal(calls.filter(argv => argv[1] === 'ls-tree').length, 2, 'deriving a project view preserves disabled caching')
+}))
+
 test('pinned cache is bounded, isolated and does not retain errors or mutable HEAD', async () => {
   let calls = 0, failed = false
   const spawn = async ({ argv }) => {

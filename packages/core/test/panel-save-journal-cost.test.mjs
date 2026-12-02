@@ -15,6 +15,7 @@ import { LocalSubprocessRuntime } from '@deepseek-ai/dsh-subprocess-local'
 import { Duplex, PassThrough } from 'node:stream'
 import { readGitFrames, writeGitFrame } from '../src/dsh-git-protocol.ts'
 import { registerDesignClarityTool } from '../src/dsh-design-clarity-tool.ts'
+import { DshClarityInputBinding } from '../src/dsh-clarity-input-binding.ts'
 
 async function fixture(run) {
   const root = await mkdtemp(join(tmpdir(), 'save-journal-cost-'))
@@ -22,7 +23,7 @@ async function fixture(run) {
   const project = { projectId: '11111111-1111-4111-8111-111111111111', root, stateRoot: join(root, 'state'), kit: { name: 'fixture', version: '1.0' } }
   const design = Object.create(DesignService.prototype)
   let resolutions = 0
-  Object.assign(design, { projectMutationScope: new AsyncLocalStorage(),
+  Object.assign(design, { clarityRequestInputs: new DshClarityInputBinding(), projectMutationScope: new AsyncLocalStorage(),
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 } }]]),
     projectContentEpochs: new Map(), workspaceContentEpochs: new WeakMap([[agent, 0]]),
     journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
@@ -133,6 +134,7 @@ async function saveFixture(run) {
     const initial = await store.write('sample', { title: 'Initial' }, { origin: 'agent', settleEvent: async () => {} })
     design = Object.create(DesignService.prototype)
     Object.assign(design, {
+      clarityRequestInputs: new DshClarityInputBinding(),
       context: { get: () => undefined },
       projects: registry, projectMutationScope: new AsyncLocalStorage(), projectMutations: new Map(),
       workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
@@ -209,7 +211,7 @@ test('meaningful save injects exact main-report input after settlement and befor
   assert.match(note, /reporting capability is unavailable or reporting fails/)
   assert.doesNotMatch(note, /ordinary main conversation when useful/)
   assert.match(note, /No second evaluator is required/)
-  const input = JSON.parse(note.match(/with input=(.*?) and evidence-based/)[1])
+  const input = JSON.parse(note.match(/input=(.*?) and evidence-based/)[1])
   assert.deepEqual(input, design.clarityInputForAgent(agent))
   assert.equal(input.projectId, project.projectId)
   assert.equal(input.assessedCheckpoint, first.commit)
@@ -227,7 +229,7 @@ test('meaningful save injects exact main-report input after settlement and befor
 
 for (const control of ['保存并评估下一步', 'Save and assess next step', '保存并继续设计', 'Save and continue designing']) test(`real save to main report uses the logged native control: ${control}`, async () => saveFixture(async ({ save, design, agent, project }) => {
   const first = await save('A saved answer to assess', 'saved-main-report')
-  const input = JSON.parse(agent.notices.at(-1).content[0].text.match(/with input=(.*?) and evidence-based/)[1])
+  const input = JSON.parse(agent.notices.at(-1).content[0].text.match(/input=(.*?) and evidence-based/)[1])
   const events = agent.session.snapshotEvents()
   events.push({ type: 'user/message', data: { source: { kind: 'user', rpcId: 'native-control' }, content: [{ type: 'text', text: control }] } })
   let tool
@@ -240,7 +242,7 @@ for (const control of ['保存并评估下一步', 'Save and assess next step', 
     events.push({ type: 'tool/call', data: { turn, callId } })
     return tool.execute({ ...args, ...(input === undefined ? {} : { input }) }, { agent, callId, signal: new AbortController().signal })
   }
-  await assert.rejects(execute(), /missing required property "input"/)
+  await assert.rejects(execute(), /no native request evidence/)
   const { selectionRevision, ...withoutSelection } = input
   await execute(withoutSelection)
   assert.deepEqual(design.clarityInputForAgent(agent), input, 'ordinary continuation preserves the saved project/Kit/commit input')

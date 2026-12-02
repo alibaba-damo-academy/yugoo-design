@@ -4,6 +4,20 @@
 
 This log summarizes major features, noticeable experience changes, and installation or upgrade improvements in the Yugoo Design repository, organized by version. It omits small adjustments and internal refactoring. See the [Git commit history](https://github.com/alibaba-damo-academy/yugoo-design/commits/main/) for the full changes.
 
+## 0.4.0 (in development, unreleased)
+
+Candidate source is updated on [`feat/release-0.4.0`](https://github.com/alibaba-damo-academy/yugoo-design/tree/feat/release-0.4.0). Formal releases remain on `main` with their release tags.
+
+Major changes integrated into the candidate:
+
+- Control automatic GRA reviews using unresolved suggestions and accepted work awaiting execution; coalesce consecutive saves and reuse reviews when design evidence, review scope and context remain unchanged.
+- Reduce repeated review-status payloads and bound related-source and locator material while retaining the complete initial read and source verification.
+- Improve revision-scope validation, cross-page consistency and on-demand methods in Web App Kit 1.3, including Smart Questions, Research, Flows, Role Access and Whiteboard methods and hierarchy navigation.
+- Adopt assistant-ui conversation presentation in Companion and improve Markdown, tool-call details and shared Panel navigation.
+- Fix dark canvas and edge-label presentation, persistent detail titles and navigation alignment; retain dragged tab and sidebar reading order as project-local display preferences.
+
+Still incomplete: installed-candidate parity across hosts, systematic performance and quality comparisons with the formal release, and full Agentic E2E acceptance. The Companion background-call fixes and current five UI fixes are integrated; complete candidate deployment and subsequent native behavior checks remain unfinished. Stable token savings or shorter whole-workflow time have not been established.
+
 ## 0.3.17
 
 Fix AI authoring failing to start in Design Studio on DSH Desktop 0.2.2-rc.3.

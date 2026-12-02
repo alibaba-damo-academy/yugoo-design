@@ -1,0 +1,57 @@
+{
+  "rounds": {
+    "0": {
+      "title": "AI 使用方式",
+      "description": "合成示例：澄清 AI 如何帮助用户完成当前任务。选项是待讨论的提案，不是已确认需求。"
+    }
+  },
+  "questions": {
+    "const_identity_needs": {
+      "prompt": "使用时，需要知道是谁在操作吗？",
+      "kind": "single",
+      "choices": [
+        {"value": "not_needed", "label": "不需要区分使用者"},
+        {"value": "needed", "label": "需要识别使用者"},
+        {"value": "undecided", "label": "暂不确定"}
+      ],
+      "answer": "",
+      "detail": ""
+    },
+    "const_data_retention": {
+      "prompt": "下次打开时，需要保留上次的内容或操作进度吗？",
+      "kind": "single",
+      "choices": [
+        {"value": "not_needed", "label": "不需要保留"},
+        {"value": "needed", "label": "需要保留"},
+        {"value": "undecided", "label": "暂不确定"}
+      ],
+      "answer": "",
+      "detail": ""
+    },
+    "const_usage_devices": {
+      "prompt": "主要在哪些设备上使用？（可多选）",
+      "kind": "multiple",
+      "choices": [
+        {"value": "computer", "label": "电脑"},
+        {"value": "phone", "label": "手机"},
+        {"value": "tablet", "label": "平板"},
+        {"value": "other", "label": "其他设备"}
+      ],
+      "answer": "",
+      "detail": ""
+    },
+    "ai_interaction_method": {
+      "prompt": "当前原型优先采用哪种方式让用户请求 AI 帮助？",
+      "kind": "single",
+      "choices": [
+        {"value": "button_trigger", "label": "点击操作按钮发起请求", "recommended": true},
+        {"value": "conversation_request", "label": "在对话中输入请求", "recommended": false}
+      ],
+      "answer": "",
+      "detail": "",
+      "multimodal_answer": [],
+      "round": 0,
+      "rejected": false
+    }
+  }
+}

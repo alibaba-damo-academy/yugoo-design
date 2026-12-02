@@ -55,8 +55,8 @@ targeted KAG lookup may locate such dependencies; actual source records remain
 the authority. Apply the same method when the main Agent executes this Bundle.
 
 The Producer first uses project-scoped `list` and `read` to inspect
-`flow_design/flow_design.json`, every active BPMN ref, and relevant upstream
-evidence. It uses `write` or `edit` to maintain canonical JSON and owned BPMN
+`flow_design/flow_design.json`, the active BPMN references and relevant upstream
+evidence. Read the diagrams whose semantics or handoffs the request affects. It uses `write` or `edit` to maintain canonical JSON and owned BPMN
 files. It writes the canonical JSON plan before authoring BPMN so file polling
 immediately exposes the complete process plan. The active author (Worker, or
 Producer during serial authoring/takeover) follows the applicable file route and
@@ -65,7 +65,7 @@ canonical JSON; the panel sees each filesystem change without an intermediate
 commit.
 After completion validation, call `design_publish({action:"complete"})` once.
 
-The Producer also owns `nodes` supplements and `node_order` in that JSON.
+The Producer keeps step supplements in root `nodes` and `node_order`, alongside `processes`. Each supplement identifies its process with `process_ref`.
 For every newly generated process, deliver its BPMN and grounded details for
 meaningful steps together in the same complete Bundle publication. A new result
 is not complete when it contains only the diagram and leaves its step details
@@ -137,9 +137,14 @@ visible; report the missing mapping rather than quietly dropping content.
 
 Use this skill when multi-role work, approval, handoff, exception handling, or an explicitly ordered user journey is a material design decision. Function cards alone are insufficient when their dependencies or outcomes must be made explicit.
 
+Use [the product-boundary and granularity method](reference/artifact-contract.md#product-boundary-and-process-granularity)
+to decide which scenarios belong here and how to separate them. Product
+responsibility and observable outcomes determine scope, not a process-count
+target or whether an action sounds like infrastructure.
+
 ## Close-out evidence
 
-Close only after the required BPMN artifacts and confirmed process rules are persisted. These processes primarily add S and T evidence because roles, sequence, branches, and outcomes become inspectable and testable. U may improve only when drawing the process resolves a previously unclear business rule. Report the persisted evidence behind those changes; process count alone adds no clarity.
+Close after the required BPMN artifacts, applicable step details and grounded process rules are persisted. These processes primarily add S and T evidence because roles, sequence, branches, and outcomes become inspectable and testable. U may improve only when drawing the process resolves a previously unclear business rule. Report the persisted evidence behind those changes; process count alone adds no clarity.
 
 ### Typical evidence guidance
 
@@ -158,7 +163,7 @@ Before proposing processes, inspect the `<persisted_design_state_doc>` for outpu
 | Prior skill | What to extract | How it shapes flow design |
 |---|---|---|
 | `smart_questions` (answered) | App basics (`const_identity_needs`, `const_data_retention`, `const_usage_devices`), existing login/storage settings when present, and relevant domain/workflow answers | Identity, retention and devices constrain the user journey without selecting registration, a database or native delivery. Preserve explicit existing login/storage decisions; domain answers identify evidenced responsibilities and scope. |
-| `research` (confirmed + findings) | Competitor workflows, industry-standard process patterns, domain conventions | Reuse established patterns (e.g. "通用审批链路: 提交→审核→归档") rather than reinventing; cite research-derived conventions in business_rules when relevant |
+| `research` (confirmed + findings) | Competitor workflows, industry-standard process patterns, domain conventions | Compare a pattern with this product’s actors, rules and outcome. Cite the finding when it informs a proposal. Use it as a product rule only when project evidence establishes that rule. |
 | `function_modules` (confirmed) | active function cards and their `details` behavior, inputs/results, limits and exceptions; priorities and rejected status | Start from active capabilities and preserve their established boundaries. Derive roles only from the user, answered questions, or confirmed flows; a function card does not itself prove a stakeholder list. |
 
 Select only evidence allowed by the current request. Read actual QA answers and
@@ -179,66 +184,10 @@ selected process.
 - Project path: `flow_design/{process_id}.bpmn` holds the XML.
 - State: `processes[process_id].bpmn_file` carries the relative ref (e.g. `flow_design/P-001.bpmn`).
 
-### Data Format
-
-This is the canonical state. The Producer writes the matching BPMN file beside it.
-
-```json
-{
-  "topic": "审批流程设计",
-  "epoch": 0,
-  "roles": [{"id": "Employee", "name": "员工"}, {"id": "Manager", "name": "直属领导"}, {"id": "System", "name": "系统"}],
-  "processes": {
-    "P-001": {
-      "process_id": "P-001",
-      "title": "请假审批",
-      "description": "员工提交请假申请，直属领导审批，超过3天的申请加签上级。",
-      "tier": "core",
-      "process_type": "approval",
-      "stakeholders": ["员工", "直属领导", "系统"],
-      "system_responsibilities": ["保存请假申请并驱动审批状态", "向员工发送审批结果"],
-      "trigger_hints": [
-        {"kind": "timer", "trigger": "直属领导24小时未处理", "expected_outcome": "系统提醒直属领导"}
-      ],
-      "key_features": ["分级审批", "时长门槛", "驳回可修改重提"],
-      "business_rules": [
-        "请假天数≤3天时，直属领导审批即可通过",
-        "请假天数>3天时，需要加签上级领导",
-        "驳回后员工可在24小时内修改重新提交"
-      ],
-      "exception_handling": [
-        {"scenario": "审批人休假", "handling": "系统自动转交给备份审批人"},
-        {"scenario": "员工撤回申请", "handling": "流程终止，通知所有已审批节点"}
-      ],
-      "deleted": false,
-      "bpmn_file": "flow_design/P-001.bpmn"
-    }
-  },
-  "process_order": ["P-001"],
-  "nodes": {
-    "N-001": {
-      "process_ref": "P-001",
-      "bpmn_element_ref": "UserTask_P-001_2",
-      "activity": "直属领导核对已提交申请，记录审批决定及说明。",
-      "entry_condition": "申请已提交。",
-      "exit_condition": "决定与说明已保存，进入图中对应分支。",
-      "remarks": "此处仅为合成格式示例，实际行为以当前产品证据为准。"
-    }
-  },
-  "node_order": ["N-001"]
-}
-```
-
-The completed-state example above includes a settled artifact reference. A new
-plan must instead use `bpmn_file: null` until the Producer has written the BPMN
-in its invocation-local workspace. Do not place XML in state. The Producer's
-validated publication atomically persists both.
-
-The supplement above assumes the diagram contains that exact task; use actual
-landed IDs, not example IDs. Optional strings are `activity`, `entry_condition`,
-`exit_condition`, `failure_response` and `remarks`; see the shared output
-contract for meanings and old-file compatibility. `node_order` controls reading,
-not execution. Do not add independent editable names, roles or branch targets.
+When you need a sample plan, an accepted BPMN reference or a step mapping,
+consult the [Flow authoring examples](reference/flow-examples.md). Use the
+[step contract](reference/artifact-contract.md#step-supplements) for detail
+fields, reading order and existing-file compatibility.
 
 ### Process role and structure
 
@@ -264,7 +213,7 @@ Both fields are independent. A `core` process can be `linear` (simple checkout) 
 
 Guidelines:
 - A selected flow-design round needs at least one material process. If no process can be named from established evidence, do not invent one; return to the current U-gap decision instead.
-- Don't over-inflate `core`: typical distribution is 1–3 core, 2–5 business, 0–3 auxiliary.
+- Assign `core` by the product value that process delivers, not a target distribution across tiers. Deployment or maintenance can be core when that is the product's purpose.
 - `auxiliary` processes are often OPTIONAL — skip them when the user's requirement doesn't mention them (don't pad the flow count).
 
 ### BPMN authoring reference
@@ -287,28 +236,12 @@ before the BPMN artifacts settle.
 1. **PLAN.** FIRST decide the product-wide role cast. It includes the built-in
    role with stable `id: "System"` whenever the product has an active
    responsibility in the process. Its canonical display name follows the authored
-   language (`系统` in the Chinese example below, `System` in English); IDs and
+   language (`系统` in Chinese, `System` in English); IDs and
    display names remain unique. THEN maintain ALL process
    descriptors in ONE complete canonical state. The
    cast is decided once so every process + BPMN lane reuses the SAME names
    (no 主管/审批主管 drift). `process.stakeholders` MUST be drawn from
    `roles[].name`. NO BPMN XML in the plan.
-
-   ```json
-   {
-     "topic": "采购审批流程",
-     "roles": [{"id": "Buyer", "name": "采购员"}, {"id": "Manager", "name": "审批主管"}, {"id": "System", "name": "系统"}],
-     "processes": {
-       "P-001": {"process_id": "P-001", "title": "采购审批", "description": "采购员提交采购申请，审批主管决定是否批准。",
-                 "stakeholders": ["采购员", "审批主管", "系统"],
-                 "system_responsibilities": ["保存申请并驱动审批状态"], "trigger_hints": [],
-                 "business_rules": ["审批通过后申请进入待采购状态"],
-                 "exception_handling": [{"scenario": "审批超时", "handling": "系统提醒审批主管"}],
-                 "bpmn_file": null}
-     },
-     "process_order": ["P-001"]
-   }
-   ```
 
    Write this complete canonical JSON with empty/null BPMN refs for new work.
    For revisions, clear the ref on each process whose diagram must change. Then
@@ -355,7 +288,7 @@ unresolved upstream decision remains an evidence gap, not permission to invent
 policy or edit another Bundle. G/R/A handles subsequent cross-Bundle drift;
 it does not replace the Producer's prepublication semantic integration.
 
-**Process ordering**: default `core` → `business` → `auxiliary` (by `tier`). Switch to role-grouped only when the requirement is strongly role-organized; switch to complexity-progressive only when >6 processes are expected.
+**Process ordering**: default `core` → `business` → `auxiliary` (by `tier`). Group by role, product area or dependency when that makes the current scenarios easier to review. Preserve an established useful order on revision; the number of processes does not select a reading order.
 
 **Hard constraints**:
 - The plan must carry COMPLETE descriptors (description, stakeholders,
@@ -384,7 +317,7 @@ it does not replace the Producer's prepublication semantic integration.
   - **wording-only fixes**: clarify metadata without changing diagram-visible meaning; preserve `bpmn_file` only when the current BPMN still represents the revised contract. A changed rule outcome or condition is a semantic change even when edited as text.
   - **structure fixes**: when nodes, branches, roles, step order, or process membership must change, edit only each affected canonical BPMN file.
 - Don't re-derive what `smart_questions` / `function_modules` already captured (e.g. if `const_auth_mode=anonymous`, don't propose a "账号注册" process).
-- If >10 processes are contemplated, reconsider scope rather than adding more.
+- Check process boundaries against the current request: combine duplicate descriptions of the same scenario and separate independently triggered outcomes when that makes their responsibilities and handoffs clearer. Preserve material branches and requested coverage; do not add, omit or merge processes to meet a count.
 - `reference/bpmn_authoring.md` owns BPMN semantics; the output contract owns the applicable file route. Every authored or revised file must pass `validate-final-bpmn-file` before acceptance. For delegated work the Worker repairs it; the Producer does so for serial authorship or takeover.
 
 ### Pre-Close-Out Self-Check
@@ -397,38 +330,12 @@ Worker repair loops. Before close-out, check the complete WorkingCopy and state:
 1. **Every process accepted** — every active process has a non-empty `bpmn_file` and a readable BPMN artifact. If any attempt failed without a fallback succeeding, tell the user which failed and why.
 2. **Summary numbers match**: if you claim N processes in the close-out chat, `process_order.length == N` and every listed process has its artifact ref.
 
-### Business Rules Format
+### Rules and exception descriptors
 
-`business_rules` is a list of short, declarative strings. Each rule captures ONE constraint that governs the process behavior. Keep each rule under ~40 characters when possible.
-
-Good:
-- `请假天数>3天时需要加签上级领导`
-- `采购金额 ≤ 5000 元走快速审批`
-- `只有部门经理可以发起预算调整`
-
-Not good (too vague / too procedural):
-- `按照公司规定执行`
-- `先提交，后审批`
-
-### Exception Handling Format
-
-`exception_handling` is a list of `{scenario, handling}` objects. Each pair describes one exception path and its resolution. Keep each field to one short sentence.
-
-Shape examples, valid only when these policies are established in the current product:
-```json
-[
-  {"scenario": "审批人休假", "handling": "系统自动转交给备份审批人"},
-  {"scenario": "员工撤回申请", "handling": "流程终止，通知所有已审批节点"},
-  {"scenario": "系统超时24小时无响应", "handling": "自动升级到部门经理处理"}
-]
-```
-
-Consider actor unavailability, cancellation, timeout, and dependency failure as
-applicability checks, not required branches. Include only exceptions and
-responses supported by the current request or design evidence. An unknown
-response remains a decision gap; do not invent a deadline, fallback actor or
-escalation policy to complete the diagram. `exception_handling: []` is valid
-when no exception is established.
+When authoring or materially revising these descriptors, read
+[their method and examples](reference/flow-examples.md#descriptor-details).
+Keep conditions, outcomes and supported recovery explicit; unknown responses
+remain gaps, never invented policies. Preserve existing descriptors on unrelated edits.
 
 ### Anti-Patterns
 
@@ -438,56 +345,15 @@ when no exception is established.
 - **Emitting `bpmndi:*` / `dc:*` / `di:*` elements in a structure candidate** — let the Bundle layout script produce the canonical positioning before the Producer writes the final artifact.
 - **Element ids without process prefix** — causes id collisions when multiple processes render together. Always use `{ElementType}_{process_id}_{num}`.
 - **Process without a start or end event** — BPMN requires both. Every process has exactly one `<bpmn:startEvent>` and at least one `<bpmn:endEvent>`.
-- **Infrastructure "processes"** — do NOT propose processes for deployment, server setup, database migrations, CI/CD, log rotation, etc. Those are platform-managed. Only propose product user-facing / business-facing behavior.
+- **Assuming infrastructure is outside every product** — distinguish internal implementation work from a responsibility the current product actually exposes. Deployment, environment setup, migration or CI/CD may be the product's core user journey; apply the output contract's product-boundary method rather than assuming another platform handles it.
 - **Human-only procedure presented as a product flow** — every process must reveal an actual product responsibility in the role with stable `id: "System"`, using its canonical display name.
 - **Known automation flattened into generic tasks** — state product work in `system_responsibilities`; author it with the appropriate BPMN activity type.
 - **Decorative BPMN events** — only express timer/message/error/conditional/signal facts established in `trigger_hints`.
 - **Inventing stakeholder roles not mentioned by the user** — use a generic name only for an evidenced participant; neither an organization title nor `管理员` is a default extra actor.
 - **Vague business rules** — a rule like `按公司规定执行` is worthless. Rules must be specific, testable assertions. If no concrete rule can be stated, drop the item rather than padding.
-- **Too many processes** — 10+ for a simple app dilutes focus. Typical: simple single-user app = 2–4; mid enterprise = 4–6; large enterprise = 6–10. Split into sub-domains rather than flat-listing.
+- **Process counts replacing domain judgment** — duplicating a scenario per click or trimming established scenarios to a size-based quota both obscure the product. Choose coherent end-to-end boundaries and useful grouping from the actual tasks, without size-based process counts or tier quotas.
 
-#### ❌ / ✅ Contrasts (common mistakes)
-
-**Element id collision**
-
-```xml
-❌ <bpmn:task id="Task_1" name="填写请假单"/>           <!-- not prefixed -->
-   <bpmn:task id="Task_2" name="部门经理审批"/>
-
-✅ <bpmn:task id="Task_P-001_1" name="填写请假单"/>     <!-- prefixed with process id -->
-   <bpmn:task id="Task_P-001_2" name="部门经理审批"/>
-```
-
-**Emitting layout / DI elements in the structure candidate** (for new diagrams — the active author runs the Bundle layout script)
-
-```xml
-❌ <bpmn:definitions ...>
-     <bpmn:process id="Process_P-001">...</bpmn:process>
-     <bpmndi:BPMNDiagram id="BPMNDiagram_P-001"> ... </bpmndi:BPMNDiagram>
-   </bpmn:definitions>
-
-✅ <bpmn:definitions ...>
-     <bpmn:process id="Process_P-001">...</bpmn:process>
-     <!-- new candidate only — scripts/layout.mjs produces the final file's DI -->
-   </bpmn:definitions>
-```
-
-**Fabricated stakeholder**
-
-```
-❌ stakeholders: ["员工", "人力资源专员", "财务主管", "CEO"]   # user never mentioned HR/finance/CEO
-✅ stakeholders: ["员工", "直属领导", "上级领导"]              # grounded in the request
-```
-
-**Vague business rule**
-
-```
-❌ business_rules: ["按照公司制度审批", "流程按要求走"]
-✅ business_rules:
-     - "请假天数 ≤ 3 天时直属领导审批即可"
-     - "请假天数 > 3 天时需加签上级领导"
-     - "驳回后 24 小时内员工可修改重新提交"
-```
+See the [worked contrasts](reference/flow-examples.md#diagnosing-common-mistakes) when diagnosing IDs, misplaced DI, invented stakeholders or vague rules.
 
 ### Process-edit rules (skill-specific)
 
@@ -500,4 +366,4 @@ when no exception is established.
   by the canonical process map in the same atomic publication.
 - Wording-only fixes do not require regenerating a correct diagram. A change in conditions, outcomes or responsibilities does require updating the affected BPMN, not waiting for a separate diagram request; never regenerate unrelated processes.
 
-The skill is done when every active process has a readable direct BPMN ref. After that, return control for the normal fused assessment; this skill does not own the close-out wording or suggestions.
+At handoff, identify the changed process, the branch or handoff checked against its source, and any unresolved decision. Every active process needs its accepted BPMN reference. For new processes, check that the grounded details for meaningful steps are bound to the landed elements. Preserve existing diagram-only files on unrelated edits. Return control for the normal fused assessment.

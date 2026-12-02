@@ -16,7 +16,7 @@ async function fixture(t) {
   ctx.provide('tools', { register() {}, get() {} })
   ctx.provide('subprocess', {})
   const service = new DesignService(ctx, { stateRoot: join(root, 'state'), projectsRoot: join(root, 'projects'), hostInstanceId: 'discovery-test' })
-  const installed = { name: 'installed_kit', version: '1.0', description: 'Installed source', mindset: 'Installed method', skills: [] }
+  const installed = { name: 'installed_kit', version: '1.0', description: 'Installed source', runMode: 'interactive', mindset: 'Installed method', skills: [] }
   service.kits.set(installed.name, { latestVersion: installed.version, versions: new Map([[installed.version, installed]]) })
   const assemble = async (agent, signal) => (await ctx.systemPrompt.assemble({ agent, signal })).sections.find(section => section.name === 'design:mindset')?.text
   return { ctx, service, installed, assemble }
@@ -29,6 +29,7 @@ test('prompt assembly and project picker discover current imports and observe la
   const dispose = service.registerCurrentKitSource({ list: async () => current, load: async () => { loads++; return undefined } })
   const agent = { id: 'unselected', session: { header: {} } }
   let prompt = await assemble(agent)
+  assert.match(prompt, /create_goal/)
   assert.match(prompt, /local_kit: Locally imported method/)
   assert.match(prompt, /installed_kit: Installed source/)
   assert.doesNotMatch(prompt, /\[object Promise\]/)
@@ -66,10 +67,12 @@ test('discovery never replaces active project source, an unavailable project pin
   const agent = { id: 'active', session: { header: {} } }
   service.kitForAgent = value => value === agent ? installed : undefined
   service.activeWorkspaces.set(agent, { project: { kit: { name: installed.name, version: installed.version } } })
-  assert.match(await assemble(agent), /active_design_mindset/)
+  const activePrompt = await assemble(agent)
+  assert.match(activePrompt, /<active_design_mindset [^>]*run_mode="interactive">/)
+  assert.match(activePrompt, /create_goal/)
   service.kitForAgent = () => undefined
   assert.match(await assemble(agent), /design_kit_unavailable/)
   const child = { id: 'child', session: { header: { origin: 'subagent' } } }
-  assert.doesNotMatch(await assemble(child), /- local/)
+  assert.doesNotMatch(await assemble(child), /- local|create_goal/)
   assert.equal(lists, 0)
 })

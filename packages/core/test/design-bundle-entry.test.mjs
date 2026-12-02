@@ -167,3 +167,24 @@ test('invocation file tools explain the Design Files root rather than the native
     assert.equal(edits[0][0], 'warehouse_planning/state.json', 'canonical paths still go unchanged to the workspace')
   }
 })
+
+test('read_design_file returns only the requested text lines with their original endings', async () => {
+  const r = registry()
+  const content = 'first\r\n\r\nlast'
+  const files = new Map([
+    ['text', { encoding: 'utf8', content }],
+    ['image', { encoding: 'base64', content: 'AA==' }],
+  ])
+  registerDshProducerDesignTools(r.ctx, { read: async path => files.get(path) }, {}, 'none', {})
+  const tool = r.definitions.get('read_design_file')
+  const read = (path, range = {}) => tool.execute({ path, ...range }, exec)
+  assert.equal((await read('text', { offset: 2, limit: 1 })).content, '\r\n')
+  assert.equal((await read('text', { limit: 1 })).content, 'first\r\n')
+  assert.equal((await read('text', { offset: 3 })).content, 'last')
+  assert.equal((await read('text', { offset: 4 })).content, '')
+  assert.equal((await read('text')).content, content)
+  assert.equal((await read('image')).content, 'AA==')
+  assert.equal((await read('absent', { limit: 1 })).kind, 'missing')
+  await assert.rejects(read('image', { limit: 1 }), /text file/)
+  await assert.rejects(read('text', { offset: 0 }), /positive whole|minimum/)
+})

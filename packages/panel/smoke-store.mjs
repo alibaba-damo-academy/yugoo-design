@@ -9,6 +9,7 @@ import {
   editDraft,
   hasPendingChanges,
   isDirty,
+  moveTab,
   panelStore,
   resetPanelStore,
   revertAll,
@@ -231,6 +232,26 @@ assert.equal(isDirty('first', nativePanels), false, 'the registered comparator o
 editDraft('first', { prompt: 'Original', answer: 'edited' })
 assert.equal(isDirty('first', nativePanels), true)
 assert.equal(hasPendingChanges(nativePanels), true)
+const beforeMove = panelStore.getSnapshot()
+moveTab('first', 'third', true)
+const moved = panelStore.getSnapshot()
+assert.deepEqual(moved.skills, ['second', 'third', 'first'])
+assert.equal(moved.active, 'first')
+assert.equal(moved.drafts, beforeMove.drafts)
+assert.equal(moved.unread, beforeMove.unread)
+moveTab('first', 'third', true)
+moveTab('missing', 'third', false)
+assert.equal(panelStore.getSnapshot(), moved, 'unchanged or unknown tab moves do not emit')
+syncProjection({
+  first: { state: moved.originals.first, skillManifest: firstManifest },
+  second: { state: moved.originals.second, skillManifest: secondManifest },
+  third: { state: moved.originals.third, skillManifest: native('example.third/v1', 3) },
+  fourth: { state: {}, skillManifest: native('example.fourth/v1', 1) },
+}, true, nativePanels)
+assert.deepEqual(panelStore.getSnapshot().skills, ['second', 'third', 'first', 'fourth'])
+moveTab('first', 'second', false)
+assert.deepEqual(panelStore.getSnapshot().skills, ['first', 'second', 'third', 'fourth'])
+assert.equal(isDirty('first', nativePanels), true)
 revertAll()
 assert.equal(isDirty('first', nativePanels), false)
 

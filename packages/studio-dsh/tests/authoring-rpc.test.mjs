@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, writeFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createStudioInstances } from 'dsh-design-studio/node'
+import { contentCaptureRevision } from 'dsh-design-core'
 import { adapters, additions, pin, originalFiles } from '../../companion/test/fixtures/studio-changes-fixture.mjs'
 import { createDshStudioContent } from '../src/authoring-content.ts'
 import { createSameOriginStudioAuthoringClient } from '../src/authoring.page-rpc.ts'
@@ -163,6 +164,59 @@ test('actual copy, full candidate/preview, explicit save and fresh reopen surviv
   for (const change of additions()) assert.equal((await reopened.readFile({ id: saved.id, path: change.path })).content, change.content)
 })
 function savedWithoutReceipt(saved) { const { changeReceipt, ...record } = saved; return record }
+
+for (const host of ['dsh', 'companion']) test(`${host} source metadata survives copy, read, list and reopen without duplicating the saved copy`, async t => {
+  const stateRoot = await mkdtemp(join(tmpdir(), 'studio-instance-metadata-'))
+  t.after(() => rm(stateRoot, { recursive: true, force: true }))
+  const ports = adapters(), captured = await ports.catalog.captureBundle(pin)
+  const options = { stateRoot, ...ports, ...(host === 'companion' ? {
+    installedIdentity: async () => ({ bundle: { ...pin, revision: contentCaptureRevision(captured.files) } }),
+  } : {}) }
+  let service = await createStudioInstances(options)
+  const f = clientFor(async request => {
+    const method = request.method.split('/')[1], spec = STUDIO_AUTHORING_RPC_SCHEMAS[method]
+    return reply(request, await service[method](spec.request.parse(request.payload.args.request)))
+  })
+  const copied = await f.client.instances.copy({ kind: 'bundle', bundle: pin })
+  assert.deepEqual(copied.freshness, { state: 'unverified', changedBundles: [] })
+  const current = await service.editCurrent({ kind: 'bundle', bundle: pin })
+  assert.equal(current.freshness.state, host === 'companion' ? 'fresh' : 'unverified')
+  const before = await service.readFile({ id: copied.id, path: 'SKILL.md' })
+  for (const record of [copied, current]) {
+    assert.deepEqual(await f.client.instances.read({ id: record.id }), await service.read(record.id))
+    assert.deepEqual((await f.client.instances.list()).find(item => item.id === record.id).freshness, record.freshness)
+  }
+  service = await createStudioInstances(options)
+  assert.equal((await f.client.instances.read({ id: copied.id })).id, copied.id)
+  assert.deepEqual(await service.readFile({ id: copied.id, path: 'SKILL.md' }), before)
+  assert.equal((await f.client.instances.list()).length, 2)
+  assert.equal(f.calls.filter(call => call.request.method === 'studioAuthoring/copy').length, 1)
+})
+
+test('source comparison metadata remains optional and lossless without weakening strict result validation', async t => {
+  const stateRoot = await mkdtemp(join(tmpdir(), 'studio-metadata-codec-'))
+  t.after(() => rm(stateRoot, { recursive: true, force: true }))
+  const service = await createStudioInstances({ stateRoot, ...adapters() })
+  const record = await service.copy({ kind: 'bundle', bundle: pin })
+  const { freshness: _freshness, ...legacy } = record
+  const read = value => clientFor(request => reply(request, value)).client.instances.read({ id: record.id })
+  assert.deepEqual(await read(legacy), legacy, 'older records do not require a comparison capability')
+  const closure = { kit: { name: 'evidence', version: '1.0', revision: 'a'.repeat(64), definitionHash: 'definition' },
+    bundles: [{ ...pin, revision: 'b'.repeat(64), bindingKey: 'observations', sourceId: 'trusted:fixture' }] }
+  const baseline = { origin: 'installed', capturedAt: '2026-11-29T00:00:00.000Z', snapshot: record.baseSnapshot, ...closure }
+  for (const state of ['fresh', 'update-available', 'diverged', 'unverified', 'orphaned']) {
+    const value = { ...record, baseline, freshness: { state, changedBundles: [pin.name], available: closure, error: 'Recorded comparison diagnostic' } }
+    assert.deepEqual(await read(value), value)
+  }
+  for (const fields of [
+    { freshness: { state: 'unknown', changedBundles: [] } },
+    { freshness: { state: 'fresh', changedBundles: 'observations' } },
+    { freshness: { state: 'fresh', changedBundles: [], available: { bundle: pin } } },
+    { freshness: { state: 'fresh', changedBundles: [], extra: true } },
+    { baseline: { ...baseline, origin: 'invented' } },
+    { baseline: { ...baseline, extra: true } },
+  ]) await assert.rejects(read({ ...record, ...fields }), /invalid|unrecognized/iu)
+})
 
 test('both preview clients retain the complete production result, including source when a sample is missing', async () => {
   const source = adapters(), captured = await source.catalog.captureBundle(pin)

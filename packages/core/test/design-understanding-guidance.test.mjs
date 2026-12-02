@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile, readdir, stat, realpath } from 'node:fs/promises'
 const { register } = await import('tsx/esm/api'); register()
-const { DESIGN_CORE_PROGRESSION_PROMPT, DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, DESIGN_INVOCATION_COMMUNICATION_GUIDANCE } = await import('../src/design-core-prompt.ts')
+const { DESIGN_CORE_PROGRESSION_PROMPT, DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, DESIGN_INVOCATION_COMMUNICATION_GUIDANCE, DESIGN_INTERACTIVE_GUIDANCE } = await import('../src/design-core-prompt.ts')
 const { OFFICIAL_ADVISORY_PROFILES } = await import('../src/official-advisory-profiles.ts')
 const { loadDesignKit } = await import('../src/kit-loader.ts')
 
@@ -75,4 +75,45 @@ test('neutral scene questions are reachable from the real loaded method and reso
   assert.match(method, /reference\/artifact-contract\.md/)
   assert.ok(kit.resources['smart_questions/reference/artifact-contract.md'])
   assert.match(kit.mindset, /reading aids, not another product\s+brief, confirmation record or required report/)
+})
+
+// These are instruction-boundary regressions, not native model/UI acceptance.
+test('a pending Bundle cannot lock a new user instruction or masquerade as completion', () => {
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /without first saving, completing or abandoning the old work/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /without consuming or completing that old handoff/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /do not fabricate an answer, Panel save or continuation/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /while waiting, do not proactively recommend another Bundle/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /phase, user-continue click, Host turn boundary or delayed duplicate save notice is not a new completion/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /older pending handoff does not suppress recommendations/)
+  assert.doesNotMatch(DESIGN_CORE_PROGRESSION_PROMPT, /Until completion or explicit abandonment/)
+})
+
+test('next-step actions share ranking while retaining exact routing and separate authority', () => {
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /without reserving an option for any source/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Two issues owned by the same Bundle remain distinct/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /merge display and rationale, not authorization or completion/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Map the selected offered label back to its established action/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /exact pinned id, not the visible task label/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /merged display never bulk-accepts source advice/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /exact action receipt unchanged to its paired Bundle invocation/)
+  assert.doesNotMatch(DESIGN_CORE_PROGRESSION_PROMPT, /reserve one option|leaving at most two|preserving that advice option|Each Bundle option is exactly/)
+})
+
+test('project reminders preserve explicit intent without manufacturing answers or execution', () => {
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /design_revisit action=read to retrieve explicit project commitments from the existing project journal/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /optional empty fields alone are not obligations/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /“later” is neither rejection nor completion/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /action=resolve only after that matter is actually resolved/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Do not promise durable recall if that save has not succeeded/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /respect the user's revisit condition and request not to be reminded/)
+})
+
+test('both Hosts can consume one shared interactive policy without DSH-only APIs', () => {
+  assert.equal(DESIGN_CORE_PROGRESSION_PROMPT.split(DESIGN_INTERACTIVE_GUIDANCE).length - 1, 1)
+  assert.match(DESIGN_INTERACTIVE_GUIDANCE, /At initial Kit entry, start from the user's goal or clarify which work they want to begin/)
+  assert.match(DESIGN_INTERACTIVE_GUIDANCE, /Only after the current Bundle actually completes/)
+  assert.match(DESIGN_INTERACTIVE_GUIDANCE, /without reserving an option for any source/)
+  assert.match(DESIGN_INTERACTIVE_GUIDANCE, /design_revisit action=read/)
+  assert.match(DESIGN_INTERACTIVE_GUIDANCE, /merge display and rationale, not authorization or completion/)
+  assert.doesNotMatch(DESIGN_INTERACTIVE_GUIDANCE, /ask_user_question|dsh-design-next-step|design:accepted-resume|run_design_skill|design_publish/)
 })

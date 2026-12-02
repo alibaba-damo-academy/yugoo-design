@@ -343,18 +343,23 @@ export async function createNativeRuns({ project, stateRoot, threadId, nativeCwd
           phase = 'completed'
         } else diagnostics.push('Native execution status is unavailable; no completion inferred.')
         let receipt = binding.receipt ?? receipts.get(binding.runId)
-        if (binding.role === 'worker' && phase === 'completed' && !receipt) {
-          const bytes = await project.store.readWorktreeBytes(binding.artifactFile)
-          if (bytes?.length) {
-            receipt = { path: binding.artifactFile, sha256: digest(bytes), bytes: bytes.length }
+        const evidencePending = workspace && ['pending', 'unavailable'].includes(workspace.evidenceVerification)
+        if (binding.role === 'worker' && phase === 'completed' && !receipt && !evidencePending) {
+          const actual = await project.store.digestWorktreeFile(binding.artifactFile)
+          if (actual?.bytes) {
+            receipt = { path: binding.artifactFile, sha256: actual.sha256, bytes: actual.bytes }
             receipts.set(binding.runId, receipt)
           }
           else { phase = 'failed'; diagnostics.push('Native worker ended but its artifact is missing or empty.') }
         }
+        if (evidencePending) {
+          receipt = undefined
+          if (binding.role === 'worker' && phase === 'completed') diagnostics.push('Native execution completed; current artifact verification is pending.')
+        }
         if (receipt) {
           const actualDigest = workspace?.artifactFiles
             ? workspace.artifactFiles[receipt.path]
-            : await project.store.readWorktreeBytes(receipt.path).then(bytes => bytes && digest(bytes))
+            : await project.store.digestWorktreeFile(receipt.path).then(value => value?.sha256)
           if (actualDigest !== receipt.sha256) {
             receipt = undefined
             if (phase === 'completed') { phase = 'failed'; diagnostics.push('Artifact changed or disappeared after receipt.') }

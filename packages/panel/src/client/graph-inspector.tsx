@@ -93,7 +93,7 @@ export function GraphInspector(props: {
     </PanelRecordHeader>
     <div className='graph-inspector-body dsh-design-structured-list'>
       {node ? <>
-        {node.sourceLabel && node.sourceLabel !== node.label && <p className='dsh-design-form-group-description'>{t('knowledgeGraphSourceSummary', { label: node.sourceLabel })}</p>}
+        {node.sourceLabel && node.sourceLabel !== label(node) && !(node.record && node.contentKind === 'container' && node.pointer === '') && <p className='dsh-design-form-group-description'>{t('knowledgeGraphSourceSummary', { label: node.sourceLabel })}</p>}
         {detail?.source && detail.source.id !== node.id && <p className='dsh-design-form-group-description'>{t('knowledgeGraphSourceLabel', { label: label(detail.source) })}</p>}
         <div className='graph-inspector-actions'>
           {recordAction && <Button variant='outline' size='sm' aria-label={t(recordAction.expanded ? 'knowledgeGraphCollapseRecord' : 'knowledgeGraphExpandRecord')} onClick={recordAction.toggle}>{t('knowledgeGraphRecordUnits', { action: t(recordAction.expanded ? 'knowledgeGraphCollapseRecord' : 'knowledgeGraphExpandRecord'), count: recordAction.count })}</Button>}

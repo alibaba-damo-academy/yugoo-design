@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { designSessionEvents } from './dsh-session-events.ts'
+import { designDirectUserInputCount, designSessionEvents, hasNewDesignDirectUserInput } from './dsh-session-events.ts'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import {
   DESIGN_EXECUTION_PROVENANCE_SCHEMA,
@@ -59,6 +59,8 @@ export type RunDesignSkillClarity =
 
 /** High-level controller operation injected into the canonical DSH tool. */
 export interface RunDesignSkillPort {
+  /** Observe structured foreground outcomes for automatic-review admission only. */
+  observeForegroundExecution?(agent: Agent, directUserInputs: number | undefined): (result: RunDesignSkillResult) => void
   /** Main execution returns its instructions now; settlement still uses the same controller. */
   onMainSettlement?(agent: Agent, callback: (result: RunDesignSkillResult) => Promise<void>): void
   /** Resolve and atomically claim one exact advisory action before reading project state. */
@@ -325,6 +327,21 @@ type RenderableRunDesignSkillResult = (
   | { readonly kind: 'invalid'; readonly summary: string }
 ) & { readonly execution?: DesignExecutionProvenance }
 
+const INCOMPLETE_RESULT_GUIDANCE = 'The Design skill is not complete. Report this terminal result and do not count missing evidence as complete.'
+
+/** Read only the failure body emitted by this renderer; callers must bind its Host provenance. */
+export function readRenderedRunFailureDiagnostics(body: string): readonly string[] | undefined {
+  const summaryEnd = body.indexOf('\n')
+  const suffix = `\n${INCOMPLETE_RESULT_GUIDANCE}`
+  if (summaryEnd <= 0 || !body.endsWith(suffix)) return undefined
+  const summary = body.slice(0, summaryEnd)
+  const detail = body.slice(summaryEnd, -suffix.length)
+  if (detail !== '' && !detail.startsWith('\n- ')) return undefined
+  const diagnostics = detail === '' ? [] : detail.slice(3).split('\n- ')
+  return renderResultBody({ kind: 'failed', summary, diagnostics }) === body
+    ? Object.freeze(diagnostics) : undefined
+}
+
 function renderResultBody(result: RenderableRunDesignSkillResult): string {
   if ((result.kind === 'completed' || result.kind === 'await_user') && result.recovery !== undefined) {
     return `${result.summary}\nCommitted Design revision: ${result.kind === 'completed' ? result.stateRevision : result.gate?.pin?.stateRevision ?? 'recorded in the publication receipt'}.\nContent is persisted; ${result.recovery.stage} recovery remains pending: ${result.recovery.message}. Do not regenerate content, rerun the Bundle, remove Git locks or change Git settings to repair this follow-up.`
@@ -337,7 +354,7 @@ function renderResultBody(result: RenderableRunDesignSkillResult): string {
       if (!('u' in result.clarity)) {
         return `${result.summary}\nProject root: ${result.projectRoot}\nState revision: ${result.stateRevision}\nThe Design result is persisted. ${result.clarity.summary}\nUse saved Design evidence and current user intent. Report clarity in the main conversation when useful; an absent or failed score does not block authorized work, and old scores are not new evidence.`
       }
-      return `${result.summary}\nProject root: ${result.projectRoot}\nState revision: ${result.stateRevision}\nDerived design assessment (not execution evidence):\nDesign clarity ${result.clarity.status}: U=${result.clarity.u.score}, S=${result.clarity.s.score}, T=${result.clarity.t.score}. Assessment text: ${JSON.stringify(result.clarity.summary)}${result.clarity.nextGap === undefined ? '' : ` Next design gap: ${JSON.stringify(result.clarity.nextGap)}`}\nThe result and its clarity assessment are persisted. Continue the current Agent turn only when more explicitly requested Design work remains; otherwise close with the result and, when the user's next design move is open, recommend one to three relevant skills through the host-native question mechanism using their catalog titles.`
+      return `${result.summary}\nProject root: ${result.projectRoot}\nState revision: ${result.stateRevision}\nDerived design assessment (not execution evidence):\nDesign clarity ${result.clarity.status}: U=${result.clarity.u.score}, S=${result.clarity.s.score}, T=${result.clarity.t.score}. Assessment text: ${JSON.stringify(result.clarity.summary)}${result.clarity.nextGap === undefined ? '' : ` Next design gap: ${JSON.stringify(result.clarity.nextGap)}`}\nThe result and its clarity assessment are persisted. Continue the current Agent turn only when more explicitly requested Design work remains; otherwise close with the result and, when the user's next design move is open, follow the active Kit's recommendation policy to offer a few concrete actions. Describe the issue to resolve and map the chosen action to its actual entry and scope.`
     case 'await_user':
       if (result.gate === undefined) {
         return `${result.summary}\nWaiting for current user input before this Design skill can continue.`
@@ -345,13 +362,13 @@ function renderResultBody(result: RenderableRunDesignSkillResult): string {
       if (result.gate.kind === 'must_edit') {
         return `${result.summary}\nWaiting for an authoritative Design Panel save. The save completes this handoff without rerunning the Producer.`
       }
-      return `${result.summary}\nContinue with ${result.gate.action.label.en} / ${result.gate.action.label.zh} (${result.gate.action.routeId}).\nPresent this action to the user and close the response. Do not call run_design_skill again in this user turn.`
+      return `${result.summary}\nContinue with ${result.gate.action.label.en} / ${result.gate.action.label.zh} (${result.gate.action.routeId}).\nPresent this action and wait before continuing this Bundle. Do not recommend or start another Bundle on your own. A newer direct user instruction may select other work in this same Host turn without consuming this handoff.`
     case 'failed':
     case 'cancelled':
       return [
         result.summary,
         ...result.diagnostics.map(diagnostic => `- ${diagnostic}`),
-        'The Design skill is not complete. Report this terminal result and do not count missing evidence as complete.',
+        INCOMPLETE_RESULT_GUIDANCE,
       ].join('\n')
     case 'in_progress':
     case 'invalid':
@@ -458,11 +475,12 @@ export const inject = ['tools']
  * @param port - high-level Design skill controller.
  */
 export function apply(ctx: Context, port: RunDesignSkillPort): void {
-  const awaitingUserContinue = new WeakMap<Agent, { readonly turn?: number }>()
+  const awaitingUserContinue = new WeakMap<Agent, { readonly turn?: number; readonly directUserInputs?: number }>()
   ctx.on('agent/turn-stopping', ({ agent }) => {
-    // A Host may still drain steering in the same recorded turn. Only hosts
-    // without a recorded turn need this lifecycle-based compatibility cleanup.
-    if (awaitingUserContinue.get(agent)?.turn === undefined) awaitingUserContinue.delete(agent)
+    // Stopping may still drain steering. Only hosts with neither recorded turn
+    // nor direct-input history need lifecycle-based compatibility cleanup.
+    const waiting = awaitingUserContinue.get(agent)
+    if (waiting?.turn === undefined && waiting?.directUserInputs === undefined) awaitingUserContinue.delete(agent)
   })
 
   ctx.tools.register(defineTool({
@@ -525,13 +543,15 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
       if (args.advisoryReceiptId !== undefined && args.advisoryReceiptId.trim() === '') {
         throw new Error('run_design_skill advisoryReceiptId must be non-empty text')
       }
-      // Capture the invoking turn before any asynchronous execution/settlement.
-      // A new human turn must reach the controller's existing gate validation,
-      // even if the previous turn's stopping hook did not clear local state.
+      // Bind the original call's input, not a later settlement snapshot: direct
+      // steering can arrive while the Bundle is running in this same Host turn.
       const turn = invocationTurn(exec.agent, String(exec.rootCallId))
+      const directUserInputs = designDirectUserInputCount(exec.agent.session, String(exec.rootCallId))
       const waiting = awaitingUserContinue.get(exec.agent)
       if (waiting !== undefined && (waiting.turn === undefined
-        || turn === undefined || waiting.turn === turn)) {
+        || turn === undefined || waiting.turn === turn)
+        && !(waiting.directUserInputs !== undefined && directUserInputs !== undefined
+          && directUserInputs > waiting.directUserInputs)) {
         throw new Error('run_design_skill is awaiting the current user-continue action and cannot run again in this user turn')
       }
 
@@ -566,6 +586,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
         effectiveInvocationId = claim.effectiveInvocationId
       }
 
+      const observeForeground = port.observeForegroundExecution?.(exec.agent, directUserInputs)
       let result: RunDesignSkillResult
       try {
         result = await port.run({
@@ -582,6 +603,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
           signal: exec.signal,
         })
       } catch (error) {
+        observeForeground?.({ kind: 'failed', summary: String(error), diagnostics: [] })
         if (advisoryAttempt === undefined) throw error
         try {
           await port.settleAdvisoryActionExecution!({
@@ -600,6 +622,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
       }
       const settlementAgent = exec.agent
       const settleResult = async (result: RunDesignSkillResult) => {
+        observeForeground?.(result)
         if (advisoryAttempt !== undefined) {
           const state = result.kind === 'completed'
             ? 'completed'
@@ -618,8 +641,10 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
           // A late main-mode callback belongs to its original invocation; it
           // must neither acquire the current turn nor overwrite a newer wait.
           if (prior === undefined || (turn !== undefined
-            && prior.turn !== undefined && turn > prior.turn)) {
-            awaitingUserContinue.set(settlementAgent, { turn })
+            && prior.turn !== undefined && turn > prior.turn)
+            || (directUserInputs !== undefined && prior.directUserInputs !== undefined
+              && directUserInputs > prior.directUserInputs)) {
+            awaitingUserContinue.set(settlementAgent, { turn, directUserInputs })
           }
         }
       }
@@ -628,7 +653,8 @@ export function apply(ctx: Context, port: RunDesignSkillPort): void {
         port.onMainSettlement(exec.agent, settleResult)
       } else {
         await settleResult(result)
-        if (result.kind === 'await_user' && result.gate?.kind !== 'user_continue') exec.concludeTurn()
+        if (result.kind === 'await_user' && result.gate?.kind !== 'user_continue'
+          && !hasNewDesignDirectUserInput(exec.agent.session, directUserInputs)) exec.concludeTurn()
       }
       return snapshotResult(result)
     },

@@ -126,6 +126,11 @@ const workspaceSchema = z.object({
   projectPath: z.string().nullable(),
   checkpoint: z.string().nullable(),
   worktreeRevision: z.string().nullable(),
+  displayRevision: z.string().optional(),
+  artifactVersions: z.record(z.string(), z.string()).optional(),
+  resourceErrors: z.record(z.string(), z.string()).optional(),
+  evidenceVerification: z.enum(['pending', 'ready', 'unavailable']).optional(),
+  evidenceVerificationError: z.string().optional(),
   publicationError: z.string().optional(),
   artifactFiles: z.record(z.string(), z.string()).optional(),
   experienceFiles: z.record(z.string(), z.string()).optional(),
@@ -190,6 +195,13 @@ const artifactHistorySchema = z.array(z.object({
   phase: z.enum(['completed', 'failed', 'cancelled']), timestamp: z.number().int().nonnegative(),
   diagnostic: z.string().optional(),
 }).strict())
+const bundleExecutionOutcomeSchema = z.object({
+  projectId: z.string(), skill: z.string(), checkpoint: z.string().nullable(),
+  lastOutcome: z.object({
+    outcome: z.enum(['failed', 'cancelled', 'no-progress']),
+    invocationId: z.string(), commit: z.string(), diagnostics: z.array(z.string()),
+  }).strict().optional(),
+}).strict()
 const executionLogSchema = z.object({
   found: z.boolean(),
   revision: z.string().nullable(),
@@ -530,6 +542,19 @@ export const TYPERT_REMOTE = {
       ],
       cancellation: { parameter: 'signal' },
       result: { mode: 'strict', typeSymbol: 'dsh-design-core#designPanel/readArtifactHistory:result', create: () => artifactHistorySchema },
+    },
+    {
+      id: 'dsh-design-core#designPanel/readBundleExecutionOutcome',
+      service: 'designPanel', namespace: 'designPanel', method: 'readBundleExecutionOutcome',
+      invocation: { kind: 'direct' }, scope: { context: 'agent', wire: 'agentId' },
+      parameters: [
+        { name: 'agent', wire: 'agentId', source: 'lookup', lookup: 'agent',
+          codec: { mode: 'strict', typeSymbol: '@deepseek-ai/dsh-session/types#SessionId', create: () => agentIdSchema } },
+        { name: 'skill', wire: 'skill', source: 'json',
+          codec: { mode: 'strict', typeSymbol: 'dsh-design-core#designPanel/readBundleExecutionOutcome:skill', create: () => skillSchema } },
+      ],
+      cancellation: { parameter: 'signal' },
+      result: { mode: 'strict', typeSymbol: 'dsh-design-core#designPanel/readBundleExecutionOutcome:result', create: () => bundleExecutionOutcomeSchema },
     },
     {
       id: 'dsh-design-core#designPanel/readExecutionLog',

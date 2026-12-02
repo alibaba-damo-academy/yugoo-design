@@ -1,6 +1,9 @@
+import { preferredNavigationEntries } from './navigation-order.ts'
 import { Children, Fragment, createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
 import { ArrowUpRight, GitBranch, Plus } from 'lucide-react'
 import { hierarchyKey, projectRecordHierarchy, type HierarchyRecord } from './record-hierarchy.ts'
+import { useColorScheme } from './use-color-scheme.ts'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
 import { PanelSelect } from './panel-select.tsx'
 import { ReactFlow, Background, Controls, BaseEdge, EdgeLabelRenderer, MarkerType, Position, ConnectionMode, applyNodeChanges, useUpdateNodeInternals,
@@ -12,6 +15,7 @@ import { fieldValuesOf, recordLabel, recordsAtPath, sectionBindingOf, freshRecor
 import type { RenderOptions } from './interpreter.ts'
 import { displayValue, relationCanvasLabel, graphRecords, pivotRows, replaceMatrixCell, type RecordMap } from './visual-records.ts'
 import { secureDesignSrcDoc } from './client/srcdoc-security.ts'
+import { useStaticHtmlImages } from './client/panels/artifact-html-images.ts'
 import { usePanelI18n } from './panel-i18n.tsx'
 import { canvasAriaLabels } from './canvas-i18n.ts'
 import { ComponentTabsNavigation } from './component-tabs.tsx'
@@ -22,6 +26,7 @@ import { planRelationParentEdit, relationHasParentConflict } from './relation-pa
 import { projectReferenceGraph, referenceMatches, referenceNodeKey, referenceRecordLabel, withReferenceContext } from './reference-graph.ts'
 import { ReferenceHub } from './reference-hub-view.tsx'
 import { useFlowContainerFit } from './use-flow-container-fit.ts'
+import { projectSingletonParent } from './singleton-parent.ts'
 import {
   PanelWorkspace,
   PanelWorkspaceCover,
@@ -56,6 +61,7 @@ interface SelectionContextValue {
   artifactReferences?: readonly { source: string; reference: string; target: string }[]
   headerOutside?: boolean
   previewLayout?: boolean
+  parentOverview?: ReactNode
 }
 const SelectionContext = createContext<SelectionContextValue>({ select: () => {} })
 /** Shared selection for composed views; reading context never changes canonical data. */
@@ -140,6 +146,10 @@ function records(props: Props, section: string): RecordMap {
   return Object.fromEntries(ids.map(id => [id, fieldValuesOf(current[id]!, binding.fieldsPath)]))
 }
 
+function navigationRecords(props: Props, section: string): RecordMap {
+  return Object.fromEntries(preferredNavigationEntries(props.options, section, Object.entries(records(props, section))))
+}
+
 function referenceTargets(field: EditorField): readonly string[] {
   return field.options_from_sections ?? (field.options_from_section ? [field.options_from_section] : [])
 }
@@ -191,8 +201,17 @@ export function insertVisualRecord(props: Props, section: string, values: Record
   return id
 }
 
-export function RecordWorkspace(props: Props & { children: ReactNode; renderHeader?: (selection: Selection) => ReactElement }): ReactElement {
+export function RecordWorkspace(props: Props & { children: ReactNode; renderHeader?: (selection: Selection, accessory?: ReactNode) => ReactElement }): ReactElement {
   const { t } = usePanelI18n()
+  const latest = useRef(props)
+  latest.current = props
+  const parentContext = projectSingletonParent(props.manifest, props.node, props.options?.canonicalData ?? props.data, !props.options?.canonicalDataIsScoped)
+  const countFallbackParents = parentContext?.active === false && parentContext.reason === 'count' && props.node.singleton_parent
+    ? pathGet(props.options?.canonicalData ?? props.data, sectionBindingOf(props.manifest, props.node.singleton_parent.source).recordsPath)
+    : undefined
+  const ordinaryMultipleParents = countFallbackParents !== null && typeof countFallbackParents === 'object'
+    && !Array.isArray(countFallbackParents) && Object.keys(countFallbackParents).length > 1
+    && Object.values(countFallbackParents).every(parent => parent !== null && typeof parent === 'object' && !Array.isArray(parent))
   const sections = props.node.sources ?? []
   const graph = props.node.children?.find(child => child.component === 'relation_graph')?.graph
   const referenceBindings = props.node.children?.find(child => child.component === 'reference_graph')?.references
@@ -215,15 +234,23 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
     return recordLabel({ ...record, ...value }, id)
   }
   const [view, setView] = useState<'form' | 'graph'>('form')
-  const first = sections.flatMap(section => Object.keys(records(props, section)).map(record => ({ section, record })))[0]
-  const [selection, setSelection] = useState<Selection | undefined>(first)
+  const first = parentContext?.active
+    ? parentContext.children.flatMap(child => child.ids.map(record => ({ section: child.section, record })))[0] ?? parentContext.parent
+    : sections.flatMap(section => Object.keys(navigationRecords(props, section)).map(record => ({ section, record })))[0]
+  const [selection, setSelection] = useState<Selection | undefined>(() => {
+    const retained = props.options?.recordSelections?.read(props.options.skill ?? '', props.node.id)
+    return retained && sections.includes(retained.section) && Object.hasOwn(navigationRecords(props, retained.section), retained.record) ? retained : first
+  })
   const [returnTo, setReturnTo] = useState<Selection>()
-  const select = (value: Selection) => { setReturnTo(undefined); setSelection(value) }
+  const select = (value: Selection, afterNavigation?: () => void) => {
+    const apply = () => { setReturnTo(undefined); afterNavigation?.(); setSelection(value) }
+    if (props.options?.beforeNavigate) props.options.beforeNavigate(apply)
+    else apply()
+  }
   const workspaceElement = useRef<HTMLElement>(null)
   const pendingNameFocus = useRef<Selection>()
   const selectCreatedRecord = (section: string, record: string) => {
-    pendingNameFocus.current = { section, record }
-    select({ section, record })
+    select({ section, record }, () => { pendingNameFocus.current = { section, record } })
   }
   useEffect(() => {
     const pending = pendingNameFocus.current
@@ -234,7 +261,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
     }
     // Hosts may apply the insertion asynchronously. Wait for this exact record,
     // but never focus an existing selection or repeatedly steal focus on edits.
-    if (!Object.hasOwn(records(props, pending.section), pending.record)) return
+    if (!Object.hasOwn(navigationRecords(props, pending.section), pending.record)) return
     pendingNameFocus.current = undefined
     const section = props.manifest.sections.find(item => item.id === pending.section)
     const nameKey = section?.create?.initial_label?.field
@@ -274,7 +301,23 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   const createNameKey = createRequest?.field?.hierarchy?.label_field ?? createRequest?.graph?.label_field
   const createDescription = createRequest?.field?.hierarchy?.description ?? createRequest?.graph?.hierarchy?.description
   const inheritedFields = createRequest?.field?.hierarchy?.inherit_fields ?? []
-  const selected = selection && sections.includes(selection.section) && Object.hasOwn(records(props, selection.section), selection.record) ? selection : first
+  const selected = selection && sections.includes(selection.section) && Object.hasOwn(navigationRecords(props, selection.section), selection.record) ? selection : first
+  useEffect(() => {
+    if (selected) props.options?.recordSelections?.write(props.options.skill ?? '', props.node.id, selected)
+  }, [selected?.section, selected?.record, props.options?.recordSelections, props.options?.skill, props.node.id])
+  const openRelated = (value: Selection) => { setReturnTo(selected); setSelection(value) }
+  const parentOverview = parentContext?.active ? <span className="dsh-panel-parent-overview">
+    {selected?.section !== parentContext.parent.section || selected?.record !== parentContext.parent.record
+      ? <span className="dsh-panel-header-meta">{workspaceLabel(parentContext.parent.section, parentContext.parent.record,
+        navigationRecords(props, parentContext.parent.section)[parentContext.parent.record] ?? {})}</span> : null}
+    <button type="button" data-parent-overview aria-current={selected?.section === parentContext.parent.section && selected.record === parentContext.parent.record ? 'page' : undefined}
+      onClick={() => {
+        const current = latest.current
+        const context = projectSingletonParent(current.manifest, current.node, current.options?.canonicalData ?? current.data, !current.options?.canonicalDataIsScoped)
+        if (!context?.active || (selected?.section === context.parent.section && selected.record === context.parent.record)) return
+        openRelated(context.parent)
+      }}>{props.node.singleton_parent?.overview_label ?? t('parentOverview')}</button>
+  </span> : undefined
   // Relationships are selected from their graph, not duplicated as navigation
   // branches. They remain in scope so the same inspector can edit selected edges.
   const navigableSections = sections.filter(section => section !== graph?.edges
@@ -308,18 +351,20 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
       && child.children?.some(editor => editor.component === 'record_related_editor'
         && (editor.inherit_from_graph || props.node.workspace_view === 'switch')
         && editor.source === section.id && editor.bindings?.reference === reference.key))) return []
-    return [{ section, reference, entries: Object.entries(records(props, section.id))
+    return [{ section, reference, entries: Object.entries(navigationRecords(props, section.id))
       .filter(([, record]) => contextualParents(props, reference, record[reference.key])
         .some(parent => parent.section === parentSection && parent.record === parentRecord)) }]
   })
   // Incomplete or stale parent references must not make saved records disappear.
   // This is only a recovery projection; choosing a parent remains a user edit.
-  const unlinkedContextRecords = sections.flatMap(section => {
+  const unlinkedContextRecords = parentContext?.active ? parentContext.unlinked.map(value => ({ ...value,
+    label: workspaceLabel(value.section, value.record, navigationRecords(props, value.section)[value.record] ?? {}),
+  })) : sections.flatMap(section => {
     if (props.manifest.sections.find(value => value.id === section)?.navigation !== 'contextual') return []
     const parentReferences = props.manifest.fields.filter(field => field.applies_to?.includes(section)
       && referenceTargets(field).some(target => sections.includes(target))
       && ['record_select', 'record_multi_select'].includes(field.control))
-    return Object.entries(records(props, section))
+    return Object.entries(navigationRecords(props, section))
       .filter(([, record]) => !parentReferences.some(field => contextualParents(props, field, record[field.key])
         .some(parent => sections.includes(parent.section))))
       .map(([record, value]) => ({ section, record, label: workspaceLabel(section, record, value) }))
@@ -331,7 +376,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   }
   const submitHierarchy = () => {
     if (!createRequest || createLabel.trim() === '' || !props.options?.editable || !props.options.onPanelUpdate) return
-    const parent = records(props, createRequest.section)[createRequest.parent]
+    const parent = navigationRecords(props, createRequest.section)[createRequest.parent]
     if (!parent) return
     let id: string | undefined
     if (createRequest.graph) {
@@ -361,7 +406,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   useEffect(() => {
     if (!selected) return
     if (graph?.hierarchy && selected.section === graph.nodes) {
-      const ancestors = relationAncestors(selected.record, records(props, graph.nodes), records(props, graph.edges), graph)
+      const ancestors = relationAncestors(selected.record, navigationRecords(props, graph.nodes), navigationRecords(props, graph.edges), graph)
       setExpandedRecords(current => {
         const keys = ancestors.map(id => `${graph.nodes}:${id}`)
         return keys.every(key => current[key]) ? current : { ...current, ...Object.fromEntries(keys.map(key => [key, true])) }
@@ -375,7 +420,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
       && referenceTargets(field).some(target => sections.includes(target))
       && ['record_select', 'record_multi_select'].includes(field.control))
     if (!reference) return
-    const value = records(props, selected.section)[selected.record]?.[reference.key]
+    const value = navigationRecords(props, selected.section)[selected.record]?.[reference.key]
     for (const parent of contextualParents(props, reference, value)) {
       if (!sections.includes(parent.section)) continue
       const parentKey = `${parent.section}:${parent.record}`
@@ -385,23 +430,27 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
       break
     }
   }, [selected?.section, selected?.record])
-  const treeRecord = (section: string, id: string, value: Record<string, unknown>, ancestry = new Set<string>(), recordScope?: Set<string>): ReactElement => {
+  const reorderBinding = (section: string, id: string, siblings: readonly string[]) =>
+    sectionNavigationReorder(() => latest.current, section, id, siblings)
+  const treeRecord = (section: string, id: string, value: Record<string, unknown>, ancestry = new Set<string>(), recordScope?: Set<string>, siblings: readonly string[] = []): ReactElement => {
     const contexts = contextualChildren(section, id)
     const hierarchy = hierarchyField(section)
-    const sectionRecords = records(props, section)
+    const sectionRecords = navigationRecords(props, section)
     const edgeHierarchy = graph?.hierarchy && graph.nodes === section ? graph : undefined
     const descendants = Object.entries(sectionRecords).filter(([childId, child]) => childId !== id && !ancestry.has(childId)
       && (!recordScope || recordScope.has(childId))
       && (hierarchy ? child[hierarchy.key] === id : edgeHierarchy
-        ? relationParents(childId, sectionRecords, records(props, edgeHierarchy.edges), edgeHierarchy).includes(id) : false))
+        ? relationParents(childId, sectionRecords, navigationRecords(props, edgeHierarchy.edges), edgeHierarchy).includes(id) : false))
     const canCreateEdgeChild = !!(edgeHierarchy?.hierarchy?.create && props.options?.editable && props.options.onPanelUpdate)
     const hasChildren = contexts.length > 0 || hierarchy !== undefined || descendants.length > 0 || canCreateEdgeChild
     if (!hasChildren) return <PanelWorkspaceTreeRecord key={id} reserveToggle={!!(hierarchy || edgeHierarchy)} label={workspaceLabel(section, id, value)}
+      reorder={reorderBinding(section, id, siblings)}
       ariaLabel={workspaceLabel(section, id, value)} selected={selected?.section === section && selected.record === id}
       onSelect={() => select({ section, record: id })} />
     const recordKey = `${section}:${id}`
     const nextAncestry = new Set(ancestry).add(id)
     return <PanelWorkspaceTreeRecord key={id} reserveToggle label={workspaceLabel(section, id, value)} ariaLabel={workspaceLabel(section, id, value)}
+      reorder={reorderBinding(section, id, siblings)}
       selected={selected?.section === section && selected.record === id}
       expanded={expandedRecords[recordKey] ?? false}
       onToggle={() => setExpandedRecords(current => ({ ...current, [recordKey]: !(current[recordKey] ?? false) }))}
@@ -412,10 +461,9 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
       {contexts.map(({ section: childSection, reference, entries }) => {
         const contextKey = `${recordKey}:${childSection.id}`
         const childName = childSection.item_name ?? childSection.title
-        return <PanelWorkspaceTreeSubgroup key={childSection.id} label={childSection.title} count={entries.length}
-          expanded={expandedContext[contextKey] ?? true}
-          onToggle={() => setExpandedContext(current => ({ ...current, [contextKey]: !(current[contextKey] ?? true) }))}>
+        const content = <>
           {entries.map(([childId, child]) => <PanelWorkspaceTreeItem key={childId}
+            reorder={reorderBinding(childSection.id, childId, entries.map(([key]) => key))}
             ariaLabel={workspaceLabel(childSection.id, childId, child)} selected={selected?.section === childSection.id && selected.record === childId}
             onSelect={() => select({ section: childSection.id, record: childId })}>{workspaceLabel(childSection.id, childId, child)}</PanelWorkspaceTreeItem>)}
           {props.options?.editable && props.options.onPanelUpdate && childSection.add_mode === 'context' ? <PanelWorkspaceTreeAdd
@@ -424,13 +472,19 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
               const childId = insertVisualRecord(props, childSection.id, { [reference.key]: referenceValue })
               if (childId) select({ section: childSection.id, record: childId })
             }}>{t('addItem', { item: childName })}</PanelWorkspaceTreeAdd> : null}
-        </PanelWorkspaceTreeSubgroup>
+        </>
+        // One child type needs no classification row. A parallel hierarchy is
+        // another type of branch and still needs the existing distinction.
+        return contexts.length === 1 && !hierarchy && !edgeHierarchy ? <Fragment key={childSection.id}>{content}</Fragment>
+          : <PanelWorkspaceTreeSubgroup key={childSection.id} label={childSection.title} count={entries.length}
+            expanded={expandedContext[contextKey] ?? true}
+            onToggle={() => setExpandedContext(current => ({ ...current, [contextKey]: !(current[contextKey] ?? true) }))}>{content}</PanelWorkspaceTreeSubgroup>
       })}
       {hierarchy ? <PanelWorkspaceTreeSubgroup key={`hierarchy:${hierarchy.key}`}
         label={hierarchy.hierarchy!.group_label} count={descendants.length}
         expanded={expandedContext[`${recordKey}:${section}`] ?? true}
         onToggle={() => setExpandedContext(current => ({ ...current, [`${recordKey}:${section}`]: !(current[`${recordKey}:${section}`] ?? true) }))}>
-        {descendants.map(([childId, child]) => treeRecord(section, childId, child, nextAncestry, recordScope))}
+        {descendants.map(([childId, child]) => treeRecord(section, childId, child, nextAncestry, recordScope, descendants.map(([key]) => key)))}
         {props.options?.editable && props.options.onPanelUpdate ? <PanelWorkspaceTreeAdd
           ariaLabel={hierarchy.hierarchy!.create_label ?? t('createItem', { item: hierarchy.hierarchy!.group_label })}
           onAdd={() => beginHierarchy({ section, parent: id, field: hierarchy })}>
@@ -438,7 +492,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
         </PanelWorkspaceTreeAdd> : null}
       </PanelWorkspaceTreeSubgroup> : null}
       {edgeHierarchy ? <>
-        {descendants.map(([childId, child]) => treeRecord(section, childId, child, nextAncestry, recordScope))}
+        {descendants.map(([childId, child]) => treeRecord(section, childId, child, nextAncestry, recordScope, descendants.map(([key]) => key)))}
         {edgeHierarchy.hierarchy?.create && props.options?.editable && props.options.onPanelUpdate ? <PanelWorkspaceTreeAdd
           ariaLabel={`${edgeHierarchy.hierarchy.create.create_label}: ${workspaceLabel(section, id, value)}`}
           onAdd={() => beginHierarchy({ section, parent: id, graph: edgeHierarchy })}>
@@ -449,7 +503,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   }
   const roots = (section: string, entries: Array<[string, Record<string, unknown>]>) => {
     if (graph?.hierarchy && graph.nodes === section) {
-      const ids = new Set(relationRoots(Object.fromEntries(entries), records(props, graph.edges), graph))
+      const ids = new Set(relationRoots(Object.fromEntries(entries), navigationRecords(props, graph.edges), graph))
       return entries.filter(([id]) => ids.has(id))
     }
     const hierarchy = hierarchyField(section)
@@ -472,7 +526,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
     return typeof raw === 'string' && raw.trim() !== '' ? raw : undefined
   }
   const selectedGroupKey = props.node.navigation_group_by && selected
-    ? JSON.stringify([selected.section, navigationGroupValue(records(props, selected.section)[selected.record] ?? {}) ?? null])
+    ? JSON.stringify([selected.section, navigationGroupValue(navigationRecords(props, selected.section)[selected.record] ?? {}) ?? null])
     : undefined
   useEffect(() => {
     if (selectedGroupKey) setExpandedNavigationGroups(current => current[selectedGroupKey] === true
@@ -481,7 +535,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   const groupedNavigation = (section: string): ReactElement => {
     const definition = props.manifest.sections.find(value => value.id === section)
     const groups = new Map<string | undefined, Array<[string, Record<string, unknown>]>>()
-    for (const entry of Object.entries(records(props, section))) {
+    for (const entry of Object.entries(navigationRecords(props, section))) {
       const group = navigationGroupValue(entry[1])
       if (!groups.has(group)) groups.set(group, [])
       groups.get(group)!.push(entry)
@@ -492,9 +546,10 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
         const scope = new Set(members.map(([id]) => id))
         const records = props.node.navigation_layout === 'list'
           ? members.map(([id, value]) => <PanelWorkspaceTreeItem key={id} ariaLabel={workspaceLabel(section, id, value)}
+            reorder={reorderBinding(section, id, members.map(([key]) => key))}
             selected={selected?.section === section && selected.record === id}
             onSelect={() => select({ section, record: id })}>{workspaceLabel(section, id, value)}</PanelWorkspaceTreeItem>)
-          : roots(section, members).map(([id, value]) => treeRecord(section, id, value, new Set(), scope))
+          : roots(section, members).map(([id, value], _index, list) => treeRecord(section, id, value, new Set(), scope, list.map(([key]) => key)))
         if (!props.node.navigation_group_by) return <Fragment key={key}>{records}</Fragment>
         return <PanelWorkspaceTreeGroup key={key} label={group ?? t('ungrouped')}
           expanded={expandedNavigationGroups[key] ?? true}
@@ -516,38 +571,55 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   }
   const hierarchy = props.node.navigation_hierarchy
   const hierarchySources = hierarchy ? [...new Set([hierarchy.root_source, hierarchy.child_source])] : []
-  const hierarchyEntries = hierarchy ? hierarchySources.flatMap(section => Object.entries(records(props, section)).map(([id, value]) => ({ section, id, parent: value[hierarchy.field] }))) : []
+  const hierarchyEntries = hierarchy ? hierarchySources.flatMap(section => Object.entries(navigationRecords(props, section)).map(([id, value]) => ({ section, id, parent: value[hierarchy.field] }))) : []
   const hierarchyView = projectRecordHierarchy(hierarchyEntries)
+  const canCreateHierarchyRecord = (section: string) => !!(props.options?.editable && props.options.onPanelUpdate
+    && !['none', 'graph'].includes(props.manifest.sections.find(item => item.id === section)?.add_mode ?? 'default'))
+  const revealHierarchyEntry = (entry: HierarchyRecord) => {
+    const open: Record<string, boolean> = {}
+    let key: string | undefined = hierarchyKey(entry)
+    while (key && !open[key]) { open[key] = true; key = hierarchyView.parents.get(key) }
+    setExpandedRecords(current => ({ ...current, ...open }))
+  }
   const addHierarchyRecord = (section: string, parent?: HierarchyRecord) => {
-    if (!hierarchy || props.manifest.sections.find(item => item.id === section)?.add_mode === 'none' || (parent && hierarchyEntries.filter(entry => entry.id === parent.id).length !== 1)) return
+    if (!hierarchy || !canCreateHierarchyRecord(section) || (parent && hierarchyEntries.filter(entry => entry.id === parent.id).length !== 1)) return
     const id = insertVisualRecord(props, section, parent ? { [hierarchy.field]: parent.id } : {})
     if (id) {
-      if (parent) setExpandedRecords(current => ({ ...current, [hierarchyKey(parent)]: true }))
+      if (parent) revealHierarchyEntry(parent)
       selectCreatedRecord(section, id)
     }
   }
-  const hierarchyRecord = (entry: HierarchyRecord): ReactElement => {
+  const hierarchyRecord = (entry: HierarchyRecord, siblings: readonly HierarchyRecord[]): ReactElement => {
     const key = hierarchyKey(entry), children = hierarchyView.children.get(key) ?? []
-    const label = workspaceLabel(entry.section, entry.id, records(props, entry.section)[entry.id]!)
-    const canAdd = !!(props.options?.editable && props.options.onPanelUpdate && props.manifest.sections.find(section => section.id === hierarchy!.child_source)?.add_mode !== 'none' && hierarchyEntries.filter(value => value.id === entry.id).length === 1)
+    const label = workspaceLabel(entry.section, entry.id, navigationRecords(props, entry.section)[entry.id]!)
+    const canAdd = canCreateHierarchyRecord(hierarchy!.child_source) && hierarchyEntries.filter(value => value.id === entry.id).length === 1
+    const showChildren = children.length > 0 || (hierarchy!.root_source !== hierarchy!.child_source && canAdd)
+    const parentKey = hierarchyView.parents.get(key), parent = hierarchyEntries.find(value => hierarchyKey(value) === parentKey)
+    const contextActions = [
+      ...(canCreateHierarchyRecord(entry.section) ? [{ id: 'new-sibling', label: t('hierarchyNewSibling'), onSelect: () => addHierarchyRecord(entry.section, parent) }] : []),
+      ...(canAdd ? [{ id: 'new-child', label: t('hierarchyNewChild'), onSelect: () => addHierarchyRecord(hierarchy!.child_source, entry) }] : []),
+    ]
     const child = props.manifest.sections.find(section => section.id === hierarchy!.child_source)
     const addLabel = t('addItem', { item: child?.item_name ?? child?.title ?? hierarchy!.child_source })
-    return <PanelWorkspaceTreeRecord key={key} label={label} ariaLabel={label} reserveToggle
+    return <PanelWorkspaceTreeRecord key={key} label={label} ariaLabel={label} reserveToggle contextActions={contextActions}
+      reorder={reorderBinding(entry.section, entry.id, siblings.filter(value => value.section === entry.section).map(value => value.id))}
       selected={selected?.section === entry.section && selected.record === entry.id}
       expanded={expandedRecords[key] ?? (selected?.section === entry.section && selected.record === entry.id)}
       onSelect={() => {
         select({ section: entry.section, record: entry.id })
-        setExpandedRecords(current => current[key] ? current : { ...current, [key]: true })
+        revealHierarchyEntry(entry)
       }}
       onToggle={() => setExpandedRecords(current => ({ ...current, [key]: !(current[key] ?? (selected?.section === entry.section && selected.record === entry.id)) }))}>
-      {children.map(hierarchyRecord)}
-      {canAdd ? <PanelWorkspaceTreeAdd ariaLabel={addLabel} onAdd={() => addHierarchyRecord(hierarchy!.child_source, entry)}>{addLabel}</PanelWorkspaceTreeAdd> : null}
+      {showChildren ? <>
+        {children.map(child => hierarchyRecord(child, children))}
+        {canAdd ? <PanelWorkspaceTreeAdd ariaLabel={addLabel} onAdd={() => addHierarchyRecord(hierarchy!.child_source, entry)}>{addLabel}</PanelWorkspaceTreeAdd> : null}
+      </> : undefined}
     </PanelWorkspaceTreeRecord>
   }
   const hierarchyContent = hierarchy ? <>
-    {hierarchyView.issues.size ? <div className="dsh-relation-issues" role="alert">{hierarchyEntries.filter(entry => hierarchyView.issues.has(hierarchyKey(entry))).map(entry => <button key={hierarchyKey(entry)} type="button" onClick={() => select({ section: entry.section, record: entry.id })}>{workspaceLabel(entry.section, entry.id, records(props, entry.section)[entry.id]!)} · {hierarchyView.issues.get(hierarchyKey(entry)) === 'cycle' ? t('graphCycle') : t(hierarchyView.issues.get(hierarchyKey(entry)) === 'ambiguous' ? 'ambiguousReference' : 'staleReference', { value: String(entry.parent) })}</button>)}</div> : null}
-    {hierarchyView.roots.map(hierarchyRecord)}
-    {props.options?.editable && props.options.onPanelUpdate && props.manifest.sections.find(section => section.id === hierarchy.root_source)?.add_mode !== 'none' ? <PanelWorkspaceTreeAdd
+    {hierarchyView.issues.size ? <div className="dsh-relation-issues" role="alert">{hierarchyEntries.filter(entry => hierarchyView.issues.has(hierarchyKey(entry))).map(entry => <button key={hierarchyKey(entry)} type="button" onClick={() => select({ section: entry.section, record: entry.id })}>{workspaceLabel(entry.section, entry.id, navigationRecords(props, entry.section)[entry.id]!)} · {hierarchyView.issues.get(hierarchyKey(entry)) === 'cycle' ? t('graphCycle') : t(hierarchyView.issues.get(hierarchyKey(entry)) === 'ambiguous' ? 'ambiguousReference' : 'staleReference', { value: String(entry.parent) })}</button>)}</div> : null}
+    {hierarchyView.roots.map(entry => hierarchyRecord(entry, hierarchyView.roots))}
+    {canCreateHierarchyRecord(hierarchy.root_source) ? <PanelWorkspaceTreeAdd
       ariaLabel={t('addItem', { item: props.manifest.sections.find(section => section.id === hierarchy.root_source)?.item_name ?? hierarchy.root_source })}
       onAdd={() => addHierarchyRecord(hierarchy.root_source)}>{t('addItem', { item: props.manifest.sections.find(section => section.id === hierarchy.root_source)?.item_name ?? hierarchy.root_source })}</PanelWorkspaceTreeAdd> : null}
   </> : null
@@ -582,8 +654,9 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
   // Tabs own their outer slot independently of sibling content types. The
   // direct inspector receives form rhythm locally, never the whole mixed frame.
   const detailForm = detailWithPreview || (detailChildren?.length === 1 && ['record_inspector', 'math_document'].includes(detailChildren[0]?.component ?? ''))
-  return <SelectionContext.Provider value={{ selected, select, returnTo,
-    openRelated: value => { setReturnTo(selected); setSelection(value) },
+  const retainedReturn = !props.node.singleton_parent || !returnTo || (sections.includes(returnTo.section) && Object.hasOwn(navigationRecords(props, returnTo.section), returnTo.record)) ? returnTo : undefined
+  return <SelectionContext.Provider value={{ selected, select, returnTo: retainedReturn,
+    openRelated, parentOverview,
     createHierarchy: beginHierarchy, graph, referenceGraph, artifactReferences: inlineArtifacts, headerOutside, previewLayout: detailWithPreview,
     canvasView: props.node.workspace_view === 'switch' && view === 'graph',
     showDetails: props.node.workspace_view === 'switch' ? () => setView('form') : undefined }}>
@@ -599,19 +672,43 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
         autoSaveId={`record-workspace:${props.manifest.panel_kind}:${props.node.id}`}
         sidebar={(
           <><PanelWorkspaceTree icon={sidebarIcon(props.node.sidebar_icon)} title={props.node.title ?? t('records')}>
+            {parentContext && !parentContext.active && !ordinaryMultipleParents ? <p className="dsh-relation-issues" role="status">{t(`parentContextFallback_${parentContext.reason}`)}</p> : null}
             {unlinkedContextRecords.length > 0 ? <div className="dsh-relation-issues" role="alert">
               {unlinkedContextRecords.map(entry => <PanelWorkspaceTreeItem key={`${entry.section}:${entry.record}`}
+                reorder={reorderBinding(entry.section, entry.record, unlinkedContextRecords.filter(value => value.section === entry.section).map(value => value.record))}
                 ariaLabel={`${entry.label} · ${t('unlinkedRecord')}`}
                 selected={selected?.section === entry.section && selected.record === entry.record}
                 onSelect={() => select({ section: entry.section, record: entry.record })}>
                 {entry.label} · {t('unlinkedRecord')}
               </PanelWorkspaceTreeItem>)}
             </div> : null}
-            {hierarchy ? hierarchyNavigation : props.node.navigation_group_by ? navigableSections.map(groupedNavigation) : props.node.navigation_layout === 'list' ? navigableSections.map(section => {
+            {parentContext?.active ? parentContext.children.map(child => {
+              const definition = props.manifest.sections.find(section => section.id === child.section)!
+              const entries = <>
+                {child.ids.map(id => <PanelWorkspaceTreeItem key={id} ariaLabel={workspaceLabel(child.section, id, navigationRecords(props, child.section)[id]!)}
+                  reorder={reorderBinding(child.section, id, child.ids)}
+                  selected={selected?.section === child.section && selected.record === id}
+                  onSelect={() => select({ section: child.section, record: id })}>{workspaceLabel(child.section, id, navigationRecords(props, child.section)[id]!)}</PanelWorkspaceTreeItem>)}
+                {props.options?.editable && props.options.onPanelUpdate && definition.add_mode === 'context' ? <PanelWorkspaceTreeAdd
+                  ariaLabel={t('addItem', { item: definition.item_name ?? definition.title })} onAdd={() => {
+                    const current = latest.current, data = current.options?.canonicalData ?? current.data
+                    const context = projectSingletonParent(current.manifest, current.node, data, !current.options?.canonicalDataIsScoped)
+                    const target = context?.active ? context.children.find(value => value.section === child.section) : undefined
+                    if (!context?.active || !target || current.manifest.sections.find(section => section.id === child.section)?.add_mode !== 'context') return
+                    const id = insertVisualRecord({ ...current, data }, child.section,
+                      { [target.reference.key]: target.reference.control === 'record_multi_select' ? [context.parent.record] : context.parent.record })
+                    if (id) selectCreatedRecord(child.section, id)
+                  }}>{t('addItem', { item: definition.item_name ?? definition.title })}</PanelWorkspaceTreeAdd> : null}
+              </>
+              return parentContext.children.length === 1 ? <Fragment key={child.section}>{entries}</Fragment>
+                : <PanelWorkspaceTreeGroup key={child.section} label={definition.title} expanded={expandedSections[child.section] ?? true}
+                  onToggle={() => setExpandedSections(current => ({ ...current, [child.section]: !(current[child.section] ?? true) }))}>{entries}</PanelWorkspaceTreeGroup>
+            }) : hierarchy ? hierarchyNavigation : props.node.navigation_group_by ? navigableSections.map(groupedNavigation) : props.node.navigation_layout === 'list' ? navigableSections.map(section => {
               const definition = props.manifest.sections.find(value => value.id === section)
               const label = t('addItem', { item: definition?.item_name ?? definition?.title ?? section })
               return <Fragment key={section}>
-                {Object.entries(records(props, section)).map(([id, value]) => <PanelWorkspaceTreeItem
+                {Object.entries(navigationRecords(props, section)).map(([id, value]) => <PanelWorkspaceTreeItem
+                  reorder={reorderBinding(section, id, Object.keys(navigationRecords(props, section)))}
                   key={id} ariaLabel={workspaceLabel(section, id, value)}
                   selected={selected?.section === section && selected.record === id}
                   onSelect={() => select({ section, record: id })}>{workspaceLabel(section, id, value)}</PanelWorkspaceTreeItem>)}
@@ -624,10 +721,10 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
               </Fragment>
             }) : navigableSections.map(section => {
               const definition = props.manifest.sections.find(value => value.id === section)
-              const sectionRecords = Object.entries(records(props, section))
+              const sectionRecords = Object.entries(navigationRecords(props, section))
               const itemName = definition?.item_name ?? definition?.title ?? section
               const entries = <>
-                {roots(section, sectionRecords).map(([id, value]) => treeRecord(section, id, value))}
+                {roots(section, sectionRecords).map(([id, value], _index, list) => treeRecord(section, id, value, new Set(), undefined, list.map(([key]) => key)))}
                 {props.options?.editable && props.options.onPanelUpdate && (definition?.add_mode === undefined || definition.add_mode === 'default') && <PanelWorkspaceTreeAdd onAdd={() => {
                   const id = insertVisualRecord(props, section, {})
                   if (id) selectCreatedRecord(section, id)
@@ -654,7 +751,7 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
         {props.node.workspace_view === 'switch' ? <>
           <div className="dsh-record-workspace-body is-detail-cover"><RecordFlowContext.Provider value>{Children.toArray(props.children).slice(1)}</RecordFlowContext.Provider></div>
         </> : <div className={`dsh-record-workspace-body${splitDetail ? ' is-split-view' : ''}${headerOutside ? ' has-record-header' : ''}`}>
-          {headerOutside && selected ? <div className="dsh-record-workspace-header" key={JSON.stringify(selected)}>{props.renderHeader!(selected)}</div> : null}
+          {headerOutside && selected ? <div className="dsh-record-workspace-header" key={JSON.stringify(selected)}>{props.renderHeader!(selected, parentOverview)}</div> : null}
           <RecordFlowContext.Provider value>{props.children}</RecordFlowContext.Provider>
         </div>}
       </PanelWorkspace>
@@ -675,14 +772,14 @@ export function RecordWorkspace(props: Props & { children: ReactNode; renderHead
               && field.applies_to?.includes(createRequest.section))?.label ?? t('recordName')}</span>
               <input autoFocus value={createLabel} onChange={event => setCreateLabel(event.target.value)} /></label>
             <div className="dsh-record-create-parent"><span>{t('basedOn')}</span><strong>{recordLabel(
-              records(props, createRequest.section)[createRequest.parent] ?? {}, createRequest.parent)}</strong></div>
+              navigationRecords(props, createRequest.section)[createRequest.parent] ?? {}, createRequest.parent)}</strong></div>
             {inheritedFields.length > 0 ? <p className="dsh-record-create-inherits">
               {t('recordInheritHint', { fields: inheritedFields.map(key => props.manifest.fields.find(field => field.key === key
                 && field.applies_to?.includes(createRequest.section))?.label ?? key).join(t('listSeparator')) })}
             </p> : null}
           </div>
           <footer><button type="button" onClick={() => setCreateRequest(undefined)}>{t('cancel')}</button>
-            <button type="submit" className="is-primary" disabled={createLabel.trim() === '' || !Object.hasOwn(records(props, createRequest.section), createRequest.parent)}>{t('create')}</button></footer>
+            <button type="submit" className="is-primary" disabled={createLabel.trim() === '' || !Object.hasOwn(navigationRecords(props, createRequest.section), createRequest.parent)}>{t('create')}</button></footer>
         </form>
       </dialog> : null}
     </section>
@@ -722,7 +819,7 @@ function RecordInheritance({ graph, parents, nodes, select }: {
 export function RecordInspector(props: Props & { render: (selection: Selection, headerAccessory?: ReactNode, headerOutside?: boolean) => ReactElement; children?: ReactNode }): ReactElement {
   const { t } = usePanelI18n()
   const parentSelectId = useId()
-  const { selected, select, returnTo, createHierarchy, graph, canvasView, showDetails, artifactReferences, headerOutside, previewLayout } = useContext(SelectionContext)
+  const { selected, select, returnTo, createHierarchy, graph, canvasView, showDetails, artifactReferences, headerOutside, previewLayout, parentOverview } = useContext(SelectionContext)
   const [actionError, setActionError] = useState('')
   useEffect(() => setActionError(''), [selected?.section, selected?.record])
   const directParents = graph?.hierarchy && selected?.section === graph.nodes
@@ -800,7 +897,7 @@ export function RecordInspector(props: Props & { render: (selection: Selection, 
         ? directParents.map(id => String(records(props, graph.nodes)[id]?.[graph.label_field] ?? id)).join(t('listSeparator')) : t('noParent')}</span>}
     {directParents.length === 1 ? <button type="button" className="dsh-record-parent-source" aria-label={t('viewSourceRecord', { item: String(records(props, graph.nodes)[directParents[0]!]!?.[graph.label_field] ?? directParents[0]) })}
       onClick={() => select({ section: graph.nodes, record: directParents[0]! })}><ArrowUpRight size={14} aria-hidden="true" /></button> : null}
-  </span> : undefined
+  </span> : parentOverview
   return <aside className={`dsh-record-inspector${previewLayout ? ' is-preview-pane' : ''}`} aria-label={t('recordProperties')}>
     {graph && !inlineParent ? <RecordInheritance graph={graph} parents={directParents} nodes={records(props, graph.nodes)} select={select} /> : null}
     {!inlineParent && graph?.hierarchy?.max_parents === 1 && selected?.section === graph.nodes && props.options?.editable && props.options.onPanelUpdate ?
@@ -1084,6 +1181,7 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
     Object.values(edgeRecords).map(value => [value[binding.label_field], value[binding.edge_kind_field ?? ''], value[binding.source_annotation_field ?? ''], value[binding.target_annotation_field ?? '']]), props.manifest.i18n, t('relationGraph')])
   const [flow, setFlow] = useState<ReactFlowInstance>()
   const canvasElement = useRef<HTMLDivElement>(null)
+  const colorScheme = useColorScheme(canvasElement)
   const layoutBounds = useRef<{ x: number; y: number; width: number; height: number }>()
   useFlowContainerFit(canvasElement, flow, layoutBounds)
   useEffect(() => {
@@ -1210,7 +1308,7 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
       </button>)}</div>
     </div> : null}
     <div ref={canvasElement} className="dsh-visual-canvas" aria-label={t('relationCanvas')}>
-      <ReactFlow ariaLabelConfig={canvasAriaLabels(t)} nodeTypes={relationNodeTypes} edgeTypes={relationEdgeTypes} nodes={nodes.map(node => {
+      <ReactFlow colorMode={colorScheme} ariaLabelConfig={canvasAriaLabels(t)} nodeTypes={relationNodeTypes} edgeTypes={relationEdgeTypes} nodes={nodes.map(node => {
         const record = String(node.data.record), value = nodeRecords[record] ?? {}
         return { ...node, type: 'business-record', connectable: editable && (!props.connectableRecords || props.connectableRecords.has(record)), selected: selected?.section === binding.nodes && selected.record === node.data.record,
           data: { ...node.data, label: String(value[binding.label_field] ?? node.data.record), icon: props.nodeIcons?.[record],
@@ -1315,10 +1413,12 @@ function RecordArtifactFile(props: Props & { record?: Record<string, unknown>; r
       if (cancelled) return
       if (!value.found) { setResult({ key, errorKey: 'artifactNotReadable' }); return }
       if (value.content.length > 2_000_000) { setResult({ key, errorKey: 'artifactTooLarge' }); return }
-      setResult({ key, html: secureDesignSrcDoc(value.content, 'static-document') })
+      setResult({ key, html: value.content })
     }).catch(error => { if (!cancelled) setResult({ key, error: String(error) }) })
     return () => { cancelled = true }
   }, [key, path, revision, sourceRevision, read])
+  const imageHtml = useStaticHtmlImages(typeof path === 'string' && result?.key === key ? path : undefined,
+    result?.key === key ? result.html : undefined, props.options, attempt)
   let message = ''
   if (!record) message = t('artifactSelectRecord')
   else if (typeof path !== 'string' || !path) message = props.node.description ?? t('artifactNotGenerated')
@@ -1339,7 +1439,7 @@ function RecordArtifactFile(props: Props & { record?: Record<string, unknown>; r
         showSibling?.('record_inspector')
       }}>{t('artifactDetails')}</button> : null}
     {message ? <p role="status">{message}</p> : error ? <div role="alert">{error}<button type="button" onClick={() => retry(n => n + 1)}>{t('artifactRetryPreview')}</button></div>
-      : <iframe title={title} sandbox="" referrerPolicy="no-referrer" srcDoc={result?.key === key ? result.html : undefined} />}
+      : <iframe title={title} sandbox="" referrerPolicy="no-referrer" srcDoc={imageHtml === undefined ? undefined : secureDesignSrcDoc(imageHtml, 'static-document')} />}
   </section>
 }
 

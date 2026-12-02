@@ -71,10 +71,21 @@ test('actual CLI serve forwards exact missing and incomplete transcripts without
   'project.mjs':'export const openCompanionProject=()=>{throw new Error("not used")}',
   'project-commands.mjs':'export const runCompanionCommand=()=>{throw new Error("not used")}',
   'mcp.mjs':'export const startDesignMcp=()=>{throw new Error("not used")}',
+  // This test owns CLI argument forwarding and real transcript identity checks,
+  // not database startup, worker signal ownership or media decoding. Those
+  // dependency boundaries have their own integration/lifecycle tests.
+  'knowledge.mjs':'export const companionKnowledgeRuntimeUrl=()=>new URL("file:///not-loaded-knowledge.mjs");export const loadCompanionKnowledgeRuntime=()=>{throw new Error("not used")}',
+  'cli-lifecycle.mjs':'export const startStandaloneCompanion=({loadRuntime,start})=>start({loadRuntime})',
+  'media-review-evidence.mjs':'export const inspectMediaEvidence=()=>{throw new Error("not used")}',
  }
  const replacements=new Map(Object.entries(mockNames).map(([name,source])=>[new URL(name,base).href,source]))
- replacements.set(new URL('../../core/lib/index.js',base).href,'export const validateSkillDesign=()=>{throw new Error("not used")}')
- const hook=registerHooks({load(url,context,next){return replacements.has(url)?{format:'module',source:replacements.get(url),shortCircuit:true}:next(url,context)}})
+ replacements.set(new URL('../../core/lib/index.js',base).href,'export const validateSkillDesign=()=>{throw new Error("not used")};export const readRegularFileBounded=()=>{throw new Error("not used")}')
+ const hook=registerHooks({
+  // Resolve mocked dependencies before Node checks whether built lib files
+  // exist; a source-only CLI boundary test must not depend on a stale build.
+  resolve(specifier,context,next){const url=context.parentURL&&new URL(specifier,context.parentURL).href;return replacements.has(url)?{url,shortCircuit:true}:next(specifier,context)},
+  load(url,context,next){return replacements.has(url)?{format:'module',source:replacements.get(url),shortCircuit:true}:next(url,context)},
+ })
  const previousLog=console.log,previousArgs=process.argv
  const priorSignals=new Map(['SIGINT','SIGTERM'].map(name=>[name,new Set(process.listeners(name))]))
  try{

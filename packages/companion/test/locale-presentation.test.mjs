@@ -14,7 +14,11 @@ const { register } = await import('tsx/esm/api')
 const loader = register({ namespace: 'companion-locale-presentation', tsconfig: new URL('./source-ui-tsconfig.json', import.meta.url).pathname })
 const React = await import('react')
 const { renderToStaticMarkup } = await import('react-dom/server')
+// Use the timer scheduler for static rendering so its browser message port does not keep Node alive.
+const nativeMessageChannel = globalThis.MessageChannel
+globalThis.MessageChannel = undefined
 const { Conversation } = await loader.import('../src/conversation.tsx', import.meta.url)
+globalThis.MessageChannel = nativeMessageChannel
 const { BackgroundReviewPanel } = await loader.import('../src/background-reviews.tsx', import.meta.url)
 const { companionChromeText, companionChromeMessages } = await loader.import('../src/locale.ts', import.meta.url)
 const { requireNotificationAccepted } = await import('../src/notification-result.mjs')
@@ -33,16 +37,16 @@ test('native system activity labels follow the selected UI language without chan
   const show = locale => render(Conversation, { locale, hostLabel: 'Codex', thread: 'thread', visible: true,
     onClose() {}, send: async () => {}, value: { available: true, recordedStatus: 'completed', omitted: 0, rows } })
   const english = show('en-US')
-  assert.match(english, /Edit files · Completed/)
-  assert.match(english, /Read file: 人工说明.md; Run command · Completed/)
-  assert.match(english, /修改文件 · Completed/, 'native tool names are never translated')
+  assert.match(english, /Edit files <small data-outcome="completed">Completed/)
+  assert.match(english, /Read file: 人工说明.md; Run command <small data-outcome="completed">Completed/)
+  assert.match(english, /修改文件 <small data-outcome="completed">Completed/, 'native tool names are never translated')
   assert.match(english, /原始消息：修改文件，已完成。/)
-  assert.doesNotMatch(english, /修改文件 · 已完成|读取文件：|secret|\/private/)
+  assert.doesNotMatch(english, /修改文件 <small data-outcome="completed">已完成|读取文件：|secret|\/private/)
   const chinese = show('zh-CN')
-  assert.match(chinese, /修改文件 · 已完成/)
+  assert.match(chinese, /修改文件 <small data-outcome="completed">已完成/)
   assert.match(chinese, /读取文件：人工说明.md；运行命令/)
   assert.equal(JSON.stringify(rows), before, 'changing presentation never rewrites recorded rows')
-  assert.match(show('en-US'), /Edit files · Completed/)
+  assert.match(show('en-US'), /Edit files <small data-outcome="completed">Completed/)
 })
 
 test('English conversation chrome preserves original native message content', () => {

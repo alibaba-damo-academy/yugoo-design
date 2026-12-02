@@ -116,3 +116,21 @@ test('file-backed documentation examples have populated, bounded, self-contained
     assert.doesNotMatch(JSON.stringify(log.sample), /component-example-static-transcript/, 'runtime identity is never authored into design data')
   }
 })
+
+
+test('opt-in singleton example keeps normal, empty-child and readonly parent access without changing default examples', () => {
+  assert.doesNotMatch(createPanelComponentExample('record_workspace', 'en').panelYaml, /singleton_parent/)
+  for (const locale of ['zh', 'en']) for (const mode of ['normal', 'empty-child', 'readonly']) {
+    const example = createPanelComponentExample('record_workspace', locale, 'singleton-parent')
+    const manifest = parsePanelManifest(example.panelYaml)
+    if (mode === 'empty-child') example.sample.items = {}
+    const html = renderToStaticMarkup(renderManifest(manifest, example.sample, {
+      locale: locale === 'zh' ? 'zh-CN' : 'en-US', editable: mode !== 'readonly', onPanelUpdate() {},
+    }))
+    const dom = new JSDOM(html)
+    try {
+      assert.ok(dom.window.document.querySelector('[data-parent-overview]'))
+      assert.equal(dom.window.document.querySelectorAll('.dsh-panel-workspace-tree-add').length, mode === 'readonly' ? 0 : 1)
+    } finally { dom.window.close() }
+  }
+})

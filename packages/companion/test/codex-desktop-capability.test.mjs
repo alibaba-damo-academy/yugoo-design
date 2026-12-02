@@ -111,7 +111,19 @@ test('desktop status can read retained native bindings while observation is unav
 })
 
 test('desktop review HTTP paths require current native proof and a fresh exact review child', async t => {
-  const f = await fixture({ withTranscript: true, serverOptions: { codexDesktop: true, browserAccess: 'local',
+  // Model the native thread/read selector for this fixture's legacy JSONL files.
+  // The production reader still validates the returned main identity and locator.
+  const connectCodexHistory = async () => ({
+    close() {}, notify() {},
+    async request(method, params) {
+      if (method === 'initialize') return {}
+      assert.equal(method, 'thread/read')
+      assert.equal(params.threadId, threadId)
+      return { thread: { id: threadId, sessionId: threadId, parentThreadId: null, historyMode: 'legacy',
+        createdAt: 1, cwd: f.options.nativeCwd, path: f.options.transcriptPath } }
+    },
+  })
+  const f = await fixture({ withTranscript: true, serverOptions: { codexDesktop: true, browserAccess: 'local', connectCodexHistory,
     connection: { host: 'codex', inputMode: 'desktop', threadId, send: async () => ({ accepted: true, status: 'submitted_unverified', threadId }) } } })
   t.after(() => f.close())
   const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
@@ -165,14 +177,18 @@ test('desktop review HTTP paths require current native proof and a fresh exact r
   assert.equal(bound.nativeRun.parentRunId, threadId)
   const v2Request = await call('prepareReview', { profile: 'alignment' })
   const material = await call('readReview', { reviewId: v2Request.reviewId })
+  assert.match(material.prompt, /After your successful design_read_review/)
+  assert.match(material.prompt, /call design_bind_review with this exact reviewId and your own native launch locator/)
+  assert.doesNotMatch(material.prompt, /if still unbound, report pending binding and yield/)
+  assert.match(ready.hostCapabilities.backgroundReviewProtocol.proof, /collaboration.followup_task/)
   const v2Path = await native('00000000-0000-4000-8000-000000000004', 'opaque-reviewer', 'Opaque native input', material)
   const bind = () => call('bindReviewRun', { reviewId: v2Request.reviewId, nativeRun: { agentPath: '/root/opaque-reviewer' } })
   await assert.rejects(bind(), /not assigned this exact review/, 'a foreign path cannot substitute the server-owned connection')
   const v2Rows = (await readFile(v2Path, 'utf8')).split('\n').filter(Boolean).map(JSON.parse)
   v2Rows.find(row => row.payload?.item?.id === 'native-consume-opaque-reviewer').payload.item.arguments.connection = f.server.connectionPath
   await writeFile(v2Path, v2Rows.map(JSON.stringify).join('\n') + '\n')
-  await bind()
-  const v2Bound = await call('readReview', { reviewId: v2Request.reviewId })
+  const v2Bound = await bind()
+  assert.equal(v2Bound.nativeRun.runId, '00000000-0000-4000-8000-000000000004')
   await call('submitReview', { reviewId: v2Request.reviewId, nativeRun: v2Bound.nativeRun,
     result: { schemaVersion: 1, questions: [] } })
   assert.equal((await call('readReview', { reviewId: v2Request.reviewId })).status, 'completed')

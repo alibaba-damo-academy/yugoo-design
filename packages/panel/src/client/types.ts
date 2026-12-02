@@ -79,6 +79,12 @@ export interface DesignPanelWorkspaceRead {
   worktreeRevision: string | null
   publicationError?: string
   artifactFiles?: Readonly<Record<string, string>>
+  /** Presentation versions never certify content hashes or source currency. */
+  displayRevision?: string
+  artifactVersions?: Readonly<Record<string, string>>
+  resourceErrors?: Readonly<Record<string, string>>
+  evidenceVerification?: 'pending' | 'ready' | 'unavailable'
+  evidenceVerificationError?: string
   experienceFiles?: Readonly<Record<string, string>>
   artifactActivities?: readonly DesignArtifactActivityRead[]
   executionRevision: number
@@ -167,6 +173,11 @@ export function equalWorkspaceEmission(
     && previous.projectPath === next.projectPath
     && previous.checkpoint === next.checkpoint
     && previous.worktreeRevision === next.worktreeRevision
+    && previous.displayRevision === next.displayRevision
+    && previous.evidenceVerification === next.evidenceVerification
+    && previous.evidenceVerificationError === next.evidenceVerificationError
+    && JSON.stringify(previous.artifactVersions) === JSON.stringify(next.artifactVersions)
+    && JSON.stringify(previous.resourceErrors) === JSON.stringify(next.resourceErrors)
     && previous.publicationError === next.publicationError
     && JSON.stringify(previous.access) === JSON.stringify(next.access)
     && JSON.stringify(Object.entries(previous.design).map(([name, value]) => [name, value.panelYaml, value.skillManifest]))

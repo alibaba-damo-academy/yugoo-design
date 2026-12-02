@@ -83,11 +83,20 @@ test('Qwen saved-edit continuation uses live GRA policy and readiness while pres
     for (const host of ['codex', 'claude-code', 'qoder', 'workbuddy']) {
       const other = await openCompanionProject({ ...f.options, connection: { ...f.options.connection, host } })
       await other.sendPrompt({ text: 'Ordinary unchanged host message', requestId: `${host}-no-save` })
-      assert.match(f.messages.at(-1), /turn off automatic GRA while retaining manual checks/)
-      assert.match(f.messages.at(-1), /executionMode="foreground"/)
+      if (host === 'workbuddy') {
+        assert.match(f.messages.at(-1), /turn off automatic GRA while retaining manual checks/)
+        assert.match(f.messages.at(-1), /executionMode="foreground"/)
+      } else {
+        assert.match(f.messages.at(-1), /<yugoo-context>/)
+        assert.doesNotMatch(f.messages.at(-1), /turn off automatic GRA|executionMode="foreground"/, 'ordinary CLI chat does not repeat the installed execution protocol')
+      }
       assert.doesNotMatch(f.messages.at(-1), /Workers and GRA remain unavailable|GRA review execution are unavailable/)
       assert.doesNotMatch(f.messages.at(-1), /QwenWork native-execution/)
     }
+    const desktop = await openCompanionProject({ ...f.options, connection: { ...f.options.connection, host: 'codex', inputMode: 'desktop' } })
+    await desktop.sendPrompt({ text: 'Ordinary desktop message', requestId: 'desktop-no-save' })
+    assert.match(f.messages.at(-1), /turn off automatic GRA while retaining manual checks/)
+    assert.doesNotMatch(f.messages.at(-1), /<yugoo-context>/, 'CLI prefix simplification does not trim unverified desktop notification guidance')
   } finally { await f.close() }
 })
 

@@ -35,7 +35,7 @@ export function DataTable({ value, label, editable, onChange, registerBeforeSave
   const finishMessage = t('tableFinishField')
   useEffect(() => {
     if (!editor || !registerBeforeSave) return
-    const remove = registerBeforeSave(async () => { throw Error(finishMessage) })
+    const remove = registerBeforeSave(async () => { throw Error(finishMessage) }, () => setEditor(undefined))
     remove.setPending?.(true)
     return remove
   }, [!!editor, registerBeforeSave, finishMessage])

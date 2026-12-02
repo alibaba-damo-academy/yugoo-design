@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
-import { browserTransport, resolveBrowserAccess, resolveBrowserDefaultView, companionView, browserMethods, browserRequestAllowed } from '../src/browser-access.mjs'
+import { browserTransport, resolveBrowserAccess, resolveBrowserDefaultView, resolveHostPanelView, companionView, browserMethods, browserRequestAllowed } from '../src/browser-access.mjs'
 
 test('explicit page views override the adapter default without changing special routes', () => {
   assert.equal(resolveBrowserDefaultView(), 'full')
@@ -16,6 +16,11 @@ test('explicit page views override the adapter default without changing special 
   }
   assert.equal(companionView(null), 'full', 'older pages without host metadata remain compatible')
   assert.equal(companionView(null, 'invalid'), 'full', 'malformed page metadata does not select the embedded layout')
+  assert.equal(resolveHostPanelView({ host: 'qoder' }), 'panel-only')
+  assert.equal(resolveHostPanelView({ host: 'codex', codexDesktop: true }), 'panel-only')
+  assert.equal(resolveHostPanelView({ host: 'codex' }), 'full')
+  assert.equal(resolveHostPanelView({ host: 'claude-code' }), 'full')
+  assert.equal(resolveHostPanelView(), 'full')
 })
 
 test('browser access defaults remain compatible and invalid modes fail closed', () => {
@@ -169,4 +174,65 @@ if (process.env.COMPANION_BROWSER_TEST === '1') test('built browser entries hono
     await ordinary?.close()
     await f.close()
   }
+})
+
+
+// Exercise the actual browser RPC without booting a second Host or model. Its
+// function is extracted with the TypeScript parser, not a copied implementation.
+async function rpcFixture() {
+  const ts = await import('typescript')
+  const { notificationDeliveryReceipt } = await import('../src/notification-delivery.mjs')
+  const source = await readFile(new URL('../src/client.tsx', import.meta.url), 'utf8')
+  const ast = ts.createSourceFile('client.tsx', source, ts.ScriptTarget.Latest, true, ts.ScriptKind.TSX)
+  const declaration = ast.statements.find(node => ts.isFunctionDeclaration(node) && node.name?.text === 'rpc')
+  assert.ok(declaration, 'test the owning RPC function')
+  const compiled = ts.transpileModule(declaration.getText(ast), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  const calls = [], deadlines = []
+  let now = 0
+  const clockSignal = { timeout(ms) {
+    const controller = new AbortController()
+    deadlines.push({ at: now + ms, controller })
+    return controller.signal
+  } }
+  const fetch = (url, options) => new Promise((resolve, reject) => {
+    const call = { url, options, respond: (value, ok = true) => resolve({ ok, json: async () => value }) }
+    calls.push(call)
+    if (options.signal?.aborted) reject(options.signal.reason)
+    else options.signal?.addEventListener('abort', () => reject(options.signal.reason), { once: true })
+  })
+  const rpc = new Function('fetch', 'transport', 'notificationDeliveryReceipt', 'AbortSignal', compiled + ';return rpc')(
+    fetch, { endpoint: '/browser/fixture/api', headers: { 'X-Design-Browser': '1' } }, notificationDeliveryReceipt, clockSignal)
+  return { rpc, calls, advance(ms) {
+    now += ms
+    for (const item of deadlines) if (item.at <= now) item.controller.abort(new DOMException('signal timed out', 'TimeoutError'))
+  } }
+}
+
+for (const method of ['readWorkspace', 'readConversation']) test(`${method}: a slow read stays attached until its real result`, async () => {
+  const f = await rpcFixture()
+  let settled = false
+  const pending = f.rpc(method, { knownRevision: null })
+  pending.then(() => { settled = true }, () => { settled = true })
+  f.advance(10001)
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(settled, false, 'elapsed browser time must not abandon local work and admit another poll')
+  assert.equal(f.calls.length, 1, 'the original read remains the only operation')
+  const result = { revision: 'actual-result', unchanged: false }
+  f.calls[0].respond(result)
+  assert.deepEqual(await pending, result)
+})
+
+test('browser RPC preserves explicit caller cancellation and real error/recovery without replay', async () => {
+  const f = await rpcFixture(), controller = new AbortController(), reason = new Error('caller disposed')
+  const pending = f.rpc('readWorkspace', {}, controller.signal)
+  assert.equal(f.calls[0].options.signal, controller.signal)
+  controller.abort(reason)
+  await assert.rejects(pending, error => error === reason)
+  const failed = f.rpc('readWorkspace')
+  f.calls[1].respond({ error: 'Design Files unavailable' }, false)
+  await assert.rejects(failed, /Design Files unavailable/)
+  const recovered = f.rpc('readWorkspace')
+  f.calls[2].respond({ projectId: 'same-project' })
+  assert.deepEqual(await recovered, { projectId: 'same-project' })
+  assert.equal(f.calls.length, 3, 'cancel, failure and explicit next read each execute once')
 })

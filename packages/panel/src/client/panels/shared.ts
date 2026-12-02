@@ -21,7 +21,15 @@ export type BeforeSaveRegistration = (() => void) & {
   setPending?: (pending: boolean) => void
 }
 
+/** Session/project-owned view memory only; no records, drafts or file writes. */
+export interface RecordSelectionMemory {
+  read(owner: string, workspace: string): { section: string; record: string } | undefined
+  write(owner: string, workspace: string, selection: { section: string; record: string }): void
+}
+
 export interface SkillPanelProps {
+  navigationOrderScope?: string
+  recordSelections?: RecordSelectionMemory
   draft: unknown
   onChange: (next: unknown) => void
   originalState: unknown
@@ -30,6 +38,8 @@ export interface SkillPanelProps {
   /** Exact committed source revision, not a transient worktree revision. */
   sourceRevision?: string
   readBinaryArtifact: (relPath: string) => Promise<BinaryArtifactRead>
+  /** On-demand version-bound media URL; absent on Hosts without a streaming adapter. */
+  resolveMediaArtifact?: (relPath: string, signal?: AbortSignal) => Promise<{ found: boolean; url?: string; mediaType?: string; byteLength?: number }>
   artifactActivities?: readonly import('../types.ts').DesignArtifactActivityRead[]
   executionAttempts?: readonly import('../types.ts').DesignPanelWorkspaceRead['executionAttempts'][number][]
   readArtifactHistory?: (skill: string) => Promise<readonly import('../types.ts').DesignArtifactHistoryEntry[]>

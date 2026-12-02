@@ -23,6 +23,51 @@ automated/human task ownership before accepting a file.
 
 Bind serial/delegated activity using `artifact_kind: "flow_bpmn"`, the stable process ID and `artifact_file: "flow_design/<process_id>.bpmn"`. A Worker receives the matching process descriptor, focused evidence and this shared contract; the Producer integrates its returned file reference.
 
+## Product boundary and process granularity
+
+Select material scenarios from the current request and established product
+behavior. For each, identify its trigger, participating actors, the product's
+responsibility and an observable outcome. One process expresses a coherent
+end-to-end scenario, including its established branches, returns and handoffs.
+Separate scenarios when they have independently meaningful triggers or outcomes
+and reviewing them separately clarifies responsibilities. Do not turn every
+click, task or alternate branch into another process, or merge distinct outcomes
+merely to shorten the list. There is no process-count target, size-based range
+or tier quota. A small task may need one process; broader evidenced scope may
+need many. Tier reflects the process's actual role in this product, not how
+many records have already been assigned to each tier.
+
+Judge technical operations by that same product boundary. Deployment,
+environment provisioning, database migration, CI/CD or log management can be
+user-facing capabilities of the product being designed. Include their material
+journeys when supported by the request or observed behavior; do not assume the
+Agent Host or another platform performs them. Distinguish what this product
+does from an external service's established contribution. An unknown external
+responsibility remains unknown, not invented automation, an actor or a policy.
+Internal implementation chores unrelated to a product scenario remain context.
+
+For example (synthetic, not user facts), in a deployment product an operator
+selects a release and target environment, the product deploys that release and
+records its result, and the operator inspects that result. This can be a core
+process. Include approval, cancellation or rollback only when established. In
+an expense product, the development team's own CI pipeline is not an expense
+process merely because that repository contains deployment scripts.
+
+For reconstruction, preserve the observed scenarios, product responsibilities
+and known limits; neither infrastructure terminology nor a preferred count
+authorizes removing behavior. For a local revision, change only the requested
+scope and retain unaffected processes, IDs, BPMN paths, supplements and source
+references. Group a dense real scope for comprehension without discarding its
+material behavior. These decisions do not change the role cast, one-file-per-
+process BPMN contract, optional Worker ownership or publication lifecycle below.
+
+For sample plan and completed-state representations or a specific authoring error, consult the [Flow authoring examples](flow-examples.md). During reconstruction, observed triggers, responsibilities and outcomes supply the facts. A competitor’s process can suggest a question about a branch; it cannot establish that branch in this product.
+
+For authored or materially revised rules and exception descriptors, read the
+[descriptor method and examples](flow-examples.md#descriptor-details). In
+reconstruction, express only source-supported conditions and responses;
+these examples do not authorize new policy or a redesign.
+
 ## Process information
 
 The Panel offers the BPMN overview and continuous process/step details. The
@@ -66,8 +111,7 @@ presentation or revising an unrelated path.
 
 ## Step supplements
 
-Optional `nodes` is a map of stable supplement IDs, with optional `node_order`
-for reading order. Each node has string `process_ref` (the process map key) and
+At the root of `flow_design.json`, alongside `processes`, optional `nodes` maps stable supplement IDs to records and optional `node_order` gives their reading order. Each node has string `process_ref` (the process map key) and
 `bpmn_element_ref` (the exact element ID in that process's accepted BPMN).
 Optional storage preserves existing diagram-only files. When generating a new
 process, deliver the BPMN and grounded details for its meaningful steps in the
@@ -197,6 +241,16 @@ structural or semantic corrections are not reasons to discard stable identities.
 Never hand-author BPMN DI or repair a truncated layout result. Only after final
 validation succeeds does the Producer set the canonical `bpmn_file` reference.
 Script execution never publishes Design Files. 
+
+**Native shell.** For layout, run `node "$scripts/layout.mjs"` with the BPMN
+file as stdin. Capture its XML stdout in a separate temporary file in the same
+directory and replace the BPMN file only on success. Redirecting both streams
+to the same path truncates the input. For either validator operation, run
+`node "$scripts/bpmn-validator.mjs" "$operation"` and supply one compact JSON
+line containing the context described above, a newline, then the BPMN file's
+bytes on stdin. Use the validator's exit status and JSON diagnostics to decide
+what to repair. Here `scripts` is the pinned Bundle's scripts directory and
+`operation` is `validate-bpmn-file` or `validate-final-bpmn-file`.
 
 ## Semantic integration
 

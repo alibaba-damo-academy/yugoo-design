@@ -19,6 +19,7 @@ import { DesignJournalStorage, type DesignJournalMutator, type DesignJournalMuta
 import type { DesignAdvisoryId } from './design-advisory.ts'
 import type { DesignAdvisoryActionState, DesignAdvisoryExecutionState, DesignJournalAdvisoryActionEntry, DesignJournalAdvisoryEntry, DesignJournalExecutionHandoffConsumption } from './design-journal.ts'
 import type { DesignExecutionInvocationId } from './design-execution-runtime.ts'
+import type { AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 
 /** Maps a trusted adapter-provided workspace scope to one journal root. */
 export type DesignJournalRootResolver = (scope: string) => string
@@ -145,6 +146,18 @@ export class DesignJournalRegistry {
     completion: unknown,
   ): Promise<{ readonly recorded: boolean; readonly entry: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry | undefined }> {
     return this.entryOf(scope).advisories.recordReviewCompletion(conversation, completion)
+  }
+
+  /** Record observed original-source ranges in the existing scoped journal. */
+  async recordEvidence(scope: string, conversation: string, evidence: unknown): Promise<{
+    readonly recorded: boolean; readonly batch: AdvisoryEvidenceBatch
+  }> {
+    return this.entryOf(scope).advisories.recordEvidence(conversation, evidence)
+  }
+
+  /** Read observed ranges without changing completion or review scheduling. */
+  async readEvidence(scope: string, conversation: string): Promise<readonly AdvisoryEvidenceBatch[]> {
+    return this.entryOf(scope).advisories.readEvidence(conversation)
   }
 
   /** Advance one durable advisory acceptance/execution receipt. */

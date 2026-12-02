@@ -24,16 +24,13 @@ Before authoring, read [the output contract](reference/artifact-contract.md)
 for field meanings, examples and checks shared by design and reconstruction.
 
 `notification_design/notification_design.json` is the only canonical state. The
-foreground Producer uses project-scoped `list` and `read` to inspect that state,
-GROUND, and the smallest relevant Design evidence. It uses `write` or `edit` to
-maintain the complete notification design in its owned WorkingCopy. This
-lightweight skill is completed directly by the Producer.
+executor selected by `execution.mode` reads the saved state, GROUND and the
+relevant evidence with project-scoped file tools. It writes or edits the
+complete notification state in its own WorkingCopy. No Workers are needed.
 
-Before publication, the Producer runs
-`design_validate({outcome:"complete"})`, repairs every completion issue, and
-calls `design_publish({action:"complete"})` to atomically publish the canonical
-state. A panel save already persists the user's edits; later runs read and
-preserve them.
+Use the current Host's validation and publication tools. In DSH, run
+`design_validate({outcome:"complete"})`, repair completion issues in the same
+WorkingCopy, then call `design_publish({action:"complete"})`.
 
 ## Maintaining existing design
 
@@ -41,8 +38,8 @@ Inspect the saved state before changing it. A later request normally updates an 
 
 - Preserve unaffected IDs, order, trigger, recipients, channels, message intent, and action target.
 - Keep a notification ID stable when its title or wording changes.
-- Maintain the complete updated state in the Producer's WorkingCopy for the first material notification design and every later change, preserving unaffected records. Include the complete `notification_order` whenever membership or order changes; a removal drops the notification from the state and from the order list. Panel saves already persist their own edits.
-- Remove a notification when the underlying business event is removed or when the user can no longer miss anything important without it.
+- Keep `notification_order` complete whenever membership or order changes. Removing a record also removes its ID from the order. A Panel save already persists the user's edits; continue from that saved state.
+- When an authorized change removes the event or makes the notice unnecessary, remove the affected notification. In reconstruction, retain even noisy notifications if they are observed.
 
 ## Prerequisite evidence
 
@@ -96,25 +93,21 @@ If the user already sees an immediate result on the current page, do not add a n
 
 ### 2. Choose audience and delivery
 
-For a new design, choose the smallest necessary audience and prefer `in_app`
-for ordinary product work. Add external delivery only when people need attention
-outside the product. Remove convenience audiences and avoid noisy repetition.
-These are design choices, not permission to change behavior during restoration.
+For a new design, choose the smallest audience that needs the information.
+Consider where recipients will be and how soon they need to act. Use `in_app`
+when people will see the notice in time there. Consider external delivery when they need to hear about it
+outside the product. Preserve established audiences, timing and channels
+during restoration.
 
 ### 3. Review the set as a whole
 
-Before saving, remove duplicate or noisy moments and check whether multiple records notify the same audience about the same event. A notification set is better because every record has a reason to exist, not because it has more rows.
+For the proposal, check whether multiple notices reach the same audience about the same event. Combine them when one notice would serve the same purpose. Preserve distinct timing or actions that make separate notices useful.
 
 ## Close-out evidence
 
 Close after the material notification moments are persisted and every completion issue is repaired. Summarize the important moments, recipients, and unresolved delivery dependency. Report any established event that still lacks a responsible recipient instead of inventing one.
 
-Notification design mainly adds S/T evidence by making cross-time and cross-user communication observable. After the evidence is persisted, report what it clarified and what remains uncertain. Message count alone adds no clarity.
-
-Typical guidance:
-
-- Explain whether the saved notification moments make the event, recipient, channel, message and expected action clear under the shared S/T rubric; no fixed increment follows from producing a notification set.
-- Duplicate, low-value, or ungrounded notifications do not improve clarity and may lower it.
+For the shared S/T assessment, explain which saved event, recipient, channel, message or next action now makes communication across time or users clearer. Duplicate or ungrounded messages and the number of records earn no fixed increment.
 
 ## Interaction gate
 

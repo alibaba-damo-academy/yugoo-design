@@ -1,10 +1,102 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Context } from '@deepseek-ai/cordis'
+import SystemPrompt from '@deepseek-ai/dsh-system-prompt'
+import Tools from '@deepseek-ai/dsh-tools'
+import { createScope } from '@deepseek-ai/dsh-scope'
 import { createDshDesignDelegation, WORKER_DENIED_PRODUCER_TOOLS } from '../src/dsh-producer-delegation.ts'
 import { createDesignArtifactAttemptRegistry } from '../src/artifact-attempt-registry.ts'
 import { startDesignFileWorker } from '../src/dsh-file-worker-agent.ts'
 import { designSkillResourceEntryPaths } from '../src/reconstruction-prompt.ts'
 import { registerDshProducerDesignTools } from '../src/dsh-producer-design-tools.ts'
+
+// Exercise the factory result projection with real SDK scope/tool composition.
+// The factory records native terminal events; it never starts a Host or model.
+async function factoryWorker(t, reason, { cancelDuringWait = false } = {}) {
+  const ctx = new Context(), scopes = [], controller = new AbortController()
+  const cancellations = [], output = [{ type: 'text', text: 'Retained partial answer.' }]
+  let scopeContext, disposals = 0
+  t.after(async () => {
+    for (const scope of scopes.reverse()) await scope.dispose()
+    await ctx.fiber.dispose()
+  })
+  await ctx.plugin(SystemPrompt)
+  await ctx.plugin(Tools)
+  const parent = { id: 'diagnostic-parent', options: {},
+    session: { id: 'diagnostic-parent', header: { id: 'diagnostic-parent', cwd: process.cwd() },
+      requestHeader: () => ({}), snapshotEvents: () => [] } }
+  const agents = {
+    get: id => id === parent.id ? parent : undefined,
+    async create(request) {
+      const events = []
+      const append = (type, data) => events.push({ seq: events.length + 1, type, data })
+      const child = {
+        options: request.agentOptions,
+        session: { id: request.sessionId, header: { id: request.sessionId, ...request.meta },
+          snapshotEvents: () => [...events], append },
+        followup() {
+          append('turn/start', { turn: 1 })
+          append('step/start', { turn: 1, step: 1 })
+        },
+        async whenIdle() {
+          if (cancelDuringWait) controller.abort()
+          append('assistant/message', { turn: 1, step: 1, message: { role: 'assistant', content: output }, stream: [] })
+          append('turn/end', { turn: 1, reason })
+        },
+        cancel(cause) { cancellations.push(cause) },
+      }
+      const scope = createScope(scopeContext, child)
+      scopes.push(scope); child.ctx = scope.ctx
+      await request.setup(child.ctx, child)
+      return { agent: child, async dispose() { disposals++; await scope.dispose() } }
+    },
+  }
+  ctx.provide('agents', agents)
+  await ctx.plugin({ inject: ['tools', 'systemPrompt', 'agents'], apply(inner) { scopeContext = inner } })
+  const scope = createScope(scopeContext, parent)
+  scopes.push(scope); parent.ctx = scope.ctx
+  const run = await startDesignFileWorker({ parent, signal: controller.signal,
+    label: 'terminal diagnostic regression', prompt: [], maxDepth: 3,
+    inheritedToolNames: [], installWorkerTools() {} })
+  return { run, output, cancellations, disposals: () => disposals }
+}
+
+for (const [code, message, summary] of [
+  ['PI_AI_ERROR', 'Could not parse Anthropic SSE event content_block_delta: Unterminated string in JSON; data=private-stream-fragment\nprivate-stream-tail; raw=event: content_block_delta',
+    'Could not parse Anthropic SSE event content_block_delta: Unterminated string in JSON'],
+  ['TRANSPORT', 'Connection reset; retain this ordinary detail.', 'Connection reset; retain this ordinary detail.'],
+]) {
+test(`factory Worker preserves ${code} terminal diagnostics without copying raw SSE data`, async t => {
+  const f = await factoryWorker(t, { kind: 'error', error: { code, message } })
+  try {
+    const result = await f.run.result
+    assert.equal(result.stopReason, 'error')
+    assert.equal(result.diagnostic, `${code}: ${summary}`)
+    assert.doesNotMatch(result.diagnostic, /private-stream-fragment|; data=|; raw=/)
+    assert.deepEqual(result.output, f.output)
+    assert.deepEqual(f.cancellations, [])
+  } finally { await f.run.dispose() }
+  assert.equal(f.disposals(), 1)
+})
+}
+
+for (const [kind, stopReason] of [['completed', 'completed'], ['max-tokens', 'max-tokens'], ['blocked', 'refusal'], ['aborted', 'aborted']]) {
+test(`factory Worker keeps the existing ${kind} result without an error diagnostic`, async t => {
+  const f = await factoryWorker(t, { kind })
+  try {
+    assert.deepEqual(await f.run.result, { stopReason, output: f.output })
+  } finally { await f.run.dispose() }
+})
+}
+
+test('parent cancellation keeps an interrupted factory Worker aborted rather than reporting a provider error', async t => {
+  const f = await factoryWorker(t, { kind: 'error', error: { code: 'PI_AI_ERROR', message: 'Interrupted provider failure' } },
+    { cancelDuringWait: true })
+  try {
+    assert.deepEqual(await f.run.result, { stopReason: 'aborted', output: f.output })
+    assert.deepEqual(f.cancellations, [{ kind: 'parent' }])
+  } finally { await f.run.dispose() }
+})
 
 test('file Worker forbids every legacy denied authority before any parent lookup or child creation', async () => {
   for (const name of [...WORKER_DENIED_PRODUCER_TOOLS, 'run_code', 'run_skill_script',

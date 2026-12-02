@@ -1,3 +1,4 @@
+import { PanelContextMenu, type PanelContextAction } from './panel-context-menu.tsx'
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Info, PanelsTopLeft, Pencil, Trash2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
@@ -5,6 +6,8 @@ import { panelPopupTheme } from './panel-select.tsx'
 import { Handle, Position } from '@xyflow/react'
 import { RELATION_SIDES } from './relation-graph-layout.ts'
 import { panelText, usePanelI18n } from './panel-i18n.tsx'
+import { NavigationReorderScope, NavigationReorderable, type NavigationReorderBinding, type NavigationPlacement } from './navigation-reorder.tsx'
+import { hierarchyKey, projectRecordHierarchy, type HierarchyRecord } from './record-hierarchy.ts'
 
 const DEFAULT_SIDEBAR_WIDTH = 220
 const MIN_SIDEBAR_WIDTH = 160
@@ -97,6 +100,8 @@ function savedSidebarWidth(id: string | undefined): number {
 export interface PanelWorkspaceNavItem {
   id: string
   label: string
+  /** Explicit parent identity; omitted items retain ordinary flat navigation. */
+  parentId?: string
   /** Optional secondary context above the main label, e.g. a round number. */
   eyebrow?: string
   description?: string
@@ -112,7 +117,8 @@ export interface PanelWorkspaceNavItem {
 }
 
 /** One disclosure glyph for tree navigation and nested record cards. */
-export function PanelDisclosureIcon(props: { expanded: boolean }): ReactElement {
+export function PanelDisclosureIcon(props: { expanded: boolean } | { leaf: true }): ReactElement {
+  if ('leaf' in props) return <span className='dsh-panel-disclosure-icon' aria-hidden='true' />
   return <svg className='dsh-panel-disclosure-icon' viewBox='0 0 16 16' aria-hidden='true'>
     <path d={props.expanded ? 'm4 6 4 4 4-4' : 'm6 4 4 4-4 4'} />
   </svg>
@@ -335,7 +341,7 @@ export function PanelWorkspaceSidebar(props: { title: string; icon?: ReactNode; 
 
 /** Structure navigation: a flat list is simply a tree without groups. */
 export function PanelWorkspaceTree(props: { title: string; icon?: ReactNode; actions?: ReactNode; children: ReactNode }): ReactElement {
-  return <PanelWorkspaceSidebar {...props} navigation />
+  return <NavigationReorderScope><PanelWorkspaceSidebar {...props} navigation /></NavigationReorderScope>
 }
 
 /** Apply a choice, rather than navigate to a record. Supplemental visuals are domain-owned. */
@@ -367,7 +373,7 @@ export function PanelWorkspaceTreeGroup(props: {
       <PanelDisclosureIcon expanded={props.expanded} />
       <span>{props.label}</span>
     </button>
-    {props.expanded ? <div className='dsh-panel-workspace-tree-children'>{props.children}</div> : null}
+    {props.expanded ? <div className='dsh-panel-workspace-tree-children dsh-panel-workspace-tree-level'>{props.children}</div> : null}
   </section>
 }
 
@@ -378,17 +384,21 @@ export function PanelWorkspaceTreeItem(props: {
   onSelect: () => void
   ariaLabel?: string
   trailing?: ReactNode
+  reorder?: NavigationReorderBinding
 }): ReactElement {
-  return <div className='dsh-panel-workspace-tree-branch'>
+  return <div className='dsh-panel-workspace-tree-branch dsh-panel-workspace-tree-leaf'>
+    <NavigationReorderable binding={props.reorder}>
     <button
       type='button'
       className='dsh-panel-workspace-tree-item'
       aria-label={props.ariaLabel}
       aria-current={props.selected ? 'page' : undefined}
       onClick={props.onSelect}
-    ><span className='dsh-panel-workspace-tree-label'>{props.children}</span>
+    ><span className='dsh-panel-workspace-tree-item-structure' aria-hidden='true' />
+      <span className='dsh-panel-workspace-tree-label'>{props.children}</span>
       {props.trailing ? <span className='dsh-panel-workspace-tree-trailing'>{props.trailing}</span> : null}
     </button>
+    </NavigationReorderable>
   </div>
 }
 
@@ -407,23 +417,27 @@ export function PanelWorkspaceTreeRecord(props: {
   onToggle?: () => void
   ariaLabel?: string
   trailing?: ReactNode
+  reorder?: NavigationReorderBinding
+  contextActions?: readonly PanelContextAction[]
 }): ReactElement {
   const { t } = usePanelI18n()
   const expandable = props.children !== undefined
-  return <div className='dsh-panel-workspace-tree-branch dsh-panel-workspace-tree-record'>
-    <div className={`dsh-panel-workspace-tree-record-row${props.reserveToggle ? ' has-toggle-column' : ''}`}>
-      {expandable ? <button type='button' className='dsh-panel-workspace-tree-record-toggle'
+  return <div className={`dsh-panel-workspace-tree-branch dsh-panel-workspace-tree-record${expandable ? ' is-expandable' : ''}`}>
+    <NavigationReorderable binding={props.reorder}>
+    <div className={`dsh-panel-workspace-tree-record-row${expandable || props.reserveToggle ? ' has-toggle-column' : ''}`}>
+      {expandable ? <button type='button' className='dsh-panel-workspace-tree-record-slot dsh-panel-workspace-tree-record-toggle'
         aria-label={t(props.expanded ? 'collapse' : 'expand', { item: props.ariaLabel ?? String(props.label) })}
         aria-expanded={props.expanded} onClick={props.onToggle}>
         <PanelDisclosureIcon expanded={props.expanded === true} />
-      </button> : <span className='dsh-panel-workspace-tree-record-spacer' aria-hidden='true' />}
-      <button type='button' className='dsh-panel-workspace-tree-item' aria-label={props.ariaLabel}
+      </button> : props.reserveToggle ? <span className='dsh-panel-workspace-tree-record-slot' aria-hidden='true' /> : null}
+      <PanelContextMenu label={props.ariaLabel ?? String(props.label)} actions={props.contextActions}>{trigger => <button {...trigger} type='button' className='dsh-panel-workspace-tree-item' aria-label={props.ariaLabel}
         aria-current={props.selected ? 'page' : undefined} onClick={props.onSelect}>
         <span className='dsh-panel-workspace-tree-label'>{props.label}</span>
         {props.trailing ? <span className='dsh-panel-workspace-tree-trailing'>{props.trailing}</span> : null}
-      </button>
+      </button>}</PanelContextMenu>
     </div>
-    {expandable && props.expanded ? <div className='dsh-panel-workspace-tree-record-children'>{props.children}</div> : null}
+    </NavigationReorderable>
+    {expandable && props.expanded ? <div className='dsh-panel-workspace-tree-record-children dsh-panel-workspace-tree-level'>{props.children}</div> : null}
   </div>
 }
 
@@ -441,7 +455,7 @@ export function PanelWorkspaceTreeSubgroup(props: {
       <PanelDisclosureIcon expanded={props.expanded} />
       <span>{props.label}</span><small>{props.count}</small>
     </button>
-    {props.expanded ? <div className='dsh-panel-workspace-tree-subgroup-children'>{props.children}</div> : null}
+    {props.expanded ? <div className='dsh-panel-workspace-tree-subgroup-children dsh-panel-workspace-tree-level'>{props.children}</div> : null}
   </section>
 }
 
@@ -454,7 +468,8 @@ export function PanelWorkspaceTreeAdd(props: {
 }): ReactElement {
   return <div className='dsh-panel-workspace-tree-branch is-add'>
     <button type='button' className='dsh-panel-workspace-tree-add' aria-label={props.ariaLabel} disabled={props.disabled} onClick={props.onAdd}>
-      <span aria-hidden='true'>＋</span>{props.children}
+      <span className='dsh-panel-workspace-tree-add-icon' aria-hidden='true'>＋</span>
+      <span className='dsh-panel-workspace-tree-label'>{props.children}</span>
     </button>
   </div>
 }
@@ -606,9 +621,45 @@ export function PanelWorkspaceNavigation(props: {
   items: readonly PanelWorkspaceNavItem[]
   selectedId: string
   onSelect: (id: string) => void
+  onMove?: (id: string, target: string, placement: NavigationPlacement) => void
 }): ReactElement {
   const { t } = usePanelI18n()
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({})
+  const hierarchy = projectRecordHierarchy(props.items.map(item => ({ section: '', id: item.id, parent: item.parentId })))
+  const binding = (id: string, siblings: readonly string[]): NavigationReorderBinding | undefined => props.onMove ? {
+    id, siblings, scope: JSON.stringify([...siblings].sort()), onMove: props.onMove,
+  } : undefined
+  const treeItem = (entry: HierarchyRecord, siblings: readonly HierarchyRecord[]): ReactElement => {
+    const item = props.items.find(value => value.id === entry.id)!
+    const children = hierarchy.children.get(hierarchyKey(entry)) ?? []
+    return <PanelWorkspaceTreeRecord key={item.id} label={<>
+      {item.eyebrow ? <span className='dsh-panel-workspace-nav-eyebrow'>{item.eyebrow}</span> : null}
+      <span className='dsh-panel-workspace-nav-heading'><span className='dsh-panel-workspace-nav-label'>{item.label}</span>
+        {item.current ? <span className='dsh-panel-workspace-current'>{t('current')}</span> : null}</span>
+      {item.description ? <span className='dsh-panel-workspace-nav-description'>{item.description}</span> : null}
+      {item.supporting || item.statusLabel || item.meta ? <span className='dsh-panel-workspace-nav-footer'>
+        {item.supporting ? <span>{item.supporting}</span> : null}
+        {item.statusLabel || item.meta ? <span className='dsh-panel-workspace-nav-meta'>{item.statusLabel ?? item.meta}</span> : null}
+      </span> : null}
+    </>} ariaLabel={item.label} reserveToggle
+      selected={item.id === props.selectedId} expanded={expanded[item.id] ?? true}
+      reorder={binding(item.id, siblings.filter(value => props.items.find(candidate => candidate.id === value.id)?.parentId === item.parentId).map(value => value.id))}
+      onSelect={() => props.onSelect(item.id)}
+      onToggle={children.length ? () => setExpanded(current => ({ ...current, [item.id]: !(current[item.id] ?? true) })) : undefined}>
+      {children.length ? children.map(child => treeItem(child, children)) : undefined}
+    </PanelWorkspaceTreeRecord>
+  }
+  if (props.items.some(item => item.parentId)) return <PanelWorkspaceTree title={props.title} icon={props.icon}>
+    {hierarchy.issues.size ? <div className='dsh-relation-issues' role='alert'>
+      {props.items.filter(item => hierarchy.issues.has(hierarchyKey({ section: '', id: item.id }))).map(item =>
+        <button key={item.id} type='button' onClick={() => props.onSelect(item.id)}>{item.label} · {
+          hierarchy.issues.get(hierarchyKey({ section: '', id: item.id })) === 'cycle' ? t('navigationCycle') : t('staleReference', { value: item.parentId ?? '' })
+        }</button>)}
+    </div> : null}
+    {hierarchy.roots.map(entry => treeItem(entry, hierarchy.roots))}{props.actions}
+  </PanelWorkspaceTree>
   return (
+    <NavigationReorderScope>
     <nav className={`dsh-panel-workspace-navigation${props.className ? ` ${props.className}` : ''}`} aria-label={props.title}>
       <header>
         <h2>{props.icon ? <span className='dsh-panel-workspace-nav-icon' aria-hidden='true'>{props.icon}</span> : null}{props.title}</h2>
@@ -616,6 +667,7 @@ export function PanelWorkspaceNavigation(props: {
       </header>
       <div className='dsh-panel-workspace-nav-items'>
         {props.items.map(item => (
+          <NavigationReorderable key={item.id} binding={binding(item.id, props.items.map(value => value.id))}>
           <button
             type='button'
             key={item.id}
@@ -635,10 +687,12 @@ export function PanelWorkspaceNavigation(props: {
               {item.statusLabel || item.meta ? <span className='dsh-panel-workspace-nav-meta'>{item.statusLabel ?? item.meta}</span> : null}
             </span> : null}
           </button>
+          </NavigationReorderable>
         ))}
         {props.actions}
       </div>
     </nav>
+    </NavigationReorderScope>
   )
 }
 
@@ -683,4 +737,28 @@ export function PanelWorkspaceCover(props: {
       </button>
     </section> : null}
   </div>
+}
+
+/** One explicit choice for independent parent records, shared by hierarchy owners. */
+export function PanelHierarchyDeleteConfirmation({ item, descendants, onCancel, onDelete }: {
+  item: string; descendants: number; onCancel: () => void; onDelete: (includeChildren: boolean) => void
+}): ReactElement {
+  const { t } = usePanelI18n(), dialog = useRef<HTMLDialogElement>(null), id = useId()
+  useEffect(() => {
+    const element = dialog.current
+    if (!element) return
+    element.showModal()
+    element.querySelector<HTMLButtonElement>('button')?.focus()
+    return () => { if (element.open) element.close() }
+  }, [])
+  return <dialog ref={dialog} className='dsh-record-create-dialog' aria-labelledby={`${id}-title`} aria-describedby={`${id}-description`}
+    onCancel={event => { event.preventDefault(); onCancel() }}>
+    <div className='dsh-record-create-sheet dsh-hierarchy-delete-sheet'>
+      <header><h2 id={`${id}-title`}>{t('hierarchyDeleteTitle', { item })}</h2></header>
+      <div className='dsh-record-create-sheet-body'><p id={`${id}-description`}>{t('hierarchyDeleteDescription', { count: descendants })}</p></div>
+      <footer><button type='button' onClick={onCancel}>{t('cancel')}</button>
+        <button type='button' onClick={() => onDelete(false)}>{t('hierarchyDeleteCurrent')}</button>
+        <button type='button' className='is-danger' onClick={() => onDelete(true)}>{t('hierarchyDeleteSubtree')}</button></footer>
+    </div>
+  </dialog>
 }

@@ -9,15 +9,21 @@ sections:
     title: "$t:questions"
   - id: rounds
     title: "$t:rounds"
+    order: round_order
 fields:
   - key: title
     label: "$t:roundTitle"
     control: text
-    readonly: true
     applies_to: [rounds]
   - key: description
     label: "$t:roundDescription"
     control: textarea
+    readonly: true
+    applies_to: [rounds]
+  - key: parent
+    label: "$t:parentRound"
+    control: record_select
+    options_from_section: rounds
     readonly: true
     applies_to: [rounds]
   - key: prompt
@@ -44,6 +50,7 @@ ui:
   title: "$t:rounds"
   source: questions
   rounds_source: rounds
+  navigation_hierarchy: {field: parent, root_source: rounds, child_source: rounds}
   card_groups:
     - id: app_basics
       title: "$t:appBasics"

@@ -1,0 +1,27 @@
+{
+  "package": "@assistant-ui/store",
+  "version": "0.2.9",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/assistant-ui/assistant-ui.git",
+    "type": "git",
+    "directory": "packages/store"
+  },
+  "registryMetadata": "https://registry.npmjs.org/%40assistant-ui%2Fstore/0.2.9",
+  "tarball": "https://registry.npmjs.org/@assistant-ui/store/-/store-0.2.9.tgz",
+  "integrity": "sha512-EDd6yCfirb2OsAKoTo7HeMtqPG+1cqVlNXOzUsho35ZF3O1XQ2CyEY4iUbdhj3HfmWeZo7rmfhvbaYQVEqAfeA==",
+  "archiveSha256": "f0dfd6ce47359b853b1d3cb2ebbb2f48dc8e7842517f3cfa4fe079696647ef37",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "0dde00a38efb26f509925aab0cf3c9a8eb76392ec1c9da54b76234a317c3b31e",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1073,
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

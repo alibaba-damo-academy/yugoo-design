@@ -576,6 +576,7 @@ function mountPanelShell(ctx: Context): void {
         retryKnowledge(id: string): Promise<RemoteResult<{ accepted: boolean }>>
         queryKnowledge(id: string, args: import('../../../core/src/design-knowledge-query.ts').KnowledgeReadArguments): Promise<RemoteResult<import('../../../core/src/design-knowledge-query.ts').KnowledgeReadResult>>
         readArtifact(id: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios'): Promise<RemoteResult<{ found: boolean; content: string }>>
+        readBundleExecutionOutcome(id: string, skill: string): Promise<RemoteResult<import('dsh-design-core').DesignBundleExecutionOutcomeRead>>
         readArtifactHistory(id: string, skill: string): Promise<RemoteResult<readonly import('./types.ts').DesignArtifactHistoryEntry[]>>
         readExecutionLog(id: string, executionRef: string, afterSeq?: number): Promise<RemoteResult<DesignExecutionLogRead>>
         readBinaryArtifact(id: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios'): Promise<RemoteResult<BinaryArtifactRead>>
@@ -627,6 +628,7 @@ function mountPanelShell(ctx: Context): void {
     retryKnowledge: async sessionId => unwrap('designPanel/retryKnowledge', await face.remote.designPanel.retryKnowledge(sessionId)),
     queryKnowledge: async (sessionId, args) => unwrap('designPanel/queryKnowledge', await face.remote.designPanel.queryKnowledge(sessionId, args)),
     readArtifact: async (sessionId, relPath, stateRevision, scope) => unwrap('designPanel/readArtifact', await face.remote.designPanel.readArtifact(sessionId, relPath, stateRevision, scope)),
+    readBundleExecutionOutcome: async (id, skill) => unwrap('designPanel/readBundleExecutionOutcome', await face.remote.designPanel.readBundleExecutionOutcome(id, skill)),
     readArtifactHistory: async (sessionId, skill) => unwrap('designPanel/readArtifactHistory', await face.remote.designPanel.readArtifactHistory(sessionId, skill)),
     readExecutionLog: async (sessionId, executionRef, afterSeq) => unwrap(
       'designPanel/readExecutionLog',

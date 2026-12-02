@@ -62,7 +62,7 @@ async function fixture() {
   try {await rename(join(overlay,'commands/design.md'),join(overlay,'commands/yugoo.md'))} catch(error) {if(error.code!=='ENOENT')throw error}
   await put(join(npmRoot,'package.json'),JSON.stringify({name:'@fixture/qoder-registration',version:manifest.version}))
   await put(join(overlay,'skills/yugoo/native-execution.md'),'Fixture execution reference\n')
-  for(const file of ['qoder-connection.mjs','qoder-hook-transport.mjs','native-hook-transport.mjs','windows-private-storage.mjs','windows-native-platform.mjs'])
+  for(const file of ['native-process.mjs','qoder-connection.mjs','qoder-hook-transport.mjs','native-hook-transport.mjs','windows-private-storage.mjs','windows-native-platform.mjs'])
     await cp(new URL('../src/'+file,import.meta.url),join(overlay,'scripts',file))
   await put(join(overlay,'scripts/design.mjs'),"await import('../../../shared/scripts/design.mjs')\n")
   await put(join(npmRoot,'payload/shared/scripts/design.mjs'),"console.log(JSON.stringify({entry:import.meta.url,args:process.argv.slice(2)}))\n")

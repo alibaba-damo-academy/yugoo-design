@@ -2,7 +2,7 @@
 import { Worker, SHARE_ENV } from 'node:worker_threads'
 import { isAbsolute } from 'node:path'
 import type { NativeGitRequest } from './git.ts'
-import type { NativeGitResult } from './git-native-contract.ts'
+import { NativeGitError, type NativeGitResult } from './git-native-contract.ts'
 import { isNativeGitFailure } from './git-native-operation.ts'
 
 const MAX_QUEUE = 128
@@ -199,7 +199,7 @@ export class NativeGitExecutor {
       // The worker only sends a bounded code; never forward native paths/output.
       const failure = isNativeGitFailure(message.failure) ? message.failure : 'native-operation-failed'
       entry.reject(entry.request.signal?.aborted ? cancelledReason(entry.request.signal)
-        : new Error(`design git native: ${failure}`))
+        : new NativeGitError(failure))
     } else if ('value' in message && (!('bytes' in message) || message.bytes instanceof Uint8Array)) {
       const result: NativeGitResult = { value: message.value,
         ...('bytes' in message ? { bytes: message.bytes as Uint8Array } : {}) }

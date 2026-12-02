@@ -145,6 +145,8 @@ export const DOCK_CSS = `
   align-items:center;gap:8px;box-sizing:border-box;font-size:13px;font-weight:400;line-height:20px;
   border:none;border-radius:8px 8px 0 0;cursor:pointer;transition:background-color .15s,color .15s;
   background:transparent;color:var(--ds-text-7);padding:0 12px}
+.dsh-design-tab[data-drop-side=before]{box-shadow:inset 2px 0 var(--ds-brand-6)}
+.dsh-design-tab[data-drop-side=after]{box-shadow:inset -2px 0 var(--ds-brand-6)}
 .dsh-design-tab:hover{background:var(--ds-fill-5);color:var(--ds-text-primary)}
 .dsh-design-tab[data-state=active]{background:var(--ds-fill-1);color:var(--ds-text-9)}
 .dsh-design-tab[data-state=active]:hover{background:var(--ds-fill-1)}

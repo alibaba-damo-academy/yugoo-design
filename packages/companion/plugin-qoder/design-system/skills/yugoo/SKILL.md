@@ -57,7 +57,10 @@ message contents live in private local state, not Design Files. Native cwd chang
 are supported: the CwdChanged Hook retains that exact file's watch path. Do not
 move or recreate the signal elsewhere. Restarting Qoder requires reopening the Panel.
 
-Show the returned local URL. Reuse the same live companion; after project switch
+Open the returned local URL in Qoder's in-app browser with `?view=panel-only`.
+That embedded Panel is the supported presentation; use the system browser only
+when the user asks for the full workspace. Do not navigate a shared browser to a
+`file://` page. Reuse the same live companion; after project switch
 stop only the companion process owned by this task and open a new one. Never kill
 Qoder or another session's server. MCP tools take the exact `connection` file;
 never disclose its token or search for a latest connection.

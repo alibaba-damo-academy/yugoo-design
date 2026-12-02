@@ -1,7 +1,9 @@
+import { createArtifactMedia } from './artifact-media.mjs'
 import { STUDIO_ARCHIVE_MAX_JSON_BYTES } from '../../studio/src/types.ts'
 import {createWorkBuddyChildTranscript,verifyWorkBuddyChild} from './workbuddy-native.mjs'
 import {createNativeBackgroundAdapter} from './native-background-adapter.mjs'
 import {createCodexDesktopExecutionAdapter} from './codex-desktop-execution.mjs'
+import { createCodexHistoryReader } from './codex-paginated-history.mjs'
 import {createCompanionMainContext} from './main-context.mjs'
 import {derivedServicesStatus} from './derived-services-status.mjs'
 import {nativeCapabilityStatus} from './native-capability-status.mjs'
@@ -20,6 +22,7 @@ import { fileURLToPath } from 'node:url'
 import { openCompanionProject } from './project.mjs'
 import { finishWithAutoPanel } from './auto-panel-completion.mjs'
 import { createCodexConnection } from './codex-connection.mjs'
+import { createMessageDelivery } from './message-delivery.mjs'
 import { createCodexDesktopRelay } from './codex-desktop-relay.mjs'
 import { notificationErrorResponse } from './notification-delivery.mjs'
 import { createCodexTranscript } from './codex-transcript.mjs'
@@ -36,6 +39,7 @@ import { createStudioTrials, createStudioTrialInputGate } from './studio-trials.
 import { studioTrialEvidence } from './studio-trial-evidence.mjs'
 import { resolveNativeRun } from './native-run-resolution.mjs'
 import { partitionReviewConversation } from './background-reviews.mjs'
+import { conversationWork } from './conversation-history.mjs'
 import { createManagedReviewScheduler } from './managed-reviews.mjs'
 import { createNativeReviewScheduler } from './native-review-scheduler.mjs'
 import { createReviewExecutor } from './review-executor.mjs'
@@ -44,6 +48,24 @@ import { workspacePollResult } from '../../core/lib/index.js'
 import { KNOWLEDGE_AGENTIC_GUIDANCE, DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_WORKER_EVIDENCE_GUIDANCE, KnowledgeReadProgress, readDesignReviewPolicy, writeDesignReviewPolicy, designProjectRecordsRoot, commitDesignProjectRecords } from '../../core/lib/index.js'
 
 const reviewBindingReceipt = ({ reviewId, status, nativeRun }) => ({ reviewId, status, nativeRun })
+
+function latestUserDelivery(value) {
+  return value?.messageDeliveries?.reduce((latest,item)=>{
+    const priorAt=Date.parse(latest?.createdAt), at=Date.parse(item.createdAt)
+    return Number.isFinite(priorAt)&&Number.isFinite(at)&&at<priorAt ? latest : item
+  },undefined)
+}
+
+/** Current main-session facts only; ordinary running/queued/unknown is not blocked. */
+export function automaticReviewForegroundWaiting(presentation) {
+  const value=presentation?.conversation
+  if(conversationWork(value).status==='waiting')return true
+  const latest=latestUserDelivery(value)
+  if(latest?.submission!=='not_submitted'||latest.consumption==='consumed')return false
+  const failedAt=Date.parse(latest.createdAt)
+  const newerUser=value.rows?.some(row=>row.role==='user'&&Date.parse(row.timestamp)>failedAt)
+  return !newerUser
+}
 
 /** Explicit local server lifecycle; does not launch DSH or a model. */
 export async function startCompanion(options) {
@@ -103,7 +125,7 @@ export async function startCompanion(options) {
   const managedEnabled=options.backgroundReviews===true
   if(managedEnabled && host!=='codex')throw new Error('Managed background reviews currently support Codex only; this host adapter has not been verified.')
   const executeReview=managedEnabled ? options.reviewExecutor ?? createReviewExecutor({host,model:options.reviewModel}) : undefined
-  const connection = options.connection ?? (host === 'qwenwork'
+  const nativeConnection = options.connection ?? (host === 'qwenwork'
     ? await createQwenWorkPanelConnection({ sessionId: options.threadId, nativeCwd, transcriptPath: options.transcriptPath,
       qwenworkDesktop: options.qwenworkDesktop, qwenworkEventsOnly: options.qwenworkEventsOnly })
     : host === 'qoder'
@@ -111,10 +133,13 @@ export async function startCompanion(options) {
     : host === 'claude-code' ? deferNativeConnection({ host, threadId: options.threadId, open: () => createClaudeHookConnection({ sessionId: options.threadId, nativeCwd }) })
       : codexDesktop ? createCodexDesktopRelay(options.threadId)
       : createCodexConnection(options.threadId, undefined, { remote: options.codexRemote }))
+  const messageDelivery = createMessageDelivery(nativeConnection, { host })
+  const connection = messageDelivery.connection
   if (codexDesktop && (connection.host !== 'codex' || connection.inputMode !== 'desktop' || connection.threadId !== options.threadId)) throw Error('Codex desktop requires its exact bound desktop connection.')
   let connectionPath
   const backgroundAdapter = createNativeBackgroundAdapter({ host, sessionId: connection.threadId,
     projectRoot: nativeCwd, mainTranscriptPath: options.transcriptPath, readinessSince, codexDesktop,
+    codexHistory: codexDesktop ? createCodexHistoryReader({ sessionId: connection.threadId, projectRoot: nativeCwd, connect: options.connectCodexHistory }) : undefined,
     getConnectionPath: () => connectionPath })
   const desktopReviewAdapter = codexDesktop && !!backgroundAdapter
   const nativeReviewProtocolAvailable = desktopReviewAdapter || !codexDesktop && (['codex', 'qoder', 'claude-code'].includes(host) || !!backgroundAdapter && nativeAgentsAvailable)
@@ -131,11 +156,13 @@ export async function startCompanion(options) {
   const hostCapabilities = () => ({ mainBundles: true, foregroundReviews: true, nativeSubagents: nativeAgentsAvailable, nativeWorkers: nativeWorkersAvailable, backgroundReviews: nativeReviewExecutionAvailable,
     ...(desktopExecutionAdapter ? { nativeExecutionProtocol: desktopExecutionAdapter.protocol } : {}),
     ...(backgroundAdapter ? { ...nativeCapabilityStatus(backgroundReviewReadiness), backgroundReviewProtocol: backgroundAdapter.protocol(backgroundReviewReadiness) } : {}) })
-  let knowledge, server, devFrontend, studioConversationRequests, trials, reviewRecovery
+  let project, media, knowledge, server, devFrontend, studioConversationRequests, trials, reviewRecovery
   let connectionFileOwned = false
   const closeOpened = async () => {
     const failures = []
     const close = async operation => { try { await operation() } catch (error) { failures.push(error) } }
+    await close(() => media?.close())
+    await close(() => project?.closeReads())
     await close(() => studioConversationRequests?.close())
     await close(async () => { if (trials) await (await trials).close() })
     await close(() => reviewScheduler?.close())
@@ -148,7 +175,7 @@ export async function startCompanion(options) {
     if (failures.length) throw new AggregateError(failures, 'Companion resource cleanup failed')
   }
   try {
-  const project = await openCompanionProject({ ...options, connection, nativeCwd, transcriptPath: options.transcriptPath,
+  project = await openCompanionProject({ ...options, connection, nativeCwd, transcriptPath: options.transcriptPath,
     getConnectionPath: () => connectionPath,
     getMainAssessmentContext: async savedEntries => mainContext ? await mainContext.notification(savedEntries.at(-1)) : '',
   })
@@ -193,7 +220,7 @@ export async function startCompanion(options) {
   const resolveExecutionRun = input => desktopExecutionAdapter ? desktopExecutionAdapter.resolveRun(input)
     : resolveNativeRun(input,{host,threadId:connection.threadId,mainTranscriptPath:options.transcriptPath,
       parentBinding:input.parentRunId && input.parentRunId!==connection.threadId ? nativeRuns.getBinding(input.parentRunId) : undefined})
-  const resolveRun = input => backgroundAdapter?.resolveRun ? backgroundAdapter.resolveRun(input) : resolveExecutionRun(input)
+  const resolveRun = (input, stored) => backgroundAdapter?.resolveRun ? backgroundAdapter.resolveRun(input, stored) : resolveExecutionRun(input)
   const settings = await createCompanionSettings(options.stateRoot)
   // Library inspection is independent of the project's private current sources.
   // Missing library files must not prevent an existing self-contained project
@@ -220,16 +247,27 @@ export async function startCompanion(options) {
   const reviewChildObserver = backgroundAdapter?.createObserver ?? childObserver
   const verifyReviewChild = backgroundAdapter?.verifyChild ?? verifyChild
   const reviews = createCompanionReviews({ project, stateRoot: options.stateRoot, threadId: connection.threadId, host,
-    knowledge,
+    knowledge, reviewerBindingInstruction: backgroundAdapter?.reviewerBindingInstruction,
+    onActiveReviewRunsChanged: codexDesktop ? active => {
+      backgroundAdapter?.retainActiveRuns?.(active)
+      for (const key of reviewObservers.keys()) if (!active.has(JSON.parse(key).runId)) reviewObservers.delete(key)
+    } : undefined,
+    mediaInspectionEntry:options.statusEntryPath,
     managedExecution:managedEnabled,
     // Main Bundle execution is independent of detached-review readiness.
     // Isolated targets still require this host's native Producer capability.
     getSettings: settings.read, actionExecutionSupported: skill => skill?.execution.mode === 'main' || nativeAgentsAvailable,
     readMainInput: async () => mainContext?.input(),
+    readEvidence: backgroundAdapter?.readEvidence ? request => backgroundAdapter.readEvidence(request.nativeRun,
+      { projectId: project.project.metadata.id, checkpoint: request.revision.checkpoint, notBefore: request.createdAt }) : undefined,
     observeReviewRun(binding) {
       const key = JSON.stringify(binding)
-      if (!reviewObservers.has(key)) reviewObservers.set(key, reviewChildObserver({ path: binding.transcriptPath,
-        threadId: binding.runId, parentRunId: binding.parentRunId, taskPath: binding.taskPath, projectRoot: nativeCwd }))
+      if (!reviewObservers.has(key)) {
+        // Presentation cache only; exact write admission always verifies fresh.
+        if (codexDesktop && reviewObservers.size >= 32) reviewObservers.delete(reviewObservers.keys().next().value)
+        reviewObservers.set(key, reviewChildObserver({ path: binding.transcriptPath,
+          threadId: binding.runId, parentRunId: binding.parentRunId, taskPath: binding.taskPath, projectRoot: nativeCwd }))
+      }
       return reviewObservers.get(key).read()
     } })
   const verifyReviewBinding = async (reviewId, nativeRun, requireExisting = false, suppliedRequest) => {
@@ -248,11 +286,22 @@ export async function startCompanion(options) {
   }
   const reviewPolicyRoot=join(designProjectRecordsRoot(project.project.root),'reviews')
   const getReviewPolicy=()=>readDesignReviewPolicy(reviewPolicyRoot,project.project.root)
+  const getReviewFeedback=async({manual=false,policy}={})=>{
+    let presentation
+    if(!manual) {
+      try {presentation=await readConversation()}
+      catch(error){console.error('Review foreground observation:',String(error.message??error))}
+    }
+    return reviews.readAutomaticFeedback({policy:policy??await getReviewPolicy(),manual,
+      foregroundWaiting:automaticReviewForegroundWaiting(presentation)})
+  }
   const managed=executeReview ? createManagedReviewScheduler({reviews,project,knowledge,execute:executeReview,
     debounceMs:options.reviewDebounceMs ?? 30000,
+    getFeedback:getReviewFeedback,
     getPolicy:async()=>{const policy=await getReviewPolicy();return options.reviewDebounceMs===undefined?policy:{...policy,autoMergeWindowMs:options.reviewDebounceMs}},
     onError:error=>console.error('Background review:',String(error.message??error))}) : undefined
   const nativeReviewScheduler=managed || !nativeReviewProtocolAvailable ? undefined : createNativeReviewScheduler({reviews,project,connection,
+    getFeedback:getReviewFeedback,
     canDispatch:async()=>{await refreshReviewCapability();return nativeReviewExecutionAvailable},
     getConnectionPath:()=>connectionPath,getPolicy:getReviewPolicy,
     onError:error=>console.error('Native background review notice:',String(error.message??error))})
@@ -309,10 +358,14 @@ export async function startCompanion(options) {
     catch (error) { return { available: false, error: String(error.message ?? error),
       ...(typeof (error.reasonCode ?? error.code) === 'string' ? { reasonCode: error.reasonCode ?? error.code } : {}) } }
   }
+  let foregroundWasWaiting=false
+  const resumeAutomaticReviews=()=>{
+    void reviewScheduler?.resumeAutomatic().catch(error=>console.error('Background review recovery:',String(error.message??error)))
+  }
   const readConversation = async native => {
     const recorded = transcript ? await transcript.read()
       : { available:false, recordedStatus:'unknown', rows:[], omitted:0, error:host === 'workbuddy' ? '未提供当前 WorkBuddy 会话的 Hook transcriptPath，无法同步对话历史。请用更新后的 yugoo Skill 重开当前项目面板；已保存文件不受影响。' : '尚未绑定原生会话日志。' }
-    return partitionReviewConversation(recorded, await reviews.readPresentationBindings(), {
+    const presentation=partitionReviewConversation({ ...recorded, messageDeliveries: await messageDelivery.read() }, await reviews.readPresentationBindings(), {
       connectionPath,
       ...(native ? {
         foregroundActive: native.executionAttempts.some(run => ['queued', 'working'].includes(run.phase))
@@ -320,10 +373,17 @@ export async function startCompanion(options) {
         foregroundRunIds: native.executionAttempts.map(run => run.runId),
       } : nativeRuns.readConversationScope()),
     })
+    const waiting=automaticReviewForegroundWaiting(presentation)
+    const value=presentation.conversation, delivery=latestUserDelivery(value)
+    const known=conversationWork(value).status!=='unknown'||delivery&&['accepted','queued','queued_for_resume','not_submitted'].includes(delivery.submission)
+    if(waiting)foregroundWasWaiting=true
+    else if(known){if(foregroundWasWaiting)resumeAutomaticReviews();foregroundWasWaiting=false}
+    return presentation
   }
   const token = randomBytes(32).toString('hex')
   const browserGeneration = randomBytes(16).toString('hex')
   const browserBase = `/browser/${browserGeneration}/`
+  media = createArtifactMedia({ open: (path, signal) => project.openMediaArtifact(path, signal), prefix: `/media/${browserGeneration}/` })
   let lastAuthenticatedActivityAt = Date.now()
   let origin
   const send = (response, status, value) => {
@@ -333,6 +393,7 @@ export async function startCompanion(options) {
   server = createServer(async (request, response) => {
     try {
       if (request.headers.host !== new URL(origin).host) return send(response, 403, { error: 'Invalid local Host.' })
+      if (await media.serve(request, response)) return
       const browserRequest = request.url === `${browserBase}api`
       const browserPage = request.url?.split('?', 1)[0] === browserBase
       if (request.url?.startsWith('/browser/') &&
@@ -390,11 +451,12 @@ export async function startCompanion(options) {
         // Save/send/readGit/experience own fresh full validation inside their operation (save also
         // rechecks after entering its mutation queue). Avoid duplicate Git
         // checks in the HTTP wrapper before entering the same authority.
+        if (method === 'projectRevisit') return send(response, 200, await project.projectRevisit(params))
         const ownsAccessCheck = ['savePanel', 'sendPrompt', 'readGit', 'experience'].includes(method)
         // Workspace reads own fresh metadata/Kit checks before and after their snapshot.
         const access = method === 'readWorkspace' ? undefined : await project.refreshAccess(ownsAccessCheck)
         if(method==='recheckReviews' && params.executionMode!==undefined && !['background','foreground'].includes(params.executionMode))throw Error('Invalid manual GRA execution mode')
-        const reviewRequest = ['readReview','submitReview'].includes(method) ? await reviews.readReview({reviewId:params.reviewId}) : undefined
+        const reviewRequest = ['readReview','submitReview'].includes(method) ? await reviews.readReview({reviewId:params.reviewId,...(method==='readReview'?{view:params.view}:{})}) : undefined
         // Only the explicit manual entry mints foreground requests. A submit
         // parameter cannot turn a background request into an unbound main run.
         const foregroundOperation = method==='recheckReviews' && params.executionMode==='foreground'
@@ -445,8 +507,16 @@ export async function startCompanion(options) {
             cooperationMethod: DESIGN_EXECUTOR_EVIDENCE_GUIDANCE,
             ...(nativeWorkersAvailable ? { workerMethod: DESIGN_WORKER_EVIDENCE_GUIDANCE } : {}) })
         }
+        if (method === 'retryResourceVerification') return send(response, 200, project.retryResourceVerification())
+        if (method === 'resolveMediaArtifact') {
+          const controller = new AbortController()
+          const cancel = () => { if (!response.writableEnded) controller.abort(new Error('Preview cancelled.')) }
+          response.once('close', cancel)
+          try { return send(response, 200, await media.resolve(params, controller.signal)) }
+          finally { response.off('close', cancel) }
+        }
         if (method === 'readWorkspace') {
-          const workspace = await project.readWorkspace({ displayOnly: true })
+          const workspace = await project.readWorkspace({ displayOnly: true, presentationOnly: params.presentationOnly === true })
           const native = await nativeRuns.read(workspace)
           const activeSkills = new Set(native.executionAttempts.filter(run => run.role === 'producer' && ['queued', 'working'].includes(run.phase)).map(run => run.skill))
           for (const run of native.activeMainBundles ?? []) activeSkills.add(run.skill)
@@ -584,15 +654,20 @@ export async function startCompanion(options) {
             || new Set(params.bindings.map(item=>item?.reviewId)).size !== params.bindings.length) throw new Error('Supply one to four distinct review bindings.')
           const results = []
           for (const binding of params.bindings) {
+            let stage = 'resolveRun'
             try {
               if (binding.nativeRun?.parentRunId && binding.nativeRun.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
-              binding.nativeRun = await resolveRun(binding.nativeRun)
+              const currentRequest = await reviews.readReview({ reviewId: binding.reviewId })
+              binding.nativeRun = await resolveRun(binding.nativeRun, currentRequest.nativeRun)
               if (binding.nativeRun?.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
-              await verifyReviewBinding(binding.reviewId, binding.nativeRun)
+              stage = 'verifyReviewBinding'
+              await verifyReviewBinding(binding.reviewId, binding.nativeRun, false, currentRequest)
               const request = await reviews.bindReviewRun(binding)
               results.push(reviewBindingReceipt(request))
             } catch (error) {
-              results.push({ reviewId: binding?.reviewId, error: String(error.message ?? error) })
+              results.push({ reviewId: binding?.reviewId, error: String(error.message ?? error),
+                ...(error.code === 'native-history-time-unverified' && error.timeDiagnostic
+                  ? { timeDiagnostic: { stage, ...error.timeDiagnostic } } : {}) })
             }
           }
           return send(response, 200, { results })
@@ -600,15 +675,24 @@ export async function startCompanion(options) {
         if (method === 'submitReview' || method === 'bindReviewRun') {
           if(method==='submitReview' && foregroundOperation)return send(response,200,await reviews.submitReview(params))
           if (params.nativeRun?.parentRunId && params.nativeRun.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
-          params.nativeRun = await resolveRun(params.nativeRun)
+          const currentRequest = reviewRequest ?? await reviews.readReview({ reviewId: params.reviewId })
+          params.nativeRun = await resolveRun(params.nativeRun, currentRequest.nativeRun)
           if (params.nativeRun?.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
-          await verifyReviewBinding(params.reviewId, params.nativeRun, method === 'submitReview', reviewRequest)
+          await verifyReviewBinding(params.reviewId, params.nativeRun, method === 'submitReview', currentRequest)
           const result = await reviews[method](params)
           return send(response, 200, method === 'bindReviewRun' ? reviewBindingReceipt(result) : result)
         }
         if (method === 'listAdvisories') return send(response, 200, access.writable ? await reviews.listAdvisories() : [])
-        if (method === 'decideAdvisory') return send(response, 200, await reviews.decideAdvisory(params))
-        if (method === 'readReviewAction' || method === 'selectReviewAction') return send(response, 200, await reviews[method](params))
+        if (method === 'decideAdvisory') {
+          const result=await reviews.decideAdvisory(params)
+          resumeAutomaticReviews()
+          return send(response,200,result)
+        }
+        if (method === 'readReviewAction' || method === 'selectReviewAction') {
+          const result=await reviews[method](params)
+          if(method==='selectReviewAction')resumeAutomaticReviews()
+          return send(response,200,result)
+        }
         if (method === 'claimReviewAction' || method === 'settleReviewAction') {
           if (!!params.runId === !!params.invocationId) throw new Error('Supply exactly one native runId or main invocationId.')
           const nativeBinding = params.invocationId ? nativeRuns.getMainInvocation(params.invocationId) : nativeRuns.getBinding(params.runId)
@@ -619,7 +703,9 @@ export async function startCompanion(options) {
           if (!nativeBinding.finished) throw new Error('Settle the Bundle files and Git audit before settling its advisory action.')
           const state = (nativeBinding.mode !== 'main' && observation.phase !== 'completed') || ['failed', 'cancelled', 'no-progress'].includes(nativeBinding.settledOutcome)
             ? 'failed' : nativeBinding.settledScope === 'state' ? 'needs-user-input' : 'completed'
-          return send(response, 200, await reviews.settleReviewAction({ receiptId: params.receiptId, nativeBinding, state }))
+          const result = await reviews.settleReviewAction({ receiptId: params.receiptId, nativeBinding, state })
+          resumeAutomaticReviews()
+          return send(response, 200, result)
         }
         if (method === 'finishNativeRun' || method === 'finishMainBundle') return send(response, 200,
           await withReviewStatus(await finishWithAutoPanel({ method, params, nativeRuns, project })))

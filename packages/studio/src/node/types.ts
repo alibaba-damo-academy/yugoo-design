@@ -4,6 +4,7 @@ import type { StudioDraftSources, StudioPanelDraftRepository, StudioSourceSnapsh
 import type { DesignBundleVersionPin, DesignKitVersionPin } from '../types.ts'
 import type { StudioInstanceCandidate, StudioInstanceChangeRequest, StudioInstanceChangeReceipt, StudioInstanceFileChange, StudioInstanceSaveChanges } from '../instance-changes.ts'
 import type { StudioContentArchive } from '../content-archive.ts'
+import type { LocalKitBaseline, LocalKitFreshness } from 'dsh-design-core'
 
 export type StudioAwaitable<T> = T | Promise<T>
 export interface StudioSourceEntry { readonly path: string; readonly base64: string }
@@ -50,6 +51,8 @@ export interface StudioInstanceStoredRecord {
   readonly runtimeName?: string
   readonly sourceId?: string
   readonly baseSnapshot: string
+  /** Existing captured source provenance; not an installed-content permission. */
+  readonly baseline?: LocalKitBaseline
   readonly overlays: Readonly<Record<string, string>>
   readonly mounts: readonly StudioInstanceMount[]
   readonly current?: boolean
@@ -104,6 +107,8 @@ export interface StudioInstanceDescription extends Omit<StudioInstanceStoredReco
   readonly displayDescription?: StudioDisplayTitle
   readonly files?: readonly { readonly path: string; readonly bytes: number; readonly editable: boolean }[]
   readonly availableBundles?: readonly StudioInstanceBundleChoice[]
+  /** Read-only installed-source comparison when supplied; never a save/copy gate. */
+  readonly freshness?: LocalKitFreshness
 }
 export interface StudioBundleCapture { readonly files: readonly StudioSourceEntry[]; readonly sourceId: string }
 export type StudioBundleResolver = (pin: DesignBundleVersionPin) => StudioAwaitable<StudioBundleCapture | undefined>

@@ -10,6 +10,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, relative, sep } from 'node:path'
 import { Worker } from 'node:worker_threads'
+import { markAgentLoopRequest, createUserMessage } from '@deepseek-ai/dsh-llm'
 import DesignService, { DesignProjectRegistry, DesignProjectManager, nodeDesignProjectSpawn,
   DesignJournalRegistry, DesignJournalStorage, GitVersioning, commitDesignProjectRecords,
   designProjectRecordsRoot, designClarityDigest, parseDesignClarityReported,
@@ -17,6 +18,7 @@ import DesignService, { DesignProjectRegistry, DesignProjectManager, nodeDesignP
   readDesignReviewPolicy, writeDesignReviewPolicy, createProducerProjectWorkspace } from '../lib/index.js'
 const { register } = await import('tsx/esm/api'); register()
 const { registerDesignClarityTool } = await import('../src/dsh-design-clarity-tool.ts')
+const { DshClarityInputBinding } = await import('../src/dsh-clarity-input-binding.ts')
 const { parseDesignClarityMeta } = await import('../src/design-clarity-report.ts')
 const { nodeFs } = await import('../src/service-tools.ts')
 const { NativeGitExecutor } = await import('../src/git-native-executor.ts')
@@ -55,12 +57,12 @@ async function fixture(run) {
     const commit = await git.head()
     const kit = { name: 'fixture', version: '1.0', skills: [{ name: 'sample', version: '1.0' }] }
     const design = Object.create(DesignService.prototype)
-    Object.assign(design, { projects, journals, projectMutations: new Map(), journalMutations: new Map(),
+    Object.assign(design, { projects, journals, clarityRequestInputs: new DshClarityInputBinding(), projectMutations: new Map(), journalMutations: new Map(),
       projectMutationScope: new AsyncLocalStorage(), workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
       activeWorkspaces: new WeakMap(), projectContentEpochs: new Map(), workspaceContentEpochs: new WeakMap(),
-      resolveProjectKit: () => kit, spawnAdapter: () => nodeDesignProjectSpawn })
+      resolveProjectKit: () => kit, prepareProjectKit: async () => kit, spawnAdapter: () => nodeDesignProjectSpawn })
     const agent = id => {
-      const value = { id, session: { header: {},
+      const value = { id, session: { id, header: {},
         snapshotEvents() { throw Error('Ordinary reports must not inspect native logs') } } }
       design.activeWorkspaces.set(value, { project, binding: { revision: 1 } })
       design.workspaceContentEpochs.set(value, 0)
@@ -255,6 +257,95 @@ test('structured main-Agent tool accepts ordinary calls, reuses only real call I
   assert.equal((await f.journal()).revision, 2)
   await assert.rejects(tool.execute({ ...args, input: { ...args.input, kitContentHash: 'e'.repeat(64) } }, exec), /no longer current/)
   await assert.rejects(tool.execute(args, { ...exec, agent: { session: { header: { origin: 'subagent' } } } }), /unavailable to subagents/)
+}))
+
+function nativeReporter(f, checkpoint = f.commit) {
+  const agent = f.agent('native-bound'), signal = new AbortController().signal
+  const pins = { projectId: f.project.projectId, selectionRevision: 1, assessedCheckpoint: checkpoint, kitContentHash: projectKitContentHash(f.kit) }
+  const binding = f.design.clarityRequestInputs
+  binding.requested(agent, 1, 1, signal)
+  binding.dispatched(markAgentLoopRequest({ sessionId: agent.session.id, signal, messages: [createUserMessage({
+    source: { kind: 'runtime-context', sections: [{ name: 'design:clarity-input', text: `<design_clarity_input>${JSON.stringify(pins)}</design_clarity_input>` }] },
+    content: [{ type: 'text', text: 'Synthetic context' }],
+  })] }))
+  let tool, calls = 0
+  registerDesignClarityTool({ tools: { register(value) { tool = value } } }, f.design)
+  const args = { summary: 'Native request assessment.', u: { score: 60, evidence: 'Intent' },
+    s: { score: 50, evidence: 'Structure' }, t: { score: 40, evidence: 'Checks' } }
+  return { agent, pins, args, binding, async execute(changes = {}) {
+    const callId = `bound-${++calls}`, exec = { agent, signal, callId, token: {} }
+    binding.event(agent.session, { type: 'tool/call', data: { turn: 1, step: 1, callId } })
+    binding.executing(exec)
+    return tool.execute({ ...args, ...changes }, exec)
+  } }
+}
+
+test('native reporting omits copied pins, preserves record-equivalent replay and same-turn corrections', async () => fixture(async f => {
+  const r = nativeReporter(f)
+  await r.execute()
+  const head = await f.git.head(), revision = (await f.journal()).revision
+  await r.execute()
+  assert.equal(await f.git.head(), head)
+  assert.equal((await f.journal()).revision, revision)
+  await r.execute({ u: { score: 75, evidence: 'Corrected intent' } })
+  assert.equal((await f.authority()).report.u.score, 75)
+  assert.equal((await f.journal()).revision, revision + 1)
+  await assert.rejects(r.execute({ input: { ...r.pins, kitContentHash: 'e'.repeat(57) } }), /differs from this native request/)
+}))
+
+test('native snapshot rejects a project selection round trip instead of using the latest revision', async () => fixture(async f => {
+  const r = nativeReporter(f)
+  f.design.activeWorkspaces.get(r.agent).binding.revision += 2
+  await assert.rejects(r.execute(), /selection|selected Design Project/i)
+  assert.equal(await f.authority(), undefined)
+}))
+
+test('mixed native and explicit checkpoints accept records-only changes in either direction', async () => fixture(async f => {
+  const old = nativeReporter(f)
+  const files = await f.design.designFilesForProject(old.agent, f.project.projectId, nodeFs)
+  await old.execute()
+  const recordsHead = await f.git.head()
+  assert.notEqual(recordsHead, old.pins.assessedCheckpoint)
+  assert.equal(await files.sameDesignEvidenceAt(old.pins.assessedCheckpoint, recordsHead), true)
+  const fresh = nativeReporter(f, recordsHead)
+  await fresh.execute({ input: old.pins }) // saved Panel note A, native request B
+  await old.execute({ input: fresh.pins }) // older native request A, explicit B
+  assert.equal((await f.authority()).report.u.score, 60)
+  assert.equal(await files.sameDesignEvidenceAt(old.pins.assessedCheckpoint, await f.git.head()), true)
+}))
+
+test('mixed native and explicit checkpoints reject real Design changes in either direction', async () => fixture(async f => {
+  const old = nativeReporter(f)
+  const files = await f.design.designFilesForProject(old.agent, f.project.projectId, nodeFs)
+  await files.write('sample', { title: 'Changed design facts' }, { origin: 'agent', validate: () => ({ ok: true }), settleEvent: async () => {} })
+  const fresh = nativeReporter(f, await f.git.head())
+  await assert.rejects(fresh.execute({ input: old.pins }), /no longer current/)
+  await assert.rejects(old.execute({ input: fresh.pins }), /no longer current/)
+  assert.equal(await f.authority(), undefined)
+  await fresh.execute()
+  assert.equal((await f.authority()).report.u.score, 60, 'the actual current bound request remains usable')
+}))
+
+test('native snapshot rejects true Kit and Design changes, retaining the prior published score', async () => fixture(async f => {
+  const r = nativeReporter(f)
+  await r.execute()
+  const oldKit = f.kit.mindset
+  f.kit.mindset = 'Changed method'
+  await assert.rejects(r.execute(), /no longer current/)
+  f.kit.mindset = oldKit
+  const files = await f.design.designFilesForProject(r.agent, f.project.projectId, nodeFs)
+  await files.write('sample', { title: 'New design evidence' }, { origin: 'agent', validate: () => ({ ok: true }), settleEvent: async () => {} })
+  await assert.rejects(r.execute(), /no longer current/)
+  assert.equal((await f.authority()).report.u.score, 60)
+}))
+
+test('a lost native binding cannot label an old parameterless report with current evidence', async () => fixture(async f => {
+  const r = nativeReporter(f)
+  f.design.clarityRequestInputs = new DshClarityInputBinding()
+  await assert.rejects(r.execute(), /no native request evidence/)
+  assert.equal(await f.authority(), undefined)
+  await r.execute({ input: r.pins })
+  assert.equal((await f.authority()).report.u.score, 60, 'the existing complete explicit-input path remains available')
 }))
 
 test('pre-write symlink confinement protects project journal, clarity and review policy', async () => fixture(async f => {

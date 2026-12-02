@@ -1,0 +1,26 @@
+{
+  "package": "secure-json-parse",
+  "version": "4.1.1",
+  "declaredLicense": "BSD-3-Clause",
+  "repository": {
+    "url": "git+https://github.com/fastify/secure-json-parse.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/secure-json-parse/4.1.1",
+  "tarball": "https://registry.npmjs.org/secure-json-parse/-/secure-json-parse-4.1.1.tgz",
+  "integrity": "sha512-lnd81MQEZKjhW/Gd2TQqdd4XP6QYNdDW/EP+I7nTrFHP9y2LmaGPIHk9xsnzcOiEr1c39c/e84xFgGviQKBTRw==",
+  "archiveSha256": "35022a4c0b31a2d423f36b36462a2a394d55b12d85fcb6b129b20612abcb10c0",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "b8809570084bc71755124a8acdb7882b4a41649f408767b851c49d0556e91897",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1768,
+      "sha256": "354dacd69de5070d69b2e4c5598bd1f51d980775422c3ee663160f9da88ebf63"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

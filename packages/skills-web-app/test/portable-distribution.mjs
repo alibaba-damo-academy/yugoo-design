@@ -22,29 +22,43 @@ async function paths(root, prefix = '') {
   return result.sort()
 }
 
-test('actual npm content inventory relocates the whole Flow Bundle without dependencies and retains source/resources/materials', { timeout: 60000 }, async t => {
-  const root = await realpath(await mkdtemp(join(tmpdir(), 'web-app-portable-pack-')))
-  t.after(() => rm(root, { recursive: true, force: true }))
-  // This is the same package-owned build used by normal npm and Companion.
+async function buildArchive(root) {
   const stage = join(root, 'stage'); await mkdir(stage)
   await buildWebAppContent(join(stage, 'lib'))
   for (const name of ['package.json', 'README.md', 'LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md']) await cp(join(here, name), join(stage, name))
   const pack = spawnSync('npm', ['pack', '--ignore-scripts', '--json', '--pack-destination', root], { cwd: stage, encoding: 'utf8', timeout: 15000 })
   assert.equal(pack.status, 0, pack.stderr)
-  const packed = JSON.parse(pack.stdout)[0], members = packed.files.map(item => item.path)
+  return join(root, JSON.parse(pack.stdout)[0].filename)
+}
+
+test('actual npm content inventory relocates the whole Flow Bundle without dependencies and retains source/resources/materials', { timeout: 60000 }, async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'web-app-portable-pack-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  // Acceptance can use the exact candidate already built by the package owner.
+  const archive = process.env.YUGOO_TEST_WEB_APP_TGZ ?? await buildArchive(root)
+  const extracted = join(root, 'extracted'); await mkdir(extracted)
+  const unpack = spawnSync('tar', ['-xzf', archive, '-C', extracted], { encoding: 'utf8' })
+  assert.equal(unpack.status, 0, unpack.stderr)
+  const packageRoot = join(extracted, 'package'), manifest = JSON.parse(await readFile(join(packageRoot, 'package.json')))
+  const members = await paths(packageRoot)
   assert.ok(members.includes('lib/kits/web_app/kit.yaml'))
   assert.ok(members.includes('lib/bundles/flow_design/SKILL.md'))
   assert.ok(!members.some(path => /^(?:kits|bundles|test|scripts)\//u.test(path) || path.includes('node_modules') || path === 'build.mjs'))
-  const extracted = join(root, 'extracted'); await mkdir(extracted)
-  const unpack = spawnSync('tar', ['-xzf', join(root, packed.filename), '-C', extracted], { encoding: 'utf8' })
-  assert.equal(unpack.status, 0, unpack.stderr)
-  const packageRoot = join(extracted, 'package'), manifest = JSON.parse(await readFile(join(packageRoot, 'package.json')))
   assert.deepEqual(manifest.designSystem.kit, { root: './lib/kits/web_app', mindset: './lib/kits/web_app/mindset.md', manifest: './lib/kits/web_app/kit.yaml', bundles: './lib/bundles' })
-  const compiled = new Set(['flow_design/scripts/layout.mjs', 'flow_design/scripts/layout-metrics.mjs', 'flow_design/scripts/layout-search.mjs'])
+  const compiled = new Set(['flow_design/scripts/layout.mjs', 'flow_design/scripts/layout-metrics.mjs', 'flow_design/scripts/layout-search.mjs', 'web_app_prd_assembly/scripts/prd.mjs'])
   for (const prefix of ['kits', 'bundles']) for (const path of await paths(join(here, prefix))) {
     if (prefix === 'bundles' && compiled.has(path)) continue
-    assert.deepEqual(await readFile(join(packageRoot, 'lib', prefix, path)), await readFile(join(here, prefix, path)), `source resource changed: ${prefix}/${path}`)
+    assert.equal(sha(await readFile(join(packageRoot, 'lib', prefix, path))), sha(await readFile(join(here, prefix, path))), `source resource changed: ${prefix}/${path}`)
   }
+  const prd = join(packageRoot, 'lib/bundles/web_app_prd_assembly/scripts/prd.mjs')
+  const emptyPrd = spawnSync(process.execPath, [prd, 'validate-html-file'], {
+    cwd: packageRoot, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' }, input: '{}\n', encoding: 'utf8', timeout: 15000,
+  })
+  assert.equal(emptyPrd.status, 1, emptyPrd.stderr)
+  const report = JSON.parse(emptyPrd.stdout)
+  assert.equal(report.valid, false)
+  assert.ok(report.diagnostics.includes('prd.html is missing or empty'))
+
   const bundle = join(root, 'project/design_kit/bundles/flow_design')
   await cp(join(packageRoot, 'lib/bundles/flow_design'), bundle, { recursive: true })
   for (const name of ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md']) assert.deepEqual(await readFile(join(bundle, name)), await readFile(join(here, name)))

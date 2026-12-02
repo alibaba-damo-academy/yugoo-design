@@ -2,6 +2,8 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ObjectJsonSchema, ToolRestriction } from '@deepseek-ai/dsh-tools'
+import type { AdvisoryEvidenceReadReceipt, reuseAdvisoryEvidence } from './advisory-evidence-reuse.ts'
+import { renderAdvisoryRelatedSources, type AdvisoryRelatedSources } from './advisory-knowledge.ts'
 import type { DesignAdvisory } from './design-advisory.ts'
 import { knowledgeReviewSchema, knowledgeReviewGuidance, splitKnowledgeReviewResult, type KnowledgeReviewObservation, type KnowledgeReviewRetraction } from './design-knowledge-review.ts'
 import type { CompiledDesignRelationVocabulary } from './design-relation-vocabulary.ts'
@@ -34,6 +36,7 @@ export interface AdvisorySubagentPort {
     /** Opt in to complete small original facts from the same immutable reader. */
     readonly includeSmallSnapshot?: boolean
     readonly priorityTargets?: readonly DesignReviewTarget[]
+    readonly reusedEvidence?: Awaited<ReturnType<typeof reuseAdvisoryEvidence>>
   }): Promise<{
     /** Actual native child Session id, usable as assessment provenance. */
     readonly id: Agent['id']
@@ -42,6 +45,7 @@ export interface AdvisorySubagentPort {
       readonly structured?: unknown
       /** Native input delivery or a successful pinned Knowledge tool result. */
       readonly knowledgeUsed?: boolean
+      readonly evidenceReads?: readonly AdvisoryEvidenceReadReceipt[]
     }>
     dispose(): Promise<void>
   }>
@@ -73,7 +77,9 @@ export interface DshAdvisoryRunRequest {
   readonly reviewCommit: string
   /** Same stored graph used by other consumers, not an independent Agent graph. */
   readonly knowledgeContext?: string
+  readonly relatedSources?: AdvisoryRelatedSources
   readonly handlingMemory?: string
+  readonly reusedEvidence?: Awaited<ReturnType<typeof reuseAdvisoryEvidence>>
   /** Exact selected Kit vocabulary used by both the Agent schema and writeback. */
   readonly relationVocabulary?: CompiledDesignRelationVocabulary
   /** Transient observed targets, not an exclusion list or Design evidence. */
@@ -97,7 +103,7 @@ export type DshAdvisoryRunOutcome =
 
 /** Parsed current advice before the caller chooses the current review set. */
 export type DshAdvisoryAnalysisOutcome =
-  | { readonly status: 'produced'; readonly advisory: DesignAdvisory; readonly knowledgeUsed: boolean; readonly knowledgeRelations?: readonly KnowledgeReviewObservation[]; readonly knowledgeRetractions?: readonly KnowledgeReviewRetraction[]; readonly knowledgeError?: string }
+  | { readonly status: 'produced'; readonly advisory: DesignAdvisory; readonly knowledgeUsed: boolean; readonly evidenceReads?: readonly AdvisoryEvidenceReadReceipt[]; readonly knowledgeRelations?: readonly KnowledgeReviewObservation[]; readonly knowledgeRetractions?: readonly KnowledgeReviewRetraction[]; readonly knowledgeError?: string }
   | { readonly status: 'stale' }
 
 const ADVISORY_INVESTIGATION_STRATEGY = [
@@ -139,6 +145,7 @@ export async function analyzeDshDesignAdvisory(
       ...(request.foregroundDesignWork ? [{ skill: request.foregroundDesignWork.skillName }] : []),
     ],
     reviewCommit: request.reviewCommit,
+    ...(request.reusedEvidence === undefined ? {} : { reusedEvidence: request.reusedEvidence }),
     ...(request.knowledgeContext === undefined ? {} : { knowledgeContext: request.knowledgeContext }),
     label: `Design ${request.profile}`,
     parent: request.parent,
@@ -154,6 +161,7 @@ export async function analyzeDshDesignAdvisory(
         profile.prompt,
         renderDesignReviewDepth(depth),
         request.handlingMemory ?? '',
+        ...(request.relatedSources ? [renderAdvisoryRelatedSources(request.relatedSources)] : []),
         'Files under scenarios/ are derived demonstrations, not authoritative design evidence. Do not use their assumptions or rendered content as new requirements or findings; inspect the original owning Bundle files instead.',
         '',
         `Investigation strategy: ${ADVISORY_INVESTIGATION_STRATEGY}`,
@@ -198,6 +206,7 @@ export async function analyzeDshDesignAdvisory(
     if (!await request.stillCurrent(input)) return { status: 'stale' }
     const advisory = profile.project(input, output)
     return { status: 'produced', advisory, knowledgeUsed: result.knowledgeUsed === true,
+      ...(result.evidenceReads === undefined ? {} : { evidenceReads: result.evidenceReads }),
       ...(split ? { knowledgeRelations: split.observations, knowledgeRetractions:split.retractions } : {}), ...(knowledgeError ? { knowledgeError } : {}) }
   } finally {
     await run.dispose()

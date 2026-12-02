@@ -40,24 +40,24 @@ for (const deadReference of ['<design_decision_policy>', '<design_loop>']) {
 for (const coreRule of [
   'A completed run_design_skill result is saved.',
   'intrinsic completion requirement of the requested output',
-  'one to three genuine alternatives',
+  'one to three useful alternatives',
   'Use one native ask_user_question',
-  'exactly one conversation-language catalog title',
-  'Never invent, translate, rename or concatenate Bundle ids into visible options',
-  'mapping an exact catalog title to its id',
-  'No match means no selection; never guess',
+  'Describe each option through the concrete matter and action',
+  'A Bundle action uses its exact pinned id',
+  'Map the selected offered label back to its established action',
+  'Do not guess routes from display text',
   'An answered native question is a valid visible decision receipt even without a new user message',
   'Keep the user oriented during authorized Design work with concise progress updates in the conversation language',
   'Communication wording and its placement are guidance, not an execution prerequisite or another permission step',
-  'do not fabricate a duplicate human message',
-  'reserve one option for “审阅设计建议（N 条）” / “Review design suggestions (N)”',
-  'Advice review and scene actions are not Bundle aliases',
+  'Do not fabricate a duplicate human message',
+  'Reviewing relevant advice remains an available action, with its actual current count when used, but it has no reserved seat',
+  'Advice review, reminder revisits and scene actions are not Bundle aliases',
   'Validator findings, advisory items, recovery suggestions, ordinary dependencies and discovered inconsistencies alone do not authorize an additional persistent result outside the current request',
   'diagnosis and repair of the current authorized result need no new selection',
   'Within existing authorization, diagnose and repair known failures or continue independent requested work',
   'Respect actual Host permission refusals, user cancellation and declared handoffs',
   'never assume the submission did not happen and automatically replay it',
-  'do not ask again',
+  'Do not ask again when the user already chose the action',
   'When the active Kit has a question Bundle, use it for durable grounding questions',
   'including a singleton about background, users, goals, scenarios, scope, constraints or concrete content',
   'Direct conversation or one concise native blocking question is allowed only for a transient non-Design prerequisite',
@@ -112,7 +112,7 @@ for (const rule of [
 const catalog = renderDesignSkillCatalog(kit)
 for (const catalogRule of [
   'run_design_skill always takes the exact id',
-  'maps back to its id only through this same pinned catalog',
+  'resolve its owning Bundle through this same pinned catalog before offering it',
 ]) {
   if (!catalog.includes(catalogRule)) throw new Error(`skill catalog missing mapping rule: ${catalogRule}`)
 }
@@ -141,9 +141,9 @@ if (!reformattedSkill?.metadata?.skillYaml?.startsWith('\n')) throw new Error('w
 // Identity is the declared name+version: every Bundle pins the explicit
 // version its skill.yaml declares, and content edits never move it
 // (same-version hot update).
-// Web App 1.2 pins revised Research 1.1 and corrected Flow 1.1.
+// Web App 1.3 pins revised Research 1.1 and corrected Flow 1.1.
 // Other Bundle pins remain 1.0; ordinary resource edits below do not retarget them.
-if (kit.version !== '1.2') throw new Error(`kit version ${kit.version} does not match the declared 1.2`)
+if (kit.version !== '1.3') throw new Error(`kit version ${kit.version} does not match the declared 1.3`)
 for (const skill of kit.skills) {
   const expectedVersion = ['flow_design', 'research'].includes(skill.name) ? '1.1' : '1.0'
   if (skill.version !== expectedVersion) throw new Error(`skill ${skill.name} version ${skill.version} does not match ${expectedVersion}`)

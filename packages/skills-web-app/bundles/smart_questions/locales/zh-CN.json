@@ -11,5 +11,6 @@
   "rounds": "问题轮次",
   "roundTitle": "轮次标题",
   "roundDescription": "轮次说明",
-  "appBasics": "应用基础"
+  "appBasics": "应用基础",
+  "parentRound": "所属主题"
 }

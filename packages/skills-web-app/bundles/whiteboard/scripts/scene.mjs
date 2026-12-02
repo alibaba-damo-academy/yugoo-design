@@ -40,7 +40,16 @@ export function validateIndex(state) {
   for (const id of state.board_order) {
     const board = state.boards[id]
     if (!object(board) || board.id !== id || typeof board.title !== 'string' || !board.title.trim()
-      || board.artifact_file !== scenePath(id) || Object.keys(board).some(k => !['id', 'title', 'artifact_file'].includes(k))) throw new Error(`Invalid board: ${id}`)
+      || board.artifact_file !== scenePath(id) || Object.keys(board).some(k => !['id', 'title', 'artifact_file', 'parent'].includes(k))) throw new Error(`Invalid board: ${id}`)
+  }
+  for (const id of state.board_order) {
+    const visited = new Set([id])
+    let parent = state.boards[id].parent
+    while (parent !== undefined && parent !== '') {
+      if (!safeId(parent) || !Object.hasOwn(state.boards, parent)) throw new Error(`Invalid board parent: ${id}`)
+      if (visited.has(parent)) throw new Error(`Cyclic board parent: ${id}`)
+      visited.add(parent); parent = state.boards[parent].parent
+    }
   }
   return state
 }

@@ -1,3 +1,4 @@
+import { digestRegularFile, fingerprintRegularFile, readRegularFileBounded } from './worktree-file-digest.ts'
 /**
  * Model-facing design discovery tools. Registration exposes mindset selection
  * and curated Bundle resources; Design execution and persistence enter through
@@ -16,6 +17,7 @@ import type { FsLike } from './design-files.ts'
 import { designText, latestDirectHumanText, resolveConversationLocale } from './design-locale.ts'
 import type { DesignKit, DesignSkill } from './types.ts'
 import { skillAlias } from './skill-names.ts'
+import { DESIGN_REVISIT_DESCRIPTION } from './design-revisit.ts'
 import { registerExperienceTool } from './dsh-experience-tool.ts'
 import { registerKnowledgeQueryTool } from './dsh-knowledge-query-tool.ts'
 import { registerKnowledgeOrchestrationTools } from './dsh-knowledge-orchestration-tools.ts'
@@ -44,6 +46,7 @@ async function atomicReplaceBytes(path: string, content: Uint8Array): Promise<vo
 
 /** Node filesystem adapter for the design workspace (host-side, trusted). */
 export const nodeFs: FsLike = {
+  digestFile: digestRegularFile, fingerprintFile:fingerprintRegularFile, readBytesBounded: readRegularFileBounded,
   readText: async (path) => {
     try { return await readFile(path, 'utf8') } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
@@ -165,6 +168,24 @@ export function registerServiceTools(ctx: Context, design: DesignService): void 
   registerKnowledgeOrchestrationTools(ctx, design)
   registerDesignGitReadTool(ctx, design)
   const tools = (ctx as unknown as { tools: ToolRuntime }).tools
+  tools.register(defineTool({
+    name: 'design_revisit',
+    description: DESIGN_REVISIT_DESCRIPTION,
+    parameters: {
+      action: { type: 'string', enum: ['read', 'remember', 'resolve'], required: true },
+      agreement: { type: 'object', additionalProperties: false, properties: {
+        id: { type: 'string', required: true }, subject: { type: 'string', required: true },
+        userIntent: { type: 'string', required: true }, source: { type: 'string', required: true },
+        revisitWhen: { type: 'string' }, references: { type: 'array', items: { type: 'string' } },
+      } },
+      id: { type: 'string' }, expectedRevision: { type: 'number' }, resolution: { type: 'string' },
+    },
+    output: { schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
+      render: (_args, result) => [{ type: 'text', text: result.content }] },
+    async execute(args, exec) {
+      return { content: JSON.stringify(await design.projectRevisit(requireAgent(exec), args, exec.signal)) }
+    },
+  }))
   tools.register(defineTool({
     name: 'design_command',
     description: 'Use the same project commands as /yugoo: help, list, status, new, open, kit (mindset is a legacy alias), close, migrate, reconstruct, delete, compose_spec. Map clear natural-language intent to any action; slash syntax is not required. Main Agent only. compose_spec prepares guidance to assemble saved design into the coding workspace existing specs; follow it to actually write/check files, without treating preparation as completion or implementation authorization. For a design request without a selected project, create/open a project before selecting a Kit. Never inspect cwd as a substitute. Changing selection must follow user intent; delete requires explicit user authorization and preserves files. Returned conversationPrompt is guidance, not a new user instruction.',

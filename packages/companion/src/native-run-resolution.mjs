@@ -6,15 +6,48 @@ import { dirname, join, basename } from 'node:path'
 import { requireNativeId } from './native-identity.mjs'
 import { resolveClaudeRun } from './claude-transcript.mjs'
 import { verifyNativeWorkingDirectory } from './native-working-directory.mjs'
+import { unobservedRecord } from './codex-transcript.mjs'
 
-async function records(path, limit=32*1024*1024) {
+const LAUNCH_RECORDS = new Set(['event_msg'])
+async function* records(path, limit=32*1024*1024) {
   const file=await open(path,constants.O_RDONLY|constants.O_NOFOLLOW|constants.O_NONBLOCK)
   try {
     const stat=await file.stat()
-    if(!stat.isFile() || stat.size>limit)throw new Error('Native evidence exceeds bounded read limit.')
-    const bytes=await file.readFile('utf8')
+    if(!stat.isFile())throw new Error('Native evidence is not a regular file.')
+    const buffer=Buffer.alloc(2*1024*1024)
+    let offset=0, parts=[], length=0, prefix=Buffer.alloc(0), ignored=false
+    // Read one fixed snapshot, with bounded memory rather than a whole-file
+    // limit. Reuse the observer's root-envelope filter before buffering context
+    // snapshots; nested launch-looking text must never become native evidence.
+    while(offset<stat.size) {
+      const {bytesRead}=await file.read(buffer,0,Math.min(buffer.length,stat.size-offset),offset)
+      if(!bytesRead)throw new Error('Native evidence was truncated during lookup.')
+      offset+=bytesRead
+      let start=0
+      while(start<bytesRead) {
+        const end=buffer.subarray(0,bytesRead).indexOf(10,start)
+        const part=buffer.subarray(start,end<0?bytesRead:end)
+        if(!ignored && part.length) {
+          if(prefix.length<512)prefix=Buffer.concat([prefix,part.subarray(0,512-prefix.length)])
+          if(unobservedRecord(prefix,LAUNCH_RECORDS)) {ignored=true;parts=[];length=0}
+          else {
+            length+=part.length
+            if(length>limit)throw new Error('Native evidence record exceeds bounded read limit.')
+            parts.push(Buffer.from(part))
+          }
+        }
+        if(end<0)break
+        if(!ignored && length) {
+          const line=Buffer.concat(parts,length)
+          // Existing rollouts can contain all-NUL slots. They cannot carry
+          // launch evidence; mixed or otherwise malformed records still fail.
+          if(!line.every(byte=>byte===0))yield JSON.parse(line.toString('utf8'))
+        }
+        parts=[];length=0;prefix=Buffer.alloc(0);ignored=false
+        start=end+1
+      }
+    }
     // An append-in-progress final record is not evidence yet.
-    return bytes.slice(0,bytes.lastIndexOf('\n')+1).split('\n').filter(Boolean).map(line=>JSON.parse(line))
   } finally {await file.close()}
 }
 async function matchingFiles(root, match, depth=4) {
@@ -72,7 +105,7 @@ export async function resolveNativeRun(input,{host,threadId,mainTranscriptPath,p
     if(host!=='codex')throw new Error('launchCallId and agentPath are supported only for Codex. Supply the actual native child runId returned by this host\'s launch tool, not a custom name.')
     if(!parentPath)throw new Error('Exact parent transcript is required for launch lookup.')
     const ids=new Set()
-    for(const event of await records(parentPath)) {
+    for await(const event of records(parentPath)) {
       const item=event.payload?.item
       if(event.type!=='event_msg' || event.payload?.type!=='item_completed' || !item)continue
       if(input.launchCallId && item.id!==input.launchCallId)continue

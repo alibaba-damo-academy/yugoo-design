@@ -733,7 +733,7 @@ export async function nativePluginDirectory({npmRoot,host}) {
     'scripts/design.mjs','skills/yugoo/SKILL.md','skills/yugoo/native-execution.md',
     `scripts/${prefix}-context.mjs`,`scripts/${prefix}-notification.mjs`,
     `scripts/${prefix}-hook-transport.mjs`,`scripts/${prefix}-connection.mjs`,
-    'scripts/native-hook-transport.mjs',
+    'scripts/native-process.mjs','scripts/native-hook-transport.mjs',
   ]
   if(host==='qoder')required.push('commands/yugoo.md')
   if((await optional(join(pluginRoot,'scripts/native-hook-transport.mjs')))?.includes('./windows-private-storage.mjs'))

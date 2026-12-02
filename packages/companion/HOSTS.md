@@ -258,6 +258,8 @@ See [Qoder persistent registration](README.md#claude-code-and-qoder-cli-persiste
 > request to start a project with Web App Kit. Do not create a project as part of
 > installation.
 
+For this candidate, use DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The Core manifest declares the Host range in `engines.dsh`. If activation fails, report the running Host version, the selected Yugoo version and the dependency named by DSH. For Yugoo 0.3.17 on DSH 0.2.0-rc.2, use a released package with the corrected optional executor declaration when available.
+
 The target is already DSH. No separate host identification, executable
 fingerprints, hand-written configuration or dependency-by-dependency registry
 audit is needed. npm/pnpm and DSH perform their normal integrity and compatibility
@@ -562,6 +564,76 @@ copies raw parser exceptions or receipt bodies. Observing readiness cannot
 resume a scheduler: publication and explicit review/policy operations retain
 their existing execution boundary. Each actual background Reviewer still needs
 its own exact native launch and immutable request binding.
+
+Codex desktop GRA reads the current Host history format through the existing
+local `codex app-server proxy`. Exact metadata selects paginated history or a
+verified legacy source; an unavailable API never falls back to an old file.
+Paginated reads use bounded turn/item pages, defer ordinary outputs and fetch
+only an exact review-read receipt when needed. The 1 MiB transport frame and
+4 MiB aggregate read budgets remain, with at most 64 turns and 512 items in a
+read. Readiness checks the newest eight observed child launches; exact Reviewer
+lookup filters identity before that work bound. Omitting older launches is
+reported, and an incomplete window without proof is not reported as absence.
+Each readiness candidate uses only its exact identity and first/last turn
+metadata. Unreadable, legacy or unfinished unrelated children cannot mask a
+valid independent proof. Without proof, a candidate-local failure or incomplete
+launch window permits one fresh bootstrap; dispatch remains unavailable until
+verified. Main-source, transport/interface and aggregate-budget failures do not
+offer that recovery. Status never launches a probe or retries one automatically.
+Incomplete pages, unsupported interfaces,
+origin changes and missing timing have distinct unavailable codes.
+
+Each new paginated review must consume its exact request through a successful
+native `design_read_review` before binding. Its typed tool receipt, exact parent
+lineage and actual launch are checked independently of a returned READY.
+Creation seconds are a conservative freshness lower bound; native item clocks
+prove overlap. Same-second ambiguous freshness remains unverified. Terminal
+observation uses the last native turn, never an idle/not-loaded thread label.
+The Host may report `interrupted` with `completedAt: null` while an external
+native writer is executing. A missing turn end is unknown, not a timestamp
+contradiction: completed item facts retain their own validated clocks and turn
+start lower bound; a supplied turn end still constrains them. A null-ended child
+can authenticate its exact recorded review read using a completed-item bound,
+but cannot establish terminal state, liveness or background concurrency. With
+no recorded bound it remains unavailable; wall-clock time is never substituted
+for a missing terminal end.
+The exact successful read may occur in any completely read, bounded child turn;
+a last-item read at terminal completion is valid consumption, while independent
+main-work overlap must still finish strictly before the demonstrated child end.
+The retained `nativeRun.transcriptPath` wire field is the exact Host-supplied
+child locator for compatibility: paginated review code never opens it. Stored
+bindings retain that locator across path changes and reopens; the typed Host
+identity remains the authority. Producer/Worker and ordinary conversation
+history adapters retain their separate capability boundaries.
+Review activity presentation shares in-flight reads and caches them for one
+second; desktop observer retention is bounded to 32 entries, and authoritative
+review registry transitions evict observers that are no longer running. Binding and submit
+verification always perform fresh reads and do not use that presentation cache.
+Ordinary readiness candidates retain identity only during their read. Active
+review identity pins and wire locators are retired by the same authoritative
+registry transition; completed reviews do not accumulate a lifetime counter
+that disables a long-running connection. The main origin pin remains retained.
+
+On the legacy Codex desktop path, `native-records-unavailable` may include a numeric
+`native-record` size diagnostic when a non-compacted proof-bearing or unknown
+record exceeds the existing 1 MiB proof budget. It exposes only the observed byte count and budget, never
+the record, path or parser exception. An empty diagnostic does not establish a
+size-limit cause. This observation neither proves readiness nor changes dispatch,
+record/window budgets or the handling of other native evidence failures.
+
+The 1 MiB check is a proof-record admission bound, not a pre-parse memory limit:
+complete JSON records are decoded only within the existing 4 MiB window.
+Oversized `response_item` tool transport outputs (`function_call_output` or
+`custom_tool_call_output`) with only `type`, a bounded control-free `call_id`
+and string/array `output` payload fields become ordered content-free placeholders.
+Additional payload fields are not exempted, including role/content, proof,
+identity, timing or any unknown metadata.
+They cannot supply native launch, independent work, assignment, request-read or
+terminal proof. Proof-bearing and unknown oversized shapes still fail closed;
+malformed JSON is not exempt. This does not discard an earlier prefix or extend
+the window. The separate header/current-working-directory verification remains
+required; native context, user/Agent messages and exact review tool receipts are
+not exempted from their existing checks.
 
 The shared explicit foreground GRA implementation is a separate manual path, not a
 background readiness exception. When background execution is unavailable or a

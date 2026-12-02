@@ -2,7 +2,8 @@
 import { createWorkBuddyReviewTranscript, readWorkBuddyBackgroundReadiness, verifyWorkBuddyChild } from './workbuddy-native.mjs'
 import { workBuddyBackgroundProtocol } from './workbuddy-background.mjs'
 import { createQwenWorkBackgroundTranscript, qwenWorkBackgroundProtocol, readQwenWorkBackgroundReadiness, verifyQwenWorkBackgroundChild } from './qwenwork-background.mjs'
-import { createCodexDesktopBackgroundAdapter } from './codex-desktop-background.mjs'
+import { createCodexDesktopBackgroundAdapter, desktopReviewerBinding } from './codex-desktop-background.mjs'
+import { createCodexHistoryBackgroundAdapter } from './codex-paginated-background.mjs'
 
 // This is capability, not project policy or a promise to launch a native task.
 // Both desktop adapters rely on cooperative Agent calls; neither owns a public
@@ -16,11 +17,12 @@ function capability(readiness) {
     diagnostics: readiness.diagnostics ?? { issues: [] } }
 }
 
-export function createNativeBackgroundAdapter({ host, sessionId, projectRoot, mainTranscriptPath, readinessSince, codexDesktop = false, getConnectionPath }) {
+export function createNativeBackgroundAdapter({ host, sessionId, projectRoot, mainTranscriptPath, readinessSince, codexDesktop = false, getConnectionPath, codexHistory }) {
   const context = { sessionId, projectRoot, mainTranscriptPath }
   if (host === 'codex' && codexDesktop) {
-    const adapter = createCodexDesktopBackgroundAdapter({ ...context, readinessSince, getConnectionPath })
-    return { ...adapter, readReadiness: async () => capability(await adapter.readReadiness()) }
+    const legacy = createCodexDesktopBackgroundAdapter({ ...context, readinessSince, getConnectionPath })
+    const adapter = codexHistory ? createCodexHistoryBackgroundAdapter({ ...context, readinessSince, getConnectionPath, codexHistory }, legacy) : legacy
+    return { ...adapter, reviewerBindingInstruction: desktopReviewerBinding, readReadiness: async () => capability(await adapter.readReadiness()) }
   }
   if (host === 'workbuddy') return {
     readReadiness: async () => capability(await readWorkBuddyBackgroundReadiness({ ...context, readinessSince })),

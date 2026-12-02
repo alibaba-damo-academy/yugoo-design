@@ -25,13 +25,14 @@ who, in which situation, faces which need, seeks which result, through what
 core interaction, within which boundaries. This is reasoning that shapes the
 cards, not a required extra file, summary field or introductory questionnaire.
 
-Use 5W1H as lenses rather than six mandatory cards: who participates; what
-outcome matters; when and where the need arises; why the product is useful;
-and how the user achieves the result. Do not substitute internal architecture
-for the user's "how", or invent a motivation that the evidence cannot support.
-Group related evidence around a meaningful product question; order a new
-overview from purpose and users through the main scenario to scope. Source
-directory order must not become question order.
+For fragmented background, use [selective 5W1H and concrete situations](context-inquiry.md)
+when needed. When an outcome or UX layer is the actual gap, the
+[outcome-backtracking](outcome-backtracking.md) and [five-planes](five-planes.md)
+references offer alternative lenses. Read only the relevant method; no framework
+is a required questionnaire, saved hierarchy or completion gate. In reconstruction,
+use them only to interpret supported evidence under the boundary below, never to
+start an interview, redesign behavior or fabricate user intent. Ordinary new or
+substantially revised questions also use [question craft](question-craft.md).
 
 An initial broad overview should make the product understandable before adding
 incidental details. For an existing well-understood product or a narrow request,
@@ -68,7 +69,7 @@ replace the overview with component, SEO, billing or deployment inventories.
 
 Put a concise source-supported answer in `answer`. For a free-text question,
 keep source locations, observation versus supported inference and remaining
-limits with that answer; leave `detail` empty. A choice question may use its
+limits with that answer; omit `detail` when authoring a free-text question. A choice question may use its
 optional `detail` for those qualifications. Free text has no separate supplement
 input or historical supplement display.
 A supported interpretation may explain the overall product, but label it as
@@ -89,7 +90,7 @@ and explain conflicting source evidence without replacing their decisions.
 Before closing, read the cards as a whole: can a reader understand the product's
 purpose, intended users, main scenario and scope to the extent the source permits?
 Are later details supporting that account rather than displacing it? Check that
-free-text `detail` is empty, choice `detail` does not contain a verified answer
+new free-text questions omit `detail`, choice `detail` does not contain a verified answer
 missing from `answer`, unknowns remain honest, and each inference is supported.
 This is an Agent self-check,
 not a new validator or host gate.
@@ -175,16 +176,15 @@ it is not a planning queue, answer store or another lifecycle authority.
 The complete payload is an object whose `questions` value is a map from
 question ID to its question object, with optional `rounds` keyed by the saved
 round's decimal string. This synthetic example is not a user requirement or
-confirmation; the empty App basics answers below demonstrate an unanswered first panel:
+confirmation; it shows only the empty App basics definitions for an initial
+background overview. Add dynamic questions only for actual consequential gaps,
+not merely to accompany these definitions. For the complete shape of a choice
+question with an independent introduction, consult the
+[synthetic question example](question-example.json) when needed; its AI scenario
+is not a question to add to unrelated products.
 
 ```json
 {
-  "rounds": {
-    "0": {
-      "title": "AI 使用方式",
-      "description": "合成示例：澄清 AI 如何帮助用户完成当前任务。选项是待讨论的提案，不是已确认需求。"
-    }
-  },
   "questions": {
     "const_identity_needs": {
       "prompt": "使用时，需要知道是谁在操作吗？",
@@ -219,19 +219,6 @@ confirmation; the empty App basics answers below demonstrate an unanswered first
       ],
       "answer": "",
       "detail": ""
-    },
-    "ai_interaction_method": {
-      "prompt": "当前原型优先采用哪种方式让用户请求 AI 帮助？",
-      "kind": "single",
-      "choices": [
-        {"value": "button_trigger", "label": "点击操作按钮发起请求", "recommended": true},
-        {"value": "conversation_request", "label": "在对话中输入请求", "recommended": false}
-      ],
-      "answer": "",
-      "detail": "",
-      "multimodal_answer": [],
-      "round": 0,
-      "rejected": false
     }
   }
 }
@@ -246,13 +233,16 @@ forward into the complete canonical state without adding them to the new round.
 - `prompt` contains the question and the context or consequences needed to answer it. Put each complete option in `choices[].label` once; do not also enumerate those options in `prompt`.
   Before publishing, read the prompt together with each choice and check that every choice answers the same question about the same subject, scope and decision.
 - `value` is the stable selection token. `label` is visible text. Answers always store `value`, never a label, recommendation suffix, or invented internal token.
-- `single` stores one `value`; `multiple` stores comma-separated `value`s; `text` stores its complete free-text response in `answer`, has no choices and leaves `detail` empty. The answer, including useful qualifications, is read and edited in one place.
+- `single` stores one `value`; `multiple` stores comma-separated `value`s; `text` stores its complete free-text response in `answer`, has no choices and omits `detail` on creation. The answer, including useful qualifications, is read and edited in one place.
 - `recommended` is the only recommendation mechanism. Do not add a question-level `suggest` field or append `(推荐)` to stored labels.
-- Dynamic-card `round` controls the FE's round grouping; the latest round renders
-  first. Assign a nonnegative integer explicitly: use 0 for the first dynamic
-  round; when genuinely new topics need a later round, use one greater than the
-  greatest existing dynamic grouping value (normalize legacy values as below
-  for this calculation only). Do not rely on automatic write-time allocation.
+- Dynamic-card `round` is the saved grouping key; without an explicit saved
+  navigation order, greater values render first.
+  Numbered interviews use it for rounds; unnumbered organization uses the same
+  key for topics. Keep a follow-up in its existing topic when appropriate.
+  Assign a nonnegative integer explicitly for a genuinely new group: use 0
+  for the first, then one greater than the greatest existing dynamic grouping
+  value (normalize legacy values as below for this calculation only).
+  Do not rely on automatic write-time allocation.
   Missing legacy round values group as 0; the existing view clamps negative
   values to 0 and truncates fractions for grouping only. Preserve those saved
   values on unrelated edits rather than silently renumbering history. Fixed
@@ -282,9 +272,122 @@ forward into the complete canonical state without adding them to the new round.
   Do not persist a duplicate `is_answer` flag. Response
   presence does not establish user confirmation or resolve an unknown.
 
+### Sidebar organization and continuity
+
+Read the current request and the selected project's saved question organization.
+If the work starts as a numbered interview, retain its round presentation on
+continuation. If it starts as a one-time or thematic account without rounds,
+retain that organization and place follow-ups with the relevant topic. The
+Agent may choose or switch presentation from the user's input; explain a
+meaningful switch instead of changing the sidebar on every new message.
+Keep existing record IDs, answers, sources and grouping values. Regrouping
+requires a real organization change within the user's scope, not a display fix.
+
+The existing project-owned `panel.yaml` is the presentation authority:
+`ui.question_policy.numbered_rounds: true` retains round captions; `false`
+with authored `rounds_source` titles shows those topic titles alone. Supply a
+meaningful title for each visible topic; a missing title retains the shared
+fallback label. `round` and `rounds` remain the existing saved shape, without
+an additional mode field. Hiding captions does not change `history_readonly`.
+
+Apply a changed choice once through the main Agent's available, authorized
+project-definition maintenance path, then reuse the saved setting. Ordinary
+question JSON edits cannot change this Panel option. A scoped executor that
+cannot maintain project definitions passes the intended change to its caller;
+this guidance grants no extra write scope or dedicated switching API. Preserve
+the project's other Panel customizations and Kit identity. Library/default
+updates do not silently replace an existing project's definitions.
+
+### Saved names, order and parent topics
+
+Topic names remain in `rounds["<round>"].title`. Where the Panel declares that
+field editable, a manual rename updates that field and both navigation and
+the selected heading read the same draft. Do not copy it to another display
+name or edit the first question's `prompt` to change a fallback heading.
+Renaming a numbered interview changes its descriptive title, not its saved
+round key, chronology or historical-answer policy.
+
+Optional `round_order` is a string array of the original grouping keys, such as
+`["0", "2", "1"]`. It records reading order without renumbering questions or
+rounds. Preserve user-chosen positions on continuation and append genuinely
+new groups without rearranging the existing ones. Reading a legacy file does
+not create this array; the Panel writes it when the user actually reorders a
+group. Groups not yet included remain reachable through the existing fallback.
+
+An optional `rounds[key].parent` string refers to another existing grouping key
+when a thematic account has an explicit parent topic. Omission means a top-level
+topic. This is the single content-parent relationship; `round_order` orders
+siblings within each parent. Keep identities, question membership and unrelated
+metadata unchanged. Do not infer parentage from numbering, time, titles,
+adjacent rows or a new message. A group cannot contain itself or an ancestor.
+Existing missing or inconsistent references need a local explanation and
+repair, not hidden questions or a blocked native conversation.
+
+These optional fields are consumed only through the Panel's declared ordering
+and hierarchy bindings. A flat account remains flat when no relationship is
+saved. The shared sidebar's reorder operation changes sibling order only;
+changing topic parentage is a separate, content-level revision within the
+user's scope. Ordinary Save/Cancel governs names, order and question edits
+together. A visual move never changes which round is current or which answers
+are historical.
+
+### Topic hierarchy and follow-ups
+
+Apply this guidance when proposing a new thematic account or revising its
+organization within the user's scope. In reconstruction, preserve the observed
+organization and describe uncertainty; these recommendations do not authorize
+redesigning an existing product or rearranging the user's saved account.
+
+For forward design, keep the current task's core questions in the main list
+rather than moving them all into children and leaving an overview-only parent.
+Reuse existing questions; add children only for substantive deeper discussion
+under the shallow structure below, without prebuilt levels or fixed question counts.
+
+Choose the smallest useful addition from the decision the reader needs to make:
+
+| What has changed? | Where it belongs |
+| --- | --- |
+| New evidence, a correction or an example for the same judgment | Update the existing answer, retaining useful user wording and sources. |
+| Another independently answerable judgment within the same topic | Add a question to that topic. |
+| A more specific part of the parent with a coherent set of judgments worth finding and revisiting separately | Create a child topic. Its introduction should explain what it develops from the parent. |
+| An independent issue at the same level of abstraction | Create a sibling topic, keeping relevant cross-topic references. |
+
+A different role or a longer answer alone does not require a new topic. Ask
+whether the goal or decision has actually changed. A topic spanning several
+areas can stay at their shared level when it has no meaningful principal
+parent; do not duplicate its questions to make a tree appear complete. Parent
+and child express content organization, not automatic inheritance, execution
+order, business dependencies or user approval.
+
+Keep newly authored topic structures shallow: normally one or two topic levels,
+with a third only when it adds a distinct reading and decision purpose. Do not
+automatically generate a fourth topic level. Question cards are not another
+topic level, and there is no minimum number of questions per topic. At the
+third level, continue with useful questions in that topic or propose a clearer
+organization within the agreed scope. Preserve deeper existing material and
+its sources; this authoring guidance does not reject ordinary drafts, truncate
+saved content or constrain other Bundles' trees.
+
+For example, “how should we handle disagreement?” may be one complete question
+inside a collaboration topic. A short answer does not warrant an extra topic.
+A separate discussion of decision authority, competing goals and the effects
+of disagreement may deserve a child when those judgments matter now. Examples
+are not extra questions to add to every project. Detailed fields, states,
+permissions or operating steps still belong to their owning design facets;
+retain the product intent here unless the user explicitly locks a particular
+constraint in QA.
+
+A parent can retain its own questions as well as child topics. Read its own
+questions when selected; expanding its children does not combine the whole
+subtree into one answer list. After a useful child discussion, check whether
+the parent's understanding or choice changed and revise only the affected
+account, without copying all child answers into it. An interview round records
+when questions were asked; it is not automatically a parent or child topic.
+
 ### Independent round introductions
 
-For each new dynamic round, author `rounds["<round>"].title` and `description`
+For each new dynamic group, whether a topic or interview round, author
+`rounds["<round>"].title` and `description`
 as nonempty strings. The key is the actual saved round number's base-10 string
 (e.g. saved `round: 7` uses `rounds["7"]`, even when displayed as “第2轮”),
 not the consecutive display label, question ID or insertion index. The schema
@@ -299,8 +402,9 @@ a generated extract from it. Each question still has its own complete `prompt`,
 including the proposal, useful context and concrete decision when needed;
 round-level copy does not excuse an incomplete or ambiguous question.
 
-Only question membership determines round order, current round, answered counts
-and history protection. Metadata alone cannot create a pending round, force an
+Question membership determines the actual groups, current round, answered counts
+and history protection. Declared saved order and parentage organize their
+navigation without changing those meanings. Metadata alone cannot create a pending round, force an
 interview or count as an answer. Preserve all unrelated introductions, question
 IDs, prompts, answers, details, rejections and attachment references during a
 complete-state revision. Deleting or revising the first question must not derive

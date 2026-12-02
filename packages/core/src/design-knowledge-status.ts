@@ -227,18 +227,21 @@ export interface DesignReviewJournalFacts {
 /**
  * Derive per-profile review freshness from durable journal facts, overlaid
  * with the real scheduler loop phases. A profile is `completed` only when a
- * durable completion covers the latest Design change's revision AND commit;
+ * durable completion covers the latest Design change, or the owner proves
+ * its source evidence and actual inputs equivalent without changing that pin;
  * legacy journals without completion facts keep every profile honestly
  * `never-reviewed` (due once a reviewable change exists).
  * @param journal - folded journal facts of the conversation.
  * @param profiles - configured advisory profile ids.
  * @param loops - real runtime loop phases; only genuine loops appear.
+ * @param currentInputs - owner-proved equivalence for the same selected completion; false requires a new review.
  * @returns frozen per-profile statuses in the configured profile order.
  */
 export function deriveReviewStatuses(
   journal: DesignReviewJournalFacts,
   profiles: readonly string[],
   loops?: readonly DesignAdvisoryProfileRuntimeStatus[],
+  currentInputs?: ReadonlyMap<string, boolean>,
 ): readonly DesignReviewProfileStatusSnapshot[] {
   return Object.freeze(profiles.map((profile) => {
     const completion = journal.reviewCompletions.find((entry) => entry.profile === profile)
@@ -247,7 +250,8 @@ export function deriveReviewStatuses(
     if (change === undefined) review = 'no-design-yet'
     else if (change.commit === undefined) review = 'not-reviewable'
     else if (completion === undefined) review = 'never-reviewed'
-    else if (completion.designRevision >= change.journalRevision && completion.commit === change.commit) review = 'completed'
+    else if (currentInputs?.get(profile) === false) review = 'due'
+    else if ((completion.designRevision >= change.journalRevision && completion.commit === change.commit) || currentInputs?.get(profile) === true) review = 'completed'
     else review = 'due'
     const loop = loops?.find((entry) => entry.profile === profile)
     const runtime = loop !== undefined && loop.phase !== 'idle' ? loop.phase : undefined

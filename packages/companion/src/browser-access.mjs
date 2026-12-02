@@ -15,11 +15,16 @@ export function companionView(value, defaultView = 'full') {
   return value === 'panel-only' || value === 'design' ? 'panel-only' : 'full'
 }
 
+/** Qoder and Codex Desktop open the Panel beside the native conversation. */
+export function resolveHostPanelView({ host, codexDesktop } = {}) {
+  return codexDesktop === true || host === 'qoder' ? 'panel-only' : 'full'
+}
+
 // These are the shared UI's operations, not the native executor/tool surface.
 // Keep additions explicit, even when the existing dispatcher supports more.
 export const browserMethods = new Set([
   'info', 'readWorkspace', 'readConversation', 'readGraph', 'knowledgeStatus',
-  'queryKnowledge', 'readArtifact', 'readBinaryArtifact', 'readExecutionLog',
+  'queryKnowledge', 'retryResourceVerification', 'resolveMediaArtifact', 'readArtifact', 'readBinaryArtifact', 'readExecutionLog',
   'listSkills', 'listProjects', 'listAdvisories', 'readSettings', 'readReviewPolicy',
   'savePanel', 'retainAutoPanel', 'sendPrompt', 'decideAdvisory', 'updateSettings',
   'updateReviewPolicy', 'retryKnowledge', 'reloadKit',

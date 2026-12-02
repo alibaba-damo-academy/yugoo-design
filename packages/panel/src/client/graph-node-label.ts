@@ -46,14 +46,25 @@ function captions(manifest: PanelManifest, locale: string): Caption[] {
  * Core's sourceLabel is the same record caption with knowledge metadata removed.
  * A distinct label plus the exact schema/Panel binding proves a metadata caption.
  * Unmapped, ambiguous and older nodes retain their original labels. */
-export function graphNodeLabels(panels: Readonly<Record<string, { panelYaml?: string }>> | undefined, locale: string): GraphNodeLabel {
-  const byOwner = new Map<string, Caption[]>()
+export function graphNodeLabels(panels: Readonly<Record<string, { panelYaml?: string }>> | undefined, locale: string, ownerLabels?: Readonly<Record<string, string>>): GraphNodeLabel {
+  const byOwner = new Map<string, Caption[]>(), recordPaths = new Map<string, string[][]>()
   for (const [owner, panel] of Object.entries(panels ?? {})) {
     if (!panel.panelYaml) continue
-    try { byOwner.set(owner, captions(parsePanelManifest(panel.panelYaml), locale)) }
+    try {
+      const manifest = parsePanelManifest(panel.panelYaml)
+      byOwner.set(owner, captions(manifest, locale))
+      recordPaths.set(owner, manifest.sections.filter(section => !section.fields_path)
+        .map(section => [...properties(sectionBindingOf(manifest, section.id).recordsPath), '*']))
+    }
     catch { /* A broken optional Panel definition must not hide the source graph. */ }
   }
   return node => {
+    // A root file container is not its first descendant's business record.
+    if (node.record && node.contentKind === 'container' && node.pointer === '')
+      return `${ownerLabels?.[node.owner] ?? node.sourcePanel ?? node.previewSourcePanel ?? node.owner} · ${node.file.split('/').pop() || node.file}`
+    const schemaPath = typeof node.schemaPointer === 'string' ? pointerPath(node.schemaPointer) : []
+    if (node.contentKind === 'unit' && readable(node.sourceLabel) && (recordPaths.get(node.owner) ?? []).some(path =>
+      path.length === schemaPath.length && path.every((key, index) => key === '*' ? schemaPath[index] === 'value' || schemaPath[index] === 'items' : key === schemaPath[index]))) return node.sourceLabel
     if (!node.contentKind || typeof node.schemaPointer !== 'string' || !node.sourceLabel || node.sourceLabel === node.label) return node.label
     const path = pointerPath(node.schemaPointer)
     const targets = new Set<string>()

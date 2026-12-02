@@ -51,13 +51,59 @@ const context = `${JSON.stringify({ state, preview_file: 'design_style/preview_w
 const validated = run('validate-preview-file', `${context}${html}`)
 assert.equal(validated.status, 0, validated.stderr || validated.stdout)
 assert.equal(JSON.parse(validated.stdout).valid, true)
-assert.equal(run('validate-preview-file', `${context}${html.replace('var(--ds-radius)', '8px')}`).status, 1)
+// A margin can position content beside a fixed shell, including shorthand and
+// computed equivalents. Its spelling cannot prove a visual-token violation.
+for (const offset of [
+  'margin-left:240px',
+  'margin:0 0 0 240px',
+  'margin-inline-start:240px',
+  'margin-left:-240px',
+  'margin-top:4rem',
+  'margin-left:calc(240px + 1rem)',
+  'margin-left:var(--shell-sidebar-width)',
+  'margin:18px', // A literal margin alone still needs contextual design review.
+]) {
+  const structuralPreview = html.replace('</head>', `<style>:root{--shell-sidebar-width:240px}.shell{width:240px}.content{${offset}}</style></head>`)
+  const result = run('validate-preview-file', `${context}${structuralPreview}`)
+  assert.equal(result.status, 0, `${offset}: ${result.stderr || result.stdout}`)
+}
+// Counts (including repeated or unused declarations) do not prove token fidelity.
+for (const count of [0, 1, 4, 5]) {
+  const css = Array.from({ length: count }, (_, i) => `.s${i}{color:var(--ds-primary)}`).join('')
+  const sparse = `<html><head><link rel="stylesheet" href="./tokens.css"><style>${css}</style></head><body>Preview</body></html>`
+  assert.equal(run('validate-preview-file', context + sparse).status, 0, `legal references: ${count}`)
+}
+const undefinedResult = run('validate-preview-file', context + html.replace('var(--ds-radius)', 'var(--ds-not-defined)'))
+assert.equal(undefinedResult.status, 1)
+assert.match(undefinedResult.stdout, /references undefined tokens: --ds-not-defined/)
+for (const [candidate, diagnostic] of [
+  [html.replace('<link rel="stylesheet" href="./tokens.css">', ''), /must link \.\/tokens\.css/],
+  [html.replace('</head>', '<style>:root{--ds-text:black}</style></head>'), /must not redeclare canonical/],
+]) {
+  const rejected = run('validate-preview-file', context + candidate)
+  assert.equal(rejected.status, 1)
+  assert.match(rejected.stdout, diagnostic)
+}
+// Exercise the raw-radius diagnostic itself, independently of reference counts.
+const rawRadius = run('validate-preview-file', context + html.replace('</head>', '<style>body{border-radius:8px}</style></head>'))
+assert.equal(rawRadius.status, 1)
+assert.match(rawRadius.stdout, /bypasses tokens with raw radii/)
 const rawPreview = html.replace('</head>', '<style>.bad{padding:12px;margin:18px;font-size:20px;line-height:1.4;border-radius:10px}</style></head>')
 const rawResult = run('validate-preview-file', `${context}${rawPreview}`)
 assert.equal(rawResult.status, 1)
 const rawMessages = JSON.parse(rawResult.stdout).diagnostics.join('\n')
-assert.match(rawMessages, /padding: 12px; margin: 18px/)
+assert.match(rawMessages, /padding: 12px/)
 assert.match(rawMessages, /font-size: 20px/)
+for (const [declaration, diagnostic] of [
+  ['color:#123456', /raw colors: color: #123456/],
+  ['padding-left:12px', /raw spacing: padding-left: 12px/],
+  ['gap:18px', /raw spacing: gap: 18px/],
+]) {
+  const rawWithOffset = html.replace('</head>', `<style>.content{margin-left:240px;${declaration}}</style></head>`)
+  const result = run('validate-preview-file', `${context}${rawWithOffset}`)
+  assert.equal(result.status, 1, declaration)
+  assert.match(JSON.parse(result.stdout).diagnostics.join('\n'), diagnostic)
+}
 const invalidAuthority = structuredClone(state)
 invalidAuthority.config.brand.mark_svg = 'not svg'
 invalidAuthority.config.icons.navigation_search.svg = 'not svg'

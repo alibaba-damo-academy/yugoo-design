@@ -195,10 +195,16 @@ preserves the project policy without a foreground or second-model fallback.
 For desktop multi-agent v2 opaque input, assignment also admits an actual native
 `design_read_review` completion from that child's first turn. Its exact
 server-owned connection path, argument/response review ID and native timing must
-match; another review, foreign service or failed tool result cannot prove it.
-Readable conflicting assignment text still rejects the binding. A Reviewer that
-yields for binding is resumed once after that same child is bound; its own result
-submission establishes publication. Domain review diagnostics remain distinct
+match, and the response must contain the full prompt, schema and pinned input.
+An omitted view or explicit `view: "full"` can prove that read; `view: "status"`
+or an incomplete receipt cannot. Later compact binding/freshness reads do not
+invalidate an earlier full read. Another review, foreign service or failed tool
+result cannot prove it.
+Readable conflicting assignment text still rejects the binding. The parent forwards each actual spawn locator to its reviewer
+as soon as the host returns it, unless the reviewer already receives its own exact
+locator from the host. After reading its request, the reviewer uses
+that locator to bind and submit its own result while the parent continues.
+A successful submission receipt establishes publication. Domain review diagnostics remain distinct
 from MCP tool failure and retain the shared status/currency checks.
 
 The server build includes the bridge entry. Native plugin registration/loading,

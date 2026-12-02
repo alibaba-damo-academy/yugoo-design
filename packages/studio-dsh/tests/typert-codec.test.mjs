@@ -13,7 +13,7 @@ function codecs(contribution) {
 }
 
 test('Core and Studio share their strict factories between Host and Client', () => {
-  for (const [remote, host, expectedCount] of [[core, coreHost, 55], [studio, studioHost, 21]]) {
+  for (const [remote, host, expectedCount] of [[core, coreHost, 60], [studio, studioHost, 21]]) {
     assert.equal(host.package, remote.package)
     const expectedInvocations = remote === studio
       ? [...studio.descriptors, ...STUDIO_AUTHORING_REMOTE.descriptors] : remote.descriptors

@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import ts from 'typescript'
 import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
@@ -30,6 +32,7 @@ import { Button } from '../src/client/ported/ui/button.tsx'
 import { DesignWorkspacePreferenceControls } from '../src/client/workspace-preferences.tsx'
 import { GraphCameraTools } from '../src/client/graph-canvas-presentation.tsx'
 import { Settings2, X } from 'lucide-react'
+import { ExecutionLogMessage, ExecutionRollingLog } from '../src/client/execution-rolling-log.tsx'
 
 test('workspace and graph actions share 16px glyphs inside unchanged 32px targets', async () => {
   const browser = await chromium.launch({ headless: true })
@@ -1823,5 +1826,99 @@ test('shared footer and controls keep semantic colors with either native provide
     }
     assert.notEqual(colors['panel-first/light'], colors['panel-first/dark'])
     assert.equal(colors['panel-first/dark'], colors['provider-first/dark'])
+  } finally { await browser.close() }
+})
+
+
+test('execution messages and Producer conversation logs keep Markdown readable in both themes', async () => {
+  const require = createRequire(import.meta.url)
+  const { build } = await import(pathToFileURL(createRequire(require.resolve('tsx')).resolve('esbuild')).href)
+  // Mount the real reader as well: static markup only covers its preparing shell,
+  // not the timestamp, activity, error and Markdown rows loaded by its effect.
+  const { outputFiles } = await build({
+    stdin: { resolveDir: fileURLToPath(new URL('./', import.meta.url)), loader: 'tsx', contents: `
+      import React from 'react'; import { createRoot } from 'react-dom/client';
+      import { ExecutionRollingLog } from '../src/client/execution-rolling-log.tsx';
+      const snapshot = {found:true,reset:true,revision:'theme',entries:[
+        {seq:1,timestamp:1,eventType:'message',message:'Result: \`ecc049f1\` **15/15 通过**'},
+        {seq:2,timestamp:2,eventType:'error',message:'Read failed; original input retained'},
+        {seq:3,timestamp:3,eventType:'fetch',message:'Read source',url:'https://example.com/evidence'},
+      ]};
+      createRoot(document.getElementById('mounted-log')).render(<ExecutionRollingLog runId="loaded-theme"
+        active presentation="conversation" readExecutionLog={async()=>snapshot}/>);
+    ` },
+    bundle: true, write: false, platform: 'browser', format: 'iife', jsx: 'automatic',
+    define: { 'process.env.NODE_ENV': '"production"' }, logLevel: 'silent',
+  })
+  const browser = await chromium.launch({ headless: true })
+  try {
+    const page = await browser.newPage()
+    // This local rendering check needs no remote font or other network resource.
+    await page.route('**/*', route => route.abort())
+    const css = await readFile(new URL('../src/client/generated/design.tw.css', import.meta.url), 'utf8')
+    // This is the short inline-code / strong combination missed by bubble-only
+    // checks. Render the real shared Markdown owner, including its other styles.
+    const message = ['Commit `ecc049f1`: **15/15 通过**', '', '```js', 'const result = "saved"', '```', '',
+      '> Quoted evidence', '', '[Source](https://example.com/evidence)', '', '<script>unsafe()</script>'].join('\n')
+    const html = renderToStaticMarkup(createElement('div', { className: 'dsh-design-root',
+      style: { background: 'var(--ds-bg-white)', color: 'var(--ds-text-primary)', padding: 16 } },
+      createElement(ExecutionLogMessage, { message }),
+      createElement(ExecutionRollingLog, { runId: 'theme-regression', active: true, presentation: 'conversation',
+        readExecutionLog: async () => ({ found: false }) }),
+      createElement('div', { id: 'mounted-log' })))
+    for (const scheme of ['light', 'dark']) {
+      await page.setContent(`<style>${css}</style>${html}`)
+      await page.addScriptTag({ content: outputFiles[0].text })
+      await page.locator('#mounted-log .dsh-execution-log-markdown code').waitFor()
+      await page.evaluate(value => { document.documentElement.style.colorScheme = value }, scheme)
+      const colors = await page.evaluate(() => {
+        const context = document.createElement('canvas').getContext('2d')
+        const rgba = value => {
+          context.clearRect(0, 0, 1, 1); context.fillStyle = value; context.fillRect(0, 0, 1, 1)
+          return [...context.getImageData(0, 0, 1, 1).data].map((x, i) => i === 3 ? x / 255 : x)
+        }
+        const over = (foreground, background) => foreground.slice(0, 3).map((x, i) => x * foreground[3] + background[i] * (1 - foreground[3]))
+        const background = node => {
+          if (!node) return [255, 255, 255]
+          return over(rgba(getComputedStyle(node).backgroundColor), background(node.parentElement))
+        }
+        const luminance = rgb => rgb.map(x => x / 255).map(x => x <= .04045 ? x / 12.92 : ((x + .055) / 1.055) ** 2.4)
+          .reduce((sum, x, i) => sum + x * [.2126, .7152, .0722][i], 0)
+        return ['.dsh-execution-log-markdown p > code', '.dsh-execution-log-markdown strong',
+          '.dsh-execution-log-markdown pre', '.dsh-execution-log-markdown pre code',
+          '.dsh-execution-log-markdown blockquote', '.dsh-execution-log-markdown a',
+          '[data-execution-log="producer"]', '.dsh-execution-log-toggle',
+          '[data-execution-log="producer"] > div',
+          '#mounted-log [data-execution-log] > div > div > span:nth-child(2)',
+          '#mounted-log [data-execution-log] > div > div:nth-child(2) > div',
+          '#mounted-log [data-execution-log] > div > div:nth-child(3) > div',
+          '#mounted-log .dsh-execution-log-markdown code',
+          '#mounted-log .dsh-execution-log-markdown strong'].map(selector => {
+          const node = document.querySelector(selector)
+          if (!node) throw Error(`Missing real component element: ${selector}`)
+          const bg = background(node), text = over(rgba(getComputedStyle(node).color), bg)
+          const a = luminance(bg), b = luminance(text)
+          return { selector, background: bg, contrast: (Math.max(a, b) + .05) / (Math.min(a, b) + .05) }
+        })
+      })
+      for (const color of colors) {
+        assert.ok(color.contrast >= 4.5, `${scheme}/${color.selector}: readable foreground/background pair (${color.contrast})`)
+        if (scheme === 'dark') assert.ok(Math.max(...color.background) < 128,
+          `${color.selector}: the actual dark surface must not contain a light block`)
+      }
+      assert.equal(await page.locator('.dsh-execution-log-markdown p > code').first().textContent(), 'ecc049f1')
+      assert.equal(await page.locator('.dsh-execution-log-markdown strong').first().textContent(), '15/15 通过')
+      assert.equal(await page.locator('.dsh-execution-log-markdown script').count(), 0)
+      assert.equal(await page.locator('.dsh-execution-log-markdown a').first().getAttribute('rel'), 'noopener noreferrer')
+      await page.locator('#mounted-log .dsh-execution-log-toggle').click()
+      assert.equal(await page.locator('#mounted-log .dsh-execution-log-toggle').getAttribute('aria-expanded'), 'false')
+      await page.locator('#mounted-log .dsh-execution-log-toggle').click()
+      assert.match(await page.locator('#mounted-log').textContent(), /Read failed; original input retained/)
+      if (process.env.PANEL_THEME_EVIDENCE_DIR) {
+        await page.screenshot({ path: join(process.env.PANEL_THEME_EVIDENCE_DIR, `shared-${scheme}.png`) })
+        await writeFile(join(process.env.PANEL_THEME_EVIDENCE_DIR, `shared-${scheme}.html`), await page.content())
+        await writeFile(join(process.env.PANEL_THEME_EVIDENCE_DIR, `shared-${scheme}.json`), JSON.stringify(colors, null, 2))
+      }
+    }
   } finally { await browser.close() }
 })

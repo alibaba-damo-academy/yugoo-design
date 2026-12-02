@@ -11,13 +11,16 @@ import { notificationErrorResponse } from './notification-delivery.mjs'
 import { openCompanionProject } from './project.mjs'
 import { startCompanion } from './server.mjs'
 import { startStandaloneCompanion } from './cli-lifecycle.mjs'
+import { resolveHostPanelView } from './browser-access.mjs'
+import { openPanelTarget } from './panel-entry-url.mjs'
 import { companionKnowledgeRuntimeUrl, loadCompanionKnowledgeRuntime } from './knowledge.mjs'
 import { requireThreadId } from './codex-connection.mjs'
 import { runCompanionCommand } from './project-commands.mjs'
 import { startDesignMcp } from './mcp.mjs'
 import { resolveCodexMainTranscript } from './native-run-resolution.mjs'
 import { createClaudeTranscript } from './claude-transcript.mjs'
-import { validateSkillDesign } from '../../core/lib/index.js'
+import { validateSkillDesign, readRegularFileBounded } from '../../core/lib/index.js'
+import { inspectMediaEvidence } from './media-review-evidence.mjs'
 
 const HELP = `Design System companion (Codex / Qoder CLI / Claude Code)
   node scripts/design.mjs command --input "new My Project" --host codex --thread EXACT_NATIVE_SESSION_ID
@@ -29,6 +32,7 @@ const HELP = `Design System companion (Codex / Qoder CLI / Claude Code)
   Add --codex-desktop-native-bundles only for the current Host's native attached Producer/Worker route; each actual run is verified independently.
   This explicit preview uses the current executor thread and supplied desktop pipe, with no CLI queue fallback.
   node scripts/design.mjs call --connection /absolute/connection.json --request /absolute/request.json [--full-response]
+  node scripts/design.mjs inspect-media --project /absolute/project --request /absolute/selectors.json [--media-decoder /absolute/ffmpeg] [--state-root /private/derived-state]
   node scripts/design.mjs mcp
 
 QwenWork defaults to verified desktop user input and requires an already enabled
@@ -66,12 +70,13 @@ export async function main(args = process.argv.slice(2)) {
     'allow-embedding-download': { type: 'boolean' }, 'disable-embedding': { type: 'boolean' },
     'embedding-cache': { type: 'string' },
     connection: { type: 'string' }, request: { type: 'string' }, 'full-response': { type: 'boolean' },
+    'media-decoder': { type: 'string' },
     'codex-remote': { type: 'string' }, 'codex-desktop': { type: 'boolean' }, 'codex-desktop-native-bundles': { type: 'boolean' }, 'qwenwork-desktop': { type: 'boolean' }, 'qwenwork-events-only': { type: 'boolean' },
     input: { type: 'string' }, host: { type: 'string' }, 'projects-root': { type: 'string' }, 'host-cwd': { type: 'string' },
   } })
   if (values.help || !positionals.length) { console.log(HELP); return }
   const [command] = positionals
-  if (positionals.length !== 1 || !['command', 'inspect', 'validate', 'serve', 'call', 'mcp'].includes(command)) throw new Error('Unknown command. Use --help.')
+  if (positionals.length !== 1 || !['command', 'inspect', 'inspect-media', 'validate', 'serve', 'call', 'mcp'].includes(command)) throw new Error('Unknown command. Use --help.')
   if (command === 'mcp') {
     await startDesignMcp({ commandOptions: {
       ...(values['state-root'] ? { stateRoot: resolve(values['state-root']) } : {}),
@@ -128,7 +133,7 @@ export async function main(args = process.argv.slice(2)) {
       start: ({ loadRuntime }) => startCompanion({ ...options, host, threadId: requireThreadId(values.thread), port,
       knowledgeRuntime: loadRuntime,
       browserAccess: values['browser-access'],
-      browserDefaultView: values['codex-desktop'] ? 'panel-only' : 'full',
+      browserDefaultView: resolveHostPanelView({ host, codexDesktop: values['codex-desktop'] }),
       codexRemote: values['codex-remote'], codexDesktop: values['codex-desktop'], qwenworkDesktop: values['qwenwork-desktop'], qwenworkEventsOnly: values['qwenwork-events-only'],
       codexDesktopNativeBundles: values['codex-desktop-native-bundles'],
       statusEntryPath: join(pluginRoot, 'scripts/design.mjs'),
@@ -139,13 +144,15 @@ export async function main(args = process.argv.slice(2)) {
       nativeCwd, transcriptPath,
       staticRoot: join(pluginRoot, 'web'), indexPath: join(pluginRoot, 'web/index.html'),
     }) })
+    const openPanel = openPanelTarget({ url: server.url, host, codexDesktop: values['codex-desktop'] })
     console.log(JSON.stringify({ url: server.url, browserAccess: server.browserAccess, connection: server.connectionPath, project: options.projectRoot, thread: values.thread,
       host, ...(server.inputMode ? { inputMode: server.inputMode } : {}),
       ...(values['codex-desktop'] ? { desktopBridge: {
         entry: join(pluginRoot, 'scripts/codex-desktop-bridge.mjs'),
         args: ['--connection', server.connectionPath], cwd: nativeCwd,
         launch: 'Directly through the current host command tool, using the selected desktop bundled Node; never spawn from Companion or MCP.',
-      }, openPanel: { target: { type: 'browser', url: server.url + '?view=panel-only' }, placement: 'right' } } : {}),
+      } } : {}),
+      ...(openPanel ? { openPanel } : {}),
       capabilities: ['live-files', 'panel-save', host === 'codex' ? values['codex-desktop'] ? 'codex-desktop-message-submission' : 'codex-queue' : server.inputMode === 'desktop' ? 'qwenwork-desktop-user-input' : `${host}-native-hooks`, ...(!values['codex-desktop'] || values['codex-desktop-native-bundles'] ? ['native-run-binding', 'worker-logs', 'background-review-results'] : []), ...(values['background-reviews'] ? ['managed-background-reviews'] : []), ...(transcriptPath ? ['recorded-conversation'] : [])],
       ...(server.inputMode === 'events-only' ? { inputWarning: 'Event-only mode: Hook receipt is not user-input acceptance; automatic conversation continuation is unavailable.' } : {}),
       unavailable: ['project-switching', ...(host !== 'codex' || values['codex-desktop'] ? ['managed-background-reviews'] : []), ...(values['codex-desktop'] && !values['codex-desktop-native-bundles'] ? ['native-subagents', 'native-workers'] : [])],
@@ -160,6 +167,17 @@ export async function main(args = process.argv.slice(2)) {
   const project = await openCompanionProject({ ...options, connection: {
     threadId: 'read-only-inspection', send: async () => { throw new Error('Read-only command has no Codex conversation.') },
   } })
+  if (command === 'inspect-media') {
+    try {
+      if (!values.request) throw Error('--request must contain exact project/checkpoint/path pins and bounded frames/audio selectors')
+      const bytes = await readRegularFileBounded(values.request,16*1024)
+      if (!bytes) throw Error('Media selectors file unavailable')
+      const result = await inspectMediaEvidence({ project, request:JSON.parse(bytes.toString('utf8')), stateRoot,
+        decoder:values['media-decoder'], signal:AbortSignal.timeout(120000) })
+      console.log(JSON.stringify(result,null,2))
+    } finally { project.closeReads() }
+    return
+  }
   if (command === 'inspect') {
     const workspace = await project.readWorkspace()
     console.log(JSON.stringify({ project: project.project.metadata, designFiles: project.project.designFilesRoot,

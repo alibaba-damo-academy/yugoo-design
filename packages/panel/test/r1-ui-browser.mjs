@@ -104,9 +104,12 @@ try {
       return { width, scroll: table.scrollWidth, client: table.clientWidth,
         tableContained: table.getBoundingClientRect().right <= document.querySelector('#panel-frame').getBoundingClientRect().right + 1,
         sourceContained: source.getBoundingClientRect().right <= header.getBoundingClientRect().right + 1,
-        inputFont: getComputedStyle(table.querySelector('input')).fontSize,
+        inputFont: getComputedStyle(table.querySelector('textarea')).fontSize,
         navigationContained: document.querySelector('.dsh-panel-workspace-tree').getBoundingClientRect().right <= document.querySelector('#panel-frame').getBoundingClientRect().right + 1,
-        cellsFit: [...table.querySelectorAll('input:not([type=checkbox])')].every(input => input.getBoundingClientRect().right <= input.closest('td').getBoundingClientRect().right + 1),
+        cellsFit: [...table.querySelectorAll('td .dsh-design-field-input')].every(control => {
+          const cell = control.closest('td').getBoundingClientRect(), field = control.getBoundingClientRect()
+          return field.left >= cell.left - 1 && field.right <= cell.right + 1
+        }),
         overflow: document.documentElement.scrollWidth > innerWidth }
     }, width)
     assert.ok(geometry.tableContained && geometry.sourceContained && !geometry.overflow, JSON.stringify(geometry))
@@ -116,7 +119,7 @@ try {
     if (width < 600) assert.ok(geometry.scroll > geometry.client, JSON.stringify(geometry))
     if (evidence) await page.screenshot({ path: join(evidence, `roles-${width}.png`) })
   }
-  await page.locator('[data-field=capability] input').fill('Edited synthetic capability')
+  await page.locator('[data-field=capability] textarea').fill('Edited synthetic capability')
   assert.equal(await page.evaluate(() => window.r1UI.data.roles.policies['AP-001'].capability), 'Edited synthetic capability')
   await page.locator('[aria-label="Source role"]').focus(); await page.keyboard.press('Enter')
   await page.locator('[role=option]').first().waitFor()
@@ -145,7 +148,7 @@ try {
   const enlarged = await page.locator('.dsh-design-record-header').evaluate(el => ({ client: el.clientHeight, scroll: el.scrollHeight }))
   assert.ok(enlarged.scroll <= enlarged.client + 1, JSON.stringify(enlarged))
   assert.equal(await page.locator('.dsh-record-parent-inline [role=combobox]').isVisible(), true)
-  await page.locator('[data-field=capability] input').fill('Enlarged synthetic field')
+  await page.locator('[data-field=capability] textarea').fill('Enlarged synthetic field')
   assert.equal(await page.evaluate(() => window.r1UI.data.roles.policies['AP-001'].capability), 'Enlarged synthetic field')
   if (evidence) await page.screenshot({ path: join(evidence, 'roles-enlarged-360.png') })
   assert.deepEqual(errors, [])

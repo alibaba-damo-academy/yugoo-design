@@ -72,21 +72,23 @@ test('only the canonical scoped aggregate receives the selected target scope onc
 test('Core archives retain the optional modern Host executor independently of source-build omission', async () => {
   const report = createNpmCandidates(await registrySources(), registryOptions)
   const core = report.candidates['dsh-design-core'], peer = '@deepseek-ai/dsh-tool-executor-native'
-  assert.equal(core.peerDependencies[peer], '0.2.2-rc.3')
+  assert.ok(satisfies('0.2.2-rc.3', core.peerDependencies[peer]), 'npm accepts the installed executor prerelease')
   assert.equal(core.peerDependenciesMeta[peer].optional, true)
   assert.equal(core.dependencies?.[peer], undefined)
   assert.equal(core.devDependencies?.[peer], undefined)
-  // DSH's installer uses engines.dsh as the Host boundary; otherwise it treats
-  // even optional DSH peers as requirements on the Host's own version.
+  // Modern DSH checks engines.dsh. Legacy DSH compares every DSH peer,
+  // including optional providers, with the running Host version.
   const hostRange = core.engines.dsh
-  for (const version of ['0.2.0-rc.2', '0.2.1-rc.3', '0.2.2-rc.3']) {
+  for (const version of ['0.1.7-alpha.1', '0.1.7-rc.2', '0.1.9', '0.2.0-rc.1', '0.2.0-rc.2', '0.2.0', '0.2.1-alpha.1', '0.2.1-rc.2', '0.2.1-rc.3', '0.2.2-rc.3', '0.2.3-alpha.1']) {
     assert.equal(satisfies(version, hostRange, { includePrerelease: true }), true)
+    for (const [name, range] of Object.entries(core.peerDependencies)) {
+      if (name.startsWith('@deepseek-ai/dsh-')) assert.ok(satisfies(version, range, { includePrerelease: true }), name)
+    }
   }
-  for (const version of ['0.1.9', '0.2.0-rc.1', '0.3.0', '1.0.0']) {
+  for (const version of ['0.1.6-alpha.2', '0.1.6', '0.1.7-alpha.0', '0.3.0-rc.1', '0.3.0', '1.0.0']) {
     assert.equal(satisfies(version, hostRange, { includePrerelease: true }), false)
   }
-  assert.equal(satisfies('0.2.1-rc.3', core.peerDependencies[peer]), false,
-    'Host compatibility must not broaden the actual optional provider API range')
+  assert.equal(satisfies('0.3.0', core.peerDependencies[peer]), false)
 })
 
 test('registry Ladybug stays an exact external dependency without a vendor publication candidate', async () => {

@@ -219,7 +219,7 @@ command result; redirect stdout to an artifact only when that operation returns
 artifact bytes. Companion shell calls do not add DSH's structured `script_io`
 metadata or its script-side output-target checks.
 
-Model-facing MCP and CLI `call` responses are compact views, not new authorities.
+Model-facing MCP and CLI `call` responses are compact views, not new authorities. The main Agent's `design_list_bundles` discovery result includes the active Kit's `runMode` and shared `interactionGuidance`, once alongside its catalog. DSH consumes the same Core guidance; Companion does not copy DSH's selector IDs or execution APIs. The guidance keeps handoffs local to their Bundle, lets new user instructions change direction, and ranks relevant gaps, project revisits, advice and scenes without reserved source slots.
 Status carries one full assessment under `services.ust.assessment` and one review
 list, without conversation history or canonical Design Files. Execution attempts
 retain their identities, phases, diagnostics and commit/artifact receipts; nested
@@ -469,6 +469,19 @@ missing. A new project's initial Kit reads the current library closure.
   Companion does not start a daemon or restart the host. Once queue insertion
   has been attempted, a lost or invalid receipt remains unknown and is never
   automatically retried.
+- The conversation composer shows a send receipt and a separate **Message
+  delivery** area. Delivery and Agent reception are distinct: Codex `queued`
+  remains pending until the exact native user-message `clientId` appears in the
+  original conversation. A missing queue entry alone does not prove reception.
+  Claude Code and Qoder report **Host received** after their native Hook receipt;
+  Agent reception remains unconfirmed where the Host exposes no matching receipt.
+  Status reads never resubmit input. The display reuses native queued items after
+  reconnecting; it is not another durable outbox or completion log.
+  CLI messages keep the actual project, files, Kit, access and exact connection,
+  plus a compact native-execution reminder and CLI status access when needed.
+  Installed Skills retain the detailed Bundle, U/S/T and GRA methods. Saved-file
+  diffs, assessment context and Studio authoring instructions remain attached
+  when relevant.
 - A failed notification leaves the file save intact. The notification
   action can be used after checking the original conversation; it does not
   rewrite files. There are no automatic delivery retries.
@@ -502,13 +515,37 @@ missing. A new project's initial Kit reads the current library closure.
   not wait for project, Panel or knowledge reads. Workspace/tool reads retain
   their full projections. The reader keeps an incremental offset and at most 200
   rows from after that boundary.
+  Native compaction and other unobserved envelopes are discarded incrementally
+  before their payload is buffered or parsed. They can contain a complete model
+  context and are not displayed conversation records. Their size must not clear
+  existing rows, reset the session cursor or replay the design conversation.
+  The bounded read size and limits for observed records remain independent.
   This is a retention ceiling, not a request to synchronize 200 historical turns.
   If native metadata is initially unavailable, the UI reports a pending boundary;
   messages before the first verifiable boundary are not guaranteed to be included.
-- Public summaries and Markdown messages are shown with top-level tool entries,
-  not tool parameters/results or raw reasoning. Turn status is explicitly a
+- Public summaries and Markdown messages are shown alongside collapsed tool entries.
+  Each tool entry can expand its native arguments and result. Command entries
+  include a short command summary and show the original command, working
+  directory, exit code and output when the Host records them. Missing arguments
+  or results are identified explicitly; long details scroll without replacing
+  the native record. Structured command argv is formatted only in the summary;
+  expanded details retain the original value. Results without an observed call
+  wait for the same native call ID instead of creating unrelated tool entries.
+  Native question controls retain their existing bounded question projection;
+  their private answers are not repeated as generic tool results.
+  Tool details stay separate from ordinary message text and
+  internal evidence metadata. Raw reasoning is not displayed. Turn status is explicitly a
   **recent recorded event**, not process liveness. API disconnect shows unknown
   while retaining the last received rows; successful polling restores the view.
+
+The source regression for bounded-history identity is run from the repository root:
+
+```sh
+TSX_TSCONFIG_PATH=packages/studio-ui/tsconfig.json node --import tsx --test-force-exit --test packages/companion/test/conversation-retention.test.mjs
+```
+
+It reuses the Panel's existing test DOM and React 18 dependencies. Browser layout,
+native output scrolling and Host delivery are verified separately.
 
 Adapter tests must distinguish simulated transport from actual native conversation delivery. Verify the acquired host version, project binding, durable save and Agent consumption separately.
 
@@ -1730,6 +1767,90 @@ bounded existing disposition records; rejection does not expire automatically or
 forbid findings supported by new evidence. Exact repeated evidence/actions are
 suppressed at the shared journal boundary; semantic similarity is not a discard rule.
 
+Native paginated readiness and new-child verification inspect recent parent
+pages through the exact current-service launch and concurrency proof. A long
+still-open Host turn does not require replaying its entire earlier prefix.
+Early completion requires positive native identity, lineage and time evidence;
+it never means the unread history is absent or verified. Missing proof, malformed
+pages and existing read budgets remain explicit failures. Child consumption and
+reviewer observations still require their complete bounded native history. A
+parent item-window limit without current-service proof keeps dispatch unverified
+but offers the existing content-free fresh readiness probe. It does not launch
+or retry that probe automatically, certify old READY text, or bypass child
+identity, time, successful request consumption or other source failures.
+
+Light/standard preparation can discover related original-source locators through
+the existing pinned Knowledge query, independently of receipt reuse. It locates
+source seeds, incident relationships and necessary endpoints in separate bounded
+queries rather than traversing the captured first page as a whole graph. Light
+uses direct file references; standard also labels semantic/Agent candidates.
+The complete locator block, including its guidance, stays within the existing
+32 KiB Knowledge UTF-8 budget. Oversized entries are omitted intact with partial
+coverage; file references take priority and later short entries remain eligible.
+Only current validated historical raw reads may be preloaded. Unread paths and
+JSON pointers remain locators for ordinary source reading; partial, unavailable
+or empty discovery does not establish missing dependencies or block a review.
+
+Companion additionally budgets optional locators and revalidated excerpts against
+a 48 KiB target for the complete serialized initial MCP text response, including
+JSON escaping, methods, schema, pins and guidance. Locators take priority; only
+complete source ranges that fit are preloaded and counted as hits. Omitted ranges
+remain available through ordinary pinned reads. This target is not a universal
+Host limit: required methods, schema and input are never cut or refused to meet
+it, even when they alone exceed the target. Receipt reuse on/off retains the
+same locator selection before optional raw input is considered.
+
+Reviewers initially call `design_read_review` with its default/full view to
+consume the complete method, schema and pinned input themselves. Later
+`view: "status"` reads return only lifecycle, revision/pins, current changed and
+superseded flags, and the registered `nativeRun`. They neither preload evidence
+nor qualify as initial request consumption. An explicit full read remains
+available for recovery; stale status never triggers a hidden full response.
+Existing exact-project access, native binding and submission checks still apply.
+The launch guidance requires a parseable complete initial response before any
+investigation or binding. A clipped or wrapped result without a direct request
+identity is insufficient consumption proof, not evidence of another assignment;
+a genuine different review ID still conflicts. Stop and report a transport
+failure instead of continuing a review from incomplete methods or retrying model
+work. A later genuine complete read can supply proof only within the existing
+native identity, lineage and service-generation boundaries.
+
+Publication-pinned native GRA reviewers read original Design evidence through
+`design_git_read` with the request's project, checkpoint and exact Companion
+connection. Live `cat`/`sed`/filesystem or shell Git reads do not replace that
+bound source contract. Service-owned reviews retain their immutable snapshot.
+Ordinary current-worktree checks continue inspecting current files, including
+unpublished edits; checkpoint-cached excerpts are not injected into those
+requests, and live shell reads do not mint immutable-source receipts. Source
+limitations remain local to the review, leaving foreground work available.
+
+Native reviewers also bound the combined visible output of source-read batches.
+Successful individual replies may still be clipped when printed together. Where
+the Host already retains same-run results, reviewers can display missing relevant
+text from those exact replies instead of repeating source calls. This adds no
+product cache or Host API: unchanged pins and ranges remain mandatory, and stored
+metadata or a complete source page does not prove omitted text was visible.
+Reviewers retain the evidence needed for their findings and follow the actual
+returned continuation rather than guessing another offset.
+
+Original-source observations may be shared across review profiles; each run still
+selects its current relevant paths/depth and revalidates every blob and range.
+Review methods, conclusions and dispositions remain independent.
+
+Reviews can reuse selected original text ranges whose current Git blob identity
+still matches a prior observed read. The observations live in the project's
+existing advisory Journals; they contain locators and ranges, not saved AI
+conclusions or full-file copies. Each run retains current methods, depth and
+source discovery, including new dependencies and changed search results.
+Codex native-history adapters record successful `design_git_read` pages only
+from the bound reviewer. Service-managed shell reads and other formats without
+verifiable returned pages remain unknown. For a controlled same-build comparison,
+`YUGOO_ADVISORY_EVIDENCE_REUSE=off` skips original-excerpt preparation and
+injection while retaining successful-read capture, current methods and ordinary
+read tools. This does not alter scheduling or profile depth. A missing observation or optional
+reuse failure leaves ordinary source reads and settled advice available.
+
+
 Shared defaults on every host (DSH and Companion):
 
 - **Open/activation never auto-indexes.** Opening a project samples cheap
@@ -1768,6 +1889,61 @@ Shared defaults on every host (DSH and Companion):
 - **`knowledgeAutoRefresh: true`** is an explicit host opt-in that restores
   the legacy on-open indexing behavior. The default is `false`. It never
   waits for the open response and never sends an implicit prompt.
+
+### Bounded native media evidence
+
+Use the existing native Host to read media evidence when a design review needs
+actual pixels or audio. The optional local adapter prepares derivatives only:
+
+```sh
+node /absolute/plugin/scripts/design.mjs inspect-media \
+  --project /absolute/design-project --request /private/selectors.json \
+  --media-decoder /absolute/available/ffmpeg --state-root /private/derived-state
+```
+
+The selectors bind the real project id, full commit and Design Files-relative
+path, for example `{ "project": "exact-project-id", "checkpoint": "full-commit",
+"path": "example/source.mp4", "frames": [{ "time": 1.5 }],
+"audio": { "start": 1, "end": 3 } }`. Omit unneeded frames/audio; omitting both
+reads source metadata only. An optional frame `crop` is `{x,y,width,height}` in
+source pixels. The current adapter supports MP4/MOV, Matroska/WebM, MP3, WAV and
+Ogg through an explicitly selected FFmpeg with the seekable `fd` protocol. It
+does not install software, allow container network/file references or fall back
+to a broader parser. Missing capabilities are reported without blocking Design.
+If more than one video or audio track is available, supply its absolute input
+index in `videoStream` or `audioStream`; the receipt records the selected codec,
+language and available audio layout. Attached pictures are not selected as video
+by default. This entry is a supported native command, including for a bound GRA
+review; it does not authorize calling Companion internals or bypassing the
+review's pinned read and submit tools.
+
+Each call admits at most eight frame selectors and a thirty-second audio range,
+with 1280-pixel maximum image dimensions and 8 MiB per PNG or PCM WAV. Audio keeps
+the source rate and channel count while converting to PCM16; the receipt gives
+the actual decoded interval and marks a shortened interval incomplete. Images
+record crop/resize, source sample aspect ratio and RGB24 conversion. An unknown
+sample aspect ratio uses raw-pixel geometry with an explicit fidelity limitation.
+The CLI
+has a 120-second preparation cancellation signal. These are inspection-operation
+budgets, not project/media storage limits or GRA model deadlines. A failed sample
+does not discard its successful siblings. The receipt retains exact source
+identity, actual decoded PTS, crop/resize, derivative hashes and audio transforms.
+All derivatives stay in private machine state outside the Design Project.
+
+Read returned images with native image tools; listen only with a verified native
+audio capability. The adapter always starts with inspected/listened/accepted
+coverage false. It never certifies the whole video or feeds derivatives into KAG
+as independent facts. A current workspace file is usable for an old pin only
+after its complete streamed Git blob hash matches. Review revision capture uses
+content SHA256 for artifacts up to 64 MiB and a tagged Git object identity plus
+byte count above that size, consistently for committed and live evidence. A
+large artifact is not omitted and its Git OID is never labeled a content SHA256.
+Existing large-media projects can receive a one-time evidence revision change;
+previous review requests and results remain historical. Identifying a large
+committed source does not decode it: if its bytes no longer match the workspace,
+this adapter reports unavailable evidence rather than substituting a live file.
+Small-blob immutable read limits and source-mutation checks remain. Native/installed/GRA
+acceptance remains separate from decoder or source tests.
 
 ### Explicit foreground GRA fallback
 
@@ -2218,3 +2394,29 @@ cases to measure. Performance reports distinguish cold/warm native verification,
 submit acknowledgement, host log availability, browser rendering and idle work;
 a fast helper probe alone is not an end-to-end host acceptance result. DSH native
 Remote and UI lifecycle remain owned by the DSH adapter.
+
+## Large project media
+
+The browser opens design records before cold media fingerprinting completes.
+Asset changes are verified separately; review freshness is shown only after the
+exact source check succeeds. Previously saved scores and advice remain visible
+as historical results while that check is pending or unavailable. A failed asset
+check leaves readable Panels open; failures belong to the affected preview,
+without adding a global notice or changing the workspace header. Invalid or
+oversized Bundle JSON and unreadable artifacts do not hide other readable records.
+
+Select a video or audio file in the shared artifact gallery to prepare playback,
+then use its native play/seek controls. Supported resource extensions are MP4,
+M4V, MOV, WebM, MP3, WAV and OGG; the embedded browser must also support the actual
+codec. Playback reads byte ranges and stops on disconnection. A changed file
+requires reopening that preview so old and new ranges cannot be mixed. No
+project-total media byte limit applies. Original files are never resized, moved
+or removed by this reading path.
+
+Image/PDF preview reads retain a 10 MiB limit per item; text preview reads are
+bounded at 1 MiB. These preview budgets are separate from original file storage.
+A large, unsupported or damaged preview reports its own failure; other records
+remain available. Safe thumbnail generation, arbitrary image pixel/codec budgets
+and media streaming in other Host adapters require separate implementations.
+Exact evidence, normal save/publication and installed-Host acceptance retain
+their existing owners and contracts.

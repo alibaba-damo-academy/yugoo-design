@@ -74,13 +74,13 @@ export function renderDshDesignAdvisorySetReminder(
     'This is the current durable Design advisory projection for recommendation routing. Each review loop publishes independently; this aggregate is a display projection, not an atomic G/R/A result.',
   ]
   for (const advisory of advisories) {
-    lines.push(`- [${escapeReminderText(advisory.profile)}] [${statusOf(advisory)}] ${escapeReminderText(advisory.summary)}`)
+    lines.push(`- [${escapeReminderText(advisory.id)}] [${escapeReminderText(advisory.profile)}] [${statusOf(advisory)}] ${escapeReminderText(advisory.summary)}`)
   }
   if (actionable.length > 0) {
-    lines.push(`When offering the next host-native Design choice, reserve one option for reviewing these ${actionable.length} pending advisory item(s). The review option does not accept advice or run a Bundle.`)
+    lines.push(`After the current Bundle completes, reviewing these ${actionable.length} pending advisory item(s) may be a candidate alongside current gaps, project reminders and scenes, according to the user’s goal. No source has a reserved option. While the current Bundle awaits a handoff, this context does not trigger next-step recommendations; a direct user instruction may still change direction. A review option only opens the current cards; it does not accept advice or run a Bundle. Merging the same matter and action across sources preserves their references and exact action-receipt pairings, not combined authorization.`)
   }
   if (advisories.some(advisory => statusOf(advisory) === 'deferred')) {
-    lines.push('Deferred advice remains unresolved and available, but the user chose to handle it later. Do not reserve a review option for deferred advice or repeat deferred advice unless the user asks to revisit it or materially new evidence makes it relevant.')
+    lines.push('Deferred advice remains unresolved and available, but the user chose to handle it later. Do not repeat deferred advice unless the user asks to revisit it or materially new evidence makes it relevant.')
   }
   lines.push('Advice remains non-authoritative until the user explicitly accepts it.', '</design-advisory-set>')
   return lines.join('\n')

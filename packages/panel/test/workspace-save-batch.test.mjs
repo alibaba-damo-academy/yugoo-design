@@ -48,7 +48,7 @@ test('mounted Workspace hands off only its fully saved, current batch', async t 
           contents: args.path === 'css' ? ''
             : args.path === 'bpmn' ? 'export class Modeler { constructor() { throw new Error("BPMN is not exercised") } }; export class NavigatedViewer extends Modeler {}'
             : args.path === 'canvas' ? 'export default function Canvas() { throw new Error("Canvas is not exercised") }'
-            : 'export function GraphPanel() { throw new Error("Graph is not exercised") }',
+            : 'export function GraphPanel(props) { return globalThis.React.createElement("div", {"data-testid":"graph-navigation-surface"}, props.footer) }',
         }))
       } }],
     })
@@ -152,6 +152,25 @@ ui:
       const input = container.querySelector('[data-board-record="c"] textarea')
       Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value').set.call(input, text)
       input.dispatchEvent(new window.Event('input', { bubbles: true }))
+    })
+
+    await t.test('record selection and flushed draft survive the global graph round trip; a different project gets fresh view state', async()=>{
+      const bundle=boardBundle();const panel={version:1,panel_kind:'evidence_workbook',sections:[{id:'items',title:'Items',add_mode:'none',form:{header:{variant:'detail',title:{field:'title',editable:true}}}}],fields:[{key:'title',label:'Title',control:'text',applies_to:['items']},{key:'description',label:'Description',control:'textarea',applies_to:['items']}],ui:{component:'record_workspace',id:'records',sources:['items'],children:[{component:'record_inspector',id:'details'}]}};bundle.panelYaml=JSON.stringify(panel)
+      await withWorkspace(async fixture=>{
+        const button=text=>[...fixture.container.querySelectorAll('button')].find(b=>b.textContent.trim()===text||b.getAttribute('aria-label')===text)
+        await click(button('Gamma'));let input=fixture.container.querySelector('[data-field="description"] textarea');assert.ok(input)
+        await React.act(async()=>{Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype,'value').set.call(input,'Retained user draft');input.dispatchEvent(new window.Event('input',{bubbles:true}))})
+        await click(fixture.container.querySelector('[data-testid="design-view-switcher"]').querySelectorAll('button')[1])
+        await eventually(()=>fixture.container.querySelector('[data-testid="graph-navigation-surface"]'),'graph navigation should unmount the active Panel normally')
+        await click(fixture.container.querySelector('[data-testid="design-view-switcher"]').querySelectorAll('button')[0])
+        await eventually(()=>fixture.container.querySelector('.dsh-design-record-title input'),'Panel remounts after graph')
+        assert.equal(fixture.container.querySelector('.dsh-design-record-title input').value,'Gamma')
+        assert.equal(fixture.container.querySelector('[data-field="description"] textarea').value,'Retained user draft')
+        assert.equal(fixture.controls.dirty,true);assert.deepEqual(fixture.calls.saves,[]);assert.deepEqual(fixture.calls.prompts,[])
+        const next={...bundle,state:{items:{fresh:{title:'Fresh project first',description:'Saved new'},c:{title:'Gamma',description:'New project Gamma'}}}}
+        await fixture.render({projectId:'project-b',projectPath:'/isolated/b',design:{alpha:next}})
+        assert.equal(fixture.container.querySelector('.dsh-design-record-title input').value,'Fresh project first','project-scoped selection must not leak')
+      },{props:{presentation:undefined,design:{alpha:bundle}}})
     })
 
     for (const regenerate of [false, true]) await t.test(`${regenerate ? 'regeneration' : 'footer save'} retains the draft's base after a concurrent Agent update`, async () => {
@@ -387,6 +406,24 @@ ui:
         assert.equal(fixture.calls.saves.length, 1)
         assert.equal(fixture.calls.prompts.length, 1, 'failure does not cause an automatic retry')
       }, { sendPrompt: async () => { throw new Error('Native delivery failed') } })
+    })
+
+    await t.test('a dirty owner that becomes running while the prior owner saves remains recoverable without broad project locking', async () => {
+      const first = deferred()
+      await withWorkspace(async fixture => {
+        await fixture.edit('alpha', 'Edited Alpha'); await fixture.edit('beta', 'Edited Beta')
+        await fixture.save()
+        await eventually(() => fixture.calls.saves.length === 1, 'first owner starts')
+        await fixture.render({ activeMainBundles: [{ skill: 'beta', invocationId: 'working-beta' }] })
+        await React.act(async () => first.resolve({ commit: 'saved-alpha' }))
+        await eventually(() => !fixture.controls.saving && fixture.controls.error?.includes('running'), 'live second-owner admission fails')
+        assert.deepEqual(fixture.calls.saves.map(call => call[1]), ['alpha'])
+        assert.equal(fixture.controls.dirty, true); assert.equal(fixture.calls.prompts.length, 0)
+        await fixture.render({ activeMainBundles: [{ skill: 'unrelated', invocationId: 'unrelated' }] })
+        await fixture.save()
+        await eventually(() => fixture.calls.prompts.length === 1 && !fixture.controls.saving, 'retry saves only remaining dirty owner')
+        assert.deepEqual(fixture.calls.saves.map(call => call[1]), ['alpha', 'beta'])
+      }, { savePanel: async (_session, skill) => skill === 'alpha' ? first.promise : { commit: 'saved-beta' } })
     })
 
     await t.test('two dirty Panels yield one prompt containing each actual save receipt', async () => {

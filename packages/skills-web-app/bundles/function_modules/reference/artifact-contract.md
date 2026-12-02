@@ -167,7 +167,10 @@ if the array contains ID fields. Do not guess current identity from an index.
 
 Unsafe formats or missing local subjects fail mechanical validation. A valid
 source's history or current target may later become unavailable; preserve the
-reference and report unreadability/deletion, never invent an endpoint. The
+reference and report unreadability/deletion. Draft validation checks the locator
+and local subject. Completion also verifies the cited file and pointer at its
+exact revision. If the historical reader or evidence is unavailable, preserve the
+pin and report the failed completion check. The
 source browser must distinguish the pinned evidence from a later edited source;
 old content is not stronger than a later explicit user decision. References
 provide location, not causal/support semantics or automatic confirmation.
@@ -175,13 +178,13 @@ provide location, not causal/support semantics or automatic confirmation.
 Preserve all optional detail and source fields during overview editing, panel
 save, complete-state publication, and reconstruction. Source is not approval;
 `source: ai`/`user` and nonempty content do not introduce a confirmation state.
-Overview-only cards need no empty templates or changed IDs. Viewing never
-converts retained state. During internal development, manifest versions stay
-at 1.0; that label does not mean an edited schema accepts every earlier shape.
-Adopting changed definitions must explicitly validate existing data against the
-actual loaded contract. Convert split fields before saving under this contract;
-do not assume selecting the Mindset alone transforms old data. Preserve retained
-snapshots and historical evidence rather than overwriting them to force a refresh.
+Overview-only cards need no empty templates or changed IDs. When a project
+adopts edited definitions, validate its saved data against the actual loaded
+contract, even if the version label is unchanged. If it still uses the old split
+fields, preserve its data and report any incompatibility. Use the [explicit
+conversion](#explicit-conversion-of-split-purposesituation) only for an
+authorized upgrade. Viewing the map or selecting a Mindset preserves the saved
+shape, snapshots and historical evidence.
 
 ### Explicit conversion of split purpose/situation
 

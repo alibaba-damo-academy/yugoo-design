@@ -10,8 +10,7 @@ execution:
   handoff: none
 
 producer:
-  required_tools: [web_search]
-  optional_tools: [web_fetch]
+  optional_tools: [web_search, web_fetch]
 
 presentation:
   mode: declarative

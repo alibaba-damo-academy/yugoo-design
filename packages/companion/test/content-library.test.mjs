@@ -8,7 +8,7 @@ import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { stringify } from 'yaml'
 import { writeContentCatalog } from '../../core/test/fixtures/content-catalog.mjs'
-import { DesignProjectManager, loadDesignKit } from '../../core/lib/index.js'
+import { DesignProjectManager, loadDesignKit, DESIGN_INTERACTIVE_GUIDANCE } from '../../core/lib/index.js'
 import { companionFs, openCompanionProject } from '../src/project.mjs'
 import { assertCompanionKitContributions, createCompanionContentLibrary } from '../src/content-library.mjs'
 import { createCompanionStudio } from '../src/studio.mjs'
@@ -59,12 +59,20 @@ test('Bundle catalog exposes the retained Mindset for an explicit package root w
     connection: { host: 'codex', threadId: 'package-mindset-test', send: async () => ({ accepted: true }) } })
   const catalog = await api.listSkills()
   assert.equal(catalog.mindset, installed.name)
+  assert.equal(catalog.runMode, 'interactive')
+  assert.equal(catalog.interactionGuidance, DESIGN_INTERACTIVE_GUIDANCE)
   assert.equal(catalog.skills.length, installed.skills.length)
   assert.equal(catalog.mindsetMethod, join(api.installedKit.sourceRoot, 'mindset.md'))
   assert.notEqual(catalog.mindsetMethod, join(kitRoot, 'mindset.md'))
   assert.equal(await readFile(catalog.mindsetMethod, 'utf8'), sourceMindset)
   const prepared = await api.prepareBundle({ skill: catalog.skills[0].id })
   assert.equal(catalog.mindsetMethod, prepared.mindset)
+  const withMode = sourceMindset.replace('---\n', '---\nrun_mode: interactive\n')
+  await writeFile(catalog.mindsetMethod, withMode.replace('run_mode: interactive', 'run_mode: unexpected'))
+  await assert.rejects(api.listSkills(), /run_mode.*unexpected/)
+  await writeFile(catalog.mindsetMethod, withMode)
+  assert.equal((await api.listSkills()).runMode, 'interactive')
+  assert.equal(await readFile(join(source.kitRoot, 'mindset.md'), 'utf8'), sourceMindset)
 })
 
 // Real source adapters and a fresh CLI process; no native model or installed-package claim.
@@ -263,4 +271,62 @@ test('mindset name discovery tolerates conflicting same-pin source without retai
   const reader = createCompanionContentLibrary({ fs: companionFs, kitRoot: source.kitRoot, stateRoot: join(root, 'state') })
   assert.ok((await reader.availableMindsetNames()).includes(installed.name))
   assert.match((await reader.loadInstalled()).mindsetSource, /Changed mutable method/)
+})
+
+test('a same-name local working copy never replaces installed content for new projects', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'companion-shadow-selection-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const installed = await contentFixture(root, 'shadow_fixture')
+  const stateRoot = join(root, 'state')
+  const library = createCompanionContentLibrary({ fs: companionFs, kitRoot: installed.kitRoot, stateRoot })
+  const kit = await library.loadInstalled(), pin = { name: kit.name, version: String(kit.version) }
+  const studio = await createCompanionStudio(kit, installed.kitRoot, stateRoot, library)
+  const working = await studio.editCurrentInstance({ kind: 'kit', kit: pin })
+  assert.equal(working.freshness.state, 'fresh')
+  const bundleRoot = join(installed.kitRoot, 'bundles', installed.bundleName)
+  await writeFile(join(bundleRoot, 'SKILL.md'), await readFile(join(bundleRoot, 'SKILL.md'), 'utf8') + '\nUpdated installed method.\n')
+  await library.reloadInstalled()
+  assert.equal((await library.availableKits()).filter(item => item.name === pin.name).length, 1)
+  const selected = await library.latestInstalled(pin.name)
+  assert.match(selected.skills[0].content, /Updated installed method/)
+  const projectKit = await library.selectKit(pin)
+  assert.match(projectKit.skills[0].content, /Updated installed method/)
+  const local = await library.loadCurrentKit(pin)
+  assert.doesNotMatch(local.skills[0].content, /Updated installed method/)
+  const command = commandFixture(installed.kitRoot, stateRoot, join(root, 'projects'))
+  await command('new Installed replacement project')
+  const result = await command('kit shadow_fixture')
+  assert.equal(result.selected.kit.name, pin.name)
+  assert.match(await readFile(join(result.selected.root, 'design_kit', 'bundles', installed.bundleName, 'SKILL.md'), 'utf8'), /Updated installed method/)
+})
+
+test('local freshness follows installed revisions and only rebases an unedited working copy', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'companion-local-freshness-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const installed = await contentFixture(root, 'freshness_fixture')
+  const stateRoot = join(root, 'state')
+  const first = await studioFixture(installed.kitRoot, stateRoot)
+  const pin = { name: first.kit.name, version: String(first.kit.version) }
+  const current = await first.studio.editCurrentInstance({ kind: 'kit', kit: pin })
+  assert.equal(current.freshness.state, 'fresh')
+  assert.equal(current.baseline.origin, 'installed')
+  assert.equal(current.baseline.snapshot, current.baseSnapshot)
+  assert.match(current.baseline.kit.revision, /^[a-f0-9]{64}$/)
+  assert.equal(current.baseline.bundles.length, 1)
+  const bundleRoot = join(installed.kitRoot, 'bundles', installed.bundleName)
+  await writeFile(join(bundleRoot, 'SKILL.md'), await readFile(join(bundleRoot, 'SKILL.md'), 'utf8') + '\nUpdated installed method.\n')
+  const replacement = await studioFixture(installed.kitRoot, stateRoot)
+  const updated = await replacement.studio.readInstance({ id: current.id })
+  assert.equal(updated.freshness.state, 'update-available')
+  assert.deepEqual(updated.freshness.changedBundles, [installed.bundleName])
+  assert.equal(updated.baseSnapshot, current.baseSnapshot)
+  const adopted = await replacement.studio.adoptInstanceBaseline({ id: current.id, expectedRevision: updated.revision })
+  assert.equal(adopted.freshness.state, 'fresh')
+  assert.equal(adopted.baseSnapshot, adopted.baseline.snapshot)
+  const adoptedMethod = (await replacement.studio.loadCurrentKit(pin)).skills[0].content
+  assert.match(adoptedMethod, /Updated installed method/)
+  await replacement.studio.saveInstanceFile({ id: adopted.id, expectedRevision: adopted.revision, path: 'mindset.md', content: '# Locally revised mindset\n' })
+  const diverged = await replacement.studio.readInstance({ id: adopted.id })
+  assert.equal(diverged.freshness.state, 'diverged')
+  await assert.rejects(replacement.studio.adoptInstanceBaseline({ id: adopted.id, expectedRevision: diverged.revision }), /local changes/)
 })

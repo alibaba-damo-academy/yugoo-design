@@ -2,7 +2,7 @@
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { parseDocument, isMap, isSeq, isScalar, stringify } from 'yaml'
-import { loadDesignBundle, loadDesignKit, parseFrontmatter, parseKitMounts } from 'dsh-design-core'
+import { bundleDefinitionHash, loadDesignBundle, loadDesignKit, parseFrontmatter, parseKitMounts, projectKitContentHash } from 'dsh-design-core'
 import { STUDIO_SOURCE_MAX_BYTES, readStudioArchiveResource } from '../content-archive.ts'
 import { finalizeStudioPanelPreview } from '../panel-preview.ts'
 
@@ -231,7 +231,8 @@ export function createStudioInstanceAdapters(trusted) {
     async captureBundle(value) {
       const pin = pinOf(value), raw = await trusted.captureBundle(pin)
       const { source, content } = await loadBundle(raw.files, raw.sourceId, pin)
-      return { files: source.entries, sourceId: raw.sourceId, title: { ...content.skill.title }, runtimeName: content.skill.name,
+      return { files: source.entries, sourceId: raw.sourceId, definitionHash: bundleDefinitionHash(content.skill),
+        title: { ...content.skill.title }, runtimeName: content.skill.name,
         ...(typeof content.skill.description === 'string' ? { description: content.skill.description } : {}),
         ...(content.skill.pickerDescription ? { displayDescription: { ...content.skill.pickerDescription } } : {}),
       }
@@ -240,9 +241,10 @@ export function createStudioInstanceAdapters(trusted) {
       const kit = pinOf(value), raw = await trusted.captureKit(kit), source = memorySource(raw.files)
       if (source.entries.some(file => file.path.startsWith('skills/'))) throw new Error('Kit capture must not contain embedded Bundle trees.')
       const mounts = parseKitMounts(source.text('kit.yaml'))
-      await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: pin => trusted.captureBundle(pin) })
+      const compiled = await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: pin => trusted.captureBundle(pin) })
       // A trusted caller may supply existing localized picker copy. Do not invent a new title authority.
-      return { files: source.entries, mounts, ...(raw.title === undefined ? {} : { title: raw.title }) }
+      return { files: source.entries, mounts, definitionHash: projectKitContentHash(compiled),
+        ...(raw.title === undefined ? {} : { title: raw.title }) }
     },
   }
   const composition = {

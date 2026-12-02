@@ -1,3 +1,4 @@
+import { nativeToolDetails } from './tool-details.mjs'
 /** Read-only Qoder 1.1.45 records. No subprocess, model or native-log writes. */
 import { open, realpath } from 'node:fs/promises'
 import { constants } from 'node:fs'
@@ -38,6 +39,7 @@ function rowsFor(event, label = 'Qoder') {
     if (block.type === 'tool_use') {
       const questions = block.name === 'AskUserQuestion' ? nativeQuestions(block.input) : []
       return [{...base, id:block.id, role:'tool', label:block.name ?? '工具', text:'', status:'running',
+        ...(block.name === 'AskUserQuestion' ? {} : {toolDetails:nativeToolDetails({name:block.name,input:block.input})}),
         mainReportOperation: mainReportOperation(block.name, block.input),
         nativeAgentCall: ['Agent','Task'].includes(block.name),
         reviewOperation: typeof block.name === 'string' && block.name.startsWith('mcp__plugin_design-system_design-system__')
@@ -45,7 +47,7 @@ function rowsFor(event, label = 'Qoder') {
         targetRunIds: ['Agent','Task'].includes(block.name) && typeof block.input?.resume === 'string' ? [block.input.resume] : [],
         ...(questions.length ? { questions } : {})}]
     }
-    // Raw thinking, tool parameters and tool outputs are not presentation text.
+    // Private reasoning never enters presentation; tool data is a separate detail projection.
     return []
   })
 }
@@ -114,7 +116,7 @@ export function createClaudeStyleTranscript({ path, sessionId, agentId, projectR
           ? nodes.get(event.uuid)?.nativeTurn ?? ++userTurn : undefined
         nodes.set(event.uuid,{id:event.uuid,parent:event.parentUuid, background,
           nativeTurn, rows:rowsFor(event,label).map(row => background ? {...row, nativeBackground:true, activityEpoch:event.uuid} : row.role==='user' ? {...row,nativeTurn} : row), type:event.type, stop:event.message?.stop_reason,
-          at:timestamp(event.timestamp), results:blocks(event).filter(b=>b.type==='tool_result').map(b=>({id:b.tool_use_id,error:b.is_error,
+          at:timestamp(event.timestamp), results:blocks(event).filter(b=>b.type==='tool_result').map(b=>({id:b.tool_use_id,error:b.is_error,output:b.content,
             child:toolResults.length===1 && typeof event.toolUseResult?.agentId==='string'?event.toolUseResult.agentId:undefined}))})
         leaf=event.uuid
         if(nodes.size>2048){nodes.delete(nodes.keys().next().value);dropped++}
@@ -136,6 +138,7 @@ export function createClaudeStyleTranscript({ path, sessionId, agentId, projectR
       }
       const results=new Map(chain.flatMap(n=>n.results).map(r=>[r.id,r]))
       const rows=chain.flatMap(n=>n.rows).filter(r=>!mainOnly||r.role==='user'||r.mainReportOperation).map(r=>r.role==='tool'&&results.has(r.id)?{...r,status:results.get(r.id).error?'failed':'completed',
+        ...(r.label === 'AskUserQuestion' ? {} : {toolDetails:{...r.toolDetails,...nativeToolDetails({output:results.get(r.id).output})}}),
         childRunIds:r.nativeAgentCall && results.get(r.id).child?[results.get(r.id).child]:[],
         targetRunIds:r.nativeAgentCall && results.get(r.id).child?[results.get(r.id).child]:(r.targetRunIds ?? [])}:r)
       const catchingUp=offset<stat.size||pending.length>0

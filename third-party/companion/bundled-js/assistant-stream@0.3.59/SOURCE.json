@@ -1,0 +1,27 @@
+{
+  "package": "assistant-stream",
+  "version": "0.3.59",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/assistant-ui/assistant-ui.git",
+    "type": "git",
+    "directory": "packages/assistant-stream"
+  },
+  "registryMetadata": "https://registry.npmjs.org/assistant-stream/0.3.59",
+  "tarball": "https://registry.npmjs.org/assistant-stream/-/assistant-stream-0.3.59.tgz",
+  "integrity": "sha512-VSfGhMRFH8+NPOqtzAHLXL53USRMpJe/VGOdzW9khOY1TK/CyBwb1/iQRLvPzsBTptt4NV2MGCD1Soc7K5O/kg==",
+  "archiveSha256": "27349f462ea8fba64e16907a98b021253d1893864136a685875fa9f8bf4f1922",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "be73ad3f9e3977b4c0f4f113c4dbae7cb4196602e129cf75290e9cc24a12627c",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1073,
+      "sha256": "eafb05991a572efa34097474b31fef45b14a8879ed1d1a8fd77de62e6fa7d275"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

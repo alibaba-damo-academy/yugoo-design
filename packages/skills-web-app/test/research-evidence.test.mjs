@@ -24,6 +24,50 @@ function fails(f, pattern, options) {
   return value
 }
 
+test('loaded research plans support a bounded start and larger evidence scopes without a direction quota', async () => {
+  const { register } = await import('tsx/esm/api'); register()
+  const { readFile, readdir, stat, realpath } = await import('node:fs/promises')
+  const { loadDesignBundle } = await import('../../core/src/kit-loader.ts')
+  const { validatorFromSchemaYaml } = await import('../../core/src/schema.ts')
+  const { validateSkillDesign } = await import('../../core/src/validate-design.ts')
+  const sourceFs = {
+    async readText(path) {
+      try { return await readFile(path, 'utf8') }
+      catch (error) { if (error.code === 'ENOENT') return undefined; throw error }
+    }, listDir: readdir, isDirectory: async path => (await stat(path)).isDirectory(), realPath: realpath,
+  }
+  const { skill, resources } = await loadDesignBundle(sourceFs, {
+    rootDir: fileURLToPath(new URL('../bundles/research/', import.meta.url)), sourceId: 'research-method-resource-test',
+  })
+  assert.equal(skill.execution.handoff, 'user_continue')
+  const validate = validatorFromSchemaYaml(skill.metadata.schemaYaml)
+  const initial = JSON.parse(skill.content.match(/```json\n([\s\S]*?)\n```/)[1])
+  assert.deepEqual(validate(initial), { ok: true })
+  assert.deepEqual(await validateSkillDesign(skill, initial, { scopes: ['state'] }), [])
+  const path = skill.content.match(/\[synthetic extension example\]\(([^)]+)\)/)[1]
+  const extended = JSON.parse(resources[path])
+  assert.deepEqual(validate(extended), { ok: true })
+  assert.deepEqual(await validateSkillDesign(skill, extended, { scopes: ['state'] }), [])
+  const round = extended.rounds[extended.current_round_id]
+  assert.deepEqual(round.direction_order, Object.keys(round.directions))
+  assert.ok(resources['reference/artifact-contract.md'].includes('plan-extension-example.json'))
+  assert.ok(resources['reference/conclusion-template.html'].includes('<html'))
+  assert.ok(resources['reference/conclusion-example.html'].includes('<html'))
+  const large = structuredClone(initial), current = large.rounds[large.current_round_id]
+  current.directions = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`D-${index}`, {
+    direction_id: `D-${index}`, title: `Distinct evidence question ${index}`,
+    research_points: [`Inspect the actual evidence for question ${index}; retain the user's source scope.`],
+  }]))
+  current.direction_order = Object.keys(current.directions)
+  assert.deepEqual(await validateSkillDesign(skill, large, { scopes: ['state'] }), [])
+  const before = JSON.stringify(large)
+  assert.deepEqual(validate(JSON.parse(before)), { ok: true })
+  assert.equal(JSON.stringify(large), before)
+  current.topic = ''
+  assert.ok((await validateSkillDesign(skill, large, { scopes: ['state'] })).length,
+    'removing a quantity convention does not remove meaningful plan checks')
+})
+
 test('current-round source sets agree, deduplicate shared documents and allow a conclusion subset', () => {
   const f = fixture(`[A](${a}) and [A again](${a}); [B](${b})`, [a, b])
   f.state.rounds['R-1'].directions['D-2'] = { findings_file: 'research/R-1/D-2.md', source_urls: [a] }
@@ -109,6 +153,21 @@ test('HTML reads actual anchor attributes and ignores assets, local links, comme
   fails(f, /duplicate.*href/)
   f.files['research/R-1/conclusion.html'] = `<html><body><a href="${a}`
   fails(f, /unterminated HTML/)
+})
+
+test('HTML conclusions require clickable citations, including when the source list is empty', () => {
+  const f = fixture()
+  const path = 'research/R-1/conclusion.html'
+  f.state.rounds['R-1'].conclusion_file = path
+  const citation = `[Source: method()](${a})`
+  f.files[path] = `<html><body><p>依据：${citation}</p></body></html>`
+  fails(f, /conclusion.*Markdown.*<a href/i)
+  f.files[path] = html(`<p><a href="${a}">Source</a> and ${citation}</p>`, [a])
+  fails(f, /conclusion.*Markdown.*<a href/i)
+  f.files[path] = html(`<p>No external evidence is cited.</p><code>${citation}</code><pre>${citation}</pre>
+    <template>${citation}</template><!--${citation}--><span title="${citation}"></span>`)
+  assert.equal(result(f).valid, true)
+  assert.equal(result(f).counts.conclusion, 0)
 })
 
 test('plans, partial rounds, zero sources and unrelated historical rounds remain valid', () => {

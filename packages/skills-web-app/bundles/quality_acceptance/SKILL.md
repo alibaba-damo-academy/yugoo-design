@@ -20,7 +20,7 @@ Help a non-professional user answer one question:
 
 This skill owns acceptance requirements. Each requirement has one user-facing name, one checking condition, one passing result, and an optional plain-language verification method. An optional free `group` label, such as “AI 能力”, can organize the list without changing what passes.
 
-It reads established product behavior from functions, flows, business data, business rules, roles, pages, integrations, notifications, AI capabilities, GROUND, and explicit user decisions. Those sources remain authoritative for what the product does. This skill does not copy or redefine them. Use an AI design's actual actions, conditions, result adoption and exceptions when they matter to acceptance; do not require an AI Bundle for unrelated behavior or automatically write acceptance records from it.
+It reads established product behavior from functions, flows, business data, business rules, roles, pages, integrations, notifications, AI capabilities, GROUND, and explicit user decisions. Those sources remain authoritative for what the product does. This skill does not copy or redefine them. Read AI design only for behavior within the requested acceptance scope. Its records do not automatically become acceptance requirements.
 
 ## Ownership and tools
 
@@ -28,16 +28,13 @@ Before authoring, read [the output contract](reference/artifact-contract.md)
 for field meanings, examples and checks shared by design and reconstruction.
 
 `quality_acceptance/quality_acceptance.json` is the only canonical state. The
-foreground Producer uses project-scoped `list` and `read` to inspect that state,
-GROUND, and the smallest relevant Design evidence. It uses `write` or `edit` to
-maintain the complete acceptance design in its owned WorkingCopy. This
-lightweight skill is completed directly by the Producer.
+executor selected by `execution.mode` reads the saved state, GROUND and the
+relevant evidence with project-scoped file tools. It writes or edits the
+complete acceptance state in its own WorkingCopy. No Workers are needed.
 
-Before publication, the Producer runs
-`design_validate({outcome:"complete"})`, repairs every completion issue, and
-calls `design_publish({action:"complete"})` to atomically publish the canonical
-state. A panel save already persists the user's edits; later runs read and
-preserve them.
+Use the current Host's validation and publication tools. In DSH, run
+`design_validate({outcome:"complete"})`, repair completion issues in the same
+WorkingCopy, then call `design_publish({action:"complete"})`.
 
 ## Maintaining existing design
 
@@ -46,8 +43,8 @@ The saved `quality_acceptance` state is the authority for current acceptance req
 - Preserve unaffected requirement IDs, order, group labels, condition, pass criteria, and verification. Do not classify existing ungrouped requirements merely to fill the new optional field.
 - Update an existing requirement when the same product promise changes; do not leave an obsolete parallel requirement.
 - Split one requirement only when it contains independently passable promises.
-- Remove a requirement when its source behavior was removed or it no longer affects acceptance.
-- Maintain the complete updated state in the Producer's WorkingCopy for the first material design and every later addition, change, or removal. Include the complete `requirement_order` whenever membership or order changes; a removal drops the requirement from the state and from the order list. Panel saves already persist their own edits.
+- Remove a requirement when the changed source or user decision retires that promise. A narrow request leaves unrelated requirements in place.
+- Keep `requirement_order` complete whenever membership or order changes. Removing a record also removes its ID from the order. A Panel save already persists the user's edits; continue from that saved state.
 
 ## Prerequisite evidence
 
@@ -80,7 +77,9 @@ Never turn an implementation preference into product acceptance. “Use Redis”
 
 ### 1. Find promises worth accepting
 
-Select requirements from:
+For whole-product acceptance, look for promises in the following sources. For a
+request about one behavior or quality target, select the relevant promises
+and preserve the rest of the saved list.
 
 - the smallest successful path that delivers the product's main value;
 - important denial, validation, recovery, permission, or external-dependency boundaries already defined elsewhere;
@@ -97,7 +96,7 @@ For AI behavior, distinguish producing a response from adopting it into product 
 Before saving, verify:
 
 - each item has one clear reason to pass or fail;
-- core product value has at least one requirement with an observable passing result;
+- a whole-product list covers its core value, and a scoped change covers the requested promise;
 - measurable thresholds exist only for material quality concerns;
 - wording is understandable without reading internal schemas;
 - requirements do not contradict their source functions, rules, permissions, pages, or integrations.

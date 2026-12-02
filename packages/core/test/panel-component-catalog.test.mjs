@@ -8,7 +8,7 @@ import { validatePanelManifest } from '../src/panel-dsl.ts'
 
 test('catalog provides unique names and nonempty AI guidance', () => {
   assert.equal(new Set(COMPONENT_KINDS).size, COMPONENT_KINDS.length)
-  assert.equal(COMPONENT_KINDS.length, 39)
+  assert.equal(COMPONENT_KINDS.length, 41)
   for (const name of COMPONENT_KINDS) {
     assert.match(name, /^[a-z][a-z_]*$/)
     assert.ok(PANEL_COMPONENT_CATALOG[name].description.trim())
@@ -31,7 +31,7 @@ test('source binding remains a component capability, not a Bundle rule', () => {
   assert.deepEqual([...SOURCE_BOUND_COMPONENTS], [
     'record_form', 'related_records',
     'question_list', 'question_rounds', 'question_workspace', 'relation_matrix',
-    'mind_map', 'bpmn_canvas', 'lifecycle_canvas', 'record_board', 'diagram_workspace', 'canvas_workspace', 'math_document',
+    'mind_map', 'bpmn_canvas', 'lifecycle_canvas', 'record_board', 'diagram_workspace', 'canvas_workspace', 'math_document', 'related_record_workspace', 'record_media',
   ])
 })
 

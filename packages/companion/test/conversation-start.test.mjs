@@ -137,6 +137,57 @@ test('session-scoped reader keeps a bounded visible list, rejects overlong lines
 }))
 
 
+test('large native compaction snapshots do not clear displayed history or replay the session', async () => fixture(async ({ options, observer, transcriptPath }) => {
+  const boundary = await establishConversationStart(options), live = observer(boundary)
+  await appendFile(transcriptPath, event('task_started') + message('before', 'Keep this message'))
+  assert.deepEqual((await live.read()).rows.map(row => row.text), ['Keep this message'])
+  await appendFile(transcriptPath, line({ timestamp: '2026-11-28T00:00:00Z', ordinal: 132367, type: 'compacted',
+    payload: { replacement_history: 'private model context'.repeat(600000) } }))
+  await appendFile(transcriptPath, message('after', 'Continue after compaction') + event('task_complete'))
+  let result
+  for (let i = 0; i < 10; i++) {
+    result = await live.read()
+    assert.equal(result.available, true, result.error)
+    assert.equal(result.rows[0].text, 'Keep this message')
+    assert.ok(!JSON.stringify(result).includes('private model context'))
+    if (!result.catchingUp) break
+  }
+  assert.equal(result.catchingUp, false)
+  assert.equal(result.recordedStatus, 'completed')
+  assert.deepEqual(result.rows.map(row => row.text), ['Keep this message', 'Continue after compaction'])
+  assert.deepEqual((await live.read()).rows, result.rows, 'polling after catch-up does not replay rows')
+}))
+
+test('an unfinished large ignored record streams through its newline without losing later messages', async () => fixture(async ({ options, observer, transcriptPath }) => {
+  const boundary = await establishConversationStart(options), live = observer(boundary)
+  await appendFile(transcriptPath, '{"type":"compacted","payload":{"text":"' + 'x'.repeat(9 * 1024 * 1024))
+  let result
+  for (let i = 0; i < 6; i++) {
+    result = await live.read()
+    assert.equal(result.available, true, result.error)
+    assert.equal(result.catchingUp, true)
+  }
+  await appendFile(transcriptPath, '"}}\n' + message('after', 'A real message mentioning {"type":"compacted"}') + event('task_complete'))
+  result = await live.read()
+  assert.equal(result.catchingUp, false)
+  assert.equal(result.recordedStatus, 'completed')
+  assert.deepEqual(result.rows.map(row => row.text), ['A real message mentioning {"type":"compacted"}'])
+}))
+
+test('activation inside a large native record skips only its pre-session remainder', async () => fixture(async ({ options, observer, transcriptPath }) => {
+  await appendFile(transcriptPath, '{"type":"compacted","payload":{"text":"old')
+  const boundary = await establishConversationStart(options), live = observer(boundary)
+  await appendFile(transcriptPath, 'x'.repeat(9 * 1024 * 1024) + '"}}\n' + message('after', 'Only the new session'))
+  let result
+  for (let i = 0; i < 7; i++) {
+    result = await live.read()
+    assert.equal(result.available, true, result.error)
+    if (!result.catchingUp) break
+  }
+  assert.equal(result.catchingUp, false)
+  assert.deepEqual(result.rows.map(row => row.text), ['Only the new session'])
+}))
+
 test('each session read revalidates metadata even if inode and boundary suffix have not changed', async () => fixture(async ({ options, observer, transcriptPath, header }) => {
   // Keep a long pre-activation suffix so changing the header leaves both anchors intact.
   await appendFile(transcriptPath, message('old-padding', 'Old content'.repeat(100)))

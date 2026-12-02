@@ -41,12 +41,18 @@ for (const host of ['codex', 'qwenwork', 'workbuddy']) test(`${host}: explicit m
     assert.equal(batch.executionMode, 'foreground')
     for (const ref of batch.requests) {
       const request = await call('readReview', { reviewId: ref.reviewId })
+      const compact=await call('readReview',{reviewId:ref.reviewId,view:'status'})
+      assert.equal(compact.executionMode,'foreground')
+      assert.equal(compact.manualRequestId,request.manualRequestId)
+      assert.deepEqual(compact.pins,request.input.pins)
+      assert.equal(compact.nativeRun,null);assert.equal(compact.prompt,undefined);assert.equal(compact.schema,undefined)
+      assert.equal(compact.revisionChanged,false)
       assert.equal(request.host, host)
       assert.equal(request.threadId, threadId)
       assert.equal(request.nativeRun, undefined)
       assert.equal(request.revisionChanged, false)
       assert.match(request.prompt, /omitting nativeRun/)
-      assert.match(request.prompt, /Read only Design Files committed at/)
+      assert.match(request.prompt, /read only Design Files committed at/)
       assert.doesNotMatch(request.prompt, /Run as a native background reviewer|Read the supplied immutable Design Files snapshot/)
       if (ref.profile === 'grounding') {
         const pins = { project: f.server.project.project.metadata.id, checkpoint: request.revision.checkpoint }

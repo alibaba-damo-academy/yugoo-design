@@ -10,10 +10,11 @@ sections:
     title: $t:boards
     item_name: $t:board
     order: board_order
-    add_mode: none
+    add_mode: default
 fields:
   - {key: id, label: '$t:id', control: text, hidden: true, readonly: true, applies_to: [boards]}
   - {key: title, label: '$t:title', control: text, required: true, applies_to: [boards]}
+  - {key: parent, control: record_select, options_from_section: boards, hidden: true, applies_to: [boards]}
   - {key: artifact_file, label: '$t:file', control: artifact_ref, hidden: true, readonly: true, applies_to: [boards]}
 ui:
   component: canvas_workspace
@@ -21,6 +22,7 @@ ui:
   id: topic-canvases
   title: $t:boards
   source: boards
+  navigation_hierarchy: {field: parent, root_source: boards, child_source: boards}
   canvas:
     format: excalidraw
     file_field: artifact_file

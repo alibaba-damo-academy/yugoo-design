@@ -251,12 +251,16 @@ test('native context preserves saved template examples without resolving Host va
   const accepted = await host.assemble(agents.assembleContextFor(f.parent.agent))
   state = 'New saved state: {{account_id}}'
   identity = 'New checkpoint: {{checkpoint_id}}'
-  const refreshed = prompt.renderContextSections(host.refreshContext(accepted, agents.assembleContextFor(f.parent.agent)))
+  // Older Hosts assemble again on the next turn. Newer Hosts also refresh an accepted step.
+  const assemblyContext = agents.assembleContextFor(f.parent.agent)
+  const refreshed = prompt.renderContextSections(typeof host.refreshContext === 'function'
+    ? host.refreshContext(accepted, assemblyContext)
+    : await host.assemble(assemblyContext))
   assert.equal(refreshed.find(section => section.name === 'design:state').text, state,
-    'request preparation and same-step retries must reread current saved state')
+    'the next Host context must contain the current saved state')
   assert.equal(refreshed.find(section => section.name === 'design:clarity-input').text, identity)
   assert.equal(refreshed.find(section => section.name === 'design:advisories').text, raw,
-    'the async Journal snapshot remains accepted for this step')
+    'the current Journal advice remains available')
   state = 'Saved state: {{account_id}}'; identity = ''
   raw = ''
   assert.equal(await snapshot(), 'Saved state: {{account_id}}', 'empty current advice contributes no stale text')
@@ -1145,4 +1149,21 @@ test('readonly discovery retains every official resource and pin without repeati
     assert.ok(f.children.every(agent => f.ctx.agents.get(agent.id) === undefined))
   }
   assert.equal(JSON.stringify(evidence.manifest), fullManifest)
+})
+
+
+test('source receipts observe actual successful native tool pages, not prepared server caches', async t => {
+  const page = {checkpoint:'a'.repeat(40),path:'design_files/source.txt',oid:'b'.repeat(40),
+    offset:1,content:'😀x',totalCharacters:3,offsetUnit:'unicode-code-points',complete:true}
+  const evidence = {manifest:{checkpoint:page.checkpoint,paths:[page.path]},list:()=>[page.path],
+    read:async()=>page,search:async()=>({matches:[]}),resource:()=>({content:'method'})}
+  const f = await fixture(t,{evidence,step:n=>n===0?call('read',{path:page.path,offset:1}):call('structured_output',{value:'reviewed'})})
+  const run=await f.port.start('spawn',f.request)
+  try {
+    const result=await run.result
+    assert.deepEqual(result.evidenceReads,[{path:page.path,oid:page.oid,offset:1,length:2,offsetUnit:'unicode-code-points',totalCharacters:3}])
+  } finally {await run.dispose()}
+  const unread = await fixture(t,{evidence,step:()=>call('structured_output',{value:'no reads'})})
+  const other=await unread.port.start('spawn',unread.request)
+  try {assert.equal((await other.result).evidenceReads,undefined)} finally {await other.dispose()}
 })

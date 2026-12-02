@@ -4,13 +4,14 @@ import { mkdtemp, mkdir, writeFile, appendFile, rename, rm } from 'node:fs/promi
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createCodexTranscript, transcriptRow, executionRowMessage } from '../src/codex-transcript.mjs'
+import { partitionReviewConversation } from '../src/background-reviews.mjs'
 import { execFileSync } from 'node:child_process'
 
 const threadId = '00000000-0000-4000-8000-000000000001'
 const line = value => JSON.stringify(value) + '\n'
 const event = payload => ({ timestamp: '2026-09-09T05:00:00Z', type: 'event_msg', payload })
 
-test('native command classifications yield informative labels without raw commands or search queries', () => {
+test('native command classifications keep readable labels and separate original tool details', () => {
   const row = transcriptRow(event({ type: 'item_completed', item: {
     type: 'CommandExecution', id: 'cmd', status: 'failed', command: 'secret command', stdout: 'secret output',
     parsed_cmd: [
@@ -24,7 +25,7 @@ test('native command classifications yield informative labels without raw comman
   assert.equal(row.label, '读取文件：SKILL.md；查看目录：design_files；搜索文件；运行命令')
   assert.equal(executionRowMessage(row), `${row.label} · 失败`)
   assert.equal(executionRowMessage(row, 'en'), 'Read file: SKILL.md; List directory: design_files; Search files; Run command · Failed')
-  assert.ok(!JSON.stringify(row).includes('secret'))
+  assert.ok(!row.text.includes('secret')); assert.equal(row.toolDetails.command,'secret command'); assert.equal(row.toolDetails.stdout,'secret output')
   assert.ok(!JSON.stringify(row).includes('/private'))
   for (const parsed_cmd of [undefined, [], 'invalid', [null]]) {
     assert.equal(transcriptRow(event({ item: { type: 'CommandExecution', id: 'fallback', parsed_cmd } })).label, '运行命令')
@@ -64,7 +65,7 @@ test('native transcript tail verifies identity, handles partial lines, deduplica
     assert.equal(result.rows.length, 3)
     assert.equal(result.rows[0].text, '**你好**\n\n- 消息内容')
     assert.equal(result.recordedStatus, 'running', 'completed tool is not completed Agent turn')
-    assert.ok(!JSON.stringify(result).includes('secret'))
+    assert.ok(!result.rows.filter(row=>row.role!=='tool').some(row=>JSON.stringify(row).includes('secret'))); assert.equal(result.rows.find(row=>row.role==='tool').toolDetails.stdout,'secret output')
     assert.ok(!JSON.stringify(result).includes('private reasoning'))
     await appendFile(path, line(event({ type: 'task_complete', turn_id: 't1' })))
     assert.equal((await observer.read()).recordedStatus, 'completed')
@@ -86,4 +87,50 @@ test('native transcript tail verifies identity, handles partial lines, deduplica
       assert.match(invalid.error, /not a regular file/)
     }
   } finally { await rm(root, { recursive: true, force: true }) }
+})
+
+
+test('public function records and native presentation join one exact call and retain streamed details', async () => {
+ const root=await mkdtemp(join(tmpdir(),'codex-tool-details-'))
+ try {
+  const path=join(root,'native.jsonl')
+  await writeFile(path,line({type:'session_meta',payload:{id:threadId,cwd:root}}))
+  const observer=createCodexTranscript({path,threadId,projectRoot:root})
+  const response=payload=>line({type:'response_item',payload})
+  await appendFile(path,response({type:'function_call',call_id:'same-call',name:'exec_command',arguments:'{"cmd":"pwd","workdir":"/project"}'}))
+  await appendFile(path,line(event({type:'item_started',turn_id:'t',item:{type:'CommandExecution',id:'same-call',status:'running'}})))
+  let result=await observer.read()
+  assert.equal(result.rows.length,1);assert.equal(result.rows[0].toolDetails.command,'pwd')
+  const stableId=result.rows[0].id
+  await appendFile(path,response({type:'function_call_output',call_id:'same-call',output:'native output'}))
+  await appendFile(path,line(event({type:'item_completed',turn_id:'t',item:{type:'CommandExecution',id:'same-call',status:'completed',exit_code:0}})))
+  result=await observer.read()
+  assert.equal(result.rows.length,1);assert.equal(result.rows[0].id,stableId)
+  assert.equal(result.rows[0].toolDetails.command,'pwd');assert.equal(result.rows[0].toolDetails.output,'native output');assert.equal(result.rows[0].toolDetails.exitCode,0)
+  await appendFile(path,response({type:'function_call_output',call_id:'early',output:''}))
+  assert.equal((await observer.read()).rows.some(r=>r.id==='early'),false,'an unobserved call result is not a visible tool')
+  await appendFile(path,response({type:'function_call',call_id:'early',name:'read_file',arguments:'{"path":"notes.md"}'}))
+  result=await observer.read();const early=result.rows.find(r=>r.id==='early')
+  assert.equal(early.status,'completed');assert.equal(early.label,'read_file');assert.equal(early.toolDetails.output,'');assert.equal(early.toolDetails.input,'{"path":"notes.md"}')
+ } finally {await rm(root,{recursive:true,force:true})}
+})
+
+
+test('function-only review calls retain exact background scope and main-report metadata', async () => {
+ const root=await mkdtemp(join(tmpdir(),'codex-tool-scope-'))
+ try {
+  const path=join(root,'native.jsonl'),args={connection:'/exact',reviewId:'review'}
+  const response=payload=>line({type:'response_item',payload})
+  await writeFile(path,line({type:'session_meta',payload:{id:threadId,cwd:root}})+line(event({type:'task_started'})))
+  for (const [id,name,input] of [['own','mcp__design_system__design_read_review',args],['foreign','mcp__other__design_read_review',args],['main','mcp__design_system__report_design_clarity',{connection:'/exact',summary:'public'}]]) {
+   await appendFile(path,response({type:'function_call',call_id:id,name,arguments:JSON.stringify(input)}))
+  }
+  const reader=createCodexTranscript({path,threadId,projectRoot:root}),value=await reader.read()
+  assert.equal(value.rows.find(r=>r.id==='main').mainReportOperation.connection,'/exact')
+  const partition=partitionReviewConversation(value,[{reviewId:'review',runId:'reviewer'}],{connectionPath:'/exact'})
+  assert.deepEqual(partition.backgroundRows.map(r=>r.id),['own'])
+  assert.deepEqual(partition.conversation.rows.map(r=>r.id),['foreign','main'])
+  assert.equal(partition.backgroundRows[0].toolDetails.input,JSON.stringify(args))
+  assert.equal(Object.hasOwn(partition.backgroundRows[0],'reviewOperation'),false)
+ } finally {await rm(root,{recursive:true,force:true})}
 })

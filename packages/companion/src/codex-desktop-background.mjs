@@ -1,3 +1,4 @@
+import { nativeReviewEvidenceReceipt, isCompleteNativeReviewRequest } from './native-review-evidence.mjs'
 /** Read-only, current-service evidence for Codex desktop cooperative reviewers.
  * The host owns native launches. No RPC, executable, model or writable readiness
  * ticket is accepted here. General Bundle Producer/Worker capability is separate.
@@ -10,12 +11,33 @@ import { resolveNativeRun } from './native-run-resolution.mjs'
 import { verifyNativeChild } from './native-runs.mjs'
 import { createCodexTranscript } from './codex-transcript.mjs'
 
+// The launch receipt is a locator. The existing binding operation independently
+// checks the launch, child lineage and assignment evidence before registering it.
+export const desktopReviewerBinding = 'After your successful design_read_review, check its status. If settled, report that status and finish. For an active request with a registered nativeRun, use it to submit. For an unbound request call design_bind_review with this exact reviewId and your own native launch locator (runId, agentPath or launchCallId) from the host or your parent’s spawn receipt. Use the nativeRun returned by that binding to call design_submit_review yourself. Never construct a locator from a role name, search transcripts or bind another child.'
+
 const WINDOW_BYTES = 4 * 1024 * 1024
 const LINE_BYTES = 1024 * 1024
+class NativeRecordSizeError extends Error {
+  constructor(bytes) { super('Codex native evidence record exceeds limit.'); this.bytes = bytes }
+}
 const millis = value => typeof value === 'number' ? value : Date.parse(value)
 const unverified = (reasonCode, canAttemptReadiness = true) => ({ state: 'unverified', reasonCode, observedMode: 'unknown',
   canAttemptReadiness, diagnostics: { issues: [] } })
 
+/** Bulk tool results are transport data, never launch, assignment, cwd or read
+ * proof. In particular, role/content/item/thread fields must not be hidden by
+ * this projection. All events() consumers retain the ordered placeholder; the
+ * separate readCodexHeader/current-cwd verification still runs first. */
+function opaqueTransportOutput(event) {
+  const p = event?.payload
+  return event?.type === 'response_item' && p && typeof p === 'object' && !Array.isArray(p)
+    && ['function_call_output', 'custom_tool_call_output'].includes(p.type)
+    && typeof p.call_id === 'string' && p.call_id.length > 0 && p.call_id.length <= 256 && !/[\u0000-\u001f\u007f]/u.test(p.call_id)
+    && Object.hasOwn(p, 'output') && (typeof p.output === 'string' || Array.isArray(p.output))
+    && Object.keys(p).every(key => ['type', 'call_id', 'output'].includes(key))
+}
+
+/** Internal trusted native-file adapter, not an Agent/MCP operation. */
 async function events(path, context, parentRunId, first = false) {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -34,7 +56,13 @@ async function events(path, context, parentRunId, first = false) {
       // Compaction summaries can exceed the execution-record limit. The outer
       // read is still bounded by WINDOW_BYTES; summaries supply no native proof.
       if (event.type === 'compacted') return undefined
-      if (Buffer.byteLength(line) > LINE_BYTES) throw Error('Codex native evidence record exceeds limit.')
+      const lineBytes = Buffer.byteLength(line)
+      if (lineBytes > LINE_BYTES) {
+        // JSON syntax and the complete record remain bounded by WINDOW_BYTES.
+        // LINE_BYTES is proof admission, not a pre-parse memory guarantee.
+        if (opaqueTransportOutput(event)) return { type: 'native_transport_output', byteLength: lineBytes }
+        throw new NativeRecordSizeError(lineBytes)
+      }
       const expected = parentRunId ? context.runId : context.sessionId
       if (event.type === 'event_msg' && event.payload?.thread_id !== undefined
         && event.payload.thread_id !== expected) throw Error('Codex native event belongs to another conversation.')
@@ -98,6 +126,7 @@ function successfulReviewRead(event, life, since) {
   if (![at, start, completed].every(Number.isFinite) || start < Math.max(since, life.created, life.started)
     || completed < start || completed > at || at >= life.ended || at > life.now) return undefined
   const args = item.arguments, result = item.result
+  if (args?.view !== undefined && args.view !== 'full') return undefined
   if (!args || typeof args !== 'object' || Array.isArray(args) || typeof args.reviewId !== 'string'
     || typeof args.connection !== 'string' || !result || typeof result !== 'object' || Array.isArray(result)
     || result.isError !== undefined && result.isError !== false || result.error !== undefined
@@ -106,6 +135,7 @@ function successfulReviewRead(event, life, since) {
   try {
     const read = JSON.parse(result.content[0].text)
     if (!read || typeof read !== 'object' || Array.isArray(read) || read.reviewId !== args.reviewId) return undefined
+    if (!isCompleteNativeReviewRequest(read)) return undefined
     return { reviewId: read.reviewId, connection: args.connection }
   } catch { return undefined }
 }
@@ -164,7 +194,13 @@ export async function readCodexDesktopBackgroundReadiness(context) {
       } catch { /* One unrelated/unfinished child is not a capability failure. */ }
     }
     return unverified('native-background-not-observed')
-  } catch { return unverified('native-records-unavailable') }
+  } catch (error) {
+    const result = unverified('native-records-unavailable')
+    if (error instanceof NativeRecordSizeError) result.diagnostics.issues.push({
+      field: 'native-record', expected: '<=1048576 bytes', actualType: 'number', actual: error.bytes,
+    })
+    return result
+  }
 }
 
 export async function verifyCodexDesktopReviewChild(input, context, request) {
@@ -216,7 +252,7 @@ export function codexDesktopBackgroundProtocol(readiness = {}) {
       prompt: 'This is a read-only host capability probe, not a Design review. Call clock.sleep once for 10000 milliseconds, then return READY. Do not inspect or change files, settings or Design; do not spawn children or send messages.',
       parentInstructions: 'Launch this one probe through the native collaboration tool in the exact current conversation. Continue independent ordinary main work while it runs. After its native completion read design_status once. Do not block the main conversation waiting, poll, or repeat a failed/unknown probe automatically. A task name or an accepted spawn alone is not proof.',
     } } : {}),
-    proof: 'Keep the actual launchCallId or unique agentPath from the native launch. Bind each review to its own fresh native child, passing the unchanged prepared prompt containing its Bound review ID. For v2 opaque inputs, the child must first successfully call design_read_review for this exact connection and review ID; binding verifies that native tool receipt. If it yields before binding, bind once after the read and resume that same child to submit. Never bind a readiness probe as a Reviewer.',
+    proof: 'Keep the actual launchCallId or unique agentPath from the native launch. Bind each review to its own fresh native child, passing the unchanged prepared prompt containing its Bound review ID. For v2 opaque inputs, the child must first successfully call design_read_review for this exact connection and review ID; binding verifies that native tool receipt. If the host is known to supply each reviewer with its own exact native locator, it can use that directly. Otherwise, as soon as each spawn returns, use collaboration.followup_task once on that same child to pass its actual runId or unique agentPath from the receipt, together with its reviewId. Do not wait for a read or completion event. The child calls design_bind_review after its successful read, then submits with the returned nativeRun. Main continues its own work after forwarding. Never bind a readiness probe as a Reviewer.',
     completion: 'The main Agent continues independently. The exact child transcript owns completion; submit the requested result with its existing nativeRun binding. Do not poll or block the main conversation waiting for reviews.',
     limitation: 'Only current-service observed native concurrency permits new cooperative review dispatch. This does not verify general Producer/Worker support, change policy, or permit a synchronous/second-model fallback.' }
 }
@@ -227,6 +263,26 @@ export function createCodexDesktopBackgroundAdapter(context) {
     protocol: codexDesktopBackgroundProtocol,
     resolveRun: input => resolveCodexDesktopReviewRun(input, context),
     verifyChild: input => verifyCodexDesktopReviewChild(input, context),
+    async readEvidence(binding, request) {
+      const observation = await verifyCodexDesktopReviewChild(binding, context)
+      const life = await childLifetime(binding, context, observation)
+      if (life.version !== 'v2') return { status: 'unknown', reads: [] }
+      const since = Math.max(context.readinessSince, request.notBefore, life.created, life.started)
+      const reads = []
+      for (const event of life.first) {
+        const p = event.payload, item = p?.item, at = millis(event.timestamp)
+        if (event.type !== 'event_msg' || p?.type !== 'item_completed' || p.turn_id !== life.turn
+          || item?.type !== 'McpToolCall' || item.server !== 'design-system' || item.tool !== 'design_git_read'
+          || item.status !== 'completed' || item.error != null) continue
+        const start = p.started_at_ms, end = p.completed_at_ms
+        if (![since, at, start, end].every(Number.isFinite) || start < since || end < start
+          || end > at || at >= life.ended || at > life.now) continue
+        const receipt = nativeReviewEvidenceReceipt(item.arguments, item.result,
+          { ...request, connection: context.getConnectionPath?.() })
+        if (receipt) reads.push(receipt)
+      }
+      return { status: 'observed', reads }
+    },
     verifyNewChild: (input, request) => verifyCodexDesktopReviewChild(input, context, request),
     createObserver: input => createCodexTranscript(input),
   }

@@ -54,7 +54,7 @@ export function appendDeclarativeAttachments(draft: Record<string, unknown>, man
 }
 
 /** The DSL panel: manifest parse + editable interpreter render. */
-export function DslPanel({ skill, draft, originalState, onChange, panelYaml, panelData, readArtifact, sourceRevision, readBinaryArtifact, artifactFiles, readOnly = false, allowAttachments = true, locale, artifactActivities, executionAttempts, readExecutionLog, readArtifactHistory, registerBeforeSave, selectPanel, onSaveAndContinue, sendPrompt, running }: SkillPanelProps & {
+export function DslPanel({ skill, navigationOrderScope, recordSelections, draft, originalState, onChange, panelYaml, panelData, relatedOwners, beforeNavigate, readArtifact, sourceRevision, readBinaryArtifact, resolveMediaArtifact, artifactFiles, readOnly = false, allowAttachments = true, locale, artifactActivities, executionAttempts, readExecutionLog, readArtifactHistory, registerBeforeSave, selectPanel, onSaveAndContinue, sendPrompt, running }: SkillPanelProps & {
   skill: string
   readOnly?: boolean
   locale?: string
@@ -66,6 +66,8 @@ export function DslPanel({ skill, draft, originalState, onChange, panelYaml, pan
   panelYaml: string | undefined
   /** Cross-panel option source (other skills' section records); optional. */
   panelData?: RenderOptions['panelData']
+  relatedOwners?: RenderOptions['relatedOwners']
+  beforeNavigate?: RenderOptions['beforeNavigate']
 }): ReactElement {
   const latestDraft = useRef<Record<string, unknown>>({})
   const savingEditor = useRef(0)
@@ -132,6 +134,10 @@ export function DslPanel({ skill, draft, originalState, onChange, panelYaml, pan
       onChange(next)
     },
     panelData,
+    relatedOwners,
+    navigationOrderScope,
+    recordSelections,
+    beforeNavigate,
     readArtifact,
     sourceRevision,
     artifactActivities,
@@ -149,6 +155,7 @@ export function DslPanel({ skill, draft, originalState, onChange, panelYaml, pan
     },
     selectPanel,
     readBinaryArtifact,
+    resolveMediaArtifact,
     artifactFiles,
     allowAttachments,
     pendingArtifacts,

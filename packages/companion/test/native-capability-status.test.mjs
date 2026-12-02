@@ -36,3 +36,17 @@ test('native parser exceptions and unknown adapter reasons never escape public s
     assert.doesNotMatch(JSON.stringify(value), /PRIVATE_TRANSCRIPT_MARKER|JSON parse failed/)
   }
 })
+
+test('native record size is projected as bounded numeric metadata without granting readiness', () => {
+  const value = nativeCapabilityStatus({ state: 'unverified', reasonCode: 'native-records-unavailable',
+    canAttemptReadiness: true, diagnostics: { issues: [
+      { field: 'native-record', expected: '<=1048576 bytes', actualType: 'number', actual: 1080046,
+        content: 'PRIVATE_NATIVE_ROW', path: '/private/native.jsonl' },
+    ] } })
+  assert.equal(value.backgroundReviewReadiness, 'unverified')
+  assert.equal(value.backgroundReviewReasonCode, 'native-records-unavailable')
+  assert.deepEqual(value.backgroundReviewDiagnostics.issues, [
+    { field: 'native-record', expected: '<=1048576 bytes', actualType: 'number', actual: 1080046 },
+  ])
+  assert.doesNotMatch(JSON.stringify(value), /PRIVATE_NATIVE_ROW|private\/native/)
+})

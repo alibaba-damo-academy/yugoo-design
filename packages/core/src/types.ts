@@ -118,6 +118,8 @@ export interface DesignKit {
   readonly description?: string
   /** Optional bilingual display copy; never replaces the Mindset or routing description. */
   readonly pickerDescription?: DesignBilingualText
+  /** Foreground collaboration policy declared by the project-owned Mindset. */
+  readonly runMode: 'interactive'
   /** Complete raw mindset.md text, including frontmatter, exactly as installed. */
   readonly mindsetSource: string
   /** Parsed Mindset body (frontmatter stripped) injected into the system prompt when active. */

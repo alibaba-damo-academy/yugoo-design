@@ -123,6 +123,19 @@ test('candidate installer bin carries the closed shared Windows helpers outside 
   assert.match(missing.stderr, /windows-native-platform\.mjs/)
 })
 
+test('release manifest carries the reviewed content identity when supplied', async t => {
+  const { root, options } = await setup(t)
+  const releaseContent = { content: { schemaVersion: 1, bundles: {}, kits: { web_app: { version: '1.2', revision: 'a'.repeat(64) } } }, contentRevision: 'b'.repeat(64) }
+  const { target, inventory } = await buildCompanionCandidate({ ...options, releaseContent })
+  assert.deepEqual(inventory.content, releaseContent.content)
+  assert.equal(inventory.contentRevision, releaseContent.contentRevision)
+  const manifest = JSON.parse(await readFile(join(target, 'release-manifest.json'), 'utf8'))
+  assert.deepEqual(manifest.content, releaseContent.content)
+  assert.equal(manifest.contentRevision, releaseContent.contentRevision)
+  await assert.rejects(buildCompanionCandidate({ ...options, releaseContent: { content: {}, contentRevision: releaseContent.contentRevision },
+    destination: join(root, 'invalid content identity') }), /Release content identity schema is required/)
+})
+
 test('explicit pinned release map emits a local successor without changing the maintained default', async t => {
   const { root, options } = await setup(t)
   const releaseHostsFile = join(root, 'selected-hosts.json')

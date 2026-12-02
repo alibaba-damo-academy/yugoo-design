@@ -20,7 +20,7 @@
 
 - 呈现方式：宿主内嵌设计面板（Design Panel）；Studio 源码另有查看和创作入口，当前验收边界见[Studio 状态](preview-status.md#studio-source-capabilities-and-installed-acceptance)。其他桌面宿主的支持范围分别说明，不以桌面应用名称推断同等能力。
 - 安装入口：[DSH 专用提示词](../../packages/companion/HOSTS.md#install-or-update-deepseek-harness)与[DSH 安装指南](../../packages/dsh/README.md#candidate-npm-installer-dsh-route-and-recovery-limits)。本地工作区路线用于发布前预检。
-- 当前 DSH 指南的目标为官方 Web/Desktop `0.2.0-rc.2`；既有候选的实际安装、生成、保存与原 Agent 消费记录，仍按其精确宿主和制品范围阅读。早期 `0.1.2-rc.1` 路线保留为历史记录。
+- 本候选的最低 DSH 版本为 `0.1.7-alpha.1`，支持范围延续到 `0.2.x`。在较早的 `0.1.6` 预览版上，后台审查结束后从父对话查询子任务历史会漏掉已完成的任务。旧宿主 `0.2.0-rc.2` 会因可选执行器声明禁用语构 `0.3.17`；该组合请选用已包含兼容修正的语构发行包。安装时以所选发行包的声明与实际加载结果为准。
 - DSH 聚合包和内部模块使用所取得产品包的 `release-hosts.json` 精确映射，不从 registry 挑选最高版本。旧发行包的映射不代表当前产品的版本组合。
 - 模型、搜索和用户配置由 DSH 管理。插件通过公开扩展点接入。
 

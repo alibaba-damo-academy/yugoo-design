@@ -10,6 +10,9 @@
  */
 import type { DesignFilesStore, DesignWriteEvent, DesignWriteOptions, SchemaValidator } from './design-files.ts'
 
+/** Byte budget for one saved Panel artifact or text preview. */
+export const PANEL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024
+
 /** Shared main-conversation contract for the user's Save and assess action. */
 export const DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE = [
   'The user chose Save and assess next step. After a meaningful Panel save, you must assess the latest saved Design evidence against the agreed user scope and call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply.',
@@ -59,7 +62,7 @@ export function parsePanelArtifacts(
       prepared = Uint8Array.from(decoded)
       bytes = decoded.byteLength
     }
-    if (bytes > 16 * 1024 * 1024) throw new Error(`design panel: artifact ${JSON.stringify(path)} exceeds 16 MiB`)
+    if (bytes > PANEL_ARTIFACT_MAX_BYTES) throw new Error(`design panel: artifact ${JSON.stringify(path)} exceeds 16 MiB`)
     totalBytes += bytes
     if (totalBytes > 64 * 1024 * 1024) throw new Error('design panel: artifacts exceed 64 MiB in total')
     // DesignFilesStore performs the canonical path parser and Bundle-prefix check.
@@ -122,7 +125,7 @@ export function buildPanelSaveNote(skill: string, diff: string, clarityInput?: P
     `This is a change diff, not the complete "${skill}" state. Reuse it and the evidence already available; read the saved JSON or a referenced artifact only when needed context is absent or the diff is insufficient.`,
     ...(clarityInput === undefined ? [] : [
       DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE,
-      `Call report_design_clarity with input=${JSON.stringify(clarityInput)} and evidence-based U/S/T for the latest saved Design state and agreed user scope. The Design save is already completed independently of this report.`,
+      `Call report_design_clarity with evidence-based U/S/T for the saved Design state and agreed user scope. Ordinary native requests bind the identity automatically; omit input rather than copying a hash. Legacy callers without that binding use input=${JSON.stringify(clarityInput)} and evidence-based U/S/T. The Design save is already completed independently of this report.`,
       'The current assembly supplies design_clarity_input for project, saved commit and Kit content. Use current user intent to decide whether the saved reasoning needs reassessment; conversational scope is not an identity ticket.',
       'Several saved edits may be assessed together. Reuse a score only when its evidence and reasoning remain applicable; corrections and same-turn reassessment are allowed. Reporting failure does not undo the save or block authorized work, and old scores are not fresh evidence.',
     ]),

@@ -29,6 +29,13 @@ SVGs when the product needs them, with consistent size/stroke rules and exact
 markup in `config.icons`. Keep Bundle-relative `asset` provenance only when
 the SVG actually comes from that Bundle resource.
 
+In reconstruction, take shell, hierarchy, colors, type and component states
+from the supplied screens, assets, styles or observed interactions. A single
+screenshot shows a particular viewport and state. Inspect additional evidence
+before treating mobile reflow, motion or other states as observed. Retain
+material source limits in existing notes or the handoff. Review the resulting
+artifact through the [preview review](post_check.md).
+
 ## State and projections
 
 Use the following shape. Required groups for a completed proposal are marked
@@ -190,10 +197,13 @@ file validator. Reconstruction preserves observed behavior, and a local revision
 does not authorize shortening unrelated content.
 
 - In `<head>`, link `<link rel="stylesheet" href="./tokens.css">`.
-- Consume at least five `var(--ds-*)` values and use them for canonical palette
+- Consume `var(--ds-*)` values for the screen's canonical palette
   roles, font families, type hierarchy, radius, shadow, density, and content
   width. Route color, type, spacing, radius, and elevation through the emitted
   scale; only structural dimensions and positions remain local.
+  Margins can express structural offsets as well as visual spacing. Review their
+  token consistency in context; a literal margin alone is not a file-validation
+  error. Padding and gap remain subject to the emitted spacing-token check.
 - Do not declare `--ds-*` in HTML and do not add token fallback values. Changes
   belong in canonical state; the platform regenerates `tokens.css`.
 - Keep scripts/assets local. No CDN, expiring URL, fabricated metric, broken
@@ -205,17 +215,59 @@ An existing raster brand uses `config.brand.logo_image` with its project-relativ
 
 ## Landed-file validation
 
-Immediately before publication, check the actual generated stylesheet with
-`run_skill_script`, `path: "design-style.mjs"`,
-`args: ["validate-tokens-file"]`, `input_file: "design_style/tokens.css"`,
-and `input_context: {state: <current complete state>}`. This reads the landed
-file, not an in-memory substitute. Repair mismatches by regenerating from the
-current canonical JSON; preview validation alone does not check that file.
-Then call `run_skill_script` with
-`path: "design-style.mjs"`, `args: ["validate-preview-file"]`, `input_file`
-equal to the preview HTML path, and `input_context` containing
-the current `state` and exact `preview_file` path. It returns diagnostics only;
-repair them, call `design_validate({outcome:"complete"})`,
+Write the current complete canonical JSON and HTML to the same working copy
+first, with the exact HTML path in `config.preview_page.html_file` or an entry
+of `config.preview_pages`. Regenerate both projections from that JSON after any
+canonical change. A null preview reference remains a permitted intermediate
+working-copy state; it cannot certify a preview file or complete publication.
+
+Immediately before publication, use `run_skill_script` with
+`path: "design-style.mjs"` and these file inputs:
+
+| `args` | `input_file` | `input_files` |
+| --- | --- | --- |
+| `["validate-tokens-file"]` | `design_style/tokens.css` | `["design_style/design_style.json"]` |
+| `["validate-preview-file"]` | The exact declared preview HTML path | `["design_style/design_style.json"]` |
+
+Omit `input_context` and `output_file` for these checks. The Host supplies the
+actual additional-file bytes and the selected path in `script_io.input_file`;
+do not copy state or HTML into tool arguments. A missing or malformed canonical
+file is an input error, never a fallback to copied state. The preview input must
+be one of the current state's declared previews. With multiple previews, each
+call checks only its selected HTML against that same canonical configuration;
+check every preview being published. This check synthesizes expected projections
+for comparison rules; it does not certify the landed `tokens.css` or `DESIGN.md`.
+The separate token check compares actual stylesheet bytes to current JSON;
+repair a mismatch by regenerating, never by editing generated tokens independently.
+
+For a native Host that maps `run_skill_script` to a shell command, use the same
+Bundle script with literal argv:
+
+```text
+node <returned-Bundle>/scripts/design-style.mjs <operation> --design-files <returned-design_files-root> --input-file <path-relative-to-design_files>
+```
+
+The operations are `render-design-md`, `render-tokens-css`,
+`validate-tokens-file`, and `validate-preview-file`. Rendering reads
+`design_style/design_style.json` as `--input-file`; validation reads the paths in
+the table and loads the canonical sibling itself. Reads are confined by relative
+paths and resolved realpaths to the returned Design Files root, independently
+of the Host cwd. Render stdout is the generated artifact, written only to its
+existing owned destination. Validation stdout is diagnostic JSON and must not
+be redirected into an artifact. Exit 0 means the selected mechanical check
+passed, exit 1 reports artifact diagnostics, and exit 2 reports `kind: "input_error"`.
+Neither interface writes, validates the whole Bundle schema, or publishes.
+
+The older stdin interface remains supported: render operations accept canonical
+JSON; validation accepts one JSON context line followed by actual artifact bytes,
+with `state` and, for a preview, `preview_file`, only when both `script_io` and
+`input_files` are absent. Structured Host input requires those two together;
+a Host call with copied state but without the additional file is an input error.
+The legacy interface applies the same declared-path
+and usable-state checks. Use the file inputs above for Host operations so current
+state comes from the working copy rather than a model-transcribed substitute.
+
+Repair diagnostics, call `design_validate({outcome:"complete"})`,
 then call `design_publish({action:"complete"})` only when both checks pass. The
 Host completion gate independently rejects a `complete` whose
 `config.preview_page.html_file` is null or empty, so the accepted preview ref is

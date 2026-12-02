@@ -8,6 +8,16 @@ import { open, realpath, stat } from 'node:fs/promises'
 import { isAbsolute, relative } from 'node:path'
 import { requireDesignFileRelativePath } from './design-files.ts'
 
+function advanceLines(content: string, start: number, count: number): number {
+  let position = start
+  for (let line = 0; line < count && position < content.length; line++) {
+    const newline = content.indexOf('\n', position)
+    if (newline < 0) return content.length
+    position = newline + 1
+  }
+  return position
+}
+
 const workspaceTools = new WeakSet<object>()
 const READ_DESIGN_FILE_TOOL = 'read_design_file'
 /** Distinguish the bound Design capability from same-named host filesystem tools. */
@@ -390,7 +400,7 @@ export function createDesignSkillScriptTool(
       input_json: { type: 'object', additionalProperties: true, description: 'Small structured script input. Use this or input_file, never both.' },
       input_file: { type: 'string', description: 'UTF-8 input relative to design_files/, e.g. <bundle>/<file>, without the design_files/ prefix.' },
       input_files: { type: 'array', items: { type: 'string' }, description: 'Optional additional Working-copy UTF-8 files. The Host supplies their exact bytes to the script as input_files keyed by paths relative to design_files/.' },
-      input_context: { type: 'object', additionalProperties: true, description: 'Optional small structured context accompanying input_file. In a structured file input, the Host owns script_io input_file/output_file metadata and overrides caller values.' },
+      input_context: { type: 'object', additionalProperties: true, description: 'Optional small structured context accompanying input_file. In a structured file input, the Host owns input_files and script_io input_file/output_file metadata and overrides caller values.' },
       output_file: { type: 'string', description: 'Only for artifact stdout: on exit 0, write UTF-8 to this path relative to design_files/, without that prefix, and return a compact receipt. Omit for validation or diagnostic JSON.' },
     },
     output: {
@@ -447,6 +457,9 @@ export function createDesignSkillScriptTool(
         // receives the Host-owned paths, after all caller-supplied context.
         scriptInput = Object.keys(context).length === 0 ? file.content : `${JSON.stringify({
           ...context,
+          // Caller metadata cannot supply an alternative file table, including
+          // when the invocation requested no additional files.
+          input_files: additionalFiles,
           script_io: { input_file: inputFile, output_file: outputFile ?? null },
         })}\n${file.content}`
       }
@@ -496,6 +509,7 @@ export function registerDshProducerDesignTools(
   inheritedTools: readonly string[] = [],
   reconstructionSourceRoot?: string,
   onSettled?: (receipt: DesignProducerFinishReceipt) => Promise<string>,
+  hasNewerDirectUserInput?: () => boolean,
 ): DesignProducerToolController {
   const register = (definition: ToolDefinition) => {
     workspaceTools.add(definition)
@@ -765,9 +779,11 @@ export function registerDshProducerDesignTools(
     name: READ_DESIGN_FILE_TOOL,
     description: 'Read one Design-Files-relative file from the current Design Project working copy. '
       + 'This reads canonical Design JSON and artifacts independently of the native session cwd. '
-      + 'For a long text file, you may also use an inherited Host-native reader on the same current file under the disclosed Design Files root, with its available range or pagination options.',
+      + 'For a text excerpt use offset (first line, starting at 1) and limit (line count). You may also use an inherited Host-native reader on the same current file under the disclosed Design Files root, with its available range or pagination options.',
     parameters: {
       path: { type: 'string', required: true, description: 'Path relative to design_files/, without that prefix.' },
+      offset: { type: 'integer', description: 'First text line, counting from 1. Defaults to 1.' },
+      limit: { type: 'integer', description: 'Maximum text lines. Omit to read through the end.' },
     },
     output: {
       schema: {
@@ -795,7 +811,18 @@ export function registerDshProducerDesignTools(
       render: (_args, value) => text(value.kind === 'missing' ? `${value.path}: not found` : value.content),
     },
     async execute(args, exec) {
+      for (const n of [args.offset, args.limit]) {
+        if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) {
+          throw new Error('offset and limit must be positive whole numbers.')
+        }
+      }
       const file = await workspace.read(args.path, exec.signal)
+      if (file && (args.offset !== undefined || args.limit !== undefined)) {
+        if (file.encoding !== 'utf8') throw new Error('Line ranges require a text file.')
+        const start = advanceLines(file.content, 0, (args.offset ?? 1) - 1)
+        const end = args.limit === undefined ? file.content.length : advanceLines(file.content, start, args.limit)
+        return { kind: 'file' as const, path: args.path, encoding: file.encoding, content: file.content.slice(start, end) }
+      }
       return file === undefined
         ? { kind: 'missing' as const, path: args.path }
         : { kind: 'file' as const, path: args.path, ...file }
@@ -1126,7 +1153,7 @@ export function registerDshProducerDesignTools(
       if (result.kind === 'published' || result.kind === 'unchanged' || result.kind === 'failed') {
         if (onSettled !== undefined && finishReceipt !== undefined) {
           const settlement = await onSettled(finishReceipt)
-          if (finishReceipt.kind === 'pause') exec.concludeTurn()
+          if (finishReceipt.kind === 'pause' && !hasNewerDirectUserInput?.()) exec.concludeTurn()
           return { ...result, settlement }
         }
         exec.concludeTurn()

@@ -31,6 +31,20 @@ test('known complete forwarding chain records only two builtin loads',async t=>{
   assert.equal(leaf.knownBrowserProofs[0].browserExecuted,false)
 })
 
+test('bundler-renamed static exports preserve the same checked loader chain',async t=>{
+  const renamed=ROLLDOWN_REQUIRE_SHIM
+  const browserify=`import {renamedBase as __require} from './runtime.js'; export default (${BROWSERIFY_DISPATCHER})()({1:[function(require,module,exports){module.exports=1},{}]}, {}, [1])(1)`
+  const root=await fixture(t,{
+    'runtime.js':`var __require=${renamed};export {__require as renamedBase}`,
+    'client.js':`import {renamedBase as __require} from './runtime.js'; var f$2=${EXCALIDRAW_REQUIRE_SHIM}; export {f$2 as renamedCarrier}`,
+    'elk.js':browserify,
+    'pica.js':browserify,
+    'consumer.js':`import {renamedCarrier as f} from './client.js'; function nodeOnly(){f(['fs'].join());f(['path'].join())}`,
+  })
+  const records=await checkEmitted(root,new Set(),{knownBrowserShims:true})
+  assert.deepEqual(records.find(row=>row.file==='consumer.js').loads.filter(load=>load.kind==='known-shim-builtin').map(load=>load.source),['fs','path'])
+})
+
 test('exact discarded upstream shim is inert but consuming it remains blocked',async t=>{
   const root=await fixture(t,{'client.js':"import {i as __require} from './runtime.js';"+EXCALIDRAW_REQUIRE_SHIM+';', 'consumer.js':'export const noLoaderConsumer=true'})
   const file=join(root,'client.js')

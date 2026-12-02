@@ -20,6 +20,19 @@ Read the repository `AGENTS.md` before making a source change; it records packag
 
 Maintainers review public contributions, integrate accepted changes into the maintained development source, and synchronize a reviewed export. Contributors do not need access to the internal repository or permission to publish packages.
 
+`main` carries the formal release line. Work for an upcoming version is shared
+on a named feature branch, such as `feat/release-0.4.0`, in both repositories.
+A candidate branch can be shared before its work is complete. Its changelog and
+pull request describe what is integrated, what has been verified and what remains
+unfinished; publishing that branch does not declare the version released.
+Public candidate branches use the same reviewed fixed-commit export as `main`.
+Integrated acceptance and a matching release tag still precede npm publication.
+
+For a comparison run, freeze one candidate commit and its built archives for all
+participants, including Windows and Mac. Check the actual installed code and
+project Kit content against that input. Later feature-branch commits belong to
+a subsequent run, not the comparison already in progress.
+
 You can contribute domain expertise or report a confusing design interaction without writing code. Tell us what you were trying to decide, what the Agent or Panel showed, and what you needed to understand or change. Use synthetic or redacted examples.
 
 ## Choose the right layer

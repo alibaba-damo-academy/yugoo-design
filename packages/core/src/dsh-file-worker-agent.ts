@@ -194,14 +194,19 @@ export async function startDesignFileWorker(request: DesignFileWorkerRequest): P
         await worker.whenIdle()
       }
       const events = designSessionEvents(worker.session).slice(boundary)
-      const reason = foldConsumedWork(events).end?.data.reason?.kind
+      const reason = foldConsumedWork(events).end?.data.reason
       let stopReason: SubagentStopReason = 'error'
-      if (reason === 'completed') stopReason = 'completed'
-      else if (reason === 'max-tokens') stopReason = 'max-tokens'
-      else if (reason === 'blocked') stopReason = 'refusal'
-      else if (reason === 'aborted') stopReason = 'aborted'
+      if (reason?.kind === 'completed') stopReason = 'completed'
+      else if (reason?.kind === 'max-tokens') stopReason = 'max-tokens'
+      else if (reason?.kind === 'blocked') stopReason = 'refusal'
+      else if (reason?.kind === 'aborted') stopReason = 'aborted'
       if (cancelled && stopReason !== 'completed') stopReason = 'aborted'
-      return { output: finalAssistantOutput(events) ?? [], stopReason }
+      const failure = stopReason === 'error' && reason?.kind === 'error' ? reason.error : undefined
+      // Anthropic parse errors append the original SSE payload after the summary.
+      const message = failure?.message.includes('Could not parse Anthropic SSE event ')
+        ? failure.message.replace(/; (?:data|raw)=[\s\S]*$/u, '') : failure?.message
+      return { output: finalAssistantOutput(events) ?? [], stopReason,
+        ...(failure === undefined ? {} : { diagnostic: `${failure.code}: ${message}` }) }
     } finally { request.signal.removeEventListener('abort', abort) }
   })()
   let disposal: Promise<void> | undefined

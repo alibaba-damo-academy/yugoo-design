@@ -1,5 +1,5 @@
 /** Host-neutral structured operation validation. No transport or Git implementation. */
-import type { NativeGitOperation } from './git-native-contract.ts'
+import type { NativeGitFailure, NativeGitOperation } from './git-native-contract.ts'
 
 /** Structured operations stay distinct from CLI argv and carry no executable code. */
 export function nativeGitOperation(value: unknown): NativeGitOperation {
@@ -43,6 +43,7 @@ export function nativeGitOperation(value: unknown): NativeGitOperation {
     case 'history':
       if (Number.isSafeInteger(operation.limit) && Number(operation.limit) > 0 && scope()
         && (operation.from === undefined || commit('from'))
+        && (operation.messageMarker === undefined || (text('messageMarker') && operation.messageMarker !== '' && !/[\r\n\0]/u.test(operation.messageMarker as string)))
         && (operation.offset === undefined || (Number.isSafeInteger(operation.offset) && Number(operation.offset) >= 0))) break
       throw new Error('design git: invalid native history request')
     case 'diff-between':
@@ -92,6 +93,6 @@ export function nativeGitFailure(error: unknown): string {
   return 'native-operation-failed'
 }
 
-export function isNativeGitFailure(value: unknown): value is string {
+export function isNativeGitFailure(value: unknown): value is NativeGitFailure {
   return typeof value === 'string' && NATIVE_GIT_FAILURES.has(value)
 }

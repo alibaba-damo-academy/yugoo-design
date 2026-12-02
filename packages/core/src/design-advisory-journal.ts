@@ -23,6 +23,7 @@ import {
 } from './design-journal.ts'
 import type { DesignJournalStorage } from './design-journal-storage.ts'
 import { suppressRepeatedAdvisoryItems } from './advisory-review-memory.ts'
+import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 
 /** Canonical advisory JSON used to detect conflicting republishes. */
 function canonical(value: unknown): string {
@@ -256,6 +257,32 @@ export class DesignAdvisoryJournal {
     })
     const entry = mutation.read.snapshot.reviewCompletions.find((candidate) => candidate.profile === parsed.profile)
     return { recorded: mutation.changed, entry }
+  }
+
+  /** Append delivered-source observations once, without changing review state. */
+  async recordEvidence(
+    conversation: string,
+    evidence: unknown,
+  ): Promise<{ readonly recorded: boolean; readonly batch: AdvisoryEvidenceBatch }> {
+    const batch = parseAdvisoryEvidenceBatch(evidence)
+    const mutation = await this.storage.atomicMutate(conversation, current => {
+      const prior = current.records.find(record => record.type === 'design/advisory-evidence-observed'
+        && record.data.projectId === batch.projectId && record.data.profile === batch.profile && record.data.runId === batch.runId)
+      if (prior?.type === 'design/advisory-evidence-observed') {
+        if (canonical(prior.data) !== canonical(batch)) {
+          throw new Error('design advisory journal: evidence run cannot change its observed input')
+        }
+        return undefined
+      }
+      return { type: 'design/advisory-evidence-observed', data: batch }
+    })
+    return { recorded: mutation.changed, batch }
+  }
+
+  /** Read original-source observations; no completion or coverage is inferred. */
+  async readEvidence(conversation: string): Promise<readonly AdvisoryEvidenceBatch[]> {
+    const read = await this.storage.read(conversation)
+    return Object.freeze(read.records.flatMap(record => record.type === 'design/advisory-evidence-observed' ? [record.data] : []))
   }
 
   /** Advance one accepted receipt with compare-and-set lifecycle semantics. */

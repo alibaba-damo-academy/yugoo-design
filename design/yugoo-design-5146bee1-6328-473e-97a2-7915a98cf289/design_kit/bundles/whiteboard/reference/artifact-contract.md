@@ -25,6 +25,36 @@ IDs contain ASCII letters, digits, `_` or `-` (1–128 characters). Index keys
 equal IDs; the order contains every board exactly once. Empty indexes are valid.
 Each board's exact scene path is `whiteboard/boards/<id>.json`.
 
+## Topic hierarchy and deletion
+
+An index record may have optional string `parent`, referring to another board
+ID; omission or an empty string means a root. Parents must exist and cannot
+form cycles. Existing flat indexes remain unchanged. `board_order` remains a
+complete list of all board IDs; its relative order selects sibling order and
+never changes parentage. A board and its scene remain independently editable.
+
+Manual creation follows the Panel declaration at every entry: top-level and
+expanded child-list tail actions, plus the context menu (Shift+F10). A first
+child is available from a leaf's context menu without a placeholder subtree.
+All entries create the index record and native scene in the same ordinary draft;
+Save and Cancel keep their existing atomic artifact behavior.
+
+For an Agent deleting a parent with descendants, first explain the affected
+board/subtree and ask the user to choose: cancel; remove only the parent and
+promote its direct children; or remove the parent and all descendants. This
+explicit confirmation applies to normal design, reconstruction and revision;
+reuse the answer for that exact operation, not as a blanket future permission.
+An ordinary request to delete a parent does not choose subtree deletion.
+
+Removing only the parent changes its direct children's `parent` to the removed
+board's parent, or omits it when they become roots. Deeper links and all retained
+scene bytes, IDs and paths remain intact. Only an explicitly confirmed subtree
+removal drops descendants and their order entries. Do not delete unrelated
+scenes or shared image attachments. Panel confirmation uses the same choices;
+all index edits still use the normal draft/Save/Cancel and atomic scene path.
+
+## Scene representation
+
 Scenes contain `elements` (native Excalidraw elements, retaining their IDs and
 all native geometry/bindings), `appState: {viewBackgroundColor: "#ffffff"}` and
 `files` (image references). Never put scene elements or base64 in the index.

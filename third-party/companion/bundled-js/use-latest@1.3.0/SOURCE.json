@@ -1,0 +1,26 @@
+{
+  "package": "use-latest",
+  "version": "1.3.0",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/Andarist/use-latest.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/use-latest/1.3.0",
+  "tarball": "https://registry.npmjs.org/use-latest/-/use-latest-1.3.0.tgz",
+  "integrity": "sha512-mhg3xdm9NaM8q+gLT8KryJPnRFOz1/5XPBhmDEVZK1webPzDjrPk7f/mbpeLqTgB9msytYWANxgALOCJKnLvcQ==",
+  "archiveSha256": "8d94c40d509de14aea2901616beac444e12d63a39f3e9df54226fa21627f1d00",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "f4cb3bc4a4dbb7630f90f15b69170c3e1090013ed4d9bba091e13061f50d0713",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1060,
+      "sha256": "c2452d345744508572ba50731ccbe84faea80ba507bd6d52c2a34f831ce95574"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

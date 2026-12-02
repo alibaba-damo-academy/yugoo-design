@@ -1,6 +1,6 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {writeFile,appendFile,mkdir,mkdtemp,rm} from 'node:fs/promises'
+import {writeFile,appendFile,mkdir,mkdtemp,rm,symlink} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fixture,threadId} from './fixture.mjs'
@@ -46,6 +46,48 @@ test('Codex launch references retain exact resolution, conflicting-ID and ambigu
   await appendFile(mainTranscriptPath,event('call-two',otherId))
   await assert.rejects(resolveNativeRun({agentPath:'/root/producer',transcriptPath},options),/Native launch is missing or ambiguous/)
   assert.deepEqual(await resolveNativeRun({launchCallId:'call-one',transcriptPath},options),expected)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('Codex exact launch lookup streams a large parent, skips compaction and ignores an unfinished tail',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'native-large-launch-'))
+ const mainTranscriptPath=join(root,'parent.jsonl'),transcriptPath=join(root,'exact-child.jsonl')
+ const runId='00000000-0000-4000-8000-000000000077',otherId='00000000-0000-4000-8000-000000000078'
+ const event=(id,child,extra={})=>JSON.stringify({type:'event_msg',payload:{type:'item_completed',item:{
+  type:'SubAgentActivity',kind:'started',id,agent_thread_id:child,agent_path:'/root/producer',...extra}}})
+ const options={host:'codex',threadId,mainTranscriptPath},expected={runId,parentRunId:threadId,transcriptPath}
+ try{
+  // A valid unobserved envelope larger than the old whole-file limit. Nested
+  // launch-looking data is not evidence; no real context or credentials copied.
+  await writeFile(mainTranscriptPath,'{"ordinal":1,"type":"compacted","payload":{"item":'+JSON.stringify({
+   type:'SubAgentActivity',kind:'started',id:'fake',agent_thread_id:otherId,agent_path:'/root/producer'})+',"content":"')
+  const block='x'.repeat(1024*1024)
+  for(let i=0;i<33;i++)await appendFile(mainTranscriptPath,block)
+  await appendFile(mainTranscriptPath,'"}}\n'+'\0'.repeat(2797)+'\n'+event('call-one',runId)+'\n'+event('unfinished',otherId))
+  for(const key of [{agentPath:'/root/producer'},{launchCallId:'call-one'},
+   {agentPath:'/root/producer',launchCallId:'call-one'}])
+   assert.deepEqual(await resolveNativeRun({...key,transcriptPath},options),expected)
+  await assert.rejects(resolveNativeRun({agentPath:'/root/absent',transcriptPath},options),/missing or ambiguous/)
+  await assert.rejects(resolveNativeRun({launchCallId:'call-one',agentPath:'/root/absent',transcriptPath},options),/missing or ambiguous/)
+  await assert.rejects(resolveNativeRun({runId:otherId,launchCallId:'call-one',transcriptPath},options),/conflict/)
+  await appendFile(mainTranscriptPath,'\n')
+  await assert.rejects(resolveNativeRun({agentPath:'/root/producer',transcriptPath},options),/missing or ambiguous/)
+  assert.deepEqual(await resolveNativeRun({launchCallId:'call-one',transcriptPath},options),expected)
+ }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('Codex launch evidence still rejects symlinks, non-files and malformed complete records',async()=>{
+ const root=await mkdtemp(join(tmpdir(),'native-launch-files-'))
+ const options={host:'codex',threadId},input={agentPath:'/root/producer',transcriptPath:join(root,'child.jsonl')}
+ try{
+  const original=join(root,'parent.jsonl'),link=join(root,'link.jsonl')
+  await writeFile(original,'{not valid JSON}\n')
+  await symlink(original,link)
+  await assert.rejects(resolveNativeRun(input,{...options,mainTranscriptPath:link}),{code:'ELOOP'})
+  await assert.rejects(resolveNativeRun(input,{...options,mainTranscriptPath:root}),/regular file|bounded read limit/)
+  await assert.rejects(resolveNativeRun(input,{...options,mainTranscriptPath:original}),SyntaxError)
+  await writeFile(original,'\0{"type":"event_msg"}\n')
+  await assert.rejects(resolveNativeRun(input,{...options,mainTranscriptPath:original}),SyntaxError)
  }finally{await rm(root,{recursive:true,force:true})}
 })
 

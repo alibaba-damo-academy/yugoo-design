@@ -48,6 +48,7 @@ const inputRoots = [
   'scripts/known-browser-loader-proof.mjs', 'scripts/companion-packaged-knowledge.mjs', 'scripts/emitted-loader-check.mjs', 'scripts/release-own-license.mjs', 'scripts/companion-npm-candidate.mjs', 'scripts/build-companion-npm-candidate.mjs', 'scripts/test-fixtures/official-dsh-json',
   'scripts/pica-worker-evidence.mjs', 'scripts/probe-companion-pica-worker.mjs',
   'scripts/static-pica-emission-proof.mjs', 'scripts/pica-static-worker-compiler.mjs',
+  'scripts/test-fixtures/pica-worker/rolldown-runtime-CEgmsyvS.js',
   'scripts/pica-static-worker-adapter.mjs', 'scripts/canvas-browser-dependencies.ts', 'scripts/known-flat-browser-loader-proof.mjs',
   'scripts/known-node-loader-proof.mjs',
   'scripts/companion-ladybug-dependency.mjs',
@@ -201,7 +202,7 @@ export async function buildSameSourceCandidate({ ladybugDependency, nativeGitArt
   const report = { root, kind: 'same-source-exploratory-build', candidateAccepted: false, dynamicClosureVerified: false, publishReady: false, registryChecked: false, nativeDependenciesVerified: false, dependencyLicensesVerified: false, platformsVerified: [], steps: [], moduleInputs: [], emittedModuleMaps: [] }
   const save = name => writeFile(join(root, name), JSON.stringify(report, null, 2) + '\n')
   const stage = async (name, work) => { const start = Date.now(); try { await work(); report.steps.push({ name, status: 'completed', elapsedMs: Date.now() - start }) } catch (error) { report.steps.push({ name, status: 'failed', message: error.message }); throw error } }
-  let before
+  let before, releaseContent
   try {
     const releaseHosts = await readCompanionReleaseHosts({ licenseRoot: workspace, releaseHostsFile, releaseHostsSha256 })
     report.releaseHostsInput = releaseHosts.source
@@ -249,6 +250,20 @@ export async function buildSameSourceCandidate({ ladybugDependency, nativeGitArt
     await stage('flow-layout', () => buildWebAppContent(shared, {
       runBuild: (label, config) => buildInto(label, config, report.moduleInputs, report.emittedModuleMaps),
     }))
+    // Content identity is captured from the exact staged Kit/Bundle tree and compared
+    // with the reviewed lock before any publishable archive is assembled. Unreleased
+    // development versions remain buildable; stable releases and exact-version rebuilds
+    // must match the reviewed identity.
+    await stage('release-content', async () => {
+      const { captureReleaseContent, assertReleaseContent } = await import('./release-content.mjs')
+      const identity = await captureReleaseContent(shared)
+      releaseContent = identity
+      report.contentRevision = identity.contentRevision
+      const lock = JSON.parse(await readFile(join(workspace, 'release/content-lock.json'), 'utf8'))
+      if (report.candidateSelection.distribution === 'stable' || report.candidateSelection.version === lock.productVersion) {
+        assertReleaseContent(lock, identity, report.candidateSelection.version)
+      } else report.releaseContent = 'unlocked-development-version'
+    })
     for (const [host, overlay] of Object.entries({ codex: 'plugin', 'claude-code': 'plugin-claude', qoder: 'plugin-qoder' })) {
       const target = join(source, 'overlays', host)
       await copyTree(join(companion, overlay, 'design-system'), target)
@@ -269,7 +284,7 @@ export async function buildSameSourceCandidate({ ladybugDependency, nativeGitArt
       report.nonliteralLoadCallsVerified = false
     })
     await stage('candidate', async () => {
-      const candidate = await buildCompanionCandidate({ payloadSource: source, destination: join(root, 'candidate'), licenseRoot: workspace, officialInputRoot: join(workspace, 'scripts/test-fixtures/official-dsh-json'), ...report.candidateSelection, ladybugDependency: selectedLadybug, releaseHostsFile, releaseHostsSha256, prebuiltEmbedding })
+      const candidate = await buildCompanionCandidate({ payloadSource: source, destination: join(root, 'candidate'), licenseRoot: workspace, officialInputRoot: join(workspace, 'scripts/test-fixtures/official-dsh-json'), ...report.candidateSelection, ladybugDependency: selectedLadybug, releaseHostsFile, releaseHostsSha256, prebuiltEmbedding, releaseContent })
       report.candidate = candidate.target
       assert.deepEqual(candidate.inventory.dependencies, template.dependencies)
       const runtime = JSON.parse(await readFile(join(candidate.target, 'payload/shared/knowledge/runtime-manifest.json'), 'utf8'))

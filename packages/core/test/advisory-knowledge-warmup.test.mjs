@@ -325,3 +325,39 @@ for (const invalidation of ['revision', 'kit']) {
     } finally { scheduler.dispose() }
   })
 }
+
+test('DSH related-source discovery uses its existing pinned query port, independently of receipt-reuse on/off',async()=>{
+  const {queryKnowledgeSnapshot,knowledgeReadResult}=await import('../src/design-knowledge-query.ts')
+  const projectId='11111111-1111-4111-8111-111111111111',checkpoint='a'.repeat(40),revision='rev:related'
+  const provenance=source=>({producer:'design-file-projection',checkpoint,evidence:[{source,revision:checkpoint,locator:'/rule'}]})
+  const graph={revision,entities:[{id:'seed',entityType:'unit',label:'seed',lifecycle:'observed',properties:{},provenance:provenance('functions/functions.json')},
+    {id:'related',entityType:'unit',label:'related',lifecycle:'observed',properties:{content:'NOT_A_SOURCE_READ'},provenance:provenance('rules/rules.json')}],
+    relations:[{id:'ref',relationType:'reference',from:'seed',to:'related',lifecycle:'observed',properties:{},provenance:provenance('functions/functions.json')}]}
+  const knowledge=await readAdvisoryDesignKnowledge({project:projectId,checkpoint},{query:async()=>({revision,entities:[],relations:[]})},30,{},revision)
+  const previous=process.env.YUGOO_ADVISORY_EVIDENCE_REUSE
+  try {for(const reuse of ['on','off']){
+    process.env.YUGOO_ADVISORY_EVIDENCE_REUSE=reuse
+    const change={journalRevision:5,commit:checkpoint,kit:'fixture',version:'1.0',skill:'functions'},calls=[],selections=[],completions=[]
+    let prompt
+    const agent={id:'related-'+reuse,status:'idle',session:{events:[]}}
+    const scheduler=new DshAdvisoryScheduler({design:{
+      advisoryDesignKnowledge:async()=>knowledge,
+      queryStoredKnowledge:async(caller,args,signal)=>{assert.equal(caller,agent);signal.throwIfAborted();calls.push(args);return knowledgeReadResult(projectId,checkpoint,queryKnowledgeSnapshot(graph,{...args,projectId}))},
+      reusableAdvisoryEvidence:async(_agent,_checkpoint,_signal,options)=>{selections.push(options.paths)},
+      kitForAgent:()=>({name:'fixture',version:'1.0'}),
+      readDesignJournal:async()=>({snapshot:{latestDesignChange:change,design:{},advisories:[]}}),
+      projectForAgent:async()=>({projectId,root:'/tmp/project',designFilesRoot:'/tmp/project/design_files'}),
+      refreshAdvisoryProjection:async()=>{},recordAdvisoryReviewCompletion:async(_agent,value)=>{completions.push(value)},
+    },subagents:{start:async(_provider,request)=>{prompt=request.prompt[0].text;return {result:Promise.resolve({stopReason:'completed',structured:{schemaVersion:1,inconsistencies:[]}}),dispose:async()=>{}}}},warn:message=>assert.fail(message)}, {profiles:[OFFICIAL_GROUNDING_PROFILE]})
+    try {
+      await scheduler.runProfile(agent,OFFICIAL_GROUNDING_PROFILE,5,new AbortController().signal,()=>{})
+      assert.equal(calls.length,3)
+      assert.ok(calls.every(args=>args.project===projectId&&args.checkpoint===checkpoint&&args.revision===revision))
+      assert.match(prompt,/design_files\/rules\/rules.json/)
+      assert.doesNotMatch(prompt,/NOT_A_SOURCE_READ/)
+      assert.equal(completions[0].knowledgeUsed,false,'backend discovery is not native Agent source consumption')
+      if(reuse==='off')assert.deepEqual(selections,[])
+      else assert.deepEqual(selections,[['design_files/functions/functions.json','design_files/rules/rules.json']])
+    } finally {scheduler.dispose()}
+  }} finally {if(previous===undefined)delete process.env.YUGOO_ADVISORY_EVIDENCE_REUSE;else process.env.YUGOO_ADVISORY_EVIDENCE_REUSE=previous}
+})

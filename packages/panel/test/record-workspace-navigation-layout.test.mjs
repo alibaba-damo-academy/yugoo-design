@@ -1,13 +1,16 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
+import { installSelectDom } from './select-interaction.mjs'
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/' })
 for (const key of ['window', 'document', 'HTMLElement', 'Element', 'Node']) globalThis[key] = dom.window[key]
+installSelectDom(dom.window)
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 const React = await import('react')
 globalThis.React = React
 const { createRoot } = await import('react-dom/client')
 const { renderNode } = await import('../src/interpreter.ts')
+const { PanelLocaleContext } = await import('../src/panel-i18n.tsx')
 
 test('explicit list presents real primary records and add actions while preserving related editors and default trees', async () => {
   const root = createRoot(document.getElementById('root'))
@@ -83,5 +86,72 @@ test('explicit list presents real primary records and add actions while preservi
     assert.equal(toggle.getAttribute('aria-expanded'), 'false')
     assert.equal(nav().querySelector('button[aria-label="First parent"]'), null)
     assert.ok(nav().querySelector('button[aria-label="Other record"]'))
-  } finally { await React.act(async () => root.unmount()); dom.window.close() }
+  } finally { await React.act(async () => root.unmount()) }
 })
+
+test('single contextual child type has direct records and tail Add; multiple types retain distinct groups', async () => {
+  const root = createRoot(document.getElementById('root'))
+  const manifest = { version: 1, panel_kind: 'evidence_workbook', sections: [
+    { id: 'owners', title: 'Owners', add_mode: 'none' },
+    { id: 'parts', title: 'Parts', item_name: 'Part', navigation: 'contextual', add_mode: 'context', order: 'part_order',
+      create: { id_field: 'id', defaults: { title: 'New part' } } },
+    { id: 'notes', title: 'Notes', item_name: 'Note', navigation: 'contextual', add_mode: 'context' },
+  ], fields: [
+    { key: 'title', control: 'text', applies_to: ['owners', 'parts', 'notes'] },
+    { key: 'owner', control: 'record_select', options_from_section: 'owners', applies_to: ['parts', 'notes'] },
+  ] }
+  let data = { owners: { current: { title: 'Actual owner' }, other: { title: 'Other owner' } },
+    parts: { a: { title: 'Part A', owner: 'current' }, b: { title: 'Part B', owner: 'current' }, orphan: { title: 'Keep orphan', owner: 'missing' } },
+    part_order: ['b', 'a', 'orphan'], notes: {} }, writes = []
+  const original = structuredClone(data)
+  const nav = () => document.querySelector('nav')
+  const button = label => nav().querySelector(`button[aria-label="${label}"]`)
+  const show = async (editable = false, multiple = false) => React.act(async () => root.render(React.createElement(PanelLocaleContext.Provider, { value: 'en-US' }, renderNode({
+    component: 'record_workspace', id: 'child-outline', sources: ['owners', 'parts', ...(multiple ? ['notes'] : [])],
+    children: [{ component: 'record_inspector', id: 'details' }],
+  }, manifest, data, { locale: 'en-US', editable, onPanelUpdate: update => { writes.push(update); data = { ...data, ...update } } }))))
+  const click = async (node, editable = false, multiple = false) => { assert.ok(node); await React.act(async () => node.click()); await show(editable, multiple) }
+  try {
+    await show()
+    await click(button('Actual owner'))
+    assert.ok(button('Other owner'), 'real roots remain selectable')
+    assert.deepEqual([...nav().querySelectorAll('button[aria-label^="Part "]')].map(node => node.getAttribute('aria-label')), ['Part B', 'Part A'])
+    assert.equal(nav().querySelector('.dsh-panel-workspace-tree-subgroup'), null, 'no redundant type/count layer')
+    assert.equal(nav().querySelector('.dsh-panel-workspace-tree-add'), null, 'read-only retains navigation but no mutation entrance')
+    assert.ok([...nav().querySelectorAll('[role="alert"] button')].some(node => node.textContent.includes('Keep orphan')))
+    assert.deepEqual(data, original); assert.equal(writes.length, 0)
+    await click(button('Part B'))
+    const parentToggle = () => button('Actual owner').closest('.dsh-panel-workspace-tree-record').querySelector('.dsh-panel-workspace-tree-record-toggle')
+    await click(parentToggle())
+    assert.equal(parentToggle().getAttribute('aria-expanded'), 'false'); assert.equal(button('Part B'), null)
+    await click(parentToggle())
+    assert.equal(button('Part B').getAttribute('aria-current'), 'page', 'parent disclosure preserves selected child')
+    assert.equal(writes.length, 0); assert.deepEqual(data, original)
+    await show(true)
+    const add = nav().querySelector('.dsh-panel-workspace-tree-add'); assert.equal(add.getAttribute('aria-label'), 'Add Part')
+    const parentChildren = button('Actual owner').closest('.dsh-panel-workspace-tree-record').querySelector(':scope > .dsh-panel-workspace-tree-record-children')
+    assert.equal(parentChildren.lastElementChild, add.parentElement, 'one Add is the final branch of the actual parent children container')
+    await click(add, true)
+    assert.equal(writes.length, 1); assert.deepEqual(Object.keys(writes[0]).sort(), ['part_order', 'parts'])
+    const id = Object.keys(data.parts).find(key => !Object.hasOwn(original.parts, key))
+    assert.equal(data.parts[id].owner, 'current'); assert.deepEqual(data.part_order, [...original.part_order, id])
+    assert.equal(button('New part').getAttribute('aria-current'), 'page')
+    for (const key of Object.keys(original.parts)) assert.deepEqual(data.parts[key], original.parts[key])
+    assert.deepEqual(data.owners, original.owners)
+    await show(true, true)
+    const groups = nav().querySelectorAll('.dsh-panel-workspace-tree-subgroup')
+    assert.equal(groups.length, 2, 'an empty second declared type still needs its distinct Add boundary')
+    assert.deepEqual([...groups].map(group => group.querySelector('span').textContent), ['Parts', 'Notes'])
+    assert.equal(button('New part').getAttribute('aria-current'), 'page', 'adding a type wrapper retains actual selection')
+    assert.equal(writes.length, 1)
+    await click(groups[0].querySelector('button'), true, true)
+    assert.equal(button('Part A'), null); assert.ok(button('Add Note'), 'type disclosure remains independent')
+    data = { ...data, parts: {}, part_order: [] }; await show(true)
+    assert.equal(nav().querySelector('.dsh-panel-workspace-tree-subgroup'), null)
+    assert.ok(button('Add Part'), 'empty single type keeps its context Add without an empty group')
+    await show(false)
+    assert.equal(nav().querySelector('.dsh-panel-workspace-tree-add'), null)
+  } finally { await React.act(async () => root.unmount()) }
+})
+
+test.after(() => dom.window.close())

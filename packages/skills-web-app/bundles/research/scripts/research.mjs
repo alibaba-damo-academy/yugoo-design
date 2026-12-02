@@ -218,7 +218,7 @@ function markdownLinks(text, sourcesHeading) {
 /** Tokenize real HTML tags/attributes; quoted '>' and raw-text contents stay inert. */
 function htmlLinks(text, sourcesHeading) {
   const diagnostics = [], anchors = [], headings = []
-  let i = 0, heading, templateDepth = 0
+  let i = 0, heading, templateDepth = 0, exampleDepth = 0, linkedText = false
   while (i < text.length) {
     if (text.startsWith('<!--', i)) {
       const end = text.indexOf('-->', i + 4)
@@ -227,7 +227,11 @@ function htmlLinks(text, sourcesHeading) {
     }
     if (text[i] !== '<') {
       const end = text.indexOf('<', i)
-      if (heading) heading.text += text.slice(i, end < 0 ? text.length : end)
+      const content = text.slice(i, end < 0 ? text.length : end)
+      if (heading) heading.text += content
+      if (!templateDepth && !exampleDepth && !linkedText && /\]\(\s*(?:&lt;)?https?:\/\//iu.test(content)) {
+        diagnostics.push(`Markdown citation in HTML near offset ${i}; write a clickable <a href="…"> source link`)
+      }
       i = end < 0 ? text.length : end; continue
     }
     const start = i, lead = /^<(\/?)([A-Za-z][\w:-]*)/u.exec(text.slice(i))
@@ -268,6 +272,10 @@ function htmlLinks(text, sourcesHeading) {
       i = match.index + match[0].length; continue
     }
     if (templateDepth > 0) continue
+    if (tag === 'code' || tag === 'pre') {
+      exampleDepth = Math.max(0, exampleDepth + (closing ? -1 : 1))
+    }
+    if (tag === 'a') linkedText = !closing && !!attrs.href
     if (/^h[1-6]$/u.test(tag)) {
       if (!closing) {
         if (heading) diagnostics.push('unclosed HTML heading; Sources boundary is ambiguous')

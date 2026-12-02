@@ -86,7 +86,14 @@ while preserving the design and unrelated fields. Do not rerun only to remove it
 Use supplied `<design_context>` before inventing content. Relevant evidence
 includes answered structured questions, function modules, key business/user flows,
 research conclusions, roles, constraints, and confirmed visual decisions. Read
-a full artifact only when omitted detail would change the representative screen.
+the relevant source record when omitted detail could change the representative screen.
+A stated brand preference, an observed device constraint and a reference
+product answer different questions. Use the user's actual task to choose what
+must stand out. For example, a request to check a specific job between visits
+on a phone supports putting that job's status and next action together. The
+palette can remain a proposal until the user gives direction. A seed or a
+competitor screenshot alone establishes neither user preference nor frequency
+of use.
 
 ### Mandatory cross-design alignment check
 
@@ -111,7 +118,7 @@ choices remain here. Load visual domain knowledge progressively:
 | `reference/aesthetics/<id>/tokens.css` | Deterministic compiled sibling. Usually do not read; inspect only to diagnose CSS reproduction. |
 | `reference/quality_rubric.md` | Read once before materializing a new preview or making a substantial redesign. |
 | `reference/post_check.md` | Read after the preview exists, immediately before rendered review. |
-| `reference/motion.md` | Read only when motion intensity is at least 7 or choreography is material. |
+| `reference/motion.md` | Read when sustained motion or choreography supports the task, including directions near the high end of the motion dial. |
 | `assets/icons/_index.md` | Read only when the preview needs bundled icons. |
 
 Seeds are optional starting points. Compare or adapt relevant principles when
@@ -123,8 +130,10 @@ brand reference; preserve supplied brand constraints and settled user decisions.
 
 ### 1. Reason before selecting an aesthetic
 
-Privately form one physical-scenario sentence: who uses the product, where and
-when, on what form factor, for how long, and with what attention pattern. This
+Privately frame the physical scenario using the available evidence about who
+uses the product, where and when, form factor, session length and attention.
+If the setting or frequency is unknown, treat it as provisional and avoid
+letting it override an explicit device or accessibility constraint. This
 is a reasoning input, not an aesthetic property: do **not** put it in a seed,
 `DESIGN.md`, `tokens.css`, or canonical state unless the scenario itself is a
 confirmed product requirement worth recording elsewhere.
@@ -192,19 +201,22 @@ switching to another guessed naming convention.
 
 ### 4. Render, validate, repair, and close
 
-Read `reference/post_check.md`, then use `read` on the working-copy preview HTML,
-and inspect product specificity, hierarchy, spacing, color, typography,
-responsiveness, interaction states, and material imagery. Make targeted
-corrections for observed defects and re-render when the visible result changed.
-If rendering is unavailable, inspect the HTML and report that visual review was
-blocked.
+Follow [the preview review](reference/post_check.md) with the Host capabilities
+available. Inspect the rendered working-copy preview at the intended viewport,
+then at a materially different supported width. Follow the focal task from
+its entry to its visible result when the preview implements an interaction.
+Report the viewport, the hierarchy or behavior actually seen, and any repair
+you rechecked. An image permits visual inspection of the state it shows. If
+only HTML can be read, check the token link, content and responsive rules and
+report which visual or interaction checks remain unverified.
 
 Before preview authoring, write the valid canonical visual-system JSON whose
 preview identity is present but whose `html_file` remains null, then generate
 both projections through the file-mode operations above. File polling
 immediately shows the selected direction and tokens; continue in the same
-foreground Producer to author and inspect the preview, then set the direct ref
-only after the validated HTML exists in the WorkingCopy. Do not call
+foreground Producer to author and inspect the preview. Once the complete HTML
+exists in the WorkingCopy, write its direct reference into that same pending
+state before the landed-file preview check. Publish only after validation. Do not call
 `design_publish` for this intermediate filesystem state.
 Run the shared contract’s landed-file token and preview checks, repair their diagnostics, then validate and publish the complete artifact set. Return a short summary of persisted output and material fixes.
 

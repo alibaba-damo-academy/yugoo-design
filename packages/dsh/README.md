@@ -6,6 +6,8 @@ and guided iteration.
 
 ## Install or update in your DSH conversation
 
+This candidate requires DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The published Yugoo Design 0.3.17 can be disabled by the older 0.2.0-rc.2 loader because of its optional executor declaration. Use a release containing the corrected peer range for that Host.
+
 In your current working DeepSeek Harness conversation, give the Agent this request:
 
 ```text
@@ -76,15 +78,21 @@ Deployments can still explicitly configure `producerMaxTokens` when needed.
 Without a completed publication receipt, exhausting the model limit is not a
 successful publication.
 
+Each isolated Producer receives the selected project's complete Mindset and
+Bundle instructions without the main conversation's Kit-selection entry. Its
+invocation includes the captured project identity and committed snapshot for
+`design_git_read`; a new project with no commit has no checkpoint to read.
+Working-copy edits use the existing file tools. The caller's task prompt carries
+accepted predecessor results and remaining work alongside the current human
+request; no separate handoff store is required. Main-conversation execution
+keeps its existing Mindset rather than injecting it twice.
+
 Bounded Workers and read-only reviewers select native tool execution in their
 own child scope. Older Hosts use `tools.presentAs`; Hosts with the explicit
 executor API use their installed `@deepseek-ai/dsh-tool-executor-native` provider.
 That optional Host peer is loaded only on the explicit-executor path. Neither
 path expands the child's tool allowlist or changes the parent's executor.
-Core declares its supported Host range in `engines.dsh`, separately from that
-optional provider's exact package version. DSH uses this Host declaration for
-plugin admission; an older Host does not need the modern executor package when
-its native `tools.presentAs` path is used.
+Core declares the supported Host range in `engines.dsh`. Older DSH loaders check every DSH peer against their own version, including optional peers. The executor peer therefore admits the supported Host range and explicitly includes the tested provider prerelease for npm resolution. Older Hosts use their own `tools.presentAs` API without installing the executor.
 
 Each configured Design Project owns one complete current definition tree at
 `design_kit/`, separate from its design data in `design_files/`. Methods,
@@ -235,19 +243,23 @@ path; Companion hosts use their own adapters rather than this DSH bundle.
 
 ### Current DSH host admission
 
-The DSH Host peer range is `0.2.0-rc.2 || ^0.2.1-rc.3`;
-development SDK dependencies remain pinned to `0.2.0-rc.2`. This preserves the
-previous release's rc2 support and follows normal semver compatibility from
-the rc3 public APIs, rather than requiring a new allowance for every Host patch.
-The rc3/rc5 published API comparison supports this declaration; future versions
-are not separately claimed as tested. The installer still binds Desktop, CLI and
-Loader to the same selected installation. Neither this range nor static API
-comparison establishes a new installed-host acceptance result. Historical
-results below retain their exact Host and product versions.
-Versions outside the declared range and React 19 are not compatible. Check both the package
-manager's peer resolution and the actual Host's Loader compatibility policy;
-the latter can include prereleases. User installation defaults resolve
-`yugoo-design@latest`; Host peer ranges describe API compatibility separately.
+The selected release's package declarations own compatibility. The current
+[Core manifest](../core/package.json) declares `engines.dsh` as
+`>=0.1.7-alpha.1 <0.3.0-0`; the integration modules declare their SDK peer ranges
+in their own manifests. Development SDK dependencies remain pinned to
+`0.2.0-rc.2`; that build input is not the minimum Host version. See the
+[Host guide](../../docs/wiki/hosts.en.md#deepseek-harness) for the older Host
+limitations and affected product combinations.
+
+The installer still binds Desktop, CLI and Loader to the same selected
+installation. Check the selected package's peer resolution and the actual
+Host's Loader policy, which can include prereleases; do not use a historical
+range from a guide in place of those declarations. React 18 remains the UI
+compatibility boundary. A declared range or static API comparison does not
+establish an installed-host acceptance result: historical checks below retain
+their exact Host and product versions. The default installation prompt resolves
+`yugoo-design@latest` to an exact stable product version once; product selection
+and Host compatibility are separate checks.
 
 Run Core's `test:dependency-baseline` and `test:consumer-dependency-baseline`
 after building the workspace dependencies to check exact SDK pins, strict
@@ -642,39 +654,44 @@ watching and the bounded configured-root existence checks.
 
 The Portable Kernel owns Design Projects, Kit and Bundle versions, validation, execution, DesignJournal, Design Knowledge, advisories, and the shared UI. The DSH Provider maps Host identity, model-context delivery, subagents, commands, tools, and panel transport to DSH public capabilities. It exposes `ctx.userQuestions` for an in-turn blocking question when Bundle policy or the Agent requires native ask-user. Persistent asynchronous continuation appears in the plugin continuation UI, and acceptance enters as an ordinary logged user turn; advisory dispositions remain plugin-owned review decisions. Its plugin-owned binding store maps an opaque DSH Session id to the selected Design Project. No Design Project, Kit, Design File, or clarity-specific DSH Session events or projections are required; the standard `designAdvisoryInbox` projection is only a refresh/read-model mechanism and is not Design authority.
 
-Core owns both automatic read-only assessment and explicit main-Agent reporting.
-Every successful `run_design_skill` completion remains attached while Core
-synchronously evaluates U/S/T against that exact published Git commit. The
-assessment is promoted to the shared project clarity authority and returned with
-the completed result. A bounded evaluator failure never rolls back the Bundle
-commit; it marks clarity failed so the main Agent cannot derive a next
-recommendation from stale scores. `report_design_clarity` remains the explicit
-main-Agent path for other meaningful checkpoints, including its existing
-once-per-turn and exact-replay rules.
+Core owns the shared project clarity record; the main Agent reports its
+evidence-based assessment through `report_design_clarity`. A successful
+`run_design_skill` completes with its validated, committed Design result,
+without waiting for another model to score it. The main Agent may reuse an
+applicable assessment or report at the next meaningful boundary. A missing or
+failed report does not undo saved work, and stale scores cannot support a new
+recommendation. Exact replay is idempotent; correction and evidence-based
+reassessment are allowed within the same turn.
 
 Meaningful Panel saves are assessed by the main Agent in the same native
 continuation turn. After Git, DesignJournal and required gate settlement, the
 server injects the saved diff and exact assessment input before Save returns.
-The input pins the project, its selection revision, checkpoint, effective Kit
-content and bounded human scope. The client retains the normal native prompt
+The input pins the project, its selection revision, checkpoint and effective Kit
+content; the assessment explains the agreed human scope. The client retains the
+normal native prompt
 and echo; its compatible receipt-metadata RPC is passive and starts no detached
 evaluator or pending activity. The main Agent calls `report_design_clarity`
-with the latest saved input before its final reply or next-step recommendation.
+with evidence-based scores and reasons before its final reply or next-step recommendation.
 Several saves before continuation require one report of their latest checkpoint;
-an unchanged or replayed save needs none. A valid current assessment already
-returned by `run_design_skill` is used without a duplicate main report.
+an unchanged or replayed save needs none. A valid current assessment is reused
+without a duplicate report.
 
-The explicit report requires complete input for the latest durable Panel-origin
-change; non-Panel legacy callers retain optional input. It rejects obsolete
-supplied input and retains the existing
+Ordinary DSH calls omit `input`: the plugin binds the exact request context to
+the native tool call, including nested PTC calls through their opaque parent
+execution tokens. The public model-stream boundary supplies the final frozen
+request's typed runtime-context sections, including retained snapshots when a
+refresh emits no new context message. Legacy callers without that binding supply complete
+explicit pins. A missing binding never falls back to the latest workspace;
+an interrupted parameterless call must be reassessed in a normal fresh request.
+Both paths compare Design evidence rather than requiring identical records-only
+commit IDs. They reject obsolete evidence and retain the existing
 currentness, cancellation, Journal and guarded authority-replacement fences in
 the [architecture baseline](../../docs/system-design-baseline.md#agent-host-and-user-interface-integration).
-Once-per-user-turn and exact replay remain unchanged. If another save invalidates
-an already successful report in the same turn, the Agent withholds recommendations
-from stale scores until the next real user boundary. No browser metadata,
+An unchanged assessment is a no-op; a correction or later saved checkpoint may
+be assessed in the same turn. No browser metadata,
 displayed text or inbox claim manufactures a report or a user turn. Bundle
-completion still synchronously evaluates and returns its exact checkpoint;
-G/R/A stays in the background. Save, native admission, assessment and Agent
+completion returns its exact published checkpoint; G/R/A stays in the
+background. Save, native admission, assessment and Agent
 consumption need separate native Web/Desktop and installed-candidate evidence;
 source or scripted lifecycle coverage is not that acceptance.
 

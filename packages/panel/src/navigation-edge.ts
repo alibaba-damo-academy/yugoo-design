@@ -21,6 +21,6 @@ export function navigationEdge(edge: { id: string; source: string; target: strin
     style: { stroke: 'var(--ds-text-tertiary, #737780)', strokeWidth: selected ? 2.4 : 1.6 },
     labelStyle: { fontSize: 12, fontWeight: 500, fill: 'var(--ds-text-secondary, #454954)' },
     labelShowBg: true, labelBgPadding: [6, 4], labelBgBorderRadius: 4,
-    labelBgStyle: { fill: 'var(--ds-static-white, #fff)', fillOpacity: 0.94 },
+    labelBgStyle: { fill: 'var(--ds-bg-white, light-dark(#fff, #19191c))', fillOpacity: 0.94 },
   }
 }

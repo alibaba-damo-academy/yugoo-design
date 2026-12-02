@@ -28,13 +28,14 @@ for (const host of ['codex', 'workbuddy']) test(`${host} reviewer reads methods 
   const ref = batch.requests[0]
   assert.equal(ref.dispatch, true)
   assert.equal(ref.prompt, undefined)
+  assert.match(batch.requestReadGuidance,/complete prompt, schema and input pins before investigation or binding/)
 
   const request = await api.readReview({ reviewId: ref.reviewId })
   assert.ok(request.prompt && request.schema && request.input)
   assert.equal(request.revisionChanged, false)
   assert.equal(request.superseded, false)
   assert.match(request.prompt, /design_query_knowledge/)
-  assert.match(request.prompt, host === 'workbuddy' ? /Read only Design Files committed at/ : /Read current Design Files yourself/)
+  assert.match(request.prompt, host === 'workbuddy' ? /Mandatory original-source contract: read only Design Files committed at/ : /Read current Design Files yourself/)
   assert.match(request.prompt, /main conversation must not wait/)
   assert.ok(request.prompt.startsWith(core.officialAdvisoryProfile(core.OFFICIAL_ALIGNMENT_PROFILE).prompt), 'the complete domain method is retained')
   assert.doesNotMatch(request.prompt, /Main Agents, Producers and Workers|On DSH the main Agent|Forward supplied pins to Workers/)
@@ -76,6 +77,7 @@ test('service-managed reviewers retain their existing supplied graph context and
   const project = f.server.project
   await project.savePanel({ skill: 'smart_questions', state: { questions: {} }, eventId: 'managed-reader-context' })
   const api = createCompanionReviews({ project, stateRoot: f.options.stateRoot, threadId, managedExecution: true,
+    mediaInspectionEntry: join(f.root, 'scripts/design.mjs'),
     knowledge: { captureReview: async checkpoint => capturedKnowledge(project.project.metadata.id, checkpoint) } })
   const request = await api.claimManagedReview({ profile: 'alignment', ownerId: 'fixture-owner' })
   assert.equal(request.status, 'running')
@@ -84,6 +86,7 @@ test('service-managed reviewers retain their existing supplied graph context and
   assert.ok(request.prompt.includes(core.KNOWLEDGE_AGENTIC_GUIDANCE), 'managed execution retains its original complete guidance')
   assert.match(request.prompt, /Return only the requested JSON result directly\. The service collects your output/)
   assert.doesNotMatch(request.prompt, /retry the same review at most once|Use that existing binding/)
+  assert.doesNotMatch(request.prompt, /Optional bounded media evidence:|inspect-media --project/)
 })
 
 test('all native GRA profiles retain their methods and bounded submission guidance without KAG', async t => {
@@ -91,7 +94,8 @@ test('all native GRA profiles retain their methods and bounded submission guidan
   t.after(() => f.close())
   const project = f.server.project
   await project.savePanel({ skill: 'smart_questions', state: { questions: {} }, eventId: 'native-review-completion' })
-  const api = createCompanionReviews({ project, stateRoot: f.options.stateRoot, threadId, host: 'workbuddy' })
+  const mediaInspectionEntry = join(f.root, 'scripts/design.mjs')
+  const api = createCompanionReviews({ project, stateRoot: f.options.stateRoot, threadId, host: 'workbuddy', mediaInspectionEntry })
   const profiles = { grounding: core.OFFICIAL_GROUNDING_PROFILE, reflection: core.OFFICIAL_REFLECTION_PROFILE, alignment: core.OFFICIAL_ALIGNMENT_PROFILE }
   const batch = await api.prepareReviews({ profiles: Object.keys(profiles), userContext: 'Review existing saved evidence only.' })
   assert.equal(batch.requests.length, 3)
@@ -112,6 +116,9 @@ test('all native GRA profiles retain their methods and bounded submission guidan
     assert.match(request.prompt, /accepted advisory with knowledgeError is already submitted/)
     assert.match(request.prompt, /claim completion only after a successful submission receipt/)
     assert.match(request.prompt, /main conversation must not wait/)
+    assert.ok(request.prompt.includes(`node ${JSON.stringify(mediaInspectionEntry)} inspect-media`))
+    assert.match(request.prompt, /manifest itself is not content inspection/)
+    assert.match(request.prompt, /never|Never install\/download a decoder/)
   }
 })
 
@@ -125,4 +132,98 @@ test('the shared native reviewer reference keeps autonomous evidence and bounded
   assert.match(text, /or delivery\/acceptance is uncertain, return the concrete diagnostic/)
   assert.match(text, /not permission for the main conversation to wait,[\s\S]*submit the child's result on its behalf/)
   assert.match(text, /accepted advisory with `knowledgeError` is already submitted/)
+})
+
+test('compact review status preserves current pins, binding and lifecycle without request material', async t => {
+  const f = await fixture(); t.after(() => f.close())
+  const project = f.server.project
+  await project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'compact-review-start'})
+  const projectId = project.project.metadata.id
+  const api = createCompanionReviews({project,stateRoot:f.options.stateRoot,threadId,
+    knowledge:{captureReview:async checkpoint=>capturedKnowledge(projectId,checkpoint)}})
+  const batch = await api.prepareReviews({profiles:['grounding']})
+  const reviewId = batch.requests[0].reviewId
+  const full = await api.readReview({reviewId})
+  assert.ok(full.prompt && full.schema && full.input)
+  const compact = await api.readReview({reviewId,view:'status'})
+  assert.equal(compact.view,'status')
+  assert.equal(compact.projectId,projectId)
+  assert.equal(compact.reviewId,reviewId)
+  assert.equal(compact.status,'prepared')
+  assert.equal(compact.nativeRun,null)
+  assert.deepEqual(compact.revision,full.revision)
+  assert.deepEqual(compact.pins,full.input.pins)
+  assert.equal(compact.sequence,full.sequence)
+  assert.equal(compact.revisionChanged,false)
+  assert.equal(compact.superseded,false)
+  for(const field of ['prompt','schema','input','knowledge','relationVocabulary','activeWork','result','historicalResult']) assert.equal(Object.hasOwn(compact,field),false,field)
+  assert.equal(JSON.stringify(compact).includes(marker),false)
+  assert.ok(JSON.stringify(compact).length < JSON.stringify(full).length / 4)
+  t.diagnostic(JSON.stringify({fullCharacters:JSON.stringify(full).length,statusCharacters:JSON.stringify(compact).length,modelCalls:0}))
+  assert.match(full.prompt,/view: "status"/)
+  assert.match(full.prompt,/existing Common bridge CLI fallback/)
+  assert.deepEqual(await api.readReview({reviewId,view:'full'}),full,'complete requests remain explicitly available')
+  compact.pins.length=0;compact.revision.kit='caller mutation'
+  assert.deepEqual((await api.readReview({reviewId,view:'status'})).pins,full.input.pins)
+  const nativeRun={runId:'00000000-0000-4000-8000-000000000098',parentRunId:threadId,transcriptPath:join(f.root,'compact-reviewer.jsonl')}
+  await api.bindReviewRun({reviewId,nativeRun})
+  const running=await api.readReview({reviewId,view:'status'})
+  assert.equal(running.status,'running');assert.deepEqual(running.nativeRun,nativeRun)
+  assert.equal((await api.submitReview({reviewId,nativeRun,result:{schemaVersion:1,inconsistencies:[]}})).status,'completed')
+  assert.equal((await api.readReview({reviewId,view:'status'})).status,'completed','zero findings are a valid completion')
+  await api.prepareReviews({profiles:['grounding'],userContext:'A different scoped review'})
+  assert.equal((await api.readReview({reviewId,view:'status'})).superseded,true)
+  await project.savePanel({skill:'smart_questions',state:{questions:{goal:{prompt:'Goal',kind:'text',answer:'Changed goal'}}},eventId:'compact-review-changed'})
+  const changed=await api.readReview({reviewId,view:'status'})
+  assert.equal(changed.revisionChanged,true)
+  assert.equal(changed.revisionChanged,(await api.readReview({reviewId})).revisionChanged)
+  await assert.rejects(api.readReview({reviewId:'not-a-request',view:'status'}),/Unknown review ID/)
+  await assert.rejects(api.readReview({reviewId,view:'invalid'}),/view/)
+  const foreign=await fixture();t.after(()=>foreign.close())
+  const other=createCompanionReviews({project:foreign.server.project,stateRoot:foreign.options.stateRoot,threadId})
+  await assert.rejects(other.readReview({reviewId,view:'status'}),/Unknown review ID/)
+})
+
+test('Companion discovers related locators through pinned queries without fabricating source reads',async t=>{
+  const f=await fixture();t.after(()=>f.close())
+  const project=f.server.project,projectId=project.project.metadata.id,revision='rev:related'
+  await project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'related-source-start'})
+  const calls=[]
+  let fail=false,empty=false
+  const api=createCompanionReviews({project,stateRoot:f.options.stateRoot,threadId,knowledge:{
+    captureReview:async checkpoint=>core.readAdvisoryDesignKnowledge({project:projectId,checkpoint},{query:async()=>({revision,entities:[],relations:[]})},30,{},revision),
+    query:async args=>{
+      calls.push(args)
+      if(fail)throw new Error('optional graph unavailable')
+      const provenance=source=>({producer:'design-file-projection',checkpoint:args.checkpoint,evidence:[{source,revision:args.checkpoint,locator:'/decision'}]})
+      const graph={revision,entities:empty?[]:[{id:'seed',entityType:'unit',label:'seed',lifecycle:'observed',properties:{},provenance:provenance('smart_questions/smart_questions.json')},
+        {id:'neighbor',entityType:'unit',label:'neighbor',lifecycle:'observed',properties:{content:'DO_NOT_INLINE_GRAPH_BODY'},provenance:provenance('functions/functions.json')}],
+        relations:empty?[]:[{id:'reference',relationType:'reference',from:'seed',to:'neighbor',lifecycle:'observed',properties:{},provenance:provenance('smart_questions/smart_questions.json')}]}
+      return core.knowledgeReadResult(projectId,args.checkpoint,core.queryKnowledgeSnapshot(graph,{...args,projectId}))
+    },
+  }})
+  const previous=process.env.YUGOO_ADVISORY_EVIDENCE_REUSE
+  try {for(const setting of ['on','off']){
+    process.env.YUGOO_ADVISORY_EVIDENCE_REUSE=setting
+    const start=calls.length
+    const batch=await api.prepareReviews({profiles:['grounding'],userContext:'related-source-'+setting})
+    const request=await api.readReview({reviewId:batch.requests[0].reviewId})
+    assert.equal(calls.length-start,3)
+    assert.deepEqual(calls[start].sourceFiles,['smart_questions/smart_questions.json'])
+    assert.equal(calls[start+1].sourceFiles,undefined)
+    assert.deepEqual(calls[start+1].entityIds,[])
+    assert.match(request.prompt,/Related original-source locators/)
+    assert.match(request.prompt,/design_files\/functions\/functions.json/)
+    assert.doesNotMatch(request.prompt,/DO_NOT_INLINE_GRAPH_BODY|Previously observed original excerpts/)
+    assert.equal((await api.readReview({reviewId:request.reviewId,view:'status'})).prompt,undefined)
+  }
+  empty=true
+  const noCandidates=await api.prepareReviews({profiles:['grounding'],userContext:'no-candidates'})
+  assert.match((await api.readReview({reviewId:noCandidates.requests[0].reviewId})).prompt,/"sources":\[\]/)
+  empty=false;fail=true
+  const unavailable=await api.prepareReviews({profiles:['grounding'],userContext:'graph-unavailable'})
+  const request=await api.readReview({reviewId:unavailable.requests[0].reviewId})
+  assert.ok(request.schema&&request.input)
+  assert.match(request.prompt,/Optional related-source discovery unavailable/)
+  } finally {if(previous===undefined)delete process.env.YUGOO_ADVISORY_EVIDENCE_REUSE;else process.env.YUGOO_ADVISORY_EVIDENCE_REUSE=previous}
 })

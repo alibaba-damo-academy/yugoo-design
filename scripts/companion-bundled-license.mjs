@@ -202,6 +202,37 @@ export async function copyBrowserLicenseMaterials(entries, targetRoot) {
 export const BUNDLED_JS_LICENSE_FILES = Object.freeze([
   "ws@8.22.0/LICENSE",
   "ws@8.22.0/SOURCE.json",
+  "@assistant-ui/react@0.12.28/LICENSE",
+  "@assistant-ui/react@0.12.28/SOURCE.json",
+  "@assistant-ui/core@0.1.17/LICENSE",
+  "@assistant-ui/core@0.1.17/SOURCE.json",
+  "@assistant-ui/store@0.2.9/LICENSE",
+  "@assistant-ui/store@0.2.9/SOURCE.json",
+  "@assistant-ui/tap@0.5.10/LICENSE",
+  "@assistant-ui/tap@0.5.10/SOURCE.json",
+  "@radix-ui/react-use-callback-ref@1.1.5/LICENSE",
+  "@radix-ui/react-use-callback-ref@1.1.5/SOURCE.json",
+  "@radix-ui/react-use-escape-keydown@1.1.6/LICENSE",
+  "@radix-ui/react-use-escape-keydown@1.1.6/SOURCE.json",
+  "assistant-stream@0.3.59/LICENSE",
+  "assistant-stream@0.3.59/SOURCE.json",
+  "nanoid@5.1.16/LICENSE",
+  "nanoid@5.1.16/SOURCE.json",
+  "react-textarea-autosize@8.5.9/LICENSE",
+  "react-textarea-autosize@8.5.9/SOURCE.json",
+  "secure-json-parse@4.1.1/LICENSE",
+  "secure-json-parse@4.1.1/SOURCE.json",
+  "use-composed-ref@1.4.0/ATTRIBUTION.md",
+  "use-composed-ref@1.4.0/SOURCE.json",
+  "use-composed-ref@1.4.0/UPSTREAM-PACKAGE.json",
+  "use-effect-event@2.0.4/LICENSE",
+  "use-effect-event@2.0.4/SOURCE.json",
+  "use-isomorphic-layout-effect@1.2.1/LICENSE",
+  "use-isomorphic-layout-effect@1.2.1/SOURCE.json",
+  "use-latest@1.3.0/LICENSE",
+  "use-latest@1.3.0/SOURCE.json",
+  "zustand@5.1.0/LICENSE",
+  "zustand@5.1.0/SOURCE.json",
   "@deepseek-ai/cosmokit@1.8.5/LICENSE",
   "@deepseek-ai/cordis@4.0.4/LICENSE",
   "react@18.3.1/LICENSE",
@@ -525,6 +556,8 @@ export const BUNDLED_JS_LICENSE_FILES = Object.freeze([
 ])
 export const BUNDLED_JS_LICENSE_NOTICE = `
 Bundled JavaScript original licenses and notices: licenses/bundled-js/.
+assistant-ui React 0.12.28 (MIT) original LICENSE and integrity-verified npm
+source identity are in licenses/bundled-js/@assistant-ui/react@0.12.28/.
 The native Codex notification transport uses ws 8.22.0 (MIT); original
 LICENSE and source identity are in licenses/bundled-js/ws@8.22.0/.
 Selected packages: @deepseek-ai/cosmokit 1.8.5, @deepseek-ai/cordis 4.0.4,
@@ -549,11 +582,17 @@ are in their versioned directories; Radix shared-license correspondence is in
 radix-primitives/SOURCE.json. FastDom 1.0.12 target README license and source header
 are retained in fastdom@1.0.12/. react-remove-scroll-bar 2.3.8 target MIT/author
 attribution and unchanged shared upstream 2.3.7 LICENSE are retained in its
-versioned directory. These two attribution records are in unresolved-originals.json.
-Nine further components identified in the recorded normal browser/server outputs
-retain original license texts and member correspondence in
-licenses/bundled-js/current-output-originals-index.json. This records that build,
-not complete component coverage or verification of a later archive.
+versioned directory. These attribution records are in unresolved-originals.json.
+Selected components identified in recorded normal browser/server outputs
+retain original materials and member correspondence in
+licenses/bundled-js/current-output-originals-index.json. The assistant-ui
+preparation observation adds 15 rendered package versions, including the
+original BSD-3-Clause text for secure-json-parse 4.1.1. use-composed-ref 1.4.0
+declares MIT but its archive and declared upstream tree omit a standalone
+license/copyright text; exact package metadata and the remaining original-text
+gap are retained in its versioned directory and unresolved-originals.json.
+These records describe their observations, not complete component coverage
+or verification of a later archive.
 These original third-party texts retain their own licenses.
 victory-vendor 37.3.6 (package declares MIT AND ISC) attribution, original README
 and thirteen original vendored LICENSE files are in victory-vendor@37.3.6/.

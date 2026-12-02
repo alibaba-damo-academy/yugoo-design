@@ -4,11 +4,18 @@ import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync, symlinkSyn
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
 const { register } = await import('tsx/esm/api')
 register()
 const { requireDesignFileRelativePath } = await import('../../core/src/design-file-path.ts')
 const { registerDshProducerDesignTools } = await import('../../core/src/dsh-producer-design-tools.ts')
-const { loadDesignKit } = await import('../../core/lib/kit-loader.js')
+const { loadDesignKit } = await import('../../core/src/kit-loader.ts')
+const { compileSchema, parseSchemaYaml } = await import('../../core/src/schema.ts')
+const { reconstructionContractPrompt } = await import('../../core/src/reconstruction-prompt.ts')
+const { renderActiveDesignMindset } = await import('../../core/src/design-core-prompt.ts')
+const { producerPrompt, producerSystemPrompt } = await import('../../core/src/dsh-design-execution-plugin.ts')
+const { previewNavigationContextDataMarkup } = await import('../../panel/src/preview-navigation-context.ts')
+const { JSDOM } = createRequire(new URL('../../panel/package.json', import.meta.url))('jsdom')
 const temp = mkdtempSync(join(tmpdir(), 'page-file-contract-'))
 const root = join(temp, 'design_files')
 const script = join(temp, 'installed-page-design.mjs')
@@ -75,7 +82,7 @@ try {
     relationsPath: join(packageRoot, 'kits/web_app/relations.yaml'),
     bundlesDir: join(packageRoot, 'bundles'),
   }, { sourceId: 'fixture:page-file-contract' })
-  assert.equal(kit.version, '1.2')
+  assert.equal(kit.version, '1.3')
   assert.equal(kit.skills.length, 15)
   assert.equal(kit.skills.find(skill => skill.name === 'flow_design').version, '1.1')
   assert.equal(kit.skills.find(skill => skill.name === 'research').version, '1.1')
@@ -100,6 +107,150 @@ try {
   assert.equal(transported.exit_code, 0, transported.stderr)
   assert.deepEqual(JSON.parse(transported.stdout), good)
   assert.deepEqual(reads, [htmlPath, ...Object.keys(files)])
+
+  // Forward and reconstruction entries reach the same general method.
+  const pageSkill = kit.skills.find(skill => skill.name === 'page_design')
+  // One Kit-owned method reaches the real main/Producer renderers. This does
+  // not claim that a model followed it or that a native path was operated.
+  const mainMindset = renderActiveDesignMindset(kit)
+  const producerInstructions = producerSystemPrompt(pageSkill, { allowed: [], unavailableOptional: [] },
+    undefined, false, kit.resources, root, kit)
+  assert.ok(mainMindset.includes(kit.mindset))
+  assert.equal(producerInstructions.split(mainMindset).length, 2, 'Producer receives the same maintained Mindset exactly once')
+  // Retain the already-working original-request transport rather than replace
+  // it with a caller's proposed repair list or a second provenance store.
+  const userRequest = 'Check the related tasks and their continuation, and repair the problems you find.'
+  const callerPlan = 'Only one list has been inspected; proposed edits are two labels.'
+  const engagement = producerPrompt('engage', pageSkill, { currentUserInput: [userRequest],
+    brief: callerPlan, currentDesignState: '{}', userContext: '' })
+  assert.deepEqual(JSON.parse(engagement.match(/<current_user_request>\n([\s\S]*?)\n<\/current_user_request>/)[1]), [userRequest])
+  assert.equal(engagement.match(/<caller_task_plan>\n([\s\S]*?)\n<\/caller_task_plan>/)[1], callerPlan)
+  assert.ok(engagement.indexOf('<current_user_request>') < engagement.indexOf('<caller_task_plan>'))
+  console.log('PAGE INVESTIGATION ENTRY: shared main/Producer Mindset and original-user/plan separation PASS; no model compliance claim')
+  assert.match(pageSkill.content, /reference\/task-to-page-method\.md#complete-records-and-action-intent/)
+  assert.match(reconstructionContractPrompt(pageSkill, kit.resources), /reference\/artifact-contract\.md/)
+  assert.match(contract, /task-to-page-method\.md#complete-records-and-action-intent/)
+  const readResource = async path => {
+    let content = '', offset = 0
+    while (true) {
+      const page = await tools.get('read_skill_resource').execute({ path, offset, max_chars: 2000 }, { signal: new AbortController().signal })
+      content += page.content
+      if (page.complete) return content
+      assert.ok(page.next_offset > offset)
+      offset = page.next_offset
+    }
+  }
+  const method = await readResource('reference/task-to-page-method.md')
+  assert.equal(method, kit.resources['page_design/reference/task-to-page-method.md'])
+  assert.equal(await readResource('reference/artifact-contract.md'), contract,
+    'the content-selection decision stays readable through the bound shared resource')
+  const example = readFileSync(new URL('./fixtures/page-record-workspace.html', import.meta.url), 'utf8')
+  assert.ok(!method.includes('repair-41'), 'test scenario stays outside the loaded author guidance')
+  const exampleMap = { schema_version: 7, stage: 'completed',
+    pages: { detail: { id: 'detail', name: 'Request workspace', purpose: 'Synthetic same-request behavior', uses_shared_layout: false,
+      page_type: 'workspace', artifact_file: 'page_design/pages/detail.html' } },
+    page_order: ['detail'], entry_page_ids: ['detail'], connections: {}, connection_order: [],
+    common_spec: { ...state.common_spec, navigation: [] } }
+  const exampleFiles = { ...files, [pagePath]: JSON.stringify(exampleMap) }
+  assert.deepEqual(compileSchema(parseSchemaYaml(pageSkill.metadata.schemaYaml))(exampleMap), [])
+  expect(stdin('validate-html-file', { page_id: 'detail', input_files: exampleFiles }, example), 0)
+  const contexts = [
+    { selection: 'repair-41', perspective: 'requester', intent: 'supplement', title: 'Projector repair', number: 'SR-0041', requester: 'Lin', reviewer: 'Yu', total: '92', state: 'needs-material', item: 'Cable: 72', material: 'Existing device photo' },
+    { selection: 'supply-72', perspective: 'requester', intent: 'view', title: 'Paper stock', number: 'SR-0072', requester: 'Mina', reviewer: 'Ivo', total: '165', state: 'completed', item: 'Paper: 165', material: 'Delivery receipt' },
+    { selection: 'part-85', perspective: 'reviewer', intent: 'view', title: 'Replacement part', number: 'SR-0085', requester: 'Bo', reviewer: 'Zoe', total: '284', state: 'in-progress', item: 'Motor: 284', material: 'Part specification' },
+  ]
+  const openExample = (context, html = example) => new JSDOM(html.replace('<head>', '<head>' + previewNavigationContextDataMarkup(context)), { runScripts: 'dangerously' })
+  // Entry semantics determine whether fixed demonstration content is valid.
+  // This is a domain-example check, not another product validator or native run.
+  const selectedValues = (preview, expected) => {
+    const doc = preview.window.document
+    assert.equal(doc.querySelector('[data-field="number"]').textContent, expected.number, 'entry must retain the selected identity')
+    assert.equal(doc.querySelector('[data-field="total"]').textContent, expected.total, 'entry must retain the selected amount')
+  }
+  const illustration = example
+    .replace('records.find(item => item.id === context.selection)', 'records[0]')
+    .replace('<body>', '<body><p>Standalone illustrative record</p>')
+  assert.notEqual(illustration, example)
+  // A fixed illustrative record is mechanically valid; the file check cannot
+  // decide whether it fulfills a selected-record task.
+  expect(stdin('validate-html-file', { page_id: 'detail', input_files: exampleFiles }, illustration), 0)
+  const standalone = openExample(undefined, illustration)
+  selectedValues(standalone, contexts[0])
+  standalone.window.close()
+  for (const expected of contexts.slice(0, 2)) {
+    const { selection, perspective, intent } = expected
+    const selected = openExample({ selection, perspective, intent })
+    try { selectedValues(selected, expected) } finally { selected.window.close() }
+  }
+  const wrongSelection = openExample({ selection: contexts[1].selection, perspective: 'requester', intent: 'view' }, illustration)
+  try {
+    assert.throws(() => selectedValues(wrongSelection, contexts[1]), /selected identity/,
+      'an illustrative label does not make the wrong record satisfy an explicit selection')
+    assert.notEqual(wrongSelection.window.document.querySelector('[data-field="total"]').textContent, contexts[1].total)
+  } finally { wrongSelection.window.close() }
+  const unknownIllustration = openExample({ selection: 'missing' }, illustration)
+  try {
+    assert.equal(unknownIllustration.window.document.getElementById('selected-request').hidden, false,
+      'negative fixture exposes a fixed record even for an unknown selection')
+  } finally { unknownIllustration.window.close() }
+  console.log('PAGE ENTRY SEMANTICS: selected identities/amounts, standalone illustration and wrong-record negative PASS; mechanical validation unchanged')
+  for (const expected of contexts) {
+    const { selection, perspective, intent } = expected
+    const preview = openExample({ selection, perspective, intent })
+    try {
+      const doc = preview.window.document
+      for (const field of ['title', 'number', 'requester', 'reviewer', 'total', 'state']) {
+        const nodes = [...doc.querySelectorAll(`[data-field="${field}"]`)]
+        assert.ok(nodes.length > 0)
+        assert.ok(nodes.every(node => node.textContent === expected[field]), `${selection}: every ${field} occurrence binds the same record`)
+      }
+      assert.ok(doc.getElementById('items').textContent.includes(expected.item))
+      assert.equal(doc.getElementById('material').value, expected.material)
+      assert.equal(doc.getElementById('perspective').textContent, perspective)
+      assert.equal(preview.window.getComputedStyle(doc.getElementById('return-note')).display, expected.state === 'needs-material' ? 'flex' : 'none', 'authored flex must not override hidden state')
+      assert.equal(doc.getElementById('supplement').hidden, expected.state !== 'needs-material' || perspective !== 'requester')
+    } finally { preview.window.close() }
+  }
+  for (const context of [undefined, { selection: 'missing' }, { selection: 'repair-41', intent: 'create' }]) {
+    const preview = openExample(context)
+    try {
+      assert.equal(preview.window.document.getElementById('selected-request').hidden, true, 'unknown/absent selection or unsupported intent never becomes a different record or blank create form')
+      assert.ok(preview.window.document.getElementById('selection-message').textContent.trim())
+    } finally { preview.window.close() }
+  }
+  const reviewer = openExample({ selection: 'repair-41', perspective: 'reviewer', intent: 'supplement' })
+  assert.equal(reviewer.window.document.getElementById('editor').hidden, true)
+  assert.equal(reviewer.window.document.getElementById('supplement').hidden, true)
+  reviewer.window.close()
+  const editing = openExample({ selection: 'repair-41', perspective: 'requester', intent: 'supplement' })
+  try {
+    const doc = editing.window.document, material = doc.getElementById('material')
+    const submit = () => doc.getElementById('editor').dispatchEvent(new editing.window.Event('submit', { bubbles: true, cancelable: true }))
+    material.value = 'Keep the pending explanation'
+    doc.getElementById('cancel').click()
+    doc.getElementById('supplement').click()
+    assert.equal(material.value, 'Keep the pending explanation', 'cancellation retains the existing local draft')
+    material.value = ''
+    submit()
+    assert.match(doc.getElementById('result').textContent, /Describe the material/)
+    assert.equal(doc.querySelector('[data-field="state"]').textContent, 'needs-material')
+    material.value = 'Updated device photo'
+    submit()
+    assert.match(doc.getElementById('result').textContent, /SR-0041: material saved/)
+    assert.equal(doc.querySelector('[data-field="state"]').textContent, 'in-progress')
+    assert.equal(doc.querySelector('[data-field="total"]').textContent, '92')
+    assert.equal(doc.getElementById('return-note').hidden, true)
+  } finally { editing.window.close() }
+  const revised = example.replace('"amount":72', '"amount":84').replace('"total":92', '"total":104')
+  const revisited = openExample({ selection: 'repair-41', perspective: 'requester', intent: 'supplement' }, revised)
+  assert.equal(revisited.window.document.querySelector('[data-field="total"]').textContent, '104')
+  assert.match(revisited.window.document.getElementById('items').textContent, /Cable: 84/)
+  assert.equal(revisited.window.document.getElementById('material').value, 'Existing device photo')
+  revisited.window.close()
+  const unrelated = openExample({ selection: 'supply-72', perspective: 'requester' }, revised)
+  assert.equal(unrelated.window.document.querySelector('[data-field="total"]').textContent, '165')
+  unrelated.window.close()
+  console.log('PAGE TEST FIXTURE: record, action, state, perspective and local revision checks PASS')
 
   // Real file wins over spoofed/transcription-damaged context (the live SVG failure).
   expect(stdin('validate-map-file', { input_files: files, style_authority: { icons: {} } }, files[pagePath]), 0)

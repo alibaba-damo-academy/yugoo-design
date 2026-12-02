@@ -1,4 +1,5 @@
 /** Read-only observer of an explicitly bound native Codex rollout (0.153.4). */
+import { codexToolDetails, nativeToolDetails } from './tool-details.mjs'
 import { open } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { requireRecordedCwd, verifyNativeWorkingDirectory } from './native-working-directory.mjs'
@@ -11,8 +12,22 @@ import { readCodexHeader, transcriptAnchor, verifyTranscriptBoundary } from './c
 const READ_BYTES = 2 * 1024 * 1024
 const MAX_LINE = 8 * 1024 * 1024
 const MAX_ROWS = 200
+const isQuestion = name => ['request_user_input', 'functions.request_user_input'].includes(name)
 
-// Use native classifications only; never interpret shell strings or expose queries/output.
+// Codex writes the envelope type before its payload. Compaction snapshots can
+// contain the entire model context; they are not conversation presentation.
+// Discard unobserved envelopes before buffering/parsing their potentially large
+// payload, just as the projection already ignores them after JSON parsing.
+const OBSERVED_RECORDS = new Set(['session_meta', 'event_msg', 'response_item'])
+export function unobservedRecord(buffer, observed = OBSERVED_RECORDS) {
+  const header = buffer.subarray(0, 512).toString('utf8')
+  // Native versions can add scalar metadata (for example ordinal) before type.
+  // Stay at the root: a nested type or text mentioning one must not classify it.
+  const type = /^\s*\{\s*(?:"(?:[^"\\]|\\.)*"\s*:\s*(?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)\s*,\s*)*"type"\s*:\s*"([^"\\]+)"\s*[,}]/.exec(header)?.[1]
+  return type !== undefined && !observed.has(type)
+}
+
+// Use native classifications for labels; original tool data lives in separate details.
 function commandLabel(item, locale = 'zh') {
   const zh = locale === 'zh'
   const actions = Array.isArray(item.parsed_cmd) ? item.parsed_cmd : []
@@ -42,6 +57,19 @@ const textBlocks = blocks => (Array.isArray(blocks) ? blocks : []).map(block => 
   return `[${block.type ?? '非文本内容'}]`
 }).join('\n')
 
+// Embedded MCP text resources carried inside a visible assistant message.
+function publicMessageParts(blocks) {
+  if (!Array.isArray(blocks)) return undefined
+  const parts = blocks.map(block => {
+    const resource = block?.type === 'resource' && block.resource
+    if (resource && ['text/markdown', 'text/plain', 'application/json'].includes(resource.mimeType) && typeof resource.text === 'string') {
+      return { type:'document', title:block.name || resource.uri, mimeType:resource.mimeType, text:resource.text }
+    }
+    return { type:'text', text:textBlocks([block]) }
+  })
+  return parts.some(part => part.type === 'document') ? parts : undefined
+}
+
 export function transcriptRow(event) {
   const item = event.payload?.item
   if (!item || typeof item.id !== 'string') return undefined
@@ -65,8 +93,14 @@ export function transcriptRow(event) {
     default: label = item.type ?? systemLabel('原生事件', 'Native event')
   }
   if (item.type === 'Reasoning' && !text) return undefined
-  return { id: `${event.payload.turn_id ?? ''}:${item.id}`, role, label, ...(labelText ? { labelText } : {}),
+  const question = role === 'tool' && isQuestion(item.tool ?? item.tool_name)
+  const questions = question ? nativeQuestions(item.arguments ?? item.args ?? item.input) : undefined
+  if (question && !questions.length) return undefined
+  if (question) { label = 'Codex 提问'; labelText = {zh:'Codex 提问',en:'Codex question'} }
+  const parts = item.type === 'AgentMessage' ? publicMessageParts(item.content) : undefined
+  return { id: `${event.payload.turn_id ?? ''}:${item.id}`, role, label, ...(parts ? {parts} : {}), ...(item.type === 'Reasoning' ? { presentationKind:'reasoning' } : {}), ...(labelText ? { labelText } : {}),
     text: typeof text === 'string' ? text : '',
+    ...(role === 'tool' ? { toolCallId: item.call_id ?? item.id, ...(question ? { questions } : { toolDetails: codexToolDetails(item) }) } : {}),
     status: item.status ?? (event.payload.type === 'item_completed' ? 'completed' : 'running'),
     timestamp: event.timestamp,
     ...(item.type === 'McpToolCall' && item.server === 'design-system'
@@ -87,13 +121,15 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
   let rows = [], omitted = 0, recordedStatus = 'unknown', lastEventAt
   let activityEpoch = 0, userTurn = 0
   const callStates = new Map()
+  // A result alone does not establish a visible call in this conversation.
+  const pendingResults = new Map()
   const rememberCall = (id, status) => {
     callStates.set(id, status)
     if (callStates.size > 2048) callStates.delete(callStates.keys().next().value)
   }
   let busy
-  let cursorGuard, skippingPrefix = false, skippedPrefixBytes = 0
-  const reset = () => { offset = startBoundary?.startOffset ?? 0; pending = Buffer.alloc(0); verified = false; rows = []; omitted = 0; recordedStatus = 'unknown'; lastEventAt = undefined; activityEpoch = 0; userTurn = 0; skippingPrefix = startBoundary?.anchor.partial ?? false; skippedPrefixBytes = 0; callStates.clear() }
+  let cursorGuard, skippingRecord = false
+  const reset = () => { offset = startBoundary?.startOffset ?? 0; pending = Buffer.alloc(0); verified = false; rows = []; omitted = 0; recordedStatus = 'unknown'; lastEventAt = undefined; activityEpoch = 0; userTurn = 0; skippingRecord = startBoundary?.anchor.partial ?? false; callStates.clear(); pendingResults.clear() }
   reset()
   const read = async () => {
     let file
@@ -117,15 +153,16 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
       offset += bytesRead
       pending = Buffer.concat([pending, buffer.subarray(0, bytesRead)])
       if (startBoundary) cursorGuard = { offset, ...(await transcriptAnchor(file, offset)) }
-      if (skippingPrefix) {
+      while (pending.length) {
         const newline = pending.indexOf(10)
-        const discarded = newline < 0 ? pending.length : newline + 1
-        skippedPrefixBytes += discarded
-        if (skippedPrefixBytes > MAX_LINE) throw new Error('Native transcript record exceeds the observer limit.')
-        pending = pending.subarray(discarded)
-        if (newline >= 0) skippingPrefix = false
-      }
-      for (let newline = pending.indexOf(10); newline >= 0; newline = pending.indexOf(10)) {
+        if (skippingRecord || (verified && unobservedRecord(pending))) {
+          // Also skip a pre-activation partial record without retaining its
+          // bytes. Its length says nothing about this design conversation.
+          skippingRecord = newline < 0
+          pending = pending.subarray(newline < 0 ? pending.length : newline + 1)
+          continue
+        }
+        if (newline < 0) break
         if (newline > MAX_LINE) throw new Error('Native transcript record exceeds the observer limit.')
         const lineOffset = offset - pending.length
         const line = pending.subarray(0, newline).toString('utf8')
@@ -143,8 +180,8 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
           verified = true
           continue
         }
-        // Native question calls may have no item presentation event. Read only
-        // this allowlisted payload, never arbitrary response items or reasoning.
+        // Native public function calls/results can precede their presentation item.
+        // Join exact call IDs only; other response envelopes and reasoning stay excluded.
         if (event.type === 'response_item') {
           const p = event.payload
           if (mainOnly && p?.type === 'function_call' && typeof p.call_id === 'string') {
@@ -153,7 +190,7 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
             const operation = mainReportOperation(p.name, p.arguments)
             const prior = rows.find(row => row.id === p.call_id)
             if (prior?.status === 'running') prior.mainReportOperation = operation
-            else if (!prior && operation) rows.push({ id: p.call_id, role: 'tool', label: p.name, text: '', status, mainReportOperation: operation })
+            else if (!prior && operation) rows.push({ id: p.call_id, toolCallId:p.call_id, role: 'tool', label: p.name, text: '', status, mainReportOperation: operation })
           } else if (mainOnly && p?.type === 'function_call_output' && typeof p.call_id === 'string') {
             // Outputs are native lifecycle evidence even when the earlier call
             // had incomplete/unrecognized args and produced no report row.
@@ -161,15 +198,39 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
             const row = rows.find(row => row.id === p.call_id)
             if (row) row.status = 'completed'
           }
-          if (!mainOnly && p?.type === 'function_call' && ['request_user_input', 'functions.request_user_input'].includes(p.name)) {
-            const questions = nativeQuestions(p.arguments)
-            if (questions.length && typeof p.call_id === 'string' && !rows.some(r => r.id === p.call_id)) {
-              rows.push({ id:p.call_id, role:'tool', label:'Codex 提问', labelText: { zh:'Codex 提问', en:'Codex question' }, text:'', status:'running', questions, timestamp:event.timestamp })
-              if (rows.length > MAX_ROWS) { rows.shift(); omitted++ }
+          if (!mainOnly && typeof p?.call_id === 'string' && ['function_call','function_call_output'].includes(p.type)) {
+            let row = rows.find(value => value.role === 'tool' && (value.toolCallId === p.call_id || value.id === p.call_id))
+            if (p.type === 'function_call') {
+              const question = isQuestion(p.name)
+              const questions = question ? nativeQuestions(p.arguments) : undefined
+              if (question && !questions.length) { pendingResults.delete(p.call_id); continue }
+              if (!row) {
+                row = { id:p.call_id, toolCallId:p.call_id, role:'tool', label:p.name ?? '工具', text:'', status:callStates.get(p.call_id) ?? 'running', timestamp:event.timestamp, activityEpoch }
+                rows.push(row)
+              }
+              if (row.label === '工具' && p.name) row.label = p.name
+              if (question) {
+                delete row.toolDetails
+                Object.assign(row, {label:'Codex 提问',labelText:{zh:'Codex 提问',en:'Codex question'},questions})
+              } else {
+                row.toolDetails = { ...row.toolDetails, ...pendingResults.get(p.call_id), ...nativeToolDetails({name:p.name,input:p.arguments}) }
+                row.mainReportOperation = mainReportOperation(p.name, p.arguments)
+                const method = typeof p.name === 'string' && /^mcp__design[-_]system__/.test(p.name) ? p.name.replace(/^mcp__design[-_]system__/, '') : undefined
+                row.reviewOperation = reviewOperation(method, p.arguments)
+              }
+              pendingResults.delete(p.call_id)
+            } else {
+              const status = p.is_error ? 'failed' : 'completed'
+              rememberCall(p.call_id, status)
+              const details = nativeToolDetails({output:p.output})
+              if (row) {
+                row.status = status
+                if (!row.questions) row.toolDetails = { ...row.toolDetails, ...details }
+              } else {
+                pendingResults.set(p.call_id, details)
+                if (pendingResults.size > MAX_ROWS) pendingResults.delete(pendingResults.keys().next().value)
+              }
             }
-          } else if (!mainOnly && p?.type === 'function_call_output') {
-            const row = rows.find(r => r.id === p.call_id && r.questions)
-            if (row) row.status = 'completed'
           }
           if (rows.length > MAX_ROWS) { omitted += rows.length - MAX_ROWS; rows = rows.slice(-MAX_ROWS) }
           continue
@@ -191,21 +252,26 @@ export function createCodexTranscript({ path, threadId, projectRoot, parentRunId
           for (const row of rows) if (row.questions && row.status === 'running') row.status = 'interrupted'
         }
         if (['task_started', 'task_complete', 'turn_aborted', 'task_failed', 'error'].includes(payload.type)) lastEventAt = event.timestamp
-        // item_completed is the native presentation record; response_item is
-        // deliberately not also rendered, avoiding duplicated messages/tools.
+        // Presentation and public function records share an exact native call ID,
+        // so partial and completed details update one visible tool row.
         if (!['item_started', 'item_completed'].includes(payload.type)) continue
         const row = transcriptRow(event)
         if (!row) continue
         if (mainOnly && row.role !== 'user' && !row.mainReportOperation) continue
         row.activityEpoch = activityEpoch
-        const index = rows.findIndex(prior => prior.id === row.id)
+        if (row.role === 'tool') {
+          if (!row.questions && pendingResults.has(row.toolCallId)) row.toolDetails = { ...pendingResults.get(row.toolCallId), ...row.toolDetails }
+          if (['running','in_progress'].includes(row.status) && callStates.has(row.toolCallId)) row.status = callStates.get(row.toolCallId)
+          pendingResults.delete(row.toolCallId)
+        }
+        const index = rows.findIndex(prior => prior.id === row.id || row.role === 'tool' && prior.role === 'tool' && prior.toolCallId === row.toolCallId)
         if (row.role === 'user') row.nativeTurn = index < 0 ? ++userTurn : rows[index].nativeTurn
-        if (index >= 0) rows[index] = row
+        if (index >= 0) rows[index] = { ...rows[index], ...row, id:rows[index].id, ...(row.role === 'tool' ? { status: ['completed','failed'].includes(rows[index].status) && row.status === 'running' ? rows[index].status : row.status, toolDetails: rows[index].questions || row.questions ? undefined : { ...rows[index].toolDetails, ...row.toolDetails } } : {}) }
         else rows.push(row)
         if (rows.length > MAX_ROWS) { rows.shift(); omitted++ }
       }
       if (pending.length > MAX_LINE) throw new Error('Native transcript record exceeds the observer limit.')
-      const catchingUp = offset < stat.size || pending.length > 0 || skippingPrefix
+      const catchingUp = offset < stat.size || pending.length > 0 || skippingRecord
       return { available: verified, source: 'codex-native-transcript', threadId,
         ...(startBoundary ? { designSessionStartedAt: startBoundary.activatedAt } : {}),
         recordedStatus: catchingUp ? 'unknown' : recordedStatus, activityEpoch, lastEventAt, catchingUp,

@@ -29,7 +29,7 @@ import type { DesignKnowledgeStatusSnapshot, DesignOrchestrationResult } from '.
 import { KnowledgeReadProgress } from './knowledge-read-progress.ts'
 import { readDesignGraph } from './design-graph.ts'
 import { designOntologyCoverage } from './design-ontology.ts'
-import { applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput } from './panel-save.ts'
+import { PANEL_ARTIFACT_MAX_BYTES, applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput } from './panel-save.ts'
 import { projectWorktreeDesign, WORKTREE_REVISION_PREFIX } from './panel-worktree.ts'
 import { assertAutoPanelSave, readAutoPanelCache } from './auto-panel-cache.ts'
 import { type AutoPanelContext } from './auto-panel-spec.ts'
@@ -49,6 +49,9 @@ import { pendingMustEditAuthorityForSave } from './design-execution-handoff-auth
 import { deriveCurrentDesignExecutionGate } from './design-execution-derivation.ts'
 import { deriveDesignContinuation, deriveDesignMustEditHandoff, type DesignContinuationDescriptor, type DesignMustEditHandoffDescriptor } from './design-continuation.ts'
 import type { DesignJournalValue } from './design-journal-payloads.ts'
+import { projectBundleExecutionOutcome, recordedBundleFailureDiagnostics, type DesignBundleExecutionOutcomeRead } from './bundle-execution-outcome.ts'
+import type { DesignInvocationOutcomeRead } from './design-files.ts'
+export type { DesignBundleExecutionOutcomeRead } from './bundle-execution-outcome.ts'
 import type { DesignClarityActivity, DesignClarityAssessment, DesignClarityExplanation, DesignExecutionAttemptPayload, DesignSkill } from './types.ts'
 import type { SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
 import {
@@ -175,6 +178,11 @@ export interface DesignPanelWorkspaceRead {
   /** Current parseable Design Files worktree identity used for live panel reads. */
   readonly worktreeRevision: string | null
   /** File preview remains available when publication authority cannot be read. */
+  readonly displayRevision?: string
+  readonly artifactVersions?: Readonly<Record<string, string>>
+  readonly resourceErrors?: Readonly<Record<string, string>>
+  readonly evidenceVerification?: 'pending' | 'ready' | 'unavailable'
+  readonly evidenceVerificationError?: string
   readonly publicationError?: string
   /** Nonempty readable worktree files keyed by relative path, valued by content hash. */
   readonly artifactFiles?: Readonly<Record<string, string>>
@@ -351,6 +359,7 @@ export class DesignPanelRemote extends TypertRemoteService {
   private readonly worktreeProjections = new Map<string, WorktreeProjection>()
   private continuationReads = new WeakMap<Agent, { key: string; value: readonly DesignContinuationDescriptor[]; mustEditHandoffs: readonly DesignMustEditHandoffDescriptor[] }>()
   private readonly executionLogReads = new Map<string, ExecutionLogProjection>()
+  private bundleOutcomeReads?: Map<string, DesignInvocationOutcomeRead | null>
   private readonly autoPanelJobs = new AutoPanelJobs()
   private autoPanelReconcileSequence = 0
   private readonly autoPanelReconcileFence = new AutoPanelReconcileFence()
@@ -461,6 +470,33 @@ export class DesignPanelRemote extends TypertRemoteService {
   /** Explicit read-only history request; ordinary workspace polling never calls it. */
   async readArtifactHistory(agent: Agent, skill: string, signal: AbortSignal): Promise<readonly DesignArtifactHistoryEntry[]> {
     return this.artifactHistoryFor(agent, skill, signal)
+  }
+
+  /** Explicit selected-Bundle read; ordinary workspace snapshots do not call it. */
+  async readBundleExecutionOutcome(agent: Agent, skill: string, signal: AbortSignal): Promise<DesignBundleExecutionOutcomeRead> {
+    const project = await this.design.projectForAgent(agent, signal)
+    requireKitSkill(this.design.requireKitForAgent(agent), skill)
+    const files = await this.design.designFilesForProject(agent, project.projectId, nodeFs, signal)
+    const head = await files.head(signal)
+    const key = JSON.stringify([project.projectId, project.root, skill, head])
+    const cache = this.bundleOutcomeReads ??= new Map()
+    let latest = cache.get(key)
+    if (!cache.has(key)) {
+      latest = head === undefined ? null : await files.readLatestInvocationOutcomeForSkillAt(head, skill, signal) ?? null
+      cache.set(key, latest)
+      while (cache.size > 32) cache.delete(cache.keys().next().value!)
+    }
+    signal.throwIfAborted()
+    this.design.assertProjectSelection(agent, project.projectId)
+    if (latest?.outcome === 'failed' && latest.diagnostics === undefined && agent.session) {
+      try {
+        const diagnostics = recordedBundleFailureDiagnostics(String(project.projectId), skill, String(agent.session.id), latest,
+          designSessionEvents(agent.session))
+        if (diagnostics !== undefined) latest = { ...latest, diagnostics }
+      } catch { /* Optional loaded Host history may be unavailable; the cause remains unknown. */ }
+    }
+    return projectBundleExecutionOutcome(String(project.projectId), skill, head ?? null, latest ?? undefined,
+      this.design.executionAttemptsFor(agent, String(project.projectId)))
   }
 
   private async artifactHistoryFor(agent: Agent, skill: string | undefined, signal: AbortSignal, runId?: string): Promise<readonly DesignArtifactHistoryEntry[]> {
@@ -672,6 +708,7 @@ export class DesignPanelRemote extends TypertRemoteService {
       kit?.skills ?? [],
       projectionBaseRevision,
       this.worktreeProjections.get(worktreeKey),
+      signal,
     )
     const autoPanelManifests: Record<string, string> = {}
     const autoPanelDefinitions: Record<string, { origin?: 'generated' | 'retained'; definitionRevision?: string; sourceChanged?: boolean; error?: string }> = {}
@@ -1227,8 +1264,8 @@ export class DesignPanelRemote extends TypertRemoteService {
     if (scope === 'scenarios' && !relPath.startsWith('scenarios/')) throw new Error('Scenario path must be below scenarios/')
     const store = scope === 'scenarios' ? files.projectFiles() : files
     const content = stateRevision.startsWith(WORKTREE_REVISION_PREFIX)
-      ? await store.readWorktreeText(relPath)
-      : await store.readTextAt(stateRevision, relPath, signal)
+      ? await store.readWorktreeText(relPath, PANEL_ARTIFACT_MAX_BYTES, signal)
+      : await store.readBytesAt(stateRevision, relPath, signal, PANEL_ARTIFACT_MAX_BYTES).then(bytes => bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8'))
     return content === undefined ? { found: false, content: '' } : { found: true, content }
   }
 
@@ -1261,7 +1298,7 @@ export class DesignPanelRemote extends TypertRemoteService {
     const store = scope === 'scenarios' ? files.projectFiles() : files
     signal.throwIfAborted()
     const content = stateRevision.startsWith(WORKTREE_REVISION_PREFIX)
-      ? await store.readWorktreeBytes(relPath)
+      ? await store.readWorktreeBytes(relPath, this.maxBinaryArtifactBytes, signal)
       : await store.readBytesAt(stateRevision, relPath, signal, this.maxBinaryArtifactBytes)
     signal.throwIfAborted()
     if (content !== undefined && content.byteLength > this.maxBinaryArtifactBytes) {
@@ -1444,6 +1481,13 @@ Remote(DesignPanelRemote.prototype.readArtifactHistory, {
     initializer.call(Object.create(DesignPanelRemote.prototype) as DesignPanelRemote)
   },
 } as ClassMethodDecoratorContext<DesignPanelRemote, DesignPanelRemote['readArtifactHistory']>)
+
+Remote(DesignPanelRemote.prototype.readBundleExecutionOutcome, {
+  kind: 'method', name: 'readBundleExecutionOutcome', static: false, private: false,
+  addInitializer(initializer: (this: DesignPanelRemote) => void): void {
+    initializer.call(Object.create(DesignPanelRemote.prototype) as DesignPanelRemote)
+  },
+} as ClassMethodDecoratorContext<DesignPanelRemote, DesignPanelRemote['readBundleExecutionOutcome']>)
 
 Remote(DesignPanelRemote.prototype.readExecutionLog, {
   kind: 'method',

@@ -326,6 +326,7 @@ test('only successful Design publications schedule KAG without queuing status in
   const agent = { id: 'a1', inject: () => assert.fail('pure status must not queue a model step') }
   const receiver = {
     workspaceChangeListeners: new Set([change => listeners.push(change.kind)]),
+    foregroundObservations: new WeakMap(),
     scheduleKnowledgeMaintenance: (agent, id, reason) => { maintenance.push([agent, id, reason]) },
     selectionForAgent: () => ({ projectId }),
   }

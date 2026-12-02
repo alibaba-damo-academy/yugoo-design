@@ -18,7 +18,7 @@ test('Qoder run ownership is isolated by native host and main session',async()=>
   }finally{await rm(root,{recursive:true,force:true})}
 })
 
-test('Qoder uses exact task/parent identities, native status and selected history without raw tool payloads',async()=>{
+test('Qoder uses exact task/parent identities, native status and selected history with separate tool details',async()=>{
   const root=await mkdtemp(join(tmpdir(),'qoder-observer-'))
   try{
     const sessionId='11111111-1111-4111-8111-111111111111',agentId='aExplore-1234'
@@ -37,7 +37,7 @@ test('Qoder uses exact task/parent identities, native status and selected histor
     const first=await observer.read()
     assert.equal(first.recordedStatus,'running','end_turn does not override a still-running native task')
     assert.equal(first.rows.find(r=>r.id==='tool-1').status,'completed')
-    assert.doesNotMatch(JSON.stringify(first.rows),/PRIVATE|HIDDEN|SECRET OUTPUT/)
+    assert.doesNotMatch(JSON.stringify(first.rows),/PRIVATE/);assert.deepEqual(first.rows.find(r=>r.id==='tool-1').toolDetails.input,{secret:'HIDDEN'});assert.equal(first.rows.find(r=>r.id==='tool-1').toolDetails.output,'SECRET OUTPUT')
     assert.equal((await verifyQoderChild({runId:agentId,parentRunId:sessionId,transcriptPath:path,taskPath,sessionId,projectRoot:root})).available,true)
     await assert.rejects(verifyQoderChild({runId:agentId,parentRunId:'different-agent',transcriptPath:path,taskPath,sessionId,projectRoot:root}))
     await writeFile(taskPath,JSON.stringify({...task,status:'completed'}))

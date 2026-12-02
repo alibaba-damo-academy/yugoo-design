@@ -15,6 +15,9 @@
 type: object
 additional_properties: false
 properties:
+  round_order:
+    type: array
+    items: { type: string }
   # Optional for existing files. New rounds have independently authored display
   # copy keyed by the saved nonnegative integer round's decimal string, not its
   # consecutive UI label. Meaningful nonempty copy is an executor self-check.
@@ -27,6 +30,7 @@ properties:
       properties:
         title: { type: string }
         description: { type: string }
+        parent: { type: string }
   questions:
     type: map
     value:

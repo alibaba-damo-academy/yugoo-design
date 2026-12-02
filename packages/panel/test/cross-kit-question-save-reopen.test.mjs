@@ -6,6 +6,7 @@ import { join, dirname } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { JSDOM } from 'jsdom'
+import { installSelectDom } from './select-interaction.mjs'
 import { parse, stringify } from 'yaml'
 import { writeContentCatalog } from '../../core/test/fixtures/content-catalog.mjs'
 import { questionState, questionSchemaYaml, questionPanelYaml, questionValidationYaml } from '../../core/test/fixtures/declarative-question.mjs'
@@ -13,6 +14,7 @@ import { questionState, questionSchemaYaml, questionPanelYaml, questionValidatio
 for (const withSummary of [true, false]) test(`synthetic declarative Kit question panel edits, saves and reopens in both locales (${withSummary ? 'with' : 'without'} summary)`, async t => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/', pretendToBeVisual: true })
   for (const key of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver']) globalThis[key] = dom.window[key]
+  installSelectDom(dom.window)
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
   const { default: React, act } = await import('react'); globalThis.React = React
@@ -21,7 +23,8 @@ for (const withSummary of [true, false]) test(`synthetic declarative Kit questio
   const { applyDesignEditToDraft } = await import('../src/record-state.ts')
   const { loadDesignKit } = await import('../../core/src/kit-loader.ts')
   const { DesignFilesStore } = await import('../../core/src/design-files.ts')
-  const { GitVersioning } = await import('../../core/src/git.ts')
+  // The native Git worker runs from the compiled Core distribution.
+  const { GitVersioning } = await import('../../core/lib/index.js')
   const { applyPanelEdit } = await import('../../core/src/panel-save.ts')
   const { validatorFromSchemaYaml } = await import('../../core/src/schema.ts')
   const directory = await mkdtemp(join(tmpdir(), 'cross-kit-panel-'))
@@ -33,9 +36,12 @@ for (const withSummary of [true, false]) test(`synthetic declarative Kit questio
     isDirectory: async path => (await stat(path)).isDirectory(), realPath: realpath,
   }
   const kitRoot = join(directory, 'catalog')
+  const questionPanel = parse(questionPanelYaml)
+  questionPanel.ui.card_groups = [{ id: 'choices', title: 'Choice questions', question_ids: ['first', 'second', 'third'],
+    presentation: { always_expanded: true } }]
   await writeContentCatalog(kitRoot, { name: 'question_test', bundles: [
     { name: 'questions_fixture', files: {
-      'schema.yaml': questionSchemaYaml, 'panel.yaml': questionPanelYaml, 'validation.yaml': questionValidationYaml,
+      'schema.yaml': questionSchemaYaml, 'panel.yaml': stringify(questionPanel), 'validation.yaml': questionValidationYaml,
       'skill.yaml': stringify({ name: 'questions_fixture', version: '0.1', presentation: { mode: 'declarative' },
         title: { zh: '示例问题', en: 'Example questions' }, label: { zh: '编辑问题', en: 'Edit questions' },
         execution: { mode: 'main', handoff: 'none' }, summary: { collections: [{ source: 'questions', title: 'Answers',
@@ -43,6 +49,13 @@ for (const withSummary of [true, false]) test(`synthetic declarative Kit questio
     } }, { name: 'neighbor_fixture' },
   ] })
   const fixture = { questions_fixture: structuredClone(questionState), neighbor_fixture: { summary: 'Keep neighboring facts' } }
+  const state = fixture.questions_fixture
+  const choices = [{ value: 'yes', label: 'Yes' }]
+  state.questions.first = { prompt: 'First choice', kind: 'single', answer: 'yes', choices, detail: 'One\n\nTwo' }
+  state.questions.second = { prompt: 'Second choice', kind: 'multiple', answer: 'yes', choices }
+  state.questions.third = { prompt: 'Third choice', kind: 'single', answer: 'yes', choices, detail: 'Third note' }
+  state.question_order.push('first', 'second', 'third')
+  delete state.questions.future.detail
   const kit = await loadDesignKit(withSummary ? fs : {
     ...fs,
     listDir: async path => (await fs.listDir(path)).filter(name => name !== 'renderer.md'),
@@ -94,7 +107,15 @@ for (const withSummary of [true, false]) test(`synthetic declarative Kit questio
       await act(async () => input.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
       assert.equal(edits, 1)
       assert.equal(draft.questions.future.answer, answer)
-      assert.equal(draft.questions.future.detail, fixture.questions_fixture.questions.future.detail)
+      assert.equal(Object.hasOwn(draft.questions.future, 'detail'), false)
+      const note = document.querySelector('[data-question-id="third"] textarea.dsh-standard-question-detail')
+      const revised = locale === 'zh-CN' ? 'Revised\n\nThird note' : ''
+      Object.getOwnPropertyDescriptor(dom.window.HTMLTextAreaElement.prototype, 'value').set.call(note, revised)
+      await act(async () => note.dispatchEvent(new dom.window.Event('input', { bubbles: true })))
+      assert.equal(edits, 2)
+      assert.equal(draft.questions.third.detail, revised)
+      assert.deepEqual(draft.questions.first, state.questions.first)
+      assert.deepEqual(draft.questions.second, state.questions.second)
       assert.deepEqual(draft.questions.purpose, fixture.questions_fixture.questions.purpose)
       await applyPanelEdit(store, { skill: skill.name, state: draft }, async () => {}, validate)
       const reopened = await open().read(skill.name)

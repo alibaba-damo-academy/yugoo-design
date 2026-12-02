@@ -43,7 +43,7 @@ Before installing, check that your host agent is working. During installation, *
    Preserve projects, settings and receipts. Consult GitHub only for a specific question unanswered by the packaged help; no clone or source build. Report acquired/loaded versions and remaining setup, then provide a first Web App Kit project request.
    ```
 
-   The [host guide](docs/wiki/hosts.en.md) covers installation and background review support for each app.
+   For DSH, check the Host range of the selected Yugoo release. This candidate requires DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The [host guide](docs/wiki/hosts.en.md) covers installation and background review support for each app.
 
 2. **Create a design project.** Once Yugoo is installed, enter this in your host app’s chat.
 

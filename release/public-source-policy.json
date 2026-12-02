@@ -2,6 +2,24 @@
   "version": 1,
   "reviewedFiles": [
     {
+      "path": "docs/images/yugoo-design-concept-v3.zh.png",
+      "oid": "e1a00cbf57ee53cc22882ac02781158fe7f44178",
+      "bytes": 1788752,
+      "findings": [
+        "large_file_manual_review"
+      ],
+      "reason": "Directly viewed the exact Chinese AI-generated illustration accepted by the user after comparison with the landing-page hero. The original colorful yarn-to-sweater upper scene is retained; the lower mechanisms use clean matte paper cards, natural overlaps, soft shadows and flat hand-drawn diagrams on a unified warm ivory background. Both tiers, five corresponding positions and the feedback loop remain. Concept artwork contains no private project data and does not replace the actual conversation/Panel screenshots or claim runtime or publication acceptance."
+    },
+    {
+      "path": "docs/images/yugoo-design-concept-v3.en.png",
+      "oid": "d6418cdaf6b532f89f45ff30cd2af4065aeb95b6",
+      "bytes": 1994224,
+      "findings": [
+        "large_file_manual_review"
+      ],
+      "reason": "Directly viewed the English text-localized counterpart of the user-accepted Chinese illustration and checked every label against it. The same colorful yarn-to-sweater upper scene, clean matte paper-card lower mechanisms, five corresponding positions, feedback loop and warm ivory background are retained. Concept artwork contains no private project data and does not replace the actual conversation/Panel screenshots or claim independent user, runtime or publication acceptance."
+    },
+    {
       "path": "docs/images/yugoo-design-icon.png",
       "oid": "0ba8ffea66371794b3fa71b4e5033b54b29c5ec2",
       "bytes": 4733,
@@ -345,6 +363,85 @@
     }
   ],
   "rules": [
+    {"kind": "file", "path": "packages/panel/src/panel-context-menu.tsx", "action": "include", "reason": "Shared Panel hierarchy context actions and explicit parent removal choices; source and focused regression use synthetic records only, without private runtime inputs."},
+    {"kind": "file", "path": "packages/panel/test/canvas-hierarchy.test.mjs", "action": "include", "reason": "Shared Panel hierarchy context actions and explicit parent removal choices; source and focused regression use synthetic records only, without private runtime inputs."},
+    {"kind": "file", "path": "packages/panel/test/hierarchy-context-actions.test.mjs", "action": "include", "reason": "Shared Panel hierarchy context actions and explicit parent removal choices; source and focused regression use synthetic records only, without private runtime inputs."},
+    {"kind": "file", "path": "packages/skills-web-app/bundles/role_access/reference/permission-inheritance.md", "action": "include", "reason": "Optional Bundle-owned permission inheritance reasoning moved intact from the main method; no ACL evaluator, credentials or new permission gate."},
+    {"kind": "file", "path": "packages/skills-web-app/bundles/smart_questions/reference/context-inquiry.md", "action": "include", "reason": "Bundle-owned optional professional question method; preserves evidence, user answers and scope through existing resource entry points. No private project content or new runtime gate."},
+    {"kind": "file", "path": "packages/skills-web-app/bundles/smart_questions/reference/outcome-backtracking.md", "action": "include", "reason": "Bundle-owned optional professional question method; preserves evidence, user answers and scope through existing resource entry points. No private project content or new runtime gate."},
+    {"kind": "file", "path": "packages/skills-web-app/bundles/smart_questions/reference/five-planes.md", "action": "include", "reason": "Bundle-owned optional professional question method; preserves evidence, user answers and scope through existing resource entry points. No private project content or new runtime gate."},
+    {"kind": "file", "path": "packages/skills-web-app/bundles/smart_questions/reference/question-craft.md", "action": "include", "reason": "Bundle-owned optional professional question method; preserves evidence, user answers and scope through existing resource entry points. No private project content or new runtime gate."},
+    {"kind": "file", "path": "packages/companion/test/automatic-review-feedback.test.mjs", "action": "include", "reason": "Synthetic automatic GRA feedback, manual priority, immutable Journal selection, independent profile failure and owned close/drain lifecycle regressions; uses isolated temporary Git fixtures and mocked Host ports, with no real Host logs, credentials or model client."},
+    {"kind":"file","path":"packages/companion/src/review-request-context.mjs","action":"include","reason":"Shared complete review read projection and optional-context sizing against the actual serialized MCP response; no Host credentials, model client or project mutation."},
+    {"kind":"file","path":"packages/companion/test/review-request-context.test.mjs","action":"include","reason":"Synthetic complete-response UTF-8/escaping, intact required contracts and whole-range preload accounting regressions; no native transcripts or model calls."},
+    {"kind":"file","path":"packages/core/src/dsh-advisory-context.ts","action":"include","reason":"Shared native DSH review context capture and method/scope identity; no stored transcript, credentials or additional model client."},
+    {"kind":"file","path":"packages/core/test/advisory-publication-reuse.test.mjs","action":"include","reason":"Synthetic native dispatch/freshness and isolated Git evidence regressions; no private project input or live model calls."},
+    {"kind": "file", "path": "packages/core/src/advisory-review-feedback.ts", "action": "include", "reason": "Shared pure feedback calculation from actual current suggestions and publication times; no classifier or dispatch authority."},
+    {"kind": "file", "path": "packages/core/test/advisory-review-feedback.test.mjs", "action": "include", "reason": "Synthetic pressure, timestamp, staleness and zero-pressure regressions."},
+    {"kind": "file", "path": "packages/core/test/dsh-review-feedback.test.mjs", "action": "include", "reason": "Synthetic actual DSH outcome observation and existing queue defer/recovery boundaries; no live-model acceptance claim."},
+    {"kind":"file","path":"packages/companion/src/tool-details.d.mts","action":"include","reason":"Type declaration for the shared native tool detail projection and Companion rendering; no executable loader."},
+    {"kind":"file","path":"packages/companion/src/tool-details.mjs","action":"include","reason":"Shared public native tool argument/result projection for the user-confirmed Companion tool details; excludes private reasoning and preserves native values."},
+    {"kind":"file","path":"packages/companion/test/conversation-retention.test.mjs","action":"include","reason":"React identity regression for retained native tool details and drafts across bounded history shifts; synthetic records only, reuses existing Panel test DOM and React owner."},
+    {"kind":"file","path":"packages/companion/test/tool-details.test.mjs","action":"include","reason":"Synthetic native tool detail regression for values, streaming and UI formatting without real Host logs or credentials."},
+    {"kind":"file","path":"packages/panel/src/navigation-reorder.tsx","action":"include","reason":"Shared same-level canonical sidebar order interaction; no Bundle-specific navigation or local preference authority."},
+    {"kind":"file","path":"packages/panel/test/navigation-reorder.test.mjs","action":"include","reason":"Synthetic shared sidebar and QA navigation regression: same-level movement, opt-outs, title binding and draft retention; no private project data."},
+    {
+      "kind": "file",
+      "path": "packages/core/src/bundle-execution-outcome.ts",
+      "action": "include",
+      "reason": "Shared selected-Bundle terminal feedback projection from existing Git audit/publication facts and exactly matched Producer observations; no artifact-state mutation or native transcript scan."
+    },
+    {
+      "kind": "file",
+      "path": "packages/core/test/bundle-execution-outcome.test.mjs",
+      "action": "include",
+      "reason": "Focused real CLI/native Git, empty-audit restart/Panel-save, selected-project isolation, diagnostic matching, paging and strict RPC regressions for Bundle feedback."
+    },
+    {"kind": "file", "path": "packages/core/src/dsh-clarity-input-binding.ts", "action": "include", "reason": "Ephemeral native request and opaque execution-token projection for existing Clarity evidence validation; no copied SDK code, transcript lookup or independent Design authority."},
+    {"kind": "file", "path": "packages/core/test/dsh-clarity-input-binding.test.mjs", "action": "include", "reason": "Synthetic forward-event regressions for native request evidence, PTC parent ownership, old steps and absent bindings."},
+    {"kind": "file", "path": "packages/core/test/dsh-clarity-input-sdk.test.mjs", "action": "include", "reason": "Project-authored scripted native-loop and PTC transport test using the existing read-only official SDK loader; no SDK payload, profile or external model calls."},
+    {
+      "kind": "file",
+      "path": "docs/contributor-guidance.md",
+      "action": "include",
+      "reason": "Maintained public contribution requirements reached from the short AGENTS task routes; preserves existing authoring, UI, validation and delivery obligations at unchanged scope. Export same committed paths and bytes."
+    },
+    {
+      "kind": "file",
+      "path": "docs/internal/agent-guidance.md",
+      "action": "exclude",
+      "reason": "Internal maintainer instruction organization, optional context loading and Chatroom skill routing; not a public contribution prerequisite or installed product method."
+    },
+    {
+      "kind": "prefix",
+      "path": "packages/skills-video/",
+      "action": "exclude",
+      "reason": "Private Video Production Kit authoring source retains its UNLICENSED prototype notice; no public redistribution grant has been selected. Preserve internal review and local user delivery separately from the public product export."
+    },
+    {
+      "kind": "file",
+      "path": "docs/images/yugoo-design-concept-v3.zh.png",
+      "action": "include",
+      "reason": "User-accepted Chinese AI-generated concept illustration with the original yarn-to-sweater upper scene and clean paper-card / hand-drawn lower mechanisms. Exact-byte visual review is recorded above; existing bilingual README paths and actual interface screenshots are retained."
+    },
+    {
+      "kind": "file",
+      "path": "docs/images/yugoo-design-concept-v3.en.png",
+      "action": "include",
+      "reason": "English text-localized counterpart of the user-accepted Chinese concept illustration, with equivalent labels and the same two-tier composition and paper-card style. Exact-byte visual review is recorded above; existing bilingual README paths and actual interface screenshots are retained."
+    },
+    {"kind": "file", "path": "packages/core/src/design-revisit.ts", "action": "include", "reason": "Host-neutral project Journal facts for explicit user revisit agreements."},
+    {"kind": "file", "path": "packages/core/test/design-revisit.test.mjs", "action": "include", "reason": "Tests of project-owned revisit agreements with synthetic data."},
+    {"kind": "file", "path": "packages/companion/test/project-revisit.test.mjs", "action": "include", "reason": "Isolated Companion RPC and persistence regression using temporary projects."},
+    {"kind": "file", "path": "packages/core/src/worktree-file-digest.ts", "action": "include", "reason": "Explicit Node filesystem capabilities for bounded stable-file fingerprints and size-preflight reads; no virtual adapter bypass or project-total byte cap."},
+    {"kind": "file", "path": "packages/core/src/file-read-budget.ts", "action": "include", "reason": "Bounded shared file-read concurrency and abortable finite queue; no Host, model or publication authority."},
+    {"kind": "file", "path": "packages/core/test/panel-worktree-media.test.mjs", "action": "include", "reason": "Owned synthetic large-file, exact/display separation, capability and mutation regressions; no user media or installed Host claim."},
+    {"kind": "file", "path": "packages/companion/src/artifact-media.mjs", "action": "include", "reason": "Service-owned version-bound media resource URLs and bounded-memory HTTP ranges with backpressure/cancellation; no raw source paths, model client or project mutation."},
+    {"kind": "file", "path": "packages/companion/test/artifact-media.test.mjs", "action": "include", "reason": "Owned isolated HTTP large-media range, replacement and disconnect regressions; not real codec or native Host acceptance."},
+    {"kind": "file", "path": "packages/companion/test/workspace-media.test.mjs", "action": "include", "reason": "Isolated Companion first-paint, exact currency and explicit I/O recovery regressions; synthetic project and no model access."},
+    {"kind": "file", "path": "packages/panel/src/artifact-gallery.tsx", "action": "include", "reason": "Shared user-selected media/image/text reading surface with local feedback and optional Host streaming capability; no Bundle-specific logic or save authority."},
+    {"kind": "file", "path": "packages/panel/test/artifact-gallery.test.mjs", "action": "include", "reason": "Synthetic React interaction for lazy playback controls, cancellation and local error isolation; not browser codec/layout or native Host acceptance."},
+
     {
       "kind": "file",
       "path": "docs/images/readme-exploration.en.gif",
@@ -881,6 +978,12 @@
     },
     {
       "kind": "file",
+      "path": "packages/skills-web-app/test/test-style-file-contract.mjs",
+      "action": "include",
+      "reason": "Synthetic validation of working-copy visual style inputs, preview selection and native CLI parity."
+    },
+    {
+      "kind": "file",
       "path": "packages/skills-web-app/test/prd-runtime-distribution.mjs",
       "action": "include",
       "reason": "Synthetic relocated runtime loading and unavailable-executable regression outside dependency ancestors; no native Host or installed-package acceptance claim."
@@ -935,6 +1038,24 @@
     },
     {
       "kind": "file",
+      "path": "packages/skills-web-app/bundles/research/reference/plan-extension-example.json",
+      "action": "include",
+      "reason": "Optional Research example demonstrating extension of a saved plan while retaining its decisions."
+    },
+    {
+      "kind": "file",
+      "path": "packages/skills-web-app/bundles/smart_questions/reference/question-example.json",
+      "action": "include",
+      "reason": "Optional authored Smart Questions example covering AI choices and their effect on the next design decision."
+    },
+    {
+      "kind": "file",
+      "path": "packages/skills-web-app/bundles/research/reference/executing-a-round.md",
+      "action": "include",
+      "reason": "Installed Research method for executing a confirmed round, verifying direction evidence and synthesizing accepted findings."
+    },
+    {
+      "kind": "file",
       "path": "packages/skills-web-app/bundles/research/reference/conclusion-example.html",
       "action": "include",
       "reason": "Explicit synthetic Research report reading example, not user evidence or a published finding."
@@ -944,6 +1065,12 @@
       "path": "packages/skills-web-app/bundles/web_app_prd_assembly/reference/prd-example.html",
       "action": "include",
       "reason": "Explicit synthetic compact report reading example; no fabricated user confirmation or source evidence."
+    },
+    {
+      "kind": "file",
+      "path": "packages/skills-web-app/bundles/web_app_prd_assembly/reference/section-editing.md",
+      "action": "include",
+      "reason": "Bundle reference for incremental PRD authoring, revision and resumption."
     },
     {
       "kind": "file",
@@ -986,6 +1113,18 @@
       "path": "packages/companion/test/review-starting-points.test.mjs",
       "action": "include",
       "reason": "Synthetic prepared-review regression for pinned investigation locators, unavailable optional hints and unchanged manual-request replay; uses the built shared Core contract without private profiles, model calls or a native acceptance claim."
+    },
+    {
+      "kind": "file",
+      "path": "packages/panel/src/client/bundle-execution-notice.tsx",
+      "action": "include",
+      "reason": "Shared Panel feedback reads the selected Bundle outcome and displays its recorded interruption."
+    },
+    {
+      "kind": "file",
+      "path": "packages/panel/test/bundle-execution-notice.test.mjs",
+      "action": "include",
+      "reason": "Synthetic regressions for scoped Bundle feedback, diagnostics, localization and stale reads."
     },
     {
       "kind": "file",
@@ -1154,6 +1293,12 @@
       "path": "release/product.json",
       "action": "include",
       "reason": "Sole stable product package, CLI and version identity shared by all release artifacts."
+    },
+    {
+      "kind": "file",
+      "path": "release/content-lock.json",
+      "action": "include",
+      "reason": "Reviewed content revisions for the current product version's authored Kits and Bundles; identity guard input, not install content or release acceptance"
     },
     {
       "kind": "file",
@@ -1394,6 +1539,12 @@
       "path": "packages/companion/test/codex-desktop-relay.test.mjs",
       "action": "include",
       "reason": "Isolated notification-lane owner, claim, settlement and no-replay lifecycle regressions without model or real host invocation."
+    },
+    {
+      "kind": "file",
+      "path": "docs/internal/development-testing.md",
+      "action": "exclude",
+      "reason": "Internal source-dogfood startup, authorized Host configuration reuse and local coding-agent work guidance; not public installation steps or a second acceptance playbook."
     },
     {
       "kind": "file",
@@ -3479,6 +3630,12 @@
     },
     {
       "kind": "file",
+      "path": "packages/skills-web-app/bundles/flow_design/reference/flow-examples.md",
+      "action": "include",
+      "reason": "Bundle-owned Flow planning, step mapping and diagnostic examples loaded when needed."
+    },
+    {
+      "kind": "file",
       "path": "packages/skills-web-app/bundles/flow_design/reference/canvas-guide.md",
       "action": "include",
       "reason": "BPMN canvas-method index preserves specialized authoring/layout/validation resources without replacing them."
@@ -3518,6 +3675,12 @@
       "path": "packages/panel/test/ai-agent-design.test.mjs",
       "action": "include",
       "reason": "Portable Agent design declaration and manual resource-edit interaction regression with synthetic samples; no host execution or user data."
+    },
+    {
+      "kind": "file",
+      "path": "packages/skills-web-app/bundles/ai_agent_capabilities/reference/model-and-knowledge-guide.md",
+      "action": "include",
+      "reason": "Installed guidance for optional model access, shared knowledge and long-term memory design."
     },
     {
       "kind": "file",
@@ -3986,6 +4149,18 @@
       "path": "packages/panel/src/client/current-project-sidebar-entry.tsx",
       "action": "include",
       "reason": "Shared read-only current-project metadata popover reusing existing clarity, name and path; no host runtime or new authority."
+    },
+    {
+      "kind": "file",
+      "path": "packages/companion/src/panel-entry-url.mjs",
+      "action": "include",
+      "reason": "Host Panel entry URL construction with the view query and token fragment preserved."
+    },
+    {
+      "kind": "file",
+      "path": "packages/companion/test/panel-entry-url.test.mjs",
+      "action": "include",
+      "reason": "Regression coverage for host Panel entry paths, queries and fragments using synthetic input."
     },
     {
       "kind": "file",
@@ -8219,6 +8394,18 @@
     },
     {
       "kind": "file",
+      "path": "scripts/release-content.mjs",
+      "action": "include",
+      "reason": "Release-time Kit and Bundle content identity and reviewed-lock guard over authored files; no install content, credential or private host input"
+    },
+    {
+      "kind": "file",
+      "path": "scripts/release-content.test.mjs",
+      "action": "include",
+      "reason": "Focused same-version content replacement, lock version and generated-material exclusion cases; no registry write or release acceptance"
+    },
+    {
+      "kind": "file",
       "path": "scripts/companion-packaged-knowledge.mjs",
       "action": "include",
       "reason": "Fully read direct public test dependency using explicit local inputs and public Node or declared package interfaces; exact inclusion preserves the public command and does not establish full suite or release acceptance"
@@ -11690,6 +11877,85 @@
       "path": "packages/companion/test/native-working-directory.test.mjs",
       "action": "include",
       "reason": "Synthetic native transcript regressions for moved conversations, retained cursors, archived file rename and exact parent/child receipts; no private data or installed-host acceptance claim."
-    }
+    },
+    {"kind": "file", "path": "packages/panel/src/singleton-parent.ts", "action": "include", "reason": "Pure shared canonical-state navigation projection for an explicit authored singleton parent; no Host services, user paths, persistence or Kit-specific behavior."},
+    {"kind": "file", "path": "packages/core/test/singleton-parent-contract.test.mjs", "action": "include", "reason": "Synthetic authored singleton navigation contract, localization, negative declaration and generated-profile regressions; no user content."},
+    {"kind": "file", "path": "packages/panel/test/fixtures/singleton-parent.mjs", "action": "include", "reason": "Synthetic generic parent/child records for ordered navigation, contextual creation and draft tests; no real Film assets or IDs."},
+    {"kind": "file", "path": "packages/panel/test/singleton-parent.test.mjs", "action": "include", "reason": "Pure shared projection regression for complete canonical identity, ordered integer IDs, nested aliases, structural fallback and local invalid references."},
+    {"kind": "file", "path": "packages/panel/test/singleton-parent-interaction.test.mjs", "action": "include", "reason": "Synthetic React18 interaction regression for shared parent overview, pending drafts, idempotent return, creation map/order, lifecycle protection and unchanged readonly trees."},
+    {"kind": "file", "path": "packages/panel/test/singleton-parent-save.test.mjs", "action": "include", "reason": "Synthetic existing Files/Git canonical edit and contextual creation save/reopen regression; no installed Host or user project."},
+    {"kind": "file", "path": "packages/panel/test/singleton-parent-browser.test.mjs", "action": "include", "reason": "Source-rendered synthetic Chromium geometry and focus checks for opt-in shared navigation; no native Host acceptance."},
+    {"kind": "file", "path": "packages/core/test/related-record-contract.test.mjs", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/src/client/owner-eligibility.ts", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/src/related-record-state.ts", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/src/related-record-workspace.tsx", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/test/fixtures/related-records.mjs", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/test/related-record-interaction.test.mjs", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/test/related-record-state.test.mjs", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/panel/test/related-records-browser.tsx", "action": "include", "reason": "Shared authored cross-owner record projection, existing draft/save eligibility or synthetic source interaction contract. No private Film assets, project IDs, credentials, installed-host authority or generated write permission."},
+    {"kind": "file", "path": "packages/core/test/producer-invocation-context.test.mjs", "action": "include", "reason": "Synthetic native SDK scope-assembly and registered Producer input regressions, including an isolated native Git fixture. No user project data, model request, credentials or installed Host acceptance claim."},
+    {"kind": "file", "path": "packages/core/test/record-media-contract.test.mjs", "action": "include", "reason": "Generic authored media source/timing projection and scoped browser playback, or synthetic declaration/control regression. Reuses existing bounded readers and canonical records; no private Kit/media, credentials or generated write grant."},
+    {"kind": "file", "path": "packages/panel/src/record-media.tsx", "action": "include", "reason": "Generic authored media source/timing projection and scoped browser playback, or synthetic declaration/control regression. Reuses existing bounded readers and canonical records; no private Kit/media, credentials or generated write grant."},
+    {"kind": "file", "path": "packages/panel/src/native-media-playback.tsx", "action": "include", "reason": "Generic authored media source/timing projection and scoped browser playback, or synthetic declaration/control regression. Reuses existing bounded readers and canonical records; no private Kit/media, credentials or generated write grant."},
+    {"kind": "file", "path": "packages/panel/test/record-media.test.mjs", "action": "include", "reason": "Generic authored media source/timing projection and scoped browser playback, or synthetic declaration/control regression. Reuses existing bounded readers and canonical records; no private Kit/media, credentials or generated write grant."},
+    {"kind": "file", "path": "packages/panel/test/native-media-playback.test.mjs", "action": "include", "reason": "Generic authored media source/timing projection and scoped browser playback, or synthetic declaration/control regression. Reuses existing bounded readers and canonical records; no private Kit/media, credentials or generated write grant."},
+    {"kind": "file", "path": "packages/panel/test/record-media-browser.tsx", "action": "exclude", "reason": "Internal source-browser harness uses the private UNLICENSED Video Production Kit and explicit read-only local media inputs; shared component and synthetic control tests are separately included."},
+    {"kind": "file", "path": "packages/panel/test/record-media-browser.config.ts", "action": "exclude", "reason": "Internal source-browser harness uses the private UNLICENSED Video Production Kit and explicit read-only local media inputs; shared component and synthetic control tests are separately included."},
+    {"kind": "file", "path": "packages/panel/test/record-media-browser-server.mjs", "action": "exclude", "reason": "Internal source-browser harness uses the private UNLICENSED Video Production Kit and explicit read-only local media inputs; shared component and synthetic control tests are separately included."},
+    {"kind": "file", "path": "packages/companion/src/codex-paginated-history.mjs", "action": "include", "reason": "Bounded official local read-only native history adapter with exact metadata pins; no private paths, model client, storage mutation or daemon discovery."},
+    {"kind": "file", "path": "packages/companion/src/codex-paginated-background.mjs", "action": "include", "reason": "Typed paginated native GRA lineage, overlap and exact review-read proof; no launch, policy change or alternate result authority."},
+    {"kind": "file", "path": "packages/companion/test/codex-paginated-history.test.mjs", "action": "include", "reason": "Synthetic read-only history pagination, identity, timing, locator and assignment regressions; no private Film data or native acceptance claim."},
+    {"kind": "file", "path": "packages/core/src/media-review-evidence.ts", "action": "include", "reason": "Host-neutral bounded media selectors and advisory evidence interpretation; no private data, model client or new execution authority."},
+    {"kind": "file", "path": "packages/core/src/design-evidence-fingerprint.ts", "action": "include", "reason": "Shared immutable/live artifact evidence identity and canonical revision capture with bounded body reads; no private runtime inputs."},
+    {"kind": "file", "path": "packages/core/test/media-review-evidence.test.mjs", "action": "include", "reason": "Synthetic pin, confinement, metadata-only native Git and evidence-currentness regressions; no private Film data or native Host acceptance claim."},
+    {"kind": "file", "path": "packages/companion/src/media-review-evidence.mjs", "action": "include", "reason": "Optional native Host-owned local decoder adapter with fixed bounded selectors and exact immutable-source proof; no model client, network expansion or private input."},
+    {"kind": "file", "path": "packages/companion/test/media-review-evidence.test.mjs", "action": "include", "reason": "Synthetic derivative and source-mutation regressions with an opt-in existing local decoder; no software download, private Kit/media or installed Host acceptance claim."},
+    {"kind": "file", "path": "docs/internal/content-upgrade-identity-20261125.md", "action": "exclude", "reason": "Internal content identity implementation plan and release coordination; not public product guidance or a second runtime contract."},
+    {"kind": "file", "path": "packages/skills-web-app/test/fixtures/page-record-workspace.html", "action": "include", "reason": "Synthetic record selection fixture for the public Page contract test. Source tests only; excluded from the installed Kit."},
+    {"kind": "file", "path": "packages/skills-web-app/test/test-whiteboard-file-contract.mjs", "action": "include", "reason": "Synthetic whiteboard script-tool and confined CLI parity, scene-reference failures, reserved file-input authority and loaded resource regressions; no private projects, media or native acceptance claims."},
+    {"kind": "file", "path": "packages/companion/src/message-delivery.mjs", "action": "include", "reason": "Generic native message receipt projection or synthetic queue/consumption/CLI-context regressions; no private project data, credentials, second outbox or model client."},
+    {"kind": "file", "path": "packages/companion/test/message-delivery.test.mjs", "action": "include", "reason": "Generic native message receipt projection or synthetic queue/consumption/CLI-context regressions; no private project data, credentials, second outbox or model client."},
+    {"kind": "file", "path": "packages/companion/test/message-delivery-http.test.mjs", "action": "include", "reason": "Generic native message receipt projection or synthetic queue/consumption/CLI-context regressions; no private project data, credentials, second outbox or model client."},
+    {"kind": "file", "path": "packages/companion/test/browser-message-parts.mjs", "action": "include", "reason": "Synthetic browser regression for native conversation rendering."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/react@0.12.28/LICENSE", "action": "include", "reason": "Official @assistant-ui/react 0.12.28 npm license original and integrity-verified public source identity; no private runtime input or complete transitive-inventory claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/react@0.12.28/SOURCE.json", "action": "include", "reason": "Official @assistant-ui/react 0.12.28 npm license original and integrity-verified public source identity; no private runtime input or complete transitive-inventory claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/core@0.1.17/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/core@0.1.17/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/store@0.2.9/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/store@0.2.9/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/tap@0.5.10/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@assistant-ui/tap@0.5.10/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@radix-ui/react-use-callback-ref@1.1.5/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@radix-ui/react-use-callback-ref@1.1.5/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@radix-ui/react-use-escape-keydown@1.1.6/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/@radix-ui/react-use-escape-keydown@1.1.6/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/assistant-stream@0.3.59/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/assistant-stream@0.3.59/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/nanoid@5.1.16/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/nanoid@5.1.16/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/react-textarea-autosize@8.5.9/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/react-textarea-autosize@8.5.9/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/secure-json-parse@4.1.1/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/secure-json-parse@4.1.1/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-composed-ref@1.4.0/ATTRIBUTION.md", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-composed-ref@1.4.0/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-composed-ref@1.4.0/UPSTREAM-PACKAGE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-effect-event@2.0.4/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-effect-event@2.0.4/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-isomorphic-layout-effect@1.2.1/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-isomorphic-layout-effect@1.2.1/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-latest@1.3.0/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/use-latest@1.3.0/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/zustand@5.1.0/LICENSE", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "third-party/companion/bundled-js/zustand@5.1.0/SOURCE.json", "action": "include", "reason": "Original official npm dependency license/source material for the observed assistant-ui browser integration; use-composed-ref preserves exact public metadata and an explicit original-text gap. No private runtime input or complete license-acceptance claim."},
+    {"kind": "file", "path": "packages/core/src/advisory-evidence-reuse.ts", "action": "include", "reason": "Host-neutral original-source read receipts and current blob/range verification; no stored AI conclusions or additional Design authority."},
+    {"kind": "file", "path": "packages/core/src/advisory-evidence-journals.ts", "action": "include", "reason": "Read existing project Journal observation facts across the DSH and Companion namespaces without merging their revision domains."},
+    {"kind": "file", "path": "packages/core/test/advisory-evidence-reuse.test.mjs", "action": "include", "reason": "Synthetic source-range identity, invalidation, discovery and Unicode reuse regressions."},
+    {"kind": "file", "path": "packages/core/test/advisory-evidence-journal.test.mjs", "action": "include", "reason": "Synthetic project Journal observation persistence, replay and completion-boundary regressions."},
+    {"kind": "file", "path": "packages/companion/src/native-review-evidence.mjs", "action": "include", "reason": "Normalize exact successful native reviewer Git-read pages into shared source receipts; no transcript authoring or Host identity authority."},
+    {"kind": "file", "path": "packages/companion/test/native-review-evidence.test.mjs", "action": "include", "reason": "Synthetic native Git-read result and identity boundary regressions."},
+    {"kind": "file", "path": "packages/companion/test/review-evidence-reuse.test.mjs", "action": "include", "reason": "Synthetic Companion source-observation persistence and current-original input consumption across service reopen; no model or installed-host acceptance claim."},
+    {"kind":"file","path":"packages/panel/src/navigation-order.ts","action":"include","reason":"Shared local display-order preference helper; stores record identities only, separate from canonical business order and design save/cancel."},
+    {"kind":"file","path":"packages/panel/test/tab-order-preference.test.mjs","action":"include","reason":"Synthetic tab display preference persistence, project isolation, malformed/unavailable storage and draft independence regressions."}
   ]
 }

@@ -11,7 +11,8 @@ export function resolveMaxSuggestions(value: unknown): number {
   return value
 }
 
-export function currentAdvisoryEntries(entries: readonly DesignJournalAdvisoryEntry[], limit?: number): readonly DesignJournalAdvisoryEntry[] {
+/** Current unresolved advice before applying the existing presentation limit. */
+export function currentAdvisorySelection(entries: readonly DesignJournalAdvisoryEntry[], includeExecution = false): readonly DesignJournalAdvisoryEntry[] {
   const latest = new Map<string, DesignJournalAdvisoryEntry>()
   for (const entry of entries) {
     if (entry.advisory.attention !== 'human-review') continue
@@ -19,5 +20,10 @@ export function currentAdvisoryEntries(entries: readonly DesignJournalAdvisoryEn
     latest.delete(profile)
     latest.set(profile, entry)
   }
-  return [...latest.values()].filter(entry => entry.status === 'pending' || entry.status === 'deferred').slice(-resolveMaxSuggestions(limit))
+  return [...latest.values()].filter(entry => entry.status === 'pending' || entry.status === 'deferred'
+    || includeExecution && ['accepted', 'queued', 'running', 'failed', 'needs-user-input'].includes(entry.status))
+}
+
+export function currentAdvisoryEntries(entries: readonly DesignJournalAdvisoryEntry[], limit?: number): readonly DesignJournalAdvisoryEntry[] {
+  return currentAdvisorySelection(entries).slice(-resolveMaxSuggestions(limit))
 }

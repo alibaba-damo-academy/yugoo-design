@@ -1,5 +1,26 @@
 import assert from 'node:assert/strict'
 
+/** Runs in the browser: real header composition plus both emitted stylesheets. */
+export function inspectPageToolbarTypography() {
+  const header = [...document.querySelectorAll('.dsh-navigation-preview > header')].find(element => element.getClientRects().length)
+  if (!header) throw new Error('Page preview header must be visible')
+  const controls = [...header.querySelectorAll('button, select')].filter(element => element.getClientRects().length)
+  if (controls.length < 5) throw new Error('Exercise connection choice, binding, entry, details, size and refresh controls')
+  const actions = controls.map(element => {
+    const style = getComputedStyle(element)
+    if (style.fontSize !== '12px' || style.fontWeight !== '400') throw new Error(`Page action ${element.textContent}: ${style.fontSize}/${style.fontWeight}`)
+    const icons = [...element.querySelectorAll('svg')].map(icon => {
+      const iconStyle = getComputedStyle(icon)
+      if (iconStyle.width !== '16px' || iconStyle.height !== '16px') throw new Error('Page action icon must retain its 16px size')
+      return { width: iconStyle.width, height: iconStyle.height, strokeWidth: iconStyle.strokeWidth }
+    })
+    return { text: element.textContent, fontSize: style.fontSize, fontWeight: style.fontWeight, height: style.height, disabled: element.disabled, icons }
+  })
+  const title = getComputedStyle(header.querySelector('.dsh-navigation-preview-title strong'))
+  if (title.fontSize !== '14px' || title.fontWeight !== '600') throw new Error('Page title must retain workspace hierarchy')
+  return { actions, title: { fontSize: title.fontSize, fontWeight: title.fontWeight } }
+}
+
 /** Real Page interactions, called by the isolated browser runner. */
 export async function checkPageWorkspaceActions({ browser, evalJS, clickText, store, url, metrics }) {
   await browser('set', 'viewport', '1400', '1000')
@@ -21,6 +42,7 @@ export async function checkPageWorkspaceActions({ browser, evalJS, clickText, st
   await browser('wait', '--fn', 'document.querySelector(".dsh-navigation-inspector select") === null')
   await browser('dblclick', '[data-id="node:a"] .dsh-navigation-record-node strong')
   await browser('wait', '.dsh-navigation-preview iframe')
+  metrics.push({ label: 'page-toolbar-typography', ...JSON.parse(await evalJS(`(${inspectPageToolbarTypography.toString()})()`)) })
   assert.equal(JSON.parse(await evalJS('document.querySelector(".dsh-navigation-map").getBoundingClientRect().height')), 0)
   const addGroup = () => evalJS(`(() => {
     const button = [...document.querySelectorAll('.dsh-panel-workspace-tree-add')].find(item => item.textContent.includes('画布分区'));
@@ -74,7 +96,7 @@ export async function checkPageWorkspaceActions({ browser, evalJS, clickText, st
   await browser('dblclick', '[data-id="node:a"] .dsh-navigation-record-node strong')
   await browser('wait', '.dsh-navigation-preview iframe')
   assert.deepEqual(JSON.parse(await evalJS('window.declarativeTestDraft')), saved, 'readonly still permits viewing without editing')
-  return ['empty-pane-clears-selection', 'real-double-click-opens-preview', 'view-gestures-do-not-edit',
+  return ['page-toolbar-action-title-hierarchy', 'empty-pane-clears-selection', 'real-double-click-opens-preview', 'view-gestures-do-not-edit',
     'hidden-canvas-disables-group-creation', 'new-frame-centered-in-viewport', 'frame-creation-preserves-other-facts',
     'new-frame-full-state-save-reopen', 'readonly-preview-without-add-controls']
 }

@@ -1,3 +1,4 @@
+import { dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
 /**
  * The Design System capability seam, registered as `ctx.design`.
  *
@@ -11,6 +12,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { DesignKnowledgeRevision, DesignKnowledgeEntityId, DesignKnowledgeRelationId } from './design-knowledge.ts'
 import type { KnowledgeReadArguments } from './dsh-knowledge-query-tool.ts'
 import { designGitReadArguments, readDesignGit } from './design-git-read.ts'
+import { computeAdvisoryReviewFeedback, changedAdvisoryItems } from './advisory-review-feedback.ts'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
 import { emitDshGitScopeTiming, emitDshTimingDiagnostic } from './dsh-timing-diagnostics.ts'
@@ -25,6 +27,7 @@ import { readDesignReviewPolicy, writeDesignReviewPolicy, DesignReviewPublicatio
 import { readFile, writeFile, rename, rm, mkdir, lstat, realpath, readlink } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { createHash, randomUUID } from 'node:crypto'
+import { DesignRevisitJournal, parseDesignRevisitChange } from './design-revisit.ts'
 import { foldDesignJournal } from './design-journal.ts'
 import type { DesignBundleVersion, DesignClarityReportedPayload, DesignExecutionAttemptPayload, DesignKit, DesignKitVersion, DesignSkill } from './types.ts'
 import type { CompiledDesignRelationVocabulary } from './design-relation-vocabulary.ts'
@@ -34,9 +37,10 @@ import { DesignFilesStore, type DesignFilesAccess, type FsLike } from './design-
 import { registerDesignStateContext, registerLiteralDesignContext } from './prompt.ts'
 import { nodeFs, registerServiceTools } from './service-tools.ts'
 import { registerDesignClarityTool } from './dsh-design-clarity-tool.ts'
+import { registerDshClarityInputBinding, type DshClarityInputBinding } from './dsh-clarity-input-binding.ts'
 import { designClarityInputMatches, parseDesignClarityReported } from './design-clarity-report.ts'
 import type { DesignClarityRuntime, SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
-import { designSessionEvents } from './dsh-session-events.ts'
+import { designSessionEvents, designDirectUserInputCount } from './dsh-session-events.ts'
 import { openDshGitScope, runDshGitScope } from './dsh-git-scope.ts'
 import { activeMainBundleWork, interruptedMainBundleWork } from './dsh-main-bundle.ts'
 import {
@@ -66,9 +70,11 @@ import {
 import { DesignProjectRegistry, type RegisteredDesignProject } from './design-project-registry.ts'
 import type { DesignProjectId } from './design-project.ts'
 import type { DesignProjectKitPin } from './design-project.ts'
-import { ensureProjectKit, type ProjectKitSource } from './project-kit-source.ts'
+import { ensureProjectKit, loadProjectKit, type ProjectKitSource } from './project-kit-source.ts'
 import { composeProjectKit, projectBundleOverrides, sameProjectContentPin, latestInstalledKit, projectKitContentHash } from './project-content.ts'
 import { parseDesignProjectJson } from './design-project.ts'
+import { readProjectAdvisoryEvidence, selectAdvisoryEvidenceForReview } from './advisory-evidence-journals.ts'
+import { reuseAdvisoryEvidence, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 import { createAdvisoryEvidence } from './advisory-evidence.ts'
 import { validateSkillDesign } from './validate-design.ts'
 import type { DesignJournalValue, DesignKitPin } from './design-journal-payloads.ts'
@@ -99,7 +105,7 @@ import type {
 } from './design-journal.ts'
 import type { DesignJournalRead } from './design-journal-storage.ts'
 import { DesignExecutionInvocationId } from './design-execution-runtime.ts'
-import { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, renderDesignSkillCatalog } from './design-core-prompt.ts'
+import { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, renderActiveDesignMindset, renderDesignSkillCatalog } from './design-core-prompt.ts'
 import {
   UNAVAILABLE_ADVISORY_RUNTIME_STATUS,
   type DesignAdvisoryRuntimeStatus,
@@ -179,6 +185,7 @@ function sameProjectKitPin(
 export type DesignWorkspaceChange =
   | { readonly kind: 'selection-changed'; readonly agent: Agent }
   | { readonly kind: 'workspace-restored'; readonly agent: Agent }
+  | { readonly kind: 'foreground-input-changed'; readonly agent: Agent }
   | { readonly kind: 'design-changed'; readonly agent: Agent; readonly journalRevision: number; readonly publication?: DesignJournalRead; readonly projectId?: DesignProjectId }
   | { readonly kind: 'advisory-changed'; readonly agent: Agent; readonly journalRevision: number }
   | { readonly kind: 'review-policy-changed'; readonly agent: Agent; readonly policy: DesignReviewPolicy }
@@ -277,6 +284,7 @@ export class DesignGraphReadRaceError extends Error {}
 export default class DesignService extends Service {
   /** Hard dependencies supplied by the unmodified DSH plugin host. */
   static inject = ['subprocess', 'systemPrompt', 'tools']
+  private readonly clarityRequestInputs: DshClarityInputBinding
 
   private readonly kits = new Map<string, DesignKitFamily>()
   /** Durable published content loaded by the trusted host; never disposed with a working source. */
@@ -302,6 +310,7 @@ export default class DesignService extends Service {
   private readonly selectedAgents = new Set<WeakRef<Agent>>()
   private readonly selectedAgentRefs = new WeakMap<Agent, WeakRef<Agent>>()
   private readonly workspaceChangeListeners = new Set<DesignWorkspaceChangeListener>()
+  private readonly foregroundObservations = new WeakMap<Agent, { projectId: DesignProjectId; inputs?: number; waiting: boolean }>()
   private readonly executionObservations = new WeakMap<Agent, {
     revision: number
     readonly attempts: DesignExecutionAttemptObservation[]
@@ -398,6 +407,7 @@ export default class DesignService extends Service {
    */
   constructor(ctx: Context, config: DesignServiceConfig = {}) {
     super(ctx, 'design')
+    this.clarityRequestInputs = registerDshClarityInputBinding(ctx)
     this.context = ctx
     const stateRoot = config.stateRoot ?? join(homedir(), '.dsh', 'design-system')
     this.contentStateRoot = config.contentStateRoot ?? stateRoot
@@ -1051,6 +1061,80 @@ export default class DesignService extends Service {
     })
   }
 
+  /** Observe canonical Bundle results; a running Agent or message text is not a wait. */
+  observeForegroundExecution(agent: Agent, inputs: number | undefined): (result: { readonly kind: string }) => void {
+    const selection = this.selectionForAgent(agent)
+    const previous = this.foregroundObservations.get(agent)
+    const observation = selection === undefined ? undefined : { projectId: selection.projectId, inputs, waiting: false }
+    if (observation) this.foregroundObservations.set(agent, observation)
+    else this.foregroundObservations.delete(agent)
+    if (previous?.waiting) this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
+    return result => {
+      // Late settlement cannot re-block a newer invocation, selection or user turn.
+      if (!observation || this.foregroundObservations.get(agent) !== observation
+        || this.selectionForAgent(agent)?.projectId !== observation.projectId) return
+      const current = designDirectUserInputCount(agent.session)
+      const waiting = result.kind === 'await_user' && inputs !== undefined && current === inputs
+      if (waiting === observation.waiting) return
+      observation.waiting = waiting
+      this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
+    }
+  }
+
+  foregroundAwaitingInput(agent: Agent): boolean {
+    const observation = this.foregroundObservations.get(agent)
+    if (!observation?.waiting) return false
+    if (this.selectionForAgent(agent)?.projectId !== observation.projectId
+      || designDirectUserInputCount(agent.session) !== observation.inputs) {
+      this.foregroundObservations.delete(agent)
+      return false
+    }
+    return true
+  }
+
+  async automaticReviewFeedback(agent: Agent, options: { policy: DesignReviewPolicy; maxSuggestions: number; now: number }) {
+    return this.withJournal(agent, async (workspace, conversation, project) => {
+      const read = await this.journals.read(workspace, conversation)
+      const input = { ...options, entries: read.snapshot.advisories, foregroundWaiting: this.foregroundAwaitingInput(agent) }
+      const feedback = computeAdvisoryReviewFeedback(input)
+      if (feedback.reason !== 'backlog') return feedback
+      const changedItemIds = await changedAdvisoryItems({ entries: read.snapshot.advisories,
+        currentCheckpoint: read.snapshot.latestDesignChange?.commit,
+        checkpoint: entry => entry.advisory.inputs.find(pin => pin.source === 'design-commit')?.revision,
+        git: new GitVersioning(this.spawnAdapter(), project.root) })
+      return computeAdvisoryReviewFeedback({ ...input, changedItemIds })
+    })
+  }
+
+  /** Read-only reuse proof; never rebases or appends a review completion. */
+  async reviewPublicationUnchanged(agent: Agent, target: { profile: string; checkpoint: string; reviewIdentity: string; completion?: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry }, signal?: AbortSignal): Promise<boolean> {
+    const completion = target.completion ?? (await this.readDesignJournal(agent)).snapshot.reviewCompletions.find(entry => entry.profile === target.profile)
+    if (completion?.profile !== target.profile || !completion.reviewIdentity || completion.reviewIdentity !== target.reviewIdentity) return false
+    const kit = this.kitForAgent(agent)
+    if (completion.kit !== kit?.name || completion.kitVersion !== kit.version
+      || completion.vocabularyRevision !== (kit.relationVocabulary?.revision ?? 'legacy-unavailable')) return false
+    const project = await this.projectForAgent(agent, signal)
+    const store = await this.designFilesForProject(agent, project.projectId, nodeFs, signal)
+    return store.sameDesignEvidenceAt(completion.commit, target.checkpoint, signal)
+  }
+
+  /** Optional source-read observations; no completion, due or design authority. */
+  async recordAdvisoryEvidence(agent: Agent, batch: AdvisoryEvidenceBatch): Promise<void> {
+    await this.withJournal(agent, async (workspace, conversation, project) => {
+      if (batch.projectId !== String(project.projectId)) throw new Error('design advisory: evidence project mismatch')
+      await this.journals.recordEvidence(workspace, conversation, batch)
+    })
+  }
+
+  async reusableAdvisoryEvidence(agent: Agent, checkpoint: string, signal: AbortSignal, options: { profile: string; depth: 'light' | 'standard' | 'thorough'; paths: readonly string[] }) {
+    const project = await this.projectForAgent(agent, signal)
+    const projectId = String(project.projectId)
+    const batches = await readProjectAdvisoryEvidence(project.root, projectId)
+    signal.throwIfAborted()
+    return reuseAdvisoryEvidence({ projectId, checkpoint, batches: selectAdvisoryEvidenceForReview(batches, options),
+      git: new GitVersioning(this.spawnAdapter(), project.root), maxCharacters: 32768, signal })
+  }
+
   /** Re-project current non-stale advice after an independent empty review result. */
   async refreshAdvisoryProjection(agent: Agent): Promise<void> {
     await this.withJournal(agent, async (workspace, conversation) => {
@@ -1459,7 +1543,21 @@ export default class DesignService extends Service {
     if (!runtime.available || runtime.profiles.length === 0) return Object.freeze([])
     if (this.selectionForAgent(agent) === undefined) return Object.freeze([])
     const journal = await this.readDesignJournal(agent)
-    return deriveReviewStatuses(journal.snapshot, runtime.profiles, runtime.profileStatus)
+    if (!journal.snapshot.reviewCompletions.some(entry => entry.reviewIdentity)) {
+      return deriveReviewStatuses(journal.snapshot, runtime.profiles, runtime.profileStatus)
+    }
+    const policy = await this.readReviewPolicy(agent)
+    const change = journal.snapshot.latestDesignChange
+    const currentInputs = new Map<string, boolean>()
+    if (change?.commit && policy.mode === 'auto' && policy.autoMergeWindowMs > 0) {
+      for (const profile of runtime.profiles) {
+        const completed = journal.snapshot.reviewCompletions.find(entry => entry.profile === profile)
+        if (!completed?.reviewIdentity) continue
+        const reviewIdentity = dshAdvisoryReviewIdentity(agent, profile, policy.depth, change.skill, Object.keys(journal.snapshot.design))
+        currentInputs.set(profile, await this.reviewPublicationUnchanged(agent, { profile, checkpoint: change.commit, reviewIdentity, completion: completed }))
+      }
+    }
+    return deriveReviewStatuses(journal.snapshot, runtime.profiles, runtime.profileStatus, currentInputs)
   }
 
   /**
@@ -1645,7 +1743,9 @@ export default class DesignService extends Service {
     const change = journal.snapshot.latestDesignChange
     if (change === undefined) return { outcome: 'rejected', reason: 'no-design-change' }
     if (change.commit === undefined) return { outcome: 'rejected', reason: 'no-published-commit' }
-    const statuses = deriveReviewStatuses(journal.snapshot, requested, runtime.profileStatus)
+    const statuses = journal.snapshot.reviewCompletions.some(entry => entry.reviewIdentity)
+      ? (await this.reviewStatuses(agent)).filter(entry => requested.includes(entry.profile))
+      : deriveReviewStatuses(journal.snapshot, requested, runtime.profileStatus)
     const coversCurrent = (profile: string): boolean => {
       const loop = runtime.profileStatus?.find((entry) => entry.profile === profile)
       return loop !== undefined && (loop.phase === 'scheduled' || loop.phase === 'running')
@@ -1857,6 +1957,7 @@ export default class DesignService extends Service {
   }
 
   private notifyWorkspaceChange(change: DesignWorkspaceChange): void {
+    if (change.kind === 'selection-changed') this.foregroundObservations.delete(change.agent)
     if(change.kind==='design-changed' && change.projectId!==undefined
       && change.projectId!==this.selectionForAgent(change.agent)?.projectId)return
     // Only a successful Design publication triggers derived maintenance.
@@ -2900,6 +3001,20 @@ export default class DesignService extends Service {
     return kit
   }
 
+  /** Read or update the selected project's explicit revisit agreements. */
+  async projectRevisit(agent: Agent, request: { action: string }, signal?: AbortSignal) {
+    const project = await this.projectIdentityForAgent(agent, signal)
+    const journal = new DesignRevisitJournal({
+      read: key => this.journals.read(project.root, key),
+      atomicMutate: (key, mutate) => this.journals.atomicMutate(project.root, key, mutate),
+    })
+    if (request.action === 'read') return journal.read()
+    const change = parseDesignRevisitChange(request)
+    return this.serializeProjectMutation(agent, project.projectId, 'selection', () => change.action === 'remember'
+      ? journal.remember(change.agreement)
+      : journal.resolve(change), signal)
+  }
+
   /** Resolve registered project identity without consuming its Kit definitions. */
   private async selectedProjectIdentityForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject | undefined> {
     const selection = await this.currentSelection(agent)
@@ -3210,12 +3325,20 @@ export default class DesignService extends Service {
     const pin = project.kit
     if (pin === undefined) throw new Error('design: no mindset is active in the selected Design Project')
     const kit = this.resolveProjectKit(pin, project)
-    if (kit === undefined) {
-      throw new Error(`design: restore the full exact pinned Kit ${JSON.stringify(pin.name)}@${JSON.stringify(pin.version)} before using or migrating saved design`)
-    }
-    this.assertProjectSelection(agent, projectId)
+    if (kit) return kit
+
+    // A previous read may have failed. Resolve current project files on this
+    // request so it can recover or report the filesystem error at its source.
+    const epoch = this.projectContentEpochs.get(projectId) ?? 0
+    const source = await loadProjectKit(project.root)
+    this.assertProjectSelection(agent, projectId, active.binding.revision)
+    this.assertStoreContent(agent, project, epoch)
     signal?.throwIfAborted()
-    return kit
+    if (!this.projectKits.has(project.root)) {
+      this.assertKitInstallable(source.kit)
+      this.projectKits.set(project.root, source)
+    }
+    return this.requireKitForAgent(agent)
   }
 
   private async serializeProjectMutation<T>(
@@ -3402,16 +3525,19 @@ export default class DesignService extends Service {
 This project's complete Kit source is unavailable. Preserve its existing Design Files and restore the actual project source; do not substitute library content or invent missing definitions.
 </design_kit_unavailable>`
     }
+    const interactiveScope = agent !== undefined && agent.session.header.origin !== 'subagent'
+      ? 'For interactive Yugoo design, carry out the requested work up to its next required human edit or choice in the current turn. A broad product brief alone is not a request to create or resume a persistent Host Goal. Use create_goal or resume a Goal for this design work only when the user requests autonomous continuation. A Goal round does not supply a Panel edit or a human choice.\n'
+      : ''
     if (active === undefined) {
       if (available.length === 0) return ''
       const lines = available
         .map((kit) => `- ${kit.name}${typeof kit.description === 'string' && kit.description !== '' ? `: ${kit.description}` : ''}`)
-      return `<available_design_mindsets>
+      return `${interactiveScope}<available_design_mindsets>
 Continue normal conversation without activating a Design Kit until the user's intent calls for design work. When the user asks to design a product, app, website, feature set, or other experience, choose the best matching Mindset and call select_design_mindset before using Design skills. Ask the user only when multiple plausible Mindsets remain ambiguous. The user may also select one explicitly with /yugoo kit <kit>.
 ${lines.join('\n')}
 </available_design_mindsets>`
     }
-    return `<active_design_mindset name="${active.name}" version="${active.version}">\n${active.mindset}\n</active_design_mindset>\n${renderDesignSkillCatalog(active)}`
+    return `${interactiveScope}${renderActiveDesignMindset(active)}\n${renderDesignSkillCatalog(active)}`
   }
 
   /** Render the host-neutral decision loop shared by every active Design Kit. */
@@ -3419,7 +3545,7 @@ ${lines.join('\n')}
     if (agent === undefined || this.kitForAgent(agent) === undefined) return ''
     return DESIGN_CORE_PROGRESSION_PROMPT + `\n<design_experience>
 The system tool design_experience creates derived views across Bundles, not another Bundle. When enough saved evidence exists for a meaningful user situation, you may proactively offer a concrete, skippable experience invitation in the main conversation. Do not automatically run it or repeat it on every save; no all-Bundles-complete or score gate. A user can opt in directly; this is not a run_design_skill selection and must not be disguised as a catalog title. Use HTML as a medium: choose a comparison, explanatory diagram, role handoff, simulation or narrative based on what the user needs to understand, not a mandatory sequence of page prototypes. Reuse relevant saved visual assets and CSS when present, otherwise clearly label a neutral sketch. Present temporary assumptions separately; never treat realistic demo data as accepted facts. Who generates validates and repairs fidelity, clarity and presentation within this view's scope. Discuss in the existing main conversation, then apply authorized product changes through the original owner Bundles and refresh affected views. Never only edit a demo and claim the product design changed. Files under scenarios/ are derived, not authoritative product evidence; never feed them back as new requirements, GRA findings or clarity evidence.
-A concrete, skippable scene action may appear alongside Bundle alternatives in the existing 'dsh-design-next-step' question, or be offered alone in conversation; never open a competing selector or override a pending Bundle user-continue gate. Before calling an experience ready to open, read its actual published scenarios/<id>/view.json index from the selected project's disclosed root and check that its referenced section artifacts exist. Use its title and purpose to judge relevance to the current situation, not just the existence of a file. Compare sourceVersions with hashes of the current original source bytes using the existing current/stale/unknown freshness semantics; never compare them with a Git commit or accept an older turn's freshness as current.
+Once the foreground Bundle is complete and the user has left the next action open, consider a relevant scene alongside project revisit agreements and other design actions in the existing 'dsh-design-next-step' question. Honor a direct request for a scene at any time. An unfinished Bundle retains its own handoff when the user changes focus. Before calling an experience ready to open, read its actual published scenarios/<id>/view.json index from the selected project's disclosed root and check that its referenced section artifacts exist. Use its title and purpose to judge relevance to the current situation, not just the existence of a file. Compare sourceVersions with hashes of the current original source bytes using the existing current/stale/unknown freshness semantics; never compare them with a Git commit or accept an older turn's freshness as current.
 For a relevant published view whose sources are current, offer “回看场景体验：<title>” / “Open scene experience: <title>” and direct the user to that exact scene in the existing 场景体验 directory; do not generate it again. For stale sources, explicitly disclose changed or missing evidence and offer “刷新场景体验：<title>” / “Refresh scene experience: <title>”; the old scene remains available to revisit as an old version, not a current preview. If sources cannot be checked, say freshness is unknown and offer only a qualified revisit, not a claim of readiness or automatic refresh. Invalid indexes or missing artifacts are unavailable, not ready experiences.
 When no applicable published view exists, never label an experience as ready. If current saved evidence supports a concrete useful situation, offer “创建场景体验：<situation>” / “Create scene experience: <situation>” and explain what still needs generation; otherwise omit the scene action. A scene title or situation is plain user-facing context, not a Bundle id or executable instruction. Selecting an explicitly offered creation or refresh action authorizes only that bounded derived view through the existing design_experience prepare/write/publish route, after rereading relevant original evidence; it does not authorize product edits. Never automatically run these actions on recommendation, rerun a Bundle, or merely replace source fingerprints to claim a refresh. If the current Host lacks that operation, disclose the limitation without fabricating a successful view.
 Discuss reactions in the main conversation; if a reaction requires durable clarification or a product change, follow the original owning Bundle's existing route under the user's authority rather than treating discussion as a saved answer. Updating that owning design and refreshing a derived scene remain distinct outcomes.
@@ -3437,6 +3563,11 @@ Discuss reactions in the main conversation; if a reaction requires durable clari
     if (agent === undefined) return ''
     const input = this.clarityInputForAgent(agent)
     return input === undefined ? '' : `<design_clarity_input>${JSON.stringify(input)}</design_clarity_input>`
+  }
+
+  /** Original evidence of this native execution, never the latest workspace. */
+  clarityInputForExecution(exec: ToolExecution): import('./panel-save.ts').PanelSaveClarityInput | undefined {
+    return this.clarityRequestInputs.input(exec)
   }
 
   /** Current model-facing input identity, from existing selected workspace state. */

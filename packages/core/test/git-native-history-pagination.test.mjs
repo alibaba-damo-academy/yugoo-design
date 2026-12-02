@@ -21,7 +21,7 @@ async function fixture(t, count = 1) {
   t.after(() => repo.free())
   repo.config().setString('i18n.logOutputEncoding', 'UTF-8')
   const commits = []
-  const append = () => {
+  const append = message => {
     const number = commits.length
     const blob = repo.blob(Buffer.from(`${number}\n`))
     const subtree = repo.treebuilder()
@@ -29,7 +29,7 @@ async function fixture(t, count = 1) {
     const tree = repo.treebuilder()
     tree.insert('design_files', subtree.write(), 0o040000)
     const signature = new Signature('History fixture', 'fixture@invalid', new Date((1000000000 + number) * 1000))
-    const commit = repo.commit('HEAD', signature, signature, `checkpoint ${number}\n`, repo.findTree(tree.write()), commits.length ? [commits.at(-1)] : [])
+    const commit = repo.commit('HEAD', signature, signature, message ?? `checkpoint ${number}\n`, repo.findTree(tree.write()), commits.length ? [commits.at(-1)] : [])
     commits.push(commit)
     return commit
   }
@@ -86,6 +86,23 @@ test('paging from an immutable checkpoint is stable after the repository HEAD ad
   assert.equal(first[0].commit, pin)
 })
 
+test('literal message paging counts only matched commits and agrees across CLI and native backends', async t => {
+  const f = await fixture(t)
+  const marker = 'DSH-Design-Skill: "research[1].*"'
+  const older = f.append(`Older selected Bundle\n\n${marker}\n`)
+  f.append('Unrelated Bundle\n\nDSH-Design-Skill: "flows"\n')
+  const newer = f.append(`Newer selected Bundle\n\n${marker}\n`)
+  const pin = f.append('Regex lookalike\n\nDSH-Design-Skill: "research1abc"\n')
+  for (const offset of [0, 1, 2]) {
+    const native = await f.native.projectFiles().historyAt(pin, 1, undefined, undefined, offset, marker)
+    const cli = await f.cli.projectFiles().historyAt(pin, 1, undefined, undefined, offset, marker)
+    assert.deepEqual(native, cli)
+    assert.deepEqual(native.map(entry => entry.commit), offset === 0 ? [newer] : offset === 1 ? [older] : [])
+  }
+  assert.equal(f.nativeCalls.every(operation => operation.messageMarker === marker), true)
+  assert.equal(f.nativeCalls.every(operation => operation.pathPrefix === undefined), true)
+})
+
 test('pinned history rejects malformed revisions, unavailable commits and invalid offsets before using them', async t => {
   const f = await fixture(t)
   const pin = f.commits[0]
@@ -94,6 +111,11 @@ test('pinned history rejects malformed revisions, unavailable commits and invali
     await assert.rejects(f.native.historyAt(pin, 1, undefined, undefined, offset), /history offset/u)
   }
   await assert.rejects(f.native.historyAt(pin, 0), /history limit/u)
+  for (const marker of ['', 'two\nlines', 'two\rlines', 'nul\0byte']) {
+    await assert.rejects(f.native.historyAt(pin, 1, undefined, undefined, 0, marker), /marker/u)
+    assert.throws(() => nativeGitOperation({ kind: 'history', limit: 1, messageMarker: marker }), /invalid native history/u)
+    assert.throws(() => nativeHistory(f.repo, 1, undefined, undefined, pin, 0, marker), /invalid-request/u)
+  }
   assert.deepEqual(f.nativeCalls, [])
   await assert.rejects(f.native.historyAt('f'.repeat(40), 1), /commit-not-found/u)
   assert.throws(() => nativeHistory(f.repo, 1, undefined, undefined, pin, -1), /invalid-request/u)

@@ -185,7 +185,7 @@ test('Panel save consumes the original pending edit after a records-only Git adv
   assert.equal(consumed[0].panelStateRevision, saved.commit)
 })
 
-test('current library edits initialize a new project while copied identities remain independent', async t => {
+test('current library edits stay local while a new project copies installed content', async t => {
   const f = await fixture(t), studio = await f.library.studio()
   const bundlePin = { name: 'alpha', version: String(f.original.skills[0].version) }
   const current = await studio.editCurrentInstance({ kind: 'bundle', bundle: bundlePin })
@@ -199,11 +199,38 @@ test('current library edits initialize a new project while copied identities rem
   await runCompanionCommand({ ...options, input: 'new From current library' })
   const selected = await runCompanionCommand({ ...options, input: `kit ${f.pin.name}` })
   const api = await openCompanionProject({ ...f.options, projectRoot: selected.selected.root })
-  assert.match((await api.prepareBundle({ skill: 'alpha' })).method, /Current library method/)
+  // A same-name local working copy is editable in Studio but never shadows the install.
+  assert.match((await api.prepareBundle({ skill: 'alpha' })).method, /record the supplied summary/)
+  assert.doesNotMatch((await api.prepareBundle({ skill: 'alpha' })).method, /Current library method/)
   await studio.saveInstanceFile({ id: current.id, expectedRevision: saved.revision, path: file.path, content: file.content + '\nLater library method.\n' })
   assert.doesNotMatch((await api.prepareBundle({ skill: 'alpha' })).method, /Later library method/)
   assert.match((await studio.readInstanceFile({ id: copy.id, path: 'SKILL.md' })).content, /Current library method/)
   assert.doesNotMatch((await studio.readInstanceFile({ id: copy.id, path: 'SKILL.md' })).content, /Later library method/)
+})
+
+test('project status reports installed content availability without rewriting the copy', async t => {
+  const f = await fixture(t)
+  const options = { host: 'codex', threadId: '22222222-2222-4222-8222-222222222222',
+    projectsRoot: join(f.root, 'status-projects'), stateRoot: f.stateRoot, kitRoot: f.source.root }
+  await runCompanionCommand({ ...options, input: 'new Status project' })
+  const selected = await runCompanionCommand({ ...options, input: `kit ${f.pin.name}` })
+  const current = await runCompanionCommand({ ...options, input: 'status' })
+  assert.equal(current.projectContentStatus.state, 'current')
+  assert.match(current.text, /项目 Kit 内容: current/)
+  const bundleFile = join(f.source.bundlesRoot, 'alpha', 'SKILL.md')
+  await writeFile(bundleFile, (await readFile(bundleFile, 'utf8')) + '\nUpdated installed method.\n')
+  const projectFile = join(selected.selected.root, 'design_kit', 'bundles', 'alpha', 'SKILL.md')
+  const copy = await readFile(projectFile, 'utf8')
+  const sameVersion = await runCompanionCommand({ ...options, input: 'status' })
+  assert.equal(sameVersion.projectContentStatus.state, 'content-conflict')
+  assert.equal(await readFile(projectFile, 'utf8'), copy)
+  const mindsetFile = join(f.source.kitRoot, 'mindset.md')
+  await writeFile(mindsetFile, (await readFile(mindsetFile, 'utf8')).replace(/^version: .*$/mu, 'version: "99.0"'))
+  const updated = await runCompanionCommand({ ...options, input: 'status' })
+  assert.equal(updated.projectContentStatus.state, 'update-available', updated.projectContentStatus.error)
+  assert.equal(updated.projectContentStatus.available.version, '99.0')
+  assert.match(updated.text, /项目 Kit 内容: update-available/)
+  assert.equal(await readFile(projectFile, 'utf8'), copy)
 })
 
 test('a saved library object remains editable after its installed sources disappear', async t => {

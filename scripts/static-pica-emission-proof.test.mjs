@@ -111,6 +111,27 @@ test('normal source-compiled parents use actual routes and retain two unexecuted
   assert.ok(web.every(record => record.unverified.length === 0))
 })
 
+test('tree-shaken runtime helpers and consistent export renaming preserve the actual parent bindings', async t => {
+  const f = await fixture(t), file = join(f.root, names.runtime)
+  const code = await readFile(file, 'utf8'), program = parseSync('runtime.js', code).program
+  const selected = program.body.filter(node => node.type === 'VariableDeclaration')
+    .flatMap(node => node.declarations).filter(node => ['__require', '__commonJSMin'].includes(node.id.name))
+  await writeFile(file, selected.map(node => 'var ' + code.slice(node.start, node.end) + ';').join('\n')
+    + '\nexport { __require as r, __commonJSMin as c };\n')
+  for (const name of ['client.js', 'elk.js', names.standalone]) {
+    const path = join(f.root, name)
+    await writeFile(path, (await readFile(path, 'utf8')).replaceAll('i as __require', 'r as __require').replaceAll('t as __commonJSMin', 'c as __commonJSMin'))
+  }
+  const result = await verifyStaticPicaEmission(f.root, { moduleMap: await f.snapshot() })
+  assert.equal(result.pending.length, 2)
+  assert.ok(result.pending.every(row => row.parentWorkerBindingVerified && !row.browserExecutionVerified))
+  const checked = await readFile(file, 'utf8')
+  await writeFile(file, checked.replace('cb = null', 'cb = undefined'))
+  await assert.rejects(verifyStaticPicaEmission(f.root, { moduleMap: await f.snapshot() }), /runtime helper AST drift/)
+  await writeFile(file, checked + '\n__commonJSMin = other;')
+  await assert.rejects(verifyStaticPicaEmission(f.root, { moduleMap: await f.snapshot() }), /runtime helper escaped or reassigned/)
+})
+
 test('missing/duplicate source roles, status-only claims and Worker tampering reject even with fresh file hashes', async t => {
   for (const mutate of [
     f => f.manifest.sources.pop(),

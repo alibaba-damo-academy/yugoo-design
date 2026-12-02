@@ -31,6 +31,12 @@ function render(node, values) {
 assert.ok(conversationNode && shell && activity)
 const conversation = render(conversationNode, { CONVERSATION_ACTIVITY_CSS: activity })
 const shellCss = render(shell, { CONVERSATION_CSS: conversation })
+const palette = readFileSync(new URL('../../panel/src/visual-components.css', import.meta.url), 'utf8')
+function paletteColor(name, dark) {
+  const line = palette.split('\n').find(line => line.trimStart().startsWith(name + ':'))
+  const pair = line?.match(/light-dark\((#[a-f\d]+),\s*(#[a-f\d]+)\)/i)
+  return pair?.[dark ? 2 : 1]
+}
 function resolved(value, dark) {
   const ast = css.clone(value)
   css.walk(ast, { visit: 'Function', leave(node, item, list) {
@@ -38,9 +44,9 @@ function resolved(value, dark) {
     const parts = node.children.toArray(), name = parts[0].name
     const comma = parts.findIndex(part => part.type === 'Operator' && part.value === ',')
     const fallback = comma < 0 ? undefined : parts.slice(comma + 1).map(part => css.generate(part)).join('')
-    const replacement = name === '--ds-static-white' ? '#fff'
+    const replacement = paletteColor(name, dark) ?? (name === '--ds-static-white' ? '#fff'
       : name === '--ds-bg-white' ? dark ? '#19191c' : '#fff'
-        : fallback || (/radius|space|height|width/.test(name) ? '4px' : '#777')
+        : fallback || (/radius|space|height|width/.test(name) ? '4px' : '#777'))
     list.replace(item, resolved(css.parse(replacement, { context: 'value' }), dark).children)
   } })
   return ast
@@ -73,6 +79,25 @@ test('brand actions retain static white foreground in both synthetic themes', ()
     }
     assert.equal(dom.window.getComputedStyle(dom.window.document.querySelector('.companion-root')).backgroundColor,
       dark ? 'rgb(25, 25, 28)' : 'rgb(255, 255, 255)')
+    dom.window.close()
+  }
+})
+
+test('shared user-message bubbles remain readable against the owning light and dark palettes', () => {
+  const { JSDOM } = createRequire(new URL('../../panel/package.json', import.meta.url))('jsdom')
+  const luminance = color => color.match(/\d+/g).slice(0, 3).map(value => {
+    const channel = Number(value) / 255
+    return channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4
+  }).reduce((sum, channel, index) => sum + channel * [.2126, .7152, .0722][index], 0)
+  for (const dark of [false, true]) {
+    const tree = css.parse(shellCss)
+    css.walk(tree, { visit: 'Declaration', enter(node) { node.value = resolved(node.value, dark) } })
+    const dom = new JSDOM('<!doctype html><style></style><div class="companion-root"><article class="companion-message" data-role="user"><div class="companion-message-content">A readable user message</div></article></div>')
+    dom.window.document.querySelector('style').textContent = css.generate(tree)
+    const style = dom.window.getComputedStyle(dom.window.document.querySelector('.companion-message-content'))
+    const values = [luminance(style.color), luminance(style.backgroundColor)].sort((a, b) => b - a)
+    const contrast = (values[0] + .05) / (values[1] + .05)
+    assert.ok(contrast >= 4.5, `${dark ? 'dark' : 'light'} user bubble contrast ${contrast}: ${style.color} on ${style.backgroundColor}`)
     dom.window.close()
   }
 })

@@ -223,3 +223,16 @@ test('existing absent, unassessed and rejected render branches remain distinct; 
     assert.match(CLARITY_DOCK_CSS, /\.dsh-clarity-dock-dim\s*\{[^}]*min-width: max-content;[^}]*grid-template-columns: auto 64px;/, 'the three abbreviated labels retain equal readable tracks')
   } finally { await act(async () => root.unmount()) }
 })
+
+
+test('presentation-only edits and local verification changes cross the workspace emission boundary', () => {
+  const snapshot = { projectId: 'project', projectName: 'Demo', projectPath: '/isolated/project', checkpoint: 'c',
+    worktreeRevision: null, displayRevision: 'display:a', artifactVersions: { 'media/a.mp4': 'metadata:a' },
+    evidenceVerification: 'pending', access: { mode: 'unconfigured', writable: false }, executionRevision: 0,
+    journalRevision: 3, design: {}, continuations: [], mustEditHandoffs: [], clarity: view() }
+  assert.equal(equalWorkspaceEmission(snapshot, structuredClone(snapshot)), true)
+  for (const change of [{ displayRevision: 'display:b' }, { artifactVersions: { 'media/a.mp4': 'metadata:b' } },
+    { evidenceVerification: 'unavailable' }, { evidenceVerificationError: 'Read failed' }, { resourceErrors: { 'broken/broken.json': 'Invalid JSON' } }]) {
+    assert.equal(equalWorkspaceEmission(snapshot, { ...snapshot, ...change }), false)
+  }
+})

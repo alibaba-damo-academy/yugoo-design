@@ -25,6 +25,36 @@ IDs contain ASCII letters, digits, `_` or `-` (1–128 characters). Index keys
 equal IDs; the order contains every board exactly once. Empty indexes are valid.
 Each board's exact scene path is `whiteboard/boards/<id>.json`.
 
+## Topic hierarchy and deletion
+
+An index record may have optional string `parent`, referring to another board
+ID; omission or an empty string means a root. Parents must exist and cannot
+form cycles. Existing flat indexes remain unchanged. `board_order` remains a
+complete list of all board IDs; its relative order selects sibling order and
+never changes parentage. A board and its scene remain independently editable.
+
+Manual creation follows the Panel declaration at every entry: top-level and
+expanded child-list tail actions, plus the context menu (Shift+F10). A first
+child is available from a leaf's context menu without a placeholder subtree.
+All entries create the index record and native scene in the same ordinary draft;
+Save and Cancel keep their existing atomic artifact behavior.
+
+For an Agent deleting a parent with descendants, first explain the affected
+board/subtree and ask the user to choose: cancel; remove only the parent and
+promote its direct children; or remove the parent and all descendants. This
+explicit confirmation applies to normal design, reconstruction and revision;
+reuse the answer for that exact operation, not as a blanket future permission.
+An ordinary request to delete a parent does not choose subtree deletion.
+
+Removing only the parent changes its direct children's `parent` to the removed
+board's parent, or omits it when they become roots. Deeper links and all retained
+scene bytes, IDs and paths remain intact. Only an explicitly confirmed subtree
+removal drops descendants and their order entries. Do not delete unrelated
+scenes or shared image attachments. Panel confirmation uses the same choices;
+all index edits still use the normal draft/Save/Cancel and atomic scene path.
+
+## Scene representation
+
 Scenes contain `elements` (native Excalidraw elements, retaining their IDs and
 all native geometry/bindings), `appState: {viewBackgroundColor: "#ffffff"}` and
 `files` (image references). Never put scene elements or base64 in the index.
@@ -53,11 +83,42 @@ references used by deleted elements too, so undo does not lose images.
 The Panel hydrates these refs into native editor files and dehydrates uploads
 on the existing atomic save. Missing images must not silently erase references.
 
-Validation (Node only, no project/host imports or npm dependencies):
+## Validation
+
+Use the entry supported by the current Host. Both use the same index, scene and
+non-blocking geometry checks, with Node only and no npm or Host imports.
+
+With `run_skill_script`, supply current files directly:
+
+```json
+{"path":"validate.mjs","input_file":"whiteboard/whiteboard.json","input_files":["whiteboard/boards/idea.json"],"input_context":{"operation":"validate"}}
+```
+
+Read the saved index to list **every** referenced scene in `input_files`; the
+one-board example above is synthetic. An empty index uses an empty list. Keep
+`input_context` small: the Host supplies `script_io` and the additional files'
+exact UTF-8 text. Do not paste index/scenes into `input_json`, supply a directory,
+or set `output_file` for this read-only validation. Missing scene text is an
+input error, not permission to substitute a summary or skip that board.
+
+The current script tool transports UTF-8 files, not binary attachments. If a
+scene has image refs, this entry reports `kind: "input_error"`/exit 2 instead of
+claiming their bytes passed. Use the directory CLI when the native Host offers
+it for the full attachment check; otherwise report that concrete unverified
+boundary. Never remove image refs to obtain a successful result.
+
+Native hosts with a command tool retain the confined directory entry:
 
 ```sh
 node /absolute/bundle/scripts/validate.mjs /absolute/project/design_files
 ```
+
+The CLI reads the index, all scenes and referenced image bytes under that root,
+preserving realpath confinement. Structural errors (including dangling arrow
+bindings), missing/empty attachments and malformed JSON fail with exit 1.
+The file-input entry also returns exit 1 for invalid index/scene content;
+transport errors return exit 2. Inspect the actual subprocess exit code and
+diagnostic, not just successful tool delivery. Neither entry writes project files.
 
 `valid` reports structure and file checks. Optional `geometryWarnings` identify
 explicit text-line height underflow or text outside an unrotated bound rectangle;
@@ -67,7 +128,7 @@ curved shapes and overall readability still need visual inspection. No warnings
 does not mean the scene has passed that inspection.
 
 The index schema/declarative validator is also used by the common host. The
-scene format helper lives in this Bundle and remains its CLI authority. The
+scene format helper lives in this Bundle and remains both entries' authority. The
 declarative Panel uses the shared native Excalidraw component; compatibility
 tests check that its serialized scenes satisfy this Bundle helper. Core owns
 only UI bindings, not another whiteboard domain model. No preview SVG or screenshot is

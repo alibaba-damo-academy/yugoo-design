@@ -79,20 +79,32 @@ export function createCompanionContentLibrary({ fs, kitRoot, stateRoot, trustedC
       }
       return [...new Set(names)].sort()
     },
-    /** Current library identities; old retained definitions only seed old projects. */
+    /**
+     * Installed content is authoritative for its names. A same-name local working
+     * copy can be opened in Studio but never replaces the install in discovery or
+     * new-project selection; local-only identities remain explicitly selectable.
+     */
     async availableKits() {
       const base = await this.loadInstalled()
       const entries = new Map([[base.name, base]])
       for (const record of await (await this.studio()).listInstances({ kind: 'kit' })) {
-        if (record.kit) entries.set(record.kit.name, { ...record.kit, description: record.description })
+        if (record.kit && !entries.has(record.kit.name)) entries.set(record.kit.name, { ...record.kit, description: record.description })
       }
       return [...entries.values()]
     },
     /** New selection only; existing projects read their own current source tree. */
     async latestInstalled(name) {
-      const selectedName = name ?? (await this.loadInstalled()).name
-      const pin = (await this.availableKits()).find(kit => kit.name === selectedName)
-      return pin ? this.loadCurrentKit(pin) : undefined
+      const installed = await this.loadInstalled()
+      return name === undefined || installed.name === name ? installed : undefined
+    },
+    /** Explicit new-project selection: installed closure first, otherwise a local-only Kit. */
+    async selectKit(pin) {
+      const installed = await this.loadInstalled()
+      if (installed.name === pin.name) {
+        if (String(installed.version) !== pin.version) throw new Error(`Installed Kit ${installed.name} is ${installed.version}; select an available exact version.`)
+        return installed
+      }
+      return this.loadCurrentKit(pin)
     },
     async resolveProject(pin) {
       if (pin) {

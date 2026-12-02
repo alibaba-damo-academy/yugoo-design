@@ -16,6 +16,7 @@ import { designSkillResourceEntryPaths, reconstructionContractPrompt } from './r
 import { registerReconstructionKnowledgeTool } from './dsh-reconstruction-knowledge-tool.ts'
 import { KNOWLEDGE_AGENTIC_GUIDANCE } from './design-knowledge-query.ts'
 import { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_SKILL_RESOURCE_GUIDANCE, availableDesignKnowledgeTools } from './design-generation-guidance.ts'
+import { renderActiveDesignMindset } from './design-core-prompt.ts'
 import {
   deriveCurrentDesignExecutionGate,
   deriveDesignExecutionGate,
@@ -914,8 +915,9 @@ export function producerEvidenceTools(
   })
 }
 
-export function producerSystemPrompt(skill: DesignSkill, tools: ProducerEvidenceTools, applicationWorkspaceRoot?: string, reconstruct = false, resources: Readonly<Record<string, string>> = {}, designFilesRoot?: string): string {
+export function producerSystemPrompt(skill: DesignSkill, tools: ProducerEvidenceTools, applicationWorkspaceRoot?: string, reconstruct = false, resources: Readonly<Record<string, string>> = {}, designFilesRoot?: string, kit?: Pick<DesignKit, 'name' | 'version' | 'mindset' | 'runMode'>): string {
   return [
+    ...(kit === undefined || skill.execution.mode === 'main' ? [] : [renderActiveDesignMindset(kit)]),
     skill.execution.mode === 'main'
       ? 'Execute one Design Bundle in this existing main conversation. Do not create a Producer child.'
       : 'You are the isolated Design Skill Producer for one selected Design Project.',
@@ -964,9 +966,17 @@ export function producerPrompt(
     readonly reconstruct?: true
     readonly reconstructionSourceRoot?: string
   } | undefined,
+  snapshot?: Pick<DesignExecutionPin, 'projectId' | 'stateRevision'>,
 ): string {
+  const projectSnapshot = snapshot === undefined ? [] : [
+    '<design_project_snapshot>',
+    JSON.stringify({ project: snapshot.projectId, ...(snapshot.stateRevision === DESIGN_FILES_UNBORN_REVISION ? {} : { checkpoint: snapshot.stateRevision }) }),
+    '</design_project_snapshot>',
+    'These Host-bound values identify this invocation\'s project and committed read snapshot for design_git_read. They are read context, not an authorization token. Use the working copy for current edits. If no checkpoint is supplied, no committed snapshot exists yet; do not invent a commit.',
+  ]
   if (mode === 'resume') {
     return [
+      ...projectSnapshot,
       input?.reconstruct === true
         ? `Resume fact extraction for ${skill.name}. Inspect the current Design Files and finish the assigned source restoration using the output contract, not the forward-design workflow. Validate, repair, and settle through design_publish.`
         : `Resume ${skill.name} after the user accepted its current manifest handoff. Inspect the current Design Files, complete the remaining Skill Body work, validate, repair as needed, and settle through design_publish.`,
@@ -983,6 +993,7 @@ export function producerPrompt(
   }
   return [
     `Engage Design skill ${skill.name}.`,
+    ...projectSnapshot,
     ...input?.currentUserInput?.length ? [
       'The following JSON array preserves this turn’s direct human text and native question answers in arrival order. In question-answer objects, question context is Agent-authored; selected and custom are the user’s actual answer, with custom text verbatim. Later answers and steering can revise earlier requests; interpret the complete sequence. The caller task plan is the Agent’s interpretation, not the user’s own words. For this Bundle, preserve the user’s requested outcomes and constraints; do not narrow or reinterpret them from the plan. Check current Design Files for saved facts, revising them when the user requests it. Requirements for other Bundles are coordination context only: edit only the current Bundle and report remaining owner work.',
       '<current_user_request>',
@@ -1346,8 +1357,9 @@ function createProducerPort(input: {
             request.input?.reconstruct === true,
             input.kit.resources,
             input.designFilesRoot,
+            input.kit,
           ),
-          prompt: producerPrompt(request.mode, request.skill, request.input),
+          prompt: producerPrompt(request.mode, request.skill, request.input, request.pin),
           handoff: request.skill.execution.handoff,
           signal: request.signal,
           allowedInheritedTools: evidenceTools.allowed,
@@ -1410,16 +1422,18 @@ function createProducerPort(input: {
           }
           const auditOutcome = request.signal.aborted ? 'cancelled' as const : 'failed' as const
           const outcome = auditOutcome
+          const failureDiagnostics = Object.freeze([...(producerFailureDiagnostics ?? [failure])])
           let auditDiagnostic: string | undefined
           const stateRevision = await input.store.auditInvocation(request.skill.name, {
             eventId: String(request.pin.invocationId),
             outcome: auditOutcome,
+            diagnostics: failureDiagnostics,
           }).then(result => result.commit, (auditError: unknown) => {
             auditDiagnostic = `Git audit failed: ${diagnostic(auditError)}`
             return input.store.head().then(head => head ?? request.pin.stateRevision, () => request.pin.stateRevision)
           })
           const diagnostics = Object.freeze([
-            ...(producerFailureDiagnostics ?? [failure]),
+            ...failureDiagnostics,
             ...(auditDiagnostic === undefined ? [] : [auditDiagnostic]),
           ])
           return Object.freeze({ kind: outcome, stateRevision, diagnostics })
@@ -1455,6 +1469,7 @@ function createController(
   const bridge = createMainBundleBridge(createDshProducerSkillAgentRuntime())
   const runtime = bridge.runtime
   const controller: RunDesignSkillPort = {
+    observeForegroundExecution: (agent, inputs) => host.design.observeForegroundExecution(agent, inputs),
     async claimAdvisoryActionExecution(request) {
       request.signal.throwIfAborted()
       const kit = host.design.requireKitForAgent(request.agent)

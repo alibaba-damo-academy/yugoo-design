@@ -160,6 +160,9 @@ with a responsibility. Other dimensions are optional; notes are always optional.
 
 ### Optional shared-resource identities
 
+When these resources or a model connection are in scope, use the
+[model and knowledge guide](model-and-knowledge-guide.md) for design and revision.
+
 Root `model_sources` is an optional stable-key map of closed records with required
 `id/name` and optional `description/model_connection/integration_ref/notes`.
 `model_connection` is `runtime | existing | other` with the same product-intent meaning

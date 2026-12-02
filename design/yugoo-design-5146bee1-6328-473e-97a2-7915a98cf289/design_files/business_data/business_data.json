@@ -4,7 +4,7 @@
     "BO-001": {
       "id": "BO-001",
       "name": "设计项目",
-      "description": "一个产品设计的长期资料单位，有稳定身份、自己的定义与版本历史；不是某一Host会话。",
+      "description": "围绕一个产品持续推敲的共同设计资料：保留目标、方案、人的取舍及版本，支持换对话后继续同一个产品。项目有稳定身份，不等于某个Host会话。",
       "fields": {
         "identity": {
           "id": "identity",
@@ -48,12 +48,12 @@
     "BO-002": {
       "id": "BO-002",
       "name": "项目设计定义",
-      "description": "项目自己的Kit及Bundle方法、schema、Panel、校验和资源，是当前项目解释设计的依据。",
+      "description": "这个项目采用的专业方法、信息表达与成果约定，决定用哪些设计切片帮助人理解和改写方案；完整Kit/Bundle定义随项目保留。",
       "fields": {
         "method": {
           "id": "method",
           "name": "领域方法",
-          "meaning": "支持当前设计任务的思考方法与产出责任。",
+          "meaning": "这套领域知识帮助谁作什么判断、怎样从资料形成方案、哪些结果需要人的回应；保留Mindset运行语义与Bundle领域责任的区分。",
           "value_type": "long_text",
           "requirement": "optional",
           "required_when": "",
@@ -63,7 +63,7 @@
         "contract": {
           "id": "contract",
           "name": "内容契约",
-          "meaning": "规范数据和产物的结构及校验语义。",
+          "meaning": "某项设计应表达哪些产品信息、怎样在面板中改写，以及成果与必要校验的约定；实际结构由项目自己的schema与Panel定义解释。",
           "value_type": "long_text",
           "requirement": "optional",
           "required_when": "",
@@ -92,12 +92,12 @@
     "BO-003": {
       "id": "BO-003",
       "name": "规范设计记录",
-      "description": "由所属Bundle管理、用户可理解和改写的产品事实，例如功能、规则、页面或数据对象。",
+      "description": "产品经理与Agent围绕同一对象持续修改的产品事实，例如功能、规则、页面或数据对象；人的已保存改写是后续讨论和关联修订的依据。",
       "fields": {
         "content": {
           "id": "content",
           "name": "设计内容",
-          "meaning": "当前记录真正表达的产品含义。",
+          "meaning": "表达方案中的对象、行为、条件、结果或关系，让产品经理能判断是否符合需要，并准确改写。",
           "value_type": "long_text",
           "requirement": "always",
           "required_when": "",
@@ -107,7 +107,7 @@
         "notes": {
           "id": "notes",
           "name": "备注",
-          "meaning": "补充依据、理由、未决点和必要限制；不是新增的通用疑问集合。",
+          "meaning": "保留取舍理由、依据、未决点及限制，帮助以后重新判断；已知事实、未确认提案与待核实内容保持可辨，不把新生成或源码已改冒充人的确认。",
           "value_type": "long_text",
           "requirement": "optional",
           "required_when": "",
@@ -150,7 +150,7 @@
         "meaning": {
           "id": "meaning",
           "name": "表达目的",
-          "meaning": "该产物帮助用户判断什么，与哪项设计有关。",
+          "meaning": "说明这份流程图、页面、报告或媒体帮助判断哪个设计问题，以及反馈应回到哪项原设计。",
           "value_type": "long_text",
           "requirement": "optional",
           "required_when": "",
@@ -169,7 +169,7 @@
     "BO-005": {
       "id": "BO-005",
       "name": "设计版本",
-      "description": "已保存设计的可识别状态，支持比较变化、恢复和判断引用是否过期。",
+      "description": "一次已保存方案的可识别状态，让人比较修改前后、回查当时的决定和依据，并恢复需要继续推敲的内容。",
       "fields": {
         "identity": {
           "id": "identity",
@@ -207,7 +207,7 @@
         "finding": {
           "id": "finding",
           "name": "问题与依据",
-          "meaning": "指出具体不一致、可能遗漏或意图偏移，并保留来源范围。",
+          "meaning": "用产品情境说明哪项约定可能冲突、缺什么依据或哪个取舍未明，解释影响并保留原始来源。",
           "value_type": "long_text",
           "requirement": "always",
           "required_when": "",
@@ -217,7 +217,7 @@
         "proposal": {
           "id": "proposal",
           "name": "建议处理",
-          "meaning": "可供用户判断的修订方向，不代表已执行。",
+          "meaning": "供产品经理比较、改写、接受、拒绝或延后的处理方向；决定处理不等于相关设计已修订。",
           "value_type": "long_text",
           "requirement": "optional",
           "required_when": "",
@@ -238,7 +238,7 @@
         "deferred": {
           "id": "deferred",
           "name": "已延后",
-          "meaning": "用户选择暂不处理，理由和上下文仍有用。"
+          "meaning": "用户选择暂不处理，问题仍未解决；原理由和上下文保留，直到用户明确重新考虑或有实质相关新证据才重提，无关设计修改与版本递增不自动改变该决定。"
         },
         "accepted": {
           "id": "accepted",
@@ -261,7 +261,7 @@
     "BO-007": {
       "id": "BO-007",
       "name": "建议处理决定",
-      "description": "用户对某一建议作出的接受、拒绝或延后决定，独立于后台任务状态。",
+      "description": "产品经理对某一建议的接受、拒绝或延后选择及当时依据；用于后续协作尊重真实取舍，与后台运行状态分开。",
       "fields": {
         "decision": {
           "id": "decision",
@@ -294,7 +294,7 @@
     "BO-008": {
       "id": "BO-008",
       "name": "构思评估",
-      "description": "针对特定设计版本的U/S/T结果与理由，不是另一份产品事实或审批。",
+      "description": "针对特定设计版本和当前目标的U/S/T判断及理由，帮助人找出尚未说清、结构不连贯或无法检查的地方；不替代产品事实、人的决定或审批。",
       "fields": {
         "dimensions": {
           "id": "dimensions",
@@ -327,7 +327,7 @@
     "BO-009": {
       "id": "BO-009",
       "name": "设计知识关系",
-      "description": "项目知识归档中保留的来源关联、提议和已记录决定；与原生事实及派生视图区分。 中立归档archive必须随项目携带，包含人的关系、提议和决定；Ladybug数据库与向量缓存可重建。结构恢复依赖DesignFiles加archive，单靠原生文件不能还原全部人的处置；语义重建依赖实际模型能力。",
+      "description": "把不同设计及其依据联系起来的关系、提议和人的决定，帮助查看一个改动影响哪里；原始事实与派生观察保持可辨。项目中立归档必须保留，不能仅靠原设计重建人的所有处置；本机Ladybug数据库与向量索引可重建，语义重建仍需实际模型能力。",
       "fields": {
         "meaning": {
           "id": "meaning",
@@ -367,6 +367,141 @@
       ],
       "states": {},
       "state_order": []
+    },
+    "BO-010": {
+      "id": "BO-010",
+      "name": "项目回访约定",
+      "description": "产品经理明确约定以后再推敲的事项，保留原意、依据和回访条件，方便继续同一产品时兑现约定；与未答问题、后台建议和执行状态分开。",
+      "fields": {
+        "intent": {
+          "id": "intent",
+          "name": "约定事项",
+          "meaning": "由用户明确提出或确认的具体事项与原意；Agent据实际表达记录，不从空字段生成。",
+          "value_type": "long_text",
+          "requirement": "always",
+          "required_when": "",
+          "example": "",
+          "options": []
+        },
+        "notes": {
+          "id": "notes",
+          "name": "备注",
+          "meaning": "说明真实来源、关联记录、何时回访及必要限制；已在来源中可读的信息不要求用户重复填写。",
+          "value_type": "long_text",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        }
+      },
+      "field_order": [
+        "intent",
+        "notes"
+      ],
+      "states": {
+        "open": {
+          "id": "open",
+          "name": "尚未解决",
+          "meaning": "保留用户真实约定，不等同已接受某条建议或已开始执行。"
+        },
+        "resolved": {
+          "id": "resolved",
+          "name": "已解决",
+          "meaning": "仅在对应事项实际解决后记录结果，不批量结清其他待办。"
+        }
+      },
+      "state_order": [
+        "open",
+        "resolved"
+      ]
+    },
+    "BO-011": {
+      "id": "BO-011",
+      "name": "内容库设计套件（Kit）",
+      "description": "方法作者在Studio独立查看、编辑和分享的一套领域立场与专业工具组合。来源docs/wiki/usage.md与packages/studio/README.md。它是内容库当前源，不是BO-002项目自有定义；新项目采用时取得完整定义，之后项目不随库静默变化。",
+      "fields": {
+        "name": {
+          "id": "name",
+          "name": "展示名称",
+          "meaning": "作者用来辨认和选择该内容的名称；重命名不改变它的原身份。",
+          "value_type": "text",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        },
+        "purpose": {
+          "id": "purpose",
+          "name": "专业用途",
+          "meaning": "说明这套领域方法帮助哪类人作什么判断；Mindset与挂载组合由完整源内容表达，不能仅凭名称推断能力。",
+          "value_type": "long_text",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        },
+        "files": {
+          "id": "files",
+          "name": "完整源内容",
+          "meaning": "作者在原始文件中维护、保存、预览和分享的完整内容及资源；未完成内容可保存，具体执行或预览再指出所需缺项。方法、备注和已有许可证保留在所属源文件，不另造平行说明表。",
+          "value_type": "file",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        }
+      },
+      "field_order": [
+        "name",
+        "purpose",
+        "files"
+      ],
+      "states": {},
+      "state_order": []
+    },
+    "BO-012": {
+      "id": "BO-012",
+      "name": "内容库设计技能包（Bundle）",
+      "description": "方法作者独立维护的一项专业设计能力：方法、结果契约、校验、面板及资源共同表达怎样帮助人完成这项工作。可被多个Kit挂载；当前保存内容归这一Bundle身份。需要独立定制时复制成新身份，不与项目内同名副本混为一体。来源docs/wiki/usage.md“查看套件与技能包”“编辑与独立定制”。",
+      "fields": {
+        "name": {
+          "id": "name",
+          "name": "展示名称",
+          "meaning": "作者用来辨认和选择该内容的名称；重命名不改变它的原身份。",
+          "value_type": "text",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        },
+        "purpose": {
+          "id": "purpose",
+          "name": "专业用途",
+          "meaning": "说明这一能力帮助谁处理什么设计问题、形成什么可判断和改写的结果；来源SKILL.md的方法与描述，不把一个面板字段自动当作独立业务需要。",
+          "value_type": "long_text",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        },
+        "files": {
+          "id": "files",
+          "name": "完整源内容",
+          "meaning": "作者在原始文件中维护、保存、预览和分享的完整内容及资源；未完成内容可保存，具体执行或预览再指出所需缺项。方法、备注和已有许可证保留在所属源文件，不另造平行说明表。",
+          "value_type": "file",
+          "requirement": "optional",
+          "required_when": "",
+          "example": "",
+          "options": []
+        }
+      },
+      "field_order": [
+        "name",
+        "purpose",
+        "files"
+      ],
+      "states": {},
+      "state_order": []
     }
   },
   "object_order": [
@@ -378,7 +513,10 @@
     "BO-006",
     "BO-007",
     "BO-008",
-    "BO-009"
+    "BO-009",
+    "BO-010",
+    "BO-011",
+    "BO-012"
   ],
   "relations": {
     "REL-001": {
@@ -444,6 +582,30 @@
       "source": "BO-009",
       "target": "BO-003",
       "description": "知识关系能回到原始事实核查；数量在没有明确证据时不猜。"
+    },
+    "REL-009": {
+      "id": "REL-009",
+      "kind": "association",
+      "name": "保留明确回访约定",
+      "source": "BO-001",
+      "target": "BO-010",
+      "description": "约定随所选项目保存，保留其实际来源及回访条件；更换原生对话不等于事项已解决。"
+    },
+    "REL-010": {
+      "id": "REL-010",
+      "kind": "association",
+      "name": "按身份挂载专业能力",
+      "source": "BO-011",
+      "target": "BO-012",
+      "description": "库内Kit引用所选Bundle身份的当前保存内容；一个Bundle可被多个Kit引用。复制Kit保留这些引用；复制Bundle并调整挂载后才能独立定制。数量上限不作无依据假设。"
+    },
+    "REL-011": {
+      "id": "REL-011",
+      "kind": "association",
+      "name": "采用为项目自有完整定义",
+      "source": "BO-011",
+      "target": "BO-002",
+      "description": "项目采用时取得套件、所挂载Bundle及资源的完整定义与来源。此后项目按自己的文件维护；库内修改与项目内修改各有所有者，后续对比采用由用户和Agent明确处理。来源BR-002、F-002/F-011。"
     }
   }
 }

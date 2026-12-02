@@ -21,7 +21,8 @@ export default defineConfig({
   dts: false, clean: true, deps: { alwaysBundle: [/.*/], onlyBundle: false },
   failOnWarn: true,
   hooks: normalBuildModuleEvidence('web'),
-  inputOptions: { resolve: { conditionNames: ['import', 'browser', 'default'] } },
+  // Let the resolver select import or require per dependency edge, including CJS helpers.
+  inputOptions: { resolve: { conditionNames: ['browser', 'default'] } },
   alias: {
     'dsh-design-panel/client-api': new URL('../panel/src/client-api.ts', import.meta.url).pathname,
     'dsh-design-panel/sample-preview': new URL('../panel/src/sample-preview.tsx', import.meta.url).pathname,

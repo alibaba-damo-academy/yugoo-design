@@ -11,5 +11,6 @@
   "rounds": "Question rounds",
   "roundTitle": "Round title",
   "roundDescription": "Round description",
-  "appBasics": "App basics"
+  "appBasics": "App basics",
+  "parentRound": "Parent topic"
 }

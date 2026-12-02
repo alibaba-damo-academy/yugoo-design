@@ -21,7 +21,8 @@ const hooks = registerHooks({ resolve(specifier, context, next) {
 const virtualConsole = new VirtualConsole()
 virtualConsole.on('jsdomError', error => { if (error.type !== 'css parsing') throw error })
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://studio.test/', virtualConsole, pretendToBeVisual: true })
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'MutationObserver', 'requestAnimationFrame', 'MessageChannel']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+window.HTMLElement.prototype.scrollTo = function ({ top }) { this.scrollTop = top }
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })

@@ -1,6 +1,9 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFile } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
+import { promisify } from 'node:util'
+const execFileAsync=promisify(execFile)
 import { join, resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
@@ -29,7 +32,7 @@ test('source MCP schemas explain native binding identities and Knowledge query f
     assert.match(properties.runId.description, /WorkBuddy: agent-/)
     assert.match(properties.runId.description, /Never a custom task name/)
     assert.match(properties.parentRunId.description, /real Producer parent ID/)
-    assert.match(properties.transcriptPath.description, /Exact child transcript path, never the parent\/main transcript/)
+    assert.match(properties.transcriptPath.description, /Exact Host-supplied child history locator, never the parent\/main path/)
     assert.match(properties.taskPath.description, /Qoder or QwenWork only/)
     assert.match(properties.taskPath.description, /Omit for WorkBuddy/)
     for (const field of ['launchCallId', 'agentPath']) {
@@ -37,6 +40,10 @@ test('source MCP schemas explain native binding identities and Knowledge query f
       assert.match(properties[field].description, /Other hosts must omit this/)
       assert.match(properties[field].description, /actual native child runId/)
     }
+    const reader=tools.find(tool=>tool.name==='design_read_review')
+    assert.deepEqual(reader.inputSchema.properties.view.enum,['full','status'])
+    assert.ok(!reader.inputSchema.required.includes('view'))
+    assert.match(reader.description,/Status alone is not proof/)
     const reviewProperties = tools.find(tool => tool.name === 'design_bind_review').inputSchema.properties.nativeRun.properties
     for (const field of ['runId', 'parentRunId', 'transcriptPath', 'taskPath', 'launchCallId', 'agentPath']) {
       assert.equal(reviewProperties[field].description, properties[field].description)
@@ -132,4 +139,33 @@ test('packaged stdio MCP exposes explicit tools and preserves existing per-proje
     assert.ok(!JSON.stringify(bad).includes(secret))
     assert.equal(f.messages.length + other.messages.length, 0)
   } finally { await client.close(); await transport.close(); await f.close(); await other.close() }
+})
+
+test('compact normal-build MCP and CLI preserve exact status projection', async () => {
+  const f=await fixture(),other=await fixture()
+  const client=new Client({name:'compact-review-contract',version:'1'})
+  const transport=new StdioClientTransport({command:process.execPath,args:[resolve('packages/companion/dist-server/design.mjs'),'mcp'],stderr:'pipe'})
+  const call=(name,params={},connection=f.server.connectionPath)=>client.callTool({name,arguments:{connection,...params}})
+  try {
+    await client.connect(transport)
+    const tools=(await client.listTools()).tools,reader=tools.find(tool=>tool.name==='design_read_review')
+    assert.deepEqual(reader.inputSchema.properties.view.enum,['full','status'])
+    assert.ok(!reader.inputSchema.required.includes('view'))
+    const batch=JSON.parse((await call('design_prepare_reviews',{profiles:['grounding']})).content[0].text)
+    const reviewId=batch.requests[0].reviewId
+    const full=JSON.parse((await call('design_read_review',{reviewId})).content[0].text)
+    assert.ok(full.prompt && full.schema && full.input.pins.length)
+    assert.match(full.prompt,/existing Common bridge CLI fallback/)
+    const compact=JSON.parse((await call('design_read_review',{reviewId,view:'status'})).content[0].text)
+    assert.equal(compact.view,'status');assert.equal(compact.nativeRun,null)
+    assert.deepEqual(compact.pins,full.input.pins);assert.deepEqual(compact.revision,full.revision)
+    assert.equal(compact.prompt,undefined);assert.equal(compact.schema,undefined);assert.equal(compact.input,undefined)
+    assert.deepEqual(JSON.parse((await call('design_read_review',{reviewId,view:'full'})).content[0].text),full)
+    for(const params of [{reviewId,view:'invalid'},{reviewId:'unknown',view:'status'}])assert.equal((await call('design_read_review',params)).isError,true)
+    assert.equal((await call('design_read_review',{reviewId,view:'status'},other.server.connectionPath)).isError,true)
+    const cliRequest=join(f.root,'compact-status-request.json')
+    await writeFile(cliRequest,JSON.stringify({method:'readReview',params:{reviewId,view:'status'}}))
+    const cli=await execFileAsync(process.execPath,[resolve('packages/companion/dist-server/design.mjs'),'call','--connection',f.server.connectionPath,'--request',cliRequest])
+    assert.deepEqual(JSON.parse(cli.stdout),compact,'normal built CLI preserves the explicit compact response')
+  } finally {await client.close();await transport.close();await f.close();await other.close()}
 })

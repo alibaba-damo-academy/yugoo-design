@@ -1,6 +1,7 @@
 /** Strict JSON projections for an explicitly enabled, native-parent-scoped service. */
 import { z } from 'zod'
 import { STUDIO_ARCHIVE_MAX_JSON_BYTES } from 'dsh-design-studio/types'
+import type { LocalContentIdentity, LocalKitBaseline, LocalKitClosure, LocalKitFreshness } from 'dsh-design-core'
 import type { InvocationDescriptor } from '@deepseek-ai/dsh-typert-protocol'
 import type { StudioInstanceCandidate, StudioInstanceChangeReceipt, StudioPanelPreviewResult, StudioDiagnostic, StudioContentArchive } from 'dsh-design-studio'
 import { STUDIO_PANEL_PREVIEW_SCHEMA as preview } from './typert.remote-client.ts'
@@ -25,12 +26,28 @@ const choice = pin.extend({
 const readiness = z.object({ ready: z.boolean(), diagnostics: z.array(z.object({
   code: text, message: text, path: text.optional(), severity: z.enum(['error', 'warning']).optional(),
 }).strict()) }).strict()
+const capturedIdentity = pin.extend({
+  revision: identity, definitionHash: identity.optional(), sourceId: identity.optional(),
+} satisfies Record<Exclude<keyof LocalContentIdentity, 'name' | 'version'>, z.ZodType>).strict()
+const sourceClosure = z.object({
+  kit: capturedIdentity.optional(), bundle: capturedIdentity.optional(),
+  bundles: z.array(capturedIdentity.extend({ bindingKey: identity.optional() }).strict()).optional(),
+} satisfies Record<keyof LocalKitClosure, z.ZodType>).strict()
+const baseline = sourceClosure.extend({
+  origin: z.enum(['installed', 'imported', 'project', 'blank']), capturedAt: text, snapshot: identity,
+} satisfies Record<Exclude<keyof LocalKitBaseline, keyof LocalKitClosure>, z.ZodType>).strict()
+const freshness = z.object({
+  state: z.enum(['fresh', 'update-available', 'diverged', 'unverified', 'orphaned']),
+  changedBundles: z.array(text),
+  available: sourceClosure.optional(),
+  error: text.optional(),
+} satisfies Record<keyof LocalKitFreshness, z.ZodType>).strict()
 
 /** Preserve the existing S2 projection, including its retained source and migration context. */
 const instance = z.object({
   id: identity, revision, recordVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   kind: z.enum(['kit', 'bundle']), title, source, kit: pin.optional(), bundle: pin.optional(),
-  runtimeName: identity.optional(), sourceId: identity.optional(), baseSnapshot: identity,
+  runtimeName: identity.optional(), sourceId: identity.optional(), baseSnapshot: identity, baseline: baseline.optional(),
   mounts: z.array(mount.extend({ display: z.object({
     title: title.optional(), description: text.optional(), displayDescription: title.optional(),
   }).strict().optional() }).strict()), createdAt: text.optional(), deletedAt: text.optional(), bundlePath: text.optional(),
@@ -42,6 +59,7 @@ const instance = z.object({
   files: z.array(z.object({ path: text, bytes: revision, editable: z.boolean() }).strict()).optional(),
   availableBundles: z.array(choice).optional(),
   readiness: readiness.optional(),
+  freshness: freshness.optional(),
 } satisfies Record<keyof StudioInstanceDescription, z.ZodType>).strict()
 
 const diagnostic = z.object({

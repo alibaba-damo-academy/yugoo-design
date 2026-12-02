@@ -31,6 +31,7 @@ import {
   panelStore,
   resetPanelStore,
   revertAll,
+  moveTab,
   selectTab,
   setSaving,
   settleSavedDraft,
@@ -50,9 +51,13 @@ import {
   type SkillCatalogResponse,
 } from './ported/design/skillCatalog.ts'
 import { DslPanel } from './panels/dsl-panel.tsx'
+import { ownerWriteIssue } from './owner-eligibility.ts'
+import { createRelatedOwnerPort } from '../related-record-state.ts'
+import type { RelatedOwnerPort } from '../related-record-state.ts'
 import { createPanelSaveBarrier } from '../panel-save-barrier.ts'
 import {
   panelPresentation,
+  panelNavigation,
   panelScrollOwner,
   prepareNativePanelSave,
   type NativePanelSaveArtifact,
@@ -63,6 +68,7 @@ import type { BinaryArtifactRead } from './panels/shared.ts'
 import { DesignPanelSurface } from './design-panel-surface.tsx'
 import { ExperiencePanel } from './experience-panel.tsx'
 import { GraphPanel } from './graph-panel.tsx'
+import { BundleExecutionNotice } from './bundle-execution-notice.tsx'
 import { PanelSaveError } from './panel-save-error.tsx'
 import { PanelContentState } from '../panel-content-state.tsx'
 import { Button } from './ported/ui/button.tsx'
@@ -101,7 +107,9 @@ export interface DesignRuntime {
   requestAutoPanel?: (sessionId: string, skill: string) => Promise<void>
   readArtifact: (sessionId: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios') => Promise<{ found: boolean; content: string }>
   readBinaryArtifact: (sessionId: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios') => Promise<BinaryArtifactRead>
+  resolveMediaArtifact?: (sessionId: string, relPath: string, stateRevision: string, signal?: AbortSignal) => Promise<{ found: boolean; url?: string; mediaType?: string; byteLength?: number }>
   readExecutionLog: (sessionId: string, executionRef: string, afterSeq?: number, target?: import('./types.ts').DesignArtifactLogTarget) => Promise<DesignExecutionLogRead>
+  readBundleExecutionOutcome?: (sessionId: string, skill: string) => Promise<import('dsh-design-core').DesignBundleExecutionOutcomeRead>
   readArtifactHistory?: (sessionId: string, skill: string) => Promise<readonly import('./types.ts').DesignArtifactHistoryEntry[]>
   /** Open a main-Agent turn with an explicit host-generated instruction. */
   sendPrompt: (sessionId: string, text: string, requestId?: string,
@@ -136,32 +144,10 @@ function tabLabel(manifest: { title?: { zh?: string; en?: string }; name?: strin
   return (currentLanguage() === 'zh_CN' ? title?.zh ?? title?.en : title?.en ?? title?.zh) ?? manifest?.name ?? skill
 }
 
-function hasActiveExecution(
-  attempts: DesignPanelWorkspaceRead['executionAttempts'],
-  skill: string,
-): boolean {
-  const newest = [...attempts].filter(attempt => attempt.skill === skill)
-    .sort((left, right) => right.sequence - left.sequence)[0]
-  if (newest === undefined) return false
-  const latest = new Map<string, DesignPanelWorkspaceRead['executionAttempts'][number]>()
-  for (const attempt of attempts) {
-    if (attempt.skill !== skill || attempt.invocationId !== newest.invocationId) continue
-    const current = latest.get(attempt.attemptId)
-    if (current === undefined || current.sequence < attempt.sequence) latest.set(attempt.attemptId, attempt)
-  }
-  const folded = [...latest.values()]
-  const root = folded
-    .filter(attempt => attempt.role === 'producer' && attempt.artifactKind === undefined)
-    .sort((left, right) => right.sequence - left.sequence)[0]
-  if (root !== undefined && root.phase !== 'queued' && root.phase !== 'working') {
-    return folded.some(attempt => attempt.sequence > root.sequence
-      && (attempt.phase === 'queued' || attempt.phase === 'working'))
-  }
-  return folded.some(attempt => attempt.phase === 'queued' || attempt.phase === 'working')
-}
-
 /** One skill panel element bound to its draft and host services. */
 function SkillPanel(props: {
+  navigationOrderScope?: string
+  recordSelections?: import('./panels/shared.ts').RecordSelectionMemory
   skill: string
   panelYaml: string | undefined
   autoPanelYaml?: string
@@ -177,6 +163,7 @@ function SkillPanel(props: {
   artifactFiles?: Readonly<Record<string, string>>
   readArtifact: (relPath: string, revision?: string) => Promise<{ found: boolean; content: string }>
   sourceRevision?: string
+  resolveMediaArtifact?: import('./panels/shared.ts').SkillPanelProps['resolveMediaArtifact']
   readBinaryArtifact: (relPath: string) => Promise<BinaryArtifactRead>
   readExecutionLog: (executionRef: string, afterSeq?: number, target?: import('./types.ts').DesignArtifactLogTarget) => Promise<DesignExecutionLogRead>
   readArtifactHistory?: import('./panels/shared.ts').SkillPanelProps['readArtifactHistory']
@@ -188,6 +175,8 @@ function SkillPanel(props: {
   running?: boolean
   onSaveAndRegenerate?: () => void
   selectPanel: (skill: string) => void
+  relatedOwners?: RelatedOwnerPort
+  beforeNavigate?: (navigate: () => void) => void
   panelData?: (panelType: string, sectionId: string) => Record<string, Record<string, unknown>>
   readOnly: boolean
 }): ReactElement {
@@ -199,12 +188,15 @@ function SkillPanel(props: {
   const registerBeforeSave = useCallback((flush: () => Promise<void>, discard?: () => void) => props.registerBeforeSave(props.skill, flush, discard), [props.registerBeforeSave, props.skill])
   const common = {
     draft: props.draft,
+    navigationOrderScope: props.navigationOrderScope,
+    recordSelections: props.recordSelections,
     onChange,
     originalState: props.originalState,
     artifactFiles: props.artifactFiles,
     readArtifact: props.readArtifact,
     sourceRevision: props.sourceRevision,
     readBinaryArtifact: props.readBinaryArtifact,
+    resolveMediaArtifact: props.resolveMediaArtifact,
     readExecutionLog: props.readExecutionLog,
     readArtifactHistory: props.readArtifactHistory,
     executionAttempts: props.executionAttempts,
@@ -213,14 +205,14 @@ function SkillPanel(props: {
   }
   let content: ReactElement
   if (props.presentation.mode === 'declarative') {
-    content = <DslPanel {...common} sendPrompt={props.sendPrompt} running={props.running} onSaveAndContinue={props.onSaveAndRegenerate} selectPanel={props.selectPanel} locale={currentLanguage()} skill={props.skill} panelYaml={props.panelYaml} panelData={props.panelData} readOnly={editorReadOnly} />
+    content = <DslPanel {...common} sendPrompt={props.sendPrompt} running={props.running} onSaveAndContinue={props.onSaveAndRegenerate} selectPanel={props.selectPanel} locale={currentLanguage()} skill={props.skill} panelYaml={props.panelYaml} panelData={props.panelData} relatedOwners={props.relatedOwners} beforeNavigate={props.beforeNavigate} readOnly={editorReadOnly} />
   } else if (props.presentation.mode === 'auto') {
     if (props.autoPanelYaml !== undefined) {
       content = <div className='dsh-design-auto-surface'>
         <AutoPanelNotice locale={currentLanguage()} origin={props.autoPanelDefinition?.origin}
           sourceChanged={props.autoPanelDefinition?.sourceChanged} readOnly={editorReadOnly}
           retaining={props.retaining} onRetain={props.onRetainAutoPanel} generation={props.autoPanelState} />
-        <DslPanel {...common} locale={currentLanguage()} skill={props.skill} panelYaml={props.autoPanelYaml} panelData={props.panelData} readOnly={editorReadOnly} allowAttachments={false} />
+        <DslPanel {...common} locale={currentLanguage()} skill={props.skill} panelYaml={props.autoPanelYaml} panelData={props.panelData} beforeNavigate={props.beforeNavigate} readOnly={editorReadOnly} allowAttachments={false} />
       </div>
     } else {
       const source = props.originalState === undefined ? props.draft : props.originalState
@@ -295,6 +287,7 @@ function SkillPanel(props: {
  * @returns tabs bar + feature popover + active panel + action bar (metadata + save/retract).
  */
 export interface DesignWorkspaceControls {
+  readonly selectPanel?: (skill: string) => void
   readonly dirty: boolean
   readonly saving: boolean
   readonly saveDisabled: boolean
@@ -314,6 +307,11 @@ export function DesignWorkspace(props: {
   projectId: string | null
   checkpoint: string | null
   worktreeRevision: string | null
+  displayRevision?: string
+  artifactVersions?: Readonly<Record<string, string>>
+  resourceErrors?: Readonly<Record<string, string>>
+  evidenceVerification?: 'pending' | 'ready' | 'unavailable'
+  evidenceVerificationError?: string
   artifactFiles?: Readonly<Record<string, string>>
   autoPanelManifests?: DesignPanelWorkspaceRead['autoPanelManifests']
   autoPanelDefinitions?: DesignPanelWorkspaceRead['autoPanelDefinitions']
@@ -354,13 +352,22 @@ export function DesignWorkspace(props: {
   // revision reads. Keep the live selector stable while sibling files change;
   // otherwise every poll recreates the reader and aborts in-flight artifact
   // hydration for diagrams that have already landed.
-  const readableRevision = worktreeRevision === null ? checkpoint : 'worktree:live'
+  const readableRevision = worktreeRevision === null && !props.displayRevision ? checkpoint : 'worktree:live'
   const writable = access.writable
+  const ownerAccess = useRef({ writable, executionAttempts, active: props.activeMainBundles })
+  ownerAccess.current = { writable, executionAttempts, active: props.activeMainBundles }
+  const assertOwnerWrite = useCallback((skill: string) => {
+    const live = ownerAccess.current
+    const issue = ownerWriteIssue(live.writable, live.executionAttempts, live.active, skill)
+    if (issue) throw Error(issue)
+  }, [])
+
   const panelOnly = props.presentation === 'panel-only'
   const store = useSyncExternalStore(panelStore.subscribe, panelStore.getSnapshot)
   const saveBarrier = useMemo(() => createPanelSaveBarrier(), [sessionId, projectId, projectPath, runtime])
   const saveAdmission = useMemo(() => ({ busy: false }), [saveBarrier])
   const pendingEditorInput = useSyncExternalStore(saveBarrier.subscribe, saveBarrier.hasPendingChanges)
+  const pendingOwnerKeys = useSyncExternalStore(saveBarrier.subscribe, () => [...saveBarrier.pendingSkills()].sort().join('\0'))
   const activeSaveBarrier = useRef(saveBarrier)
   activeSaveBarrier.current = saveBarrier
   const saveAccess = useRef({ mounted: true, writable })
@@ -378,6 +385,26 @@ export function DesignWorkspace(props: {
   }, [isCurrentSave])
   const registerBeforeSave = useCallback((skill: string, flush: () => Promise<void>, discard?: () => void) =>
     saveBarrier.register(skill, async () => { assertSaveAccess(); await flush(); assertSaveAccess() }, discard), [saveBarrier, assertSaveAccess])
+  const relatedProjection = useRef(design)
+  relatedProjection.current = design
+  const relatedOwners = useMemo(() => createRelatedOwnerPort({
+    current: isCurrentSave,
+    locked: () => panelStore.getSnapshot().saving,
+    get: owner => {
+      const live = panelStore.getSnapshot()
+      const definition = relatedProjection.current?.[owner]?.panelYaml
+      if (!live.skills.includes(owner) || !definition || panelPresentation(live.manifests[owner]).mode !== 'declarative') return undefined
+      try {
+        const draft = live.drafts[owner]
+        if (!isRecord(draft)) return undefined
+        const access = ownerAccess.current
+        return { manifest: parsePanelManifest(definition), definition, draft: draft as DesignData,
+          unavailable: live.saving ? 'Saving changes…' : ownerWriteIssue(access.writable, access.executionAttempts, access.active, owner), dirty: isDirty(owner, runtime.nativePanels) || saveBarrier.pendingSkills().has(owner) }
+      } catch { return undefined }
+    },
+    write: editDraft,
+    registerBeforeSave,
+  }), [isCurrentSave, registerBeforeSave, runtime.nativePanels])
   const subscribeNativePanels = useCallback(
     (listener: () => void) => runtime.nativePanels.subscribe(listener),
     [runtime.nativePanels],
@@ -395,6 +422,14 @@ export function DesignWorkspace(props: {
   const [pickerOpen, setPickerOpen] = useState(false)
   const [experienceOpen, setExperienceOpen] = useState(false)
   const [graphOpen, setGraphOpen] = useState(false)
+  const recordSelections = useMemo<import('./panels/shared.ts').RecordSelectionMemory>(() => {
+    const selected = new Map<string, { section: string; record: string }>()
+    const key = (owner: string, workspace: string) => JSON.stringify([owner, workspace])
+    return {
+      read: (owner, workspace) => selected.get(key(owner, workspace)),
+      write: (owner, workspace, value) => { selected.set(key(owner, workspace), { ...value }) },
+    }
+  }, [sessionId, projectId, projectPath])
   useEffect(() => { resetPanelStore(projectId === null ? undefined : `${projectPath ?? ''}:${projectId}`) }, [sessionId, projectId, projectPath])
   useEffect(() => {
     const renderedSkills = Object.entries(design ?? {}).filter(([skill, entry]) => {
@@ -405,8 +440,8 @@ export function DesignWorkspace(props: {
         && runtime.nativePanels.get(presentation.renderer) !== undefined
     }).map(([skill]) => skill)
     syncProjection(design, dockOpen && !graphOpen && !experienceOpen && !pickerOpen,
-      runtime.nativePanels, focus?.skill, props.artifactFiles, renderedSkills, saveBarrier.pendingSkills())
-  }, [design, dockOpen, graphOpen, experienceOpen, pickerOpen, focus, nativePanelRevision, runtime.nativePanels, props.artifactFiles, props.autoPanelManifests, saveBarrier, pendingEditorInput])
+      runtime.nativePanels, focus?.skill, props.artifactVersions ?? props.artifactFiles, renderedSkills, saveBarrier.pendingSkills())
+  }, [design, dockOpen, graphOpen, experienceOpen, pickerOpen, focus, nativePanelRevision, runtime.nativePanels, props.artifactVersions, props.artifactFiles, props.autoPanelManifests, saveBarrier, pendingEditorInput])
   const readGraph = useCallback(() => sessionId && runtime.readGraph ? runtime.readGraph(sessionId) : Promise.reject(new Error('Graph unavailable')), [runtime, sessionId, projectId])
   const readKnowledgeStatus = useCallback(() => sessionId && runtime.readKnowledgeStatus ? runtime.readKnowledgeStatus(sessionId) : Promise.resolve(undefined), [runtime, sessionId, projectId])
   const retryKnowledge = useCallback(() => sessionId && runtime.retryKnowledge ? runtime.retryKnowledge(sessionId) : Promise.reject(new Error('Recovery unavailable')), [runtime, sessionId, projectId])
@@ -441,6 +476,10 @@ export function DesignWorkspace(props: {
         }),
     [readableRevision, runtime, sessionId, projectId],
   )
+
+  const resolveMediaArtifact = useMemo(() => runtime.resolveMediaArtifact && sessionId !== undefined && readableRevision !== null
+    ? (path: string, signal?: AbortSignal) => runtime.resolveMediaArtifact!(sessionId, path, readableRevision, signal) : undefined,
+    [runtime, sessionId, readableRevision, projectId])
 
   const readExecutionLog = useCallback(
     (executionRef: string, afterSeq?: number, target?: import('./types.ts').DesignArtifactLogTarget) => sessionId === undefined
@@ -514,11 +553,12 @@ export function DesignWorkspace(props: {
 
   const tabOptions: ITabOption[] = useMemo(() => store.skills.map((skill) => ({
     value: skill,
+    secondary: panelNavigation(store.manifests[skill]) === 'secondary',
     // 灰点 = 人工未保存编辑；new 角标 = agent 离屏更新未读（互斥，灰点优先）。
     label: tabLabel(store.manifests[skill], skill),
-    badge: isDirty(skill, runtime.nativePanels),
+    badge: isDirty(skill, runtime.nativePanels) || pendingOwnerKeys.split('\0').includes(skill),
     unread: !isDirty(skill, runtime.nativePanels) && store.unread[skill] === true,
-  })), [store, nativePanelRevision, runtime.nativePanels, isZh])
+  })), [store, pendingOwnerKeys, nativePanelRevision, runtime.nativePanels, isZh])
 
   const save = useCallback((): void => {
     if (!writable || sessionId === undefined || store.saving || saveAdmission.busy) return
@@ -542,21 +582,25 @@ export function DesignWorkspace(props: {
       const receipts: { eventId: string; commit?: string }[] = []
       for (const skill of dirty) {
         assertSaveAccess()
-        const presentation = panelPresentation(latest.manifests[skill])
+        const ownerState = panelStore.getSnapshot()
+        if (!ownerState.skills.includes(skill)) throw Error('The Bundle is no longer loaded.')
+        if (!isDirty(skill, runtime.nativePanels)) continue
+        assertOwnerWrite(skill)
+        const presentation = panelPresentation(ownerState.manifests[skill])
         if (presentation.mode === 'auto') {
-          const original = latest.draftBases[skill]
+          const original = ownerState.draftBases[skill]
           if (original === undefined) throw new Error('自动面板缺少原始设计文件状态，请刷新后重试。')
-          const state = latest.drafts[skill]
+          const state = ownerState.drafts[skill]
           const eventId = browserRandomUuid()
           const saved = await runtime.savePanel(sessionId, skill, state, { autoBefore: original, definitionRevision: props.autoPanelDefinitions?.[skill]?.definitionRevision }, eventId)
           receipts.push({ eventId, ...saved })
           assertSaveAccess()
           settleSavedDraft(skill, state)
         } else {
-          const prepared = prepareNativePanelSave(presentation, runtime.nativePanels, latest.drafts[skill])
+          const prepared = prepareNativePanelSave(presentation, runtime.nativePanels, ownerState.drafts[skill])
           const eventId = browserRandomUuid()
           const saved = await runtime.savePanel(sessionId, skill, prepared.state,
-            { before: latest.draftBases[skill] ?? null, artifacts: prepared.artifacts ?? [] }, eventId)
+            { before: ownerState.draftBases[skill] ?? null, artifacts: prepared.artifacts ?? [] }, eventId)
           receipts.push({ eventId, ...saved })
           assertSaveAccess()
           settleSavedDraft(skill, prepared.state)
@@ -573,18 +617,9 @@ export function DesignWorkspace(props: {
         () => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false) },
         (failure: unknown) => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false, failure instanceof Error ? failure.message : String(failure)) },
       )
-  }, [isZh, runtime, sessionId, store.saving, writable, saveBarrier, saveAdmission, assertSaveAccess, isCurrentSave, props.autoPanelDefinitions, props.demonstrationSave, demo, sourceDesign])
+  }, [assertOwnerWrite, isZh, runtime, sessionId, store.saving, writable, saveBarrier, saveAdmission, assertSaveAccess, isCurrentSave, props.autoPanelDefinitions, props.demonstrationSave, demo, sourceDesign])
 
   const retract = useCallback(() => { if (!isCurrentSave() || !saveAccess.current.writable) return; saveBarrier.discard(); revertAll() }, [saveBarrier, isCurrentSave])
-  const controls = useMemo<DesignWorkspaceControls>(() => ({
-    dirty: pending, saving: store.saving,
-    saveDisabled: !writable || store.skills.length === 0 || store.saving || sessionId === undefined || !pending,
-    retractDisabled: !writable || store.skills.length === 0 || store.saving || !pending,
-    ...(store.error ? { error: store.error } : {}), save, retract,
-  }), [pending, store.saving, store.skills.length, store.error, writable, sessionId, save, retract])
-  useEffect(() => { props.onControlsChange?.(controls) }, [props.onControlsChange, controls])
-  useEffect(() => () => { props.onControlsChange?.(undefined) }, [props.onControlsChange])
-
   // Driver-owned action host: persist the current rendered skill's draft and
   // issue one exact fresh regeneration request for that skill.
   // No skill names here — the pack's action decides which panel triggers it.
@@ -595,10 +630,12 @@ export function DesignWorkspace(props: {
     void (async () => {
       await saveBarrier.flush(skill)
       assertSaveAccess()
+      assertOwnerWrite(skill)
       setSaving(true)
       const latest = panelStore.getSnapshot()
       const receipts: { eventId: string; commit?: string }[] = []
       if (isDirty(skill, runtime.nativePanels)) {
+        assertOwnerWrite(skill)
         const presentation = panelPresentation(latest.manifests[skill])
         if (presentation.mode === 'auto') {
           const original = latest.draftBases[skill]
@@ -627,7 +664,7 @@ export function DesignWorkspace(props: {
         () => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false) },
         (failure: unknown) => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false, failure instanceof Error ? failure.message : String(failure)) },
       )
-  }, [runtime, sessionId, store.saving, writable, saveBarrier, saveAdmission, assertSaveAccess, isCurrentSave, props.autoPanelDefinitions, props.demonstrationSave, save])
+  }, [assertOwnerWrite, runtime, sessionId, store.saving, writable, saveBarrier, saveAdmission, assertSaveAccess, isCurrentSave, props.autoPanelDefinitions, props.demonstrationSave, save])
 
   const retainPanel = useCallback((skill: string): void => {
     if (props.demonstrationSave) return
@@ -666,8 +703,22 @@ export function DesignWorkspace(props: {
   }, [saveBarrier, isCurrentSave])
   const selectPanel = useCallback((target: string): void => {
     if (!canNavigate(store.skills, target)) return
-    flushBeforeNavigation(() => selectTab(target))
+    flushBeforeNavigation(() => {
+      setPickerOpen(false)
+      setGraphOpen(false)
+      setExperienceOpen(false)
+      selectTab(target)
+    })
   }, [store.skills, flushBeforeNavigation])
+
+  const controls = useMemo<DesignWorkspaceControls>(() => ({
+    selectPanel, dirty: pending, saving: store.saving,
+    saveDisabled: !writable || store.skills.length === 0 || store.saving || sessionId === undefined || !pending,
+    retractDisabled: !writable || store.skills.length === 0 || store.saving || !pending,
+    ...(store.error ? { error: store.error } : {}), save, retract,
+  }), [selectPanel, pending, store.saving, store.skills.length, store.error, writable, sessionId, save, retract])
+  useEffect(() => { props.onControlsChange?.(controls) }, [props.onControlsChange, controls])
+  useEffect(() => () => { props.onControlsChange?.(undefined) }, [props.onControlsChange])
 
   const accessMessage = props.publicationError
           ? (isZh ? `当前项目内容暂时无法读取，已保存的设计数据仍会保留。请检查项目原始定义和文件后重新打开：${props.publicationError}`
@@ -713,7 +764,8 @@ export function DesignWorkspace(props: {
   if (!panelOnly && props.experienceAvailable && experienceOpen) return <PanelLocaleContext.Provider value={isZh ? 'zh-CN' : 'en-US'}><div className='flex h-full min-h-0 flex-col'>
     {projectHeader}
     {accessNotice}
-    <div className='min-h-0 flex-1'><ExperiencePanel key={`${sessionId}:${projectId}`} footerStart={viewSwitcher} experienceFiles={props.experienceFiles} artifactFiles={props.artifactFiles} readArtifact={readExperienceArtifact} readBinaryArtifact={readExperienceBinary} writable={writable && sessionId !== undefined}
+
+    <div className='min-h-0 flex-1'><ExperiencePanel key={`${sessionId}:${projectId}`} footerStart={viewSwitcher} experienceFiles={props.experienceFiles} artifactFiles={props.evidenceVerification && props.evidenceVerification !== 'ready' ? undefined : props.artifactFiles} readArtifact={readExperienceArtifact} readBinaryArtifact={readExperienceBinary} writable={writable && sessionId !== undefined}
       sendPrompt={async text => { if (!writable || sessionId === undefined) throw new Error(isZh ? '当前项目不可写' : 'This project is read-only'); await runtime.sendPrompt(sessionId, text) }} /></div>
   </div></PanelLocaleContext.Provider>
 
@@ -725,6 +777,7 @@ export function DesignWorkspace(props: {
     return (
       <PanelLocaleContext.Provider value={isZh ? 'zh-CN' : 'en-US'}><div className='relative flex h-full min-h-0 flex-col'>
         {projectHeader}
+
         <PanelContentState state={unavailable ? 'unavailable' : 'empty'} kind='panel'
           title={panelText(unavailable ? 'panelUnavailableTitle' : needsKit ? 'panelChooseKitTitle' : 'panelEmptyTitle', locale)}
           message={unavailable ? accessMessage : panelText(needsKit ? 'panelChooseKitDescription' : 'panelEmptyDescription', locale)}>
@@ -746,6 +799,7 @@ export function DesignWorkspace(props: {
                   ...tabOptions,
                   {
                     value: NEW_PANEL_TAB,
+                    fixed: true,
                     label: t.design_new_panel,
                     badge: false,
                     unread: false,
@@ -753,6 +807,7 @@ export function DesignWorkspace(props: {
                 ]
               : tabOptions
           }
+          onReorder={moveTab}
           flashTab={store.flash !== undefined ? { type: store.flash.skill, nonce: store.flash.nonce } : null}
           value={pickerOpen ? NEW_PANEL_TAB : store.active ?? ''}
           onChange={(value) => flushBeforeNavigation(() => {
@@ -768,6 +823,10 @@ export function DesignWorkspace(props: {
         />
       </div>}
       {accessNotice}
+
+      {dockOpen && !pickerOpen && sessionId && projectId && store.active && checkpoint && runtime.readBundleExecutionOutcome &&
+        <BundleExecutionNotice key={JSON.stringify([sessionId, projectId, store.active])}
+          sessionId={sessionId} projectId={projectId} skill={store.active} checkpoint={checkpoint} read={runtime.readBundleExecutionOutcome} />}
       <PanelSaveError error={store.error} hostReportedError={props.hostReportedSaveError} />
       <div
         className='ai relative h-0 min-h-0 flex-1 overflow-hidden'
@@ -800,6 +859,8 @@ export function DesignWorkspace(props: {
               className={`h-full min-h-0 ${scrollOwner === 'workspace' ? 'overflow-y-auto' : 'overflow-hidden'}`}
             >
               <SkillPanel
+                navigationOrderScope={projectId === null ? undefined : `${projectPath ?? ''}:${projectId}`}
+                recordSelections={recordSelections}
                 skill={skill}
                 panelYaml={design?.[skill]?.panelYaml}
                 autoPanelYaml={props.autoPanelManifests?.[skill]}
@@ -812,21 +873,23 @@ export function DesignWorkspace(props: {
                 nativePanels={runtime.nativePanels}
                 draft={store.drafts[skill]}
                 originalState={store.draftBases[skill]}
-                artifactFiles={props.artifactFiles}
+                artifactFiles={props.artifactVersions ?? props.artifactFiles}
                 readArtifact={readArtifact}
                 sourceRevision={checkpoint ?? undefined}
                 readBinaryArtifact={readBinaryArtifact}
+                resolveMediaArtifact={resolveMediaArtifact}
                 readExecutionLog={readExecutionLog}
                 readArtifactHistory={runtime.readArtifactHistory === undefined ? undefined : readArtifactHistory}
                 executionAttempts={executionAttempts.filter(attempt => attempt.skill === skill)}
                 artifactActivities={props.artifactActivities?.filter(activity => activity.skill === skill)}
                 registerBeforeSave={registerBeforeSave}
                 sendPrompt={sendPrompt}
-                running={hasActiveExecution(executionAttempts, skill)
-                  || props.activeMainBundles?.some(bundle => bundle.skill === skill) === true}
+                running={ownerWriteIssue(writable, executionAttempts, props.activeMainBundles, skill) !== undefined}
                 onSaveAndRegenerate={() => saveSkillAndContinue(skill)}
                 selectPanel={selectPanel}
                 panelData={panelData}
+                relatedOwners={relatedOwners}
+                beforeNavigate={flushBeforeNavigation}
                 readOnly={!writable || store.saving || (presentation.mode === 'auto' && props.autoPanelManifests?.[skill] === undefined)}
               />
             </div>

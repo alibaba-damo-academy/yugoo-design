@@ -1,21 +1,19 @@
+import { recentHumanContext, activeDesignWork, dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
+import { advisoryEvidenceReuseEnabled } from './advisory-evidence-reuse.ts'
 /** Configurable DSH scheduler for independent background Design advisory profiles. */
 import type { Context } from '@deepseek-ai/cordis'
 import { randomUUID } from 'node:crypto'
 import { renderAdvisoryReviewMemory } from './advisory-review-memory.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { designSessionEvents } from './dsh-session-events.ts'
 import { designLiveConfigField, installDesignSettingsSection, readDesignConfigValue } from './dsh-settings-consumer.ts'
 export { DESIGN_ADVISORY_SETTINGS_NAMESPACE } from './dsh-settings-consumer.ts'
 import z from '@deepseek-ai/schemastery'
 import type DesignService from './design-service.ts'
 import { createDshAdvisoryAgent } from './dsh-advisory-agent.ts'
-import { latestDirectHumanText } from './design-locale.ts'
-import { activeMainBundleWork } from './dsh-main-bundle.ts'
 import { resolveMaxSuggestions, DEFAULT_MAX_SUGGESTIONS } from './advisory-inbox-policy.ts'
 import {
   analyzeDshDesignAdvisory,
   type AdvisorySubagentPort,
-  type ForegroundDesignWork,
 } from './dsh-advisory-runner.ts'
 import {
   OFFICIAL_ALIGNMENT_PROFILE,
@@ -27,7 +25,7 @@ import {
   type OfficialAdvisoryProfileId,
 } from './official-advisory-profiles.ts'
 import type { DesignAdvisoryRuntimeStatus, DesignAdvisoryRuntimeStatusProvider } from './advisory-runtime-status.ts'
-import { advisoryKnowledgeModelContext, type AdvisoryDesignKnowledge, type AdvisoryKnowledgeSelection } from './advisory-knowledge.ts'
+import { advisoryKnowledgeModelContext, findAdvisoryRelatedSources, type AdvisoryRelatedSources, type AdvisoryDesignKnowledge, type AdvisoryKnowledgeSelection } from './advisory-knowledge.ts'
 import { DEFAULT_DESIGN_REVIEW_POLICY, DesignReviewPublicationQueue, DesignContinuousReviewClock, parseDesignReviewPolicy, type DesignReviewPolicy } from './design-review-policy.ts'
 import type { DesignJournalRead } from './design-journal-storage.ts'
 
@@ -106,7 +104,7 @@ export interface DshAdvisorySchedulerPorts {
   readonly design: Pick<DesignService,
     'publishAdvisory' | 'refreshAdvisoryProjection' | 'setAdvisoryInboxLimit' | 'kitForAgent' | 'readDesignJournal' | 'projectForAgent'
     | 'recordAdvisoryReviewCompletion'>
-    & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue'>>
+    & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'queryStoredKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue' | 'reusableAdvisoryEvidence' | 'recordAdvisoryEvidence' | 'automaticReviewFeedback' | 'reviewPublicationUnchanged'>>
   readonly subagents: AdvisorySubagentPort
   warn(message: string): void
 }
@@ -131,52 +129,6 @@ function resolveConfig(config: Config): ResolvedConfig {
 
 // Kept host-neutral so companion and DSH use the same setting semantics.
 
-function recentHumanContext(agent: Agent): string | undefined {
-  return latestDirectHumanText(designSessionEvents(agent.session))
-}
-
-/** Best-effort description of an attached Design skill whose tool result has not landed yet. */
-function activeDesignWork(agent: Agent): ForegroundDesignWork | undefined {
-  if (agent.status !== 'running') return undefined
-  const main = activeMainBundleWork(agent)
-  if (main !== undefined) return main
-  const events = designSessionEvents(agent.session)
-  const settled = new Set<string>()
-  for (const event of events) {
-    if (event === null || typeof event !== 'object') continue
-    const record = event as {
-      readonly type?: unknown
-      readonly data?: { readonly message?: { readonly source?: { readonly callId?: unknown } } }
-    }
-    const callId = record.data?.message?.source?.callId
-    if (record.type === 'tool/result' && typeof callId === 'string') settled.add(callId)
-  }
-  for (let index = events.length - 1; index >= 0; index -= 1) {
-    const event = events[index]
-    if (event === null || typeof event !== 'object') continue
-    const record = event as {
-      readonly type?: unknown
-      readonly data?: { readonly callId?: unknown; readonly name?: unknown; readonly arguments?: unknown }
-    }
-    if (record.type !== 'tool/call' || record.data?.name !== 'run_design_skill'
-      || typeof record.data.callId !== 'string' || settled.has(record.data.callId)) continue
-    if (typeof record.data.arguments !== 'string') return undefined
-    try {
-      const parsed = JSON.parse(record.data.arguments) as unknown
-      if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return undefined
-      const args = parsed as { readonly name?: unknown; readonly brief?: unknown }
-      if (typeof args.name !== 'string' || args.name.trim() === '') return undefined
-      const brief = typeof args.brief === 'string' && args.brief.trim() !== ''
-        ? args.brief.trim().slice(0, 8_192)
-        : undefined
-      return Object.freeze({ skillName: args.name, ...(brief === undefined ? {} : { brief }) })
-    } catch {
-      return undefined
-    }
-  }
-  return undefined
-}
-
 /** Per-profile latest-wins loops; one loop never waits for or mutates another loop. */
 export class DshAdvisoryScheduler {
   private readonly loops = new Map<string, ScheduledLoop>()
@@ -186,6 +138,7 @@ export class DshAdvisoryScheduler {
   private readonly config: ResolvedConfig
   private publicationSequence = 0
   private closed = false
+  private feedbackCapacity: number
   private readonly reviewPolicies = new Map<string, DesignReviewPolicy>()
   private readonly selectionEpochs = new Map<string, number>()
   private readonly continuousClocks = new Map<string, DesignContinuousReviewClock>()
@@ -225,6 +178,7 @@ export class DshAdvisoryScheduler {
           this.schedule(key,entry,entry.publications.delay(Date.now()))
         }
       }
+      this.feedbackChanged(agent)
       return
     }
     for (const entry of this.loops.values()) {
@@ -299,15 +253,27 @@ export class DshAdvisoryScheduler {
   constructor(ports: DshAdvisorySchedulerPorts, config: Config) {
     this.ports = ports
     this.config = resolveConfig(config)
+    this.feedbackCapacity = this.config.maxSuggestions
   }
 
-  /** Update only the shared consumption projection; independent review loops are unchanged. */
+  /** Update shared consumption capacity and re-evaluate existing deferred work. */
   setMaxSuggestions(value: number): void {
-    this.ports.design.setAdvisoryInboxLimit(resolveMaxSuggestions(value))
+    this.feedbackCapacity = resolveMaxSuggestions(value)
+    this.ports.design.setAdvisoryInboxLimit(this.feedbackCapacity)
     const agents = new Set([...this.loops.values()].map(entry => entry.agent))
+    for (const agent of agents) this.feedbackChanged(agent)
     for (const agent of agents) void this.ports.design.refreshAdvisoryProjection(agent).catch(error => {
       this.ports.warn(`design advisory: failed to refresh inbox limit: ${String(error).slice(0, 1_000)}`)
     })
+  }
+
+  /** Wake existing targets on real input/disposition changes, without creating another review. */
+  feedbackChanged(agent: Agent): void {
+    if (this.closed) return
+    for (const [key, entry] of this.loops) {
+      if (entry.agentKey === String(agent.id) && !entry.running
+        && (entry.readyRevision !== undefined || entry.publications?.size)) this.schedule(key, entry, 0)
+    }
   }
 
   status(agent: Agent): DesignAdvisoryRuntimeStatus {
@@ -510,12 +476,33 @@ export class DshAdvisoryScheduler {
     // Explicit manual work has priority; otherwise consume immutable publication FIFO.
     let publication: {checkpoint:string;journal:DesignJournalRead}|undefined
     try {
+      const explicitManual = () => entry.readyAttemptId !== undefined && !entry.readyAttemptId.startsWith('periodic-')
+      if (!explicitManual() && this.ports.design.automaticReviewFeedback) {
+        const now = Date.now()
+        const feedback = await this.ports.design.automaticReviewFeedback(entry.agent, {
+          policy: this.reviewPolicies.get(entry.agentKey) ?? DEFAULT_DESIGN_REVIEW_POLICY,
+          maxSuggestions: this.feedbackCapacity, now,
+        })
+        if (this.closed || this.loops.get(key) !== entry) { entry.running = false; return }
+        if (!explicitManual() && (feedback.waitForChange || (feedback.notBefore ?? now) > now)) {
+          entry.running = false
+          entry.phase = 'scheduled'
+          if (!feedback.waitForChange) this.schedule(key, entry,
+            Math.max(entry.publications?.delay(Date.now()) ?? 0, (feedback.notBefore ?? now) - Date.now(), 0))
+          this.refreshStatus(entry.agentKey)
+          return
+        }
+      }
       if(entry.readyAttemptId===undefined)publication=this.ports.design.reviewPublicationQueue
-        ? await this.ports.design.reviewPublicationQueue(entry.agent,entry.profile,queue=>queue.take(Date.now(),true))
-        : entry.publications?.take(Date.now(),true)
+        ? await this.ports.design.reviewPublicationQueue(entry.agent,entry.profile,queue=>queue.take(Date.now()))
+        : entry.publications?.take(Date.now())
     } catch(error){entry.running=false;entry.phase='failed';entry.lastError=String(error).slice(0,1000);this.refreshStatus(entry.agentKey);return}
     if(this.closed||this.loops.get(key)!==entry){entry.running=false;return}
-    if (entry.readyRevision === undefined && publication === undefined) {entry.running=false;return}
+    if (entry.readyRevision === undefined && publication === undefined) {
+      entry.running=false
+      if (entry.publications?.size) this.schedule(key, entry, entry.publications.delay(Date.now()))
+      return
+    }
     // Stay `scheduled` through the pre-dispatch checks; only a genuinely
     // spawned reviewer subagent may present this profile as running.
     entry.lastError = undefined
@@ -599,6 +586,13 @@ export class DshAdvisoryScheduler {
     if (change.kit !== kit.name || change.version !== kit.version) return undefined
     const project = await this.ports.design.projectForAgent(agent, signal)
     const target = { project: String(project.projectId), checkpoint: change.commit }
+    const userContextSummary = recentHumanContext(agent)
+    const foregroundDesignWork = activeDesignWork(agent)
+    const reviewIdentity = dshAdvisoryReviewIdentity(agent, profileId, reviewPolicy.depth, change.skill, Object.keys(journal.snapshot.design),
+      { userContext: userContextSummary, activeWork: foregroundDesignWork })
+    if (publication !== undefined && attemptId === undefined && reviewPolicy.mode === 'auto' && reviewPolicy.autoMergeWindowMs > 0
+      && await this.ports.design.reviewPublicationUnchanged?.(agent, { profile: profileId, checkpoint: change.commit, reviewIdentity,
+        completion: journal.snapshot.reviewCompletions.find(entry => entry.profile === profileId) }, signal)) return undefined
     // Preparation stays in this detached review. Reuse a revision-scoped read
     // and allow its identity/retrieval/final-pin chain a bounded budget before
     // falling back; the main conversation never awaits this preparation.
@@ -658,7 +652,6 @@ export class DshAdvisoryScheduler {
         knowledgeFallbackReason = 'read-error'
       }
     }
-    const userContextSummary = recentHumanContext(agent)
     const compatible = async (): Promise<boolean> => {
       const currentKit = this.ports.design.kitForAgent(agent)
       return currentKit?.name === kit.name && currentKit.version === kit.version
@@ -688,6 +681,27 @@ export class DshAdvisoryScheduler {
       ...(reviewedKnowledge === undefined ? {} : { knowledgeDocumentRef: reviewedKnowledge.documentRef }),
       ...(userContextSummary === undefined ? {} : { userContextSummary }),
     }
+    const startingPaths = [...new Set([change.skill, foregroundDesignWork?.skillName].filter((skill): skill is string => !!skill))]
+      .map(skill => `design_files/${skill}/${skill}.json`)
+    let relatedSources: AdvisoryRelatedSources | undefined
+    const relatedDepth = reviewPolicy.depth ?? 'standard'
+    if (relatedDepth !== 'thorough' && reviewedKnowledge && this.ports.design.queryStoredKnowledge) {
+      try {
+        relatedSources = await findAdvisoryRelatedSources(reviewedKnowledge, startingPaths,
+          args => this.ports.design.queryStoredKnowledge!(agent, args, signal), relatedDepth)
+      } catch (error) {
+        signal.throwIfAborted()
+        this.ports.warn(`design advisory: related-source discovery unavailable; scoped original reads retained: ${String(error)}`)
+      }
+    }
+    let reusedEvidence: Awaited<ReturnType<DesignService['reusableAdvisoryEvidence']>> | undefined
+    try { if (advisoryEvidenceReuseEnabled()) reusedEvidence = await this.ports.design.reusableAdvisoryEvidence?.(agent, change.commit, signal, { profile: profileId, depth: reviewPolicy.depth ?? 'standard',
+      paths: [...startingPaths, ...(relatedSources?.sources.map(source => source.path) ?? [])],
+    }) }
+    catch (error) {
+      signal.throwIfAborted()
+      this.ports.warn(`design advisory: original evidence reuse unavailable; ordinary reads retained: ${String(error)}`)
+    }
     const outcome = await analyzeDshDesignAdvisory({
         reviewDepth: reviewPolicy.depth,
         latestChangedSkill: change.skill,
@@ -700,9 +714,11 @@ export class DshAdvisoryScheduler {
         designFilesRoot: project.designFilesRoot,
         reviewCommit: change.commit,
         knowledgeContext,
+        relatedSources,
+        reusedEvidence,
         handlingMemory: renderAdvisoryReviewMemory((await this.ports.design.readDesignJournal(agent)).snapshot.advisories),
         relationVocabulary,
-        foregroundDesignWork: activeDesignWork(agent),
+        foregroundDesignWork,
         signal,
         // The runner fires this only after the host subagent really started;
         // a rejected start never presents this profile as running.
@@ -737,6 +753,7 @@ export class DshAdvisoryScheduler {
     try {
       await this.ports.design.recordAdvisoryReviewCompletion(agent, {
         profile: profileId,
+        reviewIdentity,
         ...(attemptId === undefined ? {} : { attemptId }),
         designRevision: targetRevision,
         commit: change.commit,
@@ -752,6 +769,12 @@ export class DshAdvisoryScheduler {
       onCompleted?.()
     } catch (error) {
       this.ports.warn(`design advisory: ${profileId} review completion not recorded: ${error instanceof Error ? error.message : String(error)}`)
+    }
+    if (outcome.evidenceReads?.length && this.ports.design.recordAdvisoryEvidence) {
+      try { await this.ports.design.recordAdvisoryEvidence(agent, { projectId: String(project.projectId),
+        sourceCheckpoint: change.commit, profile: profileId, depth: reviewPolicy.depth ?? 'standard',
+        runId: identity.runId, reads: outcome.evidenceReads }) }
+      catch (error) { this.ports.warn(`design advisory: source-read observations not recorded: ${String(error)}`) }
     }
     // Persist graph observations only after the user-visible advisory has
     // settled. This writeback is optional derived maintenance: a serialized
@@ -853,6 +876,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       scheduler.reset(change.agent)
     }
     if (change.kind === 'review-policy-changed') void scheduler.configureReviews(change.agent, change.policy).catch(error=>ctx.logger.warn(String(error)))
+    if (change.kind === 'advisory-changed' || change.kind === 'foreground-input-changed') scheduler.feedbackChanged(change.agent)
     if (change.kind === 'design-changed' && change.publication) {
       const publication = change.publication
       const epoch = selectionEpochs.get(change.agent) ?? 0
@@ -876,6 +900,10 @@ export function apply(ctx: Context, config: Config = {}): void {
       admissions.set(change.agent,resume)
     }
   })
+  ctx.on('agent/inbox/claimed', ({ agent, message }) => {
+    if (message.source.kind === 'user') scheduler.feedbackChanged(agent)
+  })
+  ctx.on('agent/turn-stopping', ({ agent }) => { scheduler.feedbackChanged(agent) })
   ctx.effect(() => () => {
     scheduler.dispose()
     unregisterWorkspaceChanges()

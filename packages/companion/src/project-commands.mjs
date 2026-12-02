@@ -2,7 +2,7 @@
 import { mkdir, readFile, writeFile, rename, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
-import { DesignProjectRegistry, parseDesignCommand, runDesignProjectCommand, ensureProjectKit } from '../../core/lib/index.js'
+import { DesignProjectRegistry, parseDesignCommand, runDesignProjectCommand, ensureProjectKit, projectKitStatus } from '../../core/lib/index.js'
 import { companionFs } from './project.mjs'
 import { assertCompanionKitContributions, createCompanionContentLibrary } from './content-library.mjs'
 
@@ -69,7 +69,7 @@ export async function runCompanionCommand({ input, host = 'codex', threadId, pro
         if (previous.kit && previous.kit.name !== exposed.name) throw new Error('This project owns its Kit. Edit its project-local definitions or create another project with the selected Kit.')
         const pin = previous.kit ?? { name: exposed.name, version: exposed.version }
         const { kit: effective } = await ensureProjectKit(previous.root, { loadSource: async () => {
-          const selected = previous.kit ? await contentLibrary.resolveExactProject(pin) : await contentLibrary.loadCurrentKit(pin)
+          const selected = previous.kit ? await contentLibrary.resolveExactProject(pin) : await contentLibrary.selectKit(pin)
           assertCompanionKitContributions(selected, await contentLibrary.loadInstalled())
           return selected
         } })
@@ -86,7 +86,17 @@ export async function runCompanionCommand({ input, host = 'codex', threadId, pro
       try { availableMindsets = await contentLibrary.availableMindsetNames() }
       catch (error) { availableMindsets = []; mindsetCatalogError = String(error.message ?? error) }
     }
-    return { ...result, commandEntry: entry, selected,
+    // Read-only comparison with the installed closure; the project copy is never rewritten here.
+    let projectContentStatus
+    if (invocation.verb === 'status' && result.kind === 'success' && selected?.kit) {
+      try { projectContentStatus = await projectKitStatus(selected.root, await contentLibrary.loadInstalled()) }
+      catch (error) { projectContentStatus = { state: 'unverified', changedBundles: [], error: String(error.message ?? error) } }
+    }
+    const contentLine = projectContentStatus === undefined ? ''
+      : `\n项目 Kit 内容: ${projectContentStatus.state}${projectContentStatus.available
+        ? `（项目 ${selected.kit.version}，可用 ${projectContentStatus.available.version}）` : ''}`
+    return { ...result, ...(contentLine ? { text: result.text + contentLine } : {}),
+      commandEntry: entry, selected, ...(projectContentStatus ? { projectContentStatus } : {}),
       availableMindsets, ...(mindsetCatalogError ? { mindsetCatalogError } : {}),
       panelRestartRequired: ['new', 'open', 'migrate', 'reconstruct', 'close', 'delete'].includes(invocation.verb) && result.kind === 'success',
     }

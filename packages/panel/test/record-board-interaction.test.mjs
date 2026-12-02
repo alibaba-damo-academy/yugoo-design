@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { JSDOM } from 'jsdom'
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/' })
+dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 for (const key of ['window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLFormElement', 'HTMLSelectElement', 'Element', 'Node', 'NodeFilter', 'DocumentFragment', 'MutationObserver', 'CustomEvent', 'Event']) globalThis[key] = dom.window[key]
 globalThis.getComputedStyle = dom.window.getComputedStyle
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -548,7 +549,7 @@ test('inheritance source references retain multiple parents and navigate without
   } finally { await React.act(() => root.unmount()) }
 })
 
-test('compact record details share the first heading row while preserving disclosure and edits', async () => {
+test('compact record details retain their title and put the divider below it while preserving edits', async () => {
   const { readFileSync } = await import('node:fs')
   const { PanelDetailDisclosure } = await import('../src/panel-workspace.tsx')
   const { CompactRecordDetails } = await import('../src/compact-record-details.tsx')
@@ -571,7 +572,10 @@ test('compact record details share the first heading row while preserving disclo
     input.value = 'Unsaved change'
     await React.act(() => summary.click())
     assert.equal(details.open, true)
-    assert.equal(window.getComputedStyle(label).display, 'none')
+    assert.notEqual(window.getComputedStyle(label).display, 'none')
+    assert.notEqual(window.getComputedStyle(summary).position, 'absolute')
+    assert.equal(window.getComputedStyle(summary).borderBottomStyle, 'solid')
+    assert.notEqual(window.getComputedStyle(details).borderTopWidth, '1px')
     assert.equal(summary.getAttribute('aria-label'), 'Details', 'open disclosure retains its accessible name')
     assert.ok(summary.lastElementChild.classList.contains('dsh-panel-disclosure-icon'))
     await React.act(() => summary.click())

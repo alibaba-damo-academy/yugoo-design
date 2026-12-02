@@ -1,3 +1,6 @@
+import { preferredNavigationIds } from './navigation-order.ts'
+import { useColorScheme } from './use-color-scheme.ts'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2 } from 'lucide-react'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
@@ -67,6 +70,7 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   const [restoreProjection, setRestoreProjection] = useState(0)
   const [flow, setFlow] = useState<ReactFlowInstance>()
   const mapElement = useRef<HTMLDivElement>(null)
+  const colorScheme = useColorScheme(mapElement)
   useFlowContainerFit(mapElement, flow)
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
@@ -172,8 +176,14 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   }, [dragToken, restoreProjection])
   const sections = artifactMode ? [binding.nodes.path] : [binding.nodes.path, binding.edges.path, binding.frames.path]
   const livePositions = new Map(nodes.map(item => [item.id, item.position]))
-  const orderedIds = (section: string) => section === binding.nodes.path ? map.nodes.map(item => item.id)
-    : section === binding.edges.path ? map.edges.map(item => item.id) : map.frames.map(item => item.id)
+  const orderedIds = (section: string) => preferredNavigationIds(options, section, section === binding.nodes.path ? map.nodes.map(item => item.id)
+    : section === binding.edges.path ? map.edges.map(item => item.id) : map.frames.map(item => item.id))
+  const sidebarSiblings = (section: string, id: string) => {
+    const ids = orderedIds(section), parent = section === binding.nodes.path ? binding.nodes.parent : undefined
+    if (!parent) return ids
+    const records = recordsAtPath(data, section)
+    return ids.filter(candidate => records[candidate]?.[parent] === records[id]?.[parent])
+  }
   const selectedRecord = selection?.section === binding.nodes.path ? recordsAtPath(data, binding.nodes.path)[selection.id] : undefined
   const execution = selectedRecord && selection ? navigationNodeExecution(selection.id, selectedRecord, binding, options) : undefined
   const previewAvailable = Boolean(selectedRecord && binding.nodes.artifact
@@ -209,7 +219,7 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
         })
   }
   const mapCanvas = (<div ref={mapElement} className="dsh-navigation-map" style={{ height: '100%', minHeight: 0, ...(artifactMode ? {} : preview && selectedRecord && binding.nodes.artifact ? { display: 'none' } : {}) }}>
-        <ReactFlow ariaLabelConfig={canvasAriaLabels(t)} nodes={nodes.map(item => item.type !== 'navigation-record' ? item : { ...item, data: { ...item.data,
+        <ReactFlow colorMode={colorScheme} ariaLabelConfig={canvasAriaLabels(t)} nodes={nodes.map(item => item.type !== 'navigation-record' ? item : { ...item, data: { ...item.data,
           caption: (binding.nodes.caption_fields ?? []).flatMap(key => {
             const field = manifest.fields.find(field => field.key === key && field.applies_to?.includes(binding.nodes.path))
             const value = recordsAtPath(data, binding.nodes.path)[String(item.data.record)]?.[key]
@@ -345,15 +355,16 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
     }}><Unlink size={16} aria-hidden="true" /></button> : null}
   </div> : null}{entryAction}</>
   const workspace = <PanelWorkspace guidance={node.guidance} className={artifactMode ? "dsh-navigation-frame dsh-navigation-artifact" : "dsh-navigation-frame"} autoSaveId={`navigation:${node.id}`} sidebar={<PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={artifactMode ? manifest.sections.find(item => item.id === binding.nodes.path)?.title ?? node.title ?? '' : node.title ?? ''}>
-    {artifactMode ? map.nodes.map(item => {
+    {artifactMode ? orderedIds(binding.nodes.path).map(id => {
+      const item = map.nodes.find(item => item.id === id)!
       const status = navigationNodeExecution(item.id, recordsAtPath(data, binding.nodes.path)[item.id] ?? {}, binding, options)?.status ?? 'pending'
-      return <PanelWorkspaceTreeItem key={item.id} ariaLabel={String(item.label)} selected={selection?.section === binding.nodes.path && selection.id === item.id}
+      return <PanelWorkspaceTreeItem key={item.id} reorder={sectionNavigationReorder(() => ({ manifest, ...latest.current }), binding.nodes.path, item.id, sidebarSiblings(binding.nodes.path, item.id), binding.nodes.order)} ariaLabel={String(item.label)} selected={selection?.section === binding.nodes.path && selection.id === item.id}
         trailing={<>{entryIds.includes(item.id) ? <span className="dsh-navigation-entry-badge">{t('navigationEntry')}</span> : null}
           <ArtifactStatusIcon status={status} label={t(`artifact_${status}`)} /></>}
         onSelect={() => select({ section: binding.nodes.path, id: item.id })}>{String(item.label)}</PanelWorkspaceTreeItem>
     }) : sections.map(section => <PanelWorkspaceTreeGroup key={section} label={manifest.sections.find(item => item.id === section)?.title ?? section}
       expanded={!collapsed[section]} onToggle={() => setCollapsed(current => ({ ...current, [section]: !current[section] }))}>
-      {orderedIds(section).map(id => <PanelWorkspaceTreeItem key={id}
+      {orderedIds(section).map(id => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, ...latest.current }), section, id, sidebarSiblings(section, id), section === binding.nodes.path ? binding.nodes.order : section === binding.edges.path ? binding.edges.order : undefined)}
         selected={selection?.section === section && selection.id === id} onSelect={() => select({ section, id })}>
         {String(recordsAtPath(displayData, section)[id]?.[section === binding.nodes.path ? binding.nodes.label : section === binding.edges.path ? binding.edges.label : binding.frames.label] ?? id)}
       </PanelWorkspaceTreeItem>)}

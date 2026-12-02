@@ -2,7 +2,9 @@
 import { snapshotJsonValue } from './json-value.ts'
 import { createHash } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { listDisplayFiles } from './display-files.ts'
+import { listDisplayFiles, listDisplayInventory } from './display-files.ts'
+import type { WorktreeFileDigest } from './worktree-file-digest.ts'
+import { gitArtifactEvidenceIdentity,type ArtifactEvidenceIdentity } from './design-evidence-fingerprint.ts'
 import { requireDesignFileRelativePath } from './design-file-path.ts'
 export { requireDesignFileRelativePath } from './design-file-path.ts'
 import type { GitCommitReceipt, GitHistoryEntry, GitVersioning, GitWorkingFile } from './git.ts'
@@ -13,6 +15,7 @@ import {
   writeConfinedBytes,
   writeConfinedText,
   type ConfinedTextFs,
+  resolveConfinedFilePath,
 } from './confined-fs.ts'
 
 /** Minimal filesystem contract adapted from `ctx.fs`. */
@@ -79,6 +82,8 @@ export interface DesignWriteOptions {
 export interface DesignInvocationAudit {
   readonly eventId: string
   readonly outcome: 'failed' | 'cancelled' | 'no-progress'
+  /** Concrete diagnostics already reported by this invocation, not inferred causes. */
+  readonly diagnostics?: readonly string[]
 }
 
 /** Result of recording the exact current Bundle filesystem fact. */
@@ -86,6 +91,14 @@ export interface DesignInvocationAuditResult {
   readonly commit: string
   readonly change: 'changed' | 'unchanged'
   readonly indexMaintenance?: GitCommitReceipt['indexMaintenance']
+}
+
+/** Latest recorded Bundle execution, distinct from its saved artifact state. */
+export interface DesignInvocationOutcomeRead {
+  readonly commit: string
+  readonly invocationId: string
+  readonly outcome: 'complete' | 'pause' | 'failed' | 'cancelled' | 'no-progress'
+  readonly diagnostics?: readonly string[]
 }
 
 /** Restart-safe Producer execution authority carried by a Published commit. */
@@ -104,6 +117,19 @@ export interface DesignPublishedExecution {
 const EXECUTION_TRAILER = 'DSH-Design-Execution: '
 const SKILL_TRAILER = 'DSH-Design-Skill: '
 const EVENT_TRAILER = 'DSH-Design-Event: '
+const INVOCATION_DIAGNOSTICS_TRAILER = 'DSH-Design-Invocation-Diagnostics: '
+
+function invocationDiagnostics(lines: readonly string[], eventId: string): readonly string[] | undefined {
+  for (const line of [...lines].reverse()) {
+    if (!line.startsWith(INVOCATION_DIAGNOSTICS_TRAILER)) continue
+    try {
+      const value = JSON.parse(Buffer.from(line.slice(INVOCATION_DIAGNOSTICS_TRAILER.length), 'base64url').toString('utf8'))
+      if (value?.eventId === eventId && Array.isArray(value.diagnostics)
+        && value.diagnostics.every((item: unknown) => typeof item === 'string')) return Object.freeze([...value.diagnostics])
+    } catch { /* Optional detail cannot invalidate a recorded terminal outcome. */ }
+  }
+  return undefined
+}
 
 function publishedSkillMarker(skill: string): string {
   return `${SKILL_TRAILER}${JSON.stringify(skill)}`
@@ -129,6 +155,33 @@ function parsePublishedExecution(value: unknown): DesignPublishedExecution | und
     ...(record.outcome === undefined ? {} : { outcome: record.outcome as NonNullable<DesignPublishedExecution['outcome']> }),
     ...(record.change === undefined ? {} : { change: record.change as NonNullable<DesignPublishedExecution['change']> }),
   })
+}
+
+/** Decode only exact Bundle audit/publication trailers; prose is not settlement. */
+function invocationOutcomeFromMessage(message: string, skill: string, commit: string): DesignInvocationOutcomeRead | undefined {
+  const lines = message.trimEnd().split(/\r?\n/u)
+  if (!lines.includes(publishedSkillMarker(skill))) return undefined
+  for (const line of [...lines].reverse()) {
+    if (!line.startsWith(EVENT_TRAILER)) continue
+    try {
+      const value = JSON.parse(Buffer.from(line.slice(EVENT_TRAILER.length), 'base64url').toString('utf8'))
+      if (value?.kind === 'invocation' && typeof value.eventId === 'string'
+        && /^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u.test(value.eventId)
+        && ['failed', 'cancelled', 'no-progress'].includes(value.outcome)) {
+        const diagnostics = invocationDiagnostics(lines, value.eventId)
+        return Object.freeze({ commit, invocationId: value.eventId, outcome: value.outcome,
+          ...(diagnostics === undefined ? {} : { diagnostics }) })
+      }
+    } catch { /* An unrelated or invalid trailer is not an invocation fact. */ }
+  }
+  const trailer = [...lines].reverse().find(line => line.startsWith(EXECUTION_TRAILER))
+  if (trailer === undefined) return undefined
+  try {
+    const execution = parsePublishedExecution(JSON.parse(Buffer.from(trailer.slice(EXECUTION_TRAILER.length), 'base64url').toString('utf8')))
+    if (execution?.skill === skill) return Object.freeze({ commit, invocationId: execution.invocationId,
+      outcome: execution.outcome ?? (execution.stateStatus === 'complete' ? 'complete' : 'pause') })
+  } catch { /* No valid publication authority at this commit. */ }
+  return undefined
 }
 
 /** Atomic write outcome. */
@@ -171,6 +224,8 @@ export class DesignFilesStore {
   private readonly git: GitVersioning
   private readonly rootDir: string
   private readonly access: DesignFilesAccess
+  private readonly artifactProofs = new Map<string, { gitBlobSha1?:string;gitBlobSha256?:string }>()
+  private objectFormat?:Promise<'sha1'|'sha256'>
 
   constructor(
     fs: FsLike,
@@ -295,25 +350,96 @@ export class DesignFilesStore {
     return this.access.read(() => listDisplayFiles(this.rootDir, bundles))
   }
 
+  listDisplayInventory(bundles: readonly string[]) {
+    return this.access.read(() => listDisplayInventory(this.rootDir, bundles))
+  }
+
   /** Display hint only; saves and execution must continue to use head(). */
   pollHead(signal?: AbortSignal): Promise<string | undefined> {
     return this.access.read(() => this.git.pollHead(signal))
   }
 
   /** Read UTF-8 content from the filesystem worktree. */
-  readWorktreeText(relativePath: string): Promise<string | undefined> {
+  readWorktreeText(relativePath: string, maxBytes?: number, signal?: AbortSignal): Promise<string | undefined> {
     requireDesignFileRelativePath(relativePath)
-    return this.access.read(() => readConfinedText(this.fs, this.rootDir, relativePath))
+    return this.access.read(async () => {
+      signal?.throwIfAborted()
+      if (maxBytes !== undefined && this.fs.readBytesBounded) {
+        const path = await resolveConfinedFilePath(this.rootDir, relativePath)
+        const bytes = await this.fs.readBytesBounded(path, maxBytes, signal)
+        await resolveConfinedFilePath(this.rootDir, relativePath)
+        return bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8')
+      }
+      return readConfinedText(this.fs, this.rootDir, relativePath)
+    })
   }
 
   /** Read byte-exact content from the filesystem worktree. */
-  readWorktreeBytes(relativePath: string): Promise<Uint8Array | undefined> {
+  readWorktreeBytes(relativePath: string, maxBytes?: number, signal?: AbortSignal): Promise<Uint8Array | undefined> {
     requireDesignFileRelativePath(relativePath)
     return this.access.read(async () => {
+      signal?.throwIfAborted()
+      if (maxBytes !== undefined && this.fs.readBytesBounded) {
+        const path = await resolveConfinedFilePath(this.rootDir, relativePath)
+        const bytes = await this.fs.readBytesBounded(path, maxBytes, signal)
+        await resolveConfinedFilePath(this.rootDir, relativePath)
+        return bytes
+      }
+      if (maxBytes !== undefined) throw new Error('bounded Design File reads require readBytesBounded')
       if (this.fs.readBytes === undefined) throw new Error('binary Design File reads require readBytes')
       const content = await readConfinedBytes({ readBytes: this.fs.readBytes }, this.rootDir, relativePath)
       return content === undefined ? undefined : Uint8Array.from(content)
     })
+  }
+
+  /** Fingerprint a live regular file with bounded memory under the same project read authority. */
+  digestWorktreeFile(relativePath: string, signal?: AbortSignal): Promise<WorktreeFileDigest | undefined> {
+    requireDesignFileRelativePath(relativePath)
+    return this.access.read(async () => {
+      if (!this.fs.digestFile) throw new Error('streaming Design File fingerprints require digestFile')
+      const path = await resolveConfinedFilePath(this.rootDir, relativePath)
+      const digest = await (this.fs.fingerprintFile ? this.fs.fingerprintFile(path, signal) : this.fs.digestFile(path, signal))
+      await resolveConfinedFilePath(this.rootDir, relativePath)
+      const proof = digest as { gitBlobSha1?: string; gitBlobSha256?: string } | undefined
+      if(digest&&proof&&(proof.gitBlobSha1||proof.gitBlobSha256)){
+        if(this.artifactProofs.size>=1024)this.artifactProofs.delete(this.artifactProofs.keys().next().value!)
+        this.artifactProofs.set(`${digest.bytes}:${digest.sha256}`,proof)
+      }
+      return digest ? { bytes:digest.bytes,sha256:digest.sha256 } : undefined
+    })
+  }
+
+  get supportsStreamingDigest(): boolean { return typeof this.fs.digestFile === 'function' }
+
+  /** Private evidence identity port; Panel content digest DTOs stay unchanged. */
+  evidenceIdentityForDigest(relativePath:string,digest:WorktreeFileDigest,signal?:AbortSignal):Promise<ArtifactEvidenceIdentity|undefined>{
+    requireDesignFileRelativePath(relativePath)
+    return this.access.read(async()=>{
+      signal?.throwIfAborted()
+      let proof=this.artifactProofs.get(`${digest.bytes}:${digest.sha256}`)
+      if(!proof&&this.fs.fingerprintFile){
+        const path=await resolveConfinedFilePath(this.rootDir,relativePath)
+        const reread=await this.fs.fingerprintFile(path,signal)
+        await resolveConfinedFilePath(this.rootDir,relativePath)
+        if(!reread||reread.bytes!==digest.bytes||reread.sha256!==digest.sha256)throw new Error('Artifact changed while verifying its evidence identity')
+        proof=reread
+        if(this.artifactProofs.size>=1024)this.artifactProofs.delete(this.artifactProofs.keys().next().value!)
+        this.artifactProofs.set(`${digest.bytes}:${digest.sha256}`,proof)
+      }
+      if(!proof)return undefined // legacy adapters retain their existing identity
+      const pending=this.objectFormat??=this.git.objectFormat(signal)
+      let format:'sha1'|'sha256'
+      try{format=await pending}catch(error){if(this.objectFormat===pending)this.objectFormat=undefined;throw error}
+      signal?.throwIfAborted()
+      const oid=format==='sha1'?proof.gitBlobSha1:proof.gitBlobSha256
+      if(!oid)throw new Error('Large artifact Git identity unavailable from this filesystem adapter')
+      return gitArtifactEvidenceIdentity(oid)
+    })
+  }
+
+  blobInfoAt(commit: string, relativePath: string, signal?: AbortSignal): Promise<{ oid: string; size: number } | undefined> {
+    requireDesignFileRelativePath(relativePath)
+    return this.access.read(() => this.git.blobInfoAt(commit, relativePath, signal))
   }
 
   /** Write one UTF-8 Producer mutation to the filesystem worktree. */
@@ -418,6 +544,39 @@ export class DesignFilesStore {
       const currentBlob = await this.git.blobOidAt(head, canonicalPath, signal)
       if (publishedBlob === undefined || publishedBlob !== currentBlob) return undefined
       return Object.freeze({ commit, execution })
+    })
+  }
+
+  /**
+   * Read the latest execution/audit for just one Bundle. Panel-only saves do
+   * not settle an invocation, and empty failure commits remain observable.
+   * The existing marker index skips newer unrelated history; older metadata
+   * is traversed in bounded pages, without loading any native transcript.
+   */
+  async readLatestInvocationOutcomeForSkillAt(
+    head: string,
+    skill: string,
+    signal?: AbortSignal,
+  ): Promise<DesignInvocationOutcomeRead | undefined> {
+    requireSkillName(skill)
+    return this.access.read(async () => {
+      const marker = publishedSkillMarker(skill)
+      const latest = await this.git.latestCommitWithMessage(head, marker, signal)
+      if (latest === undefined) return undefined
+      const read = async (commit: string) => invocationOutcomeFromMessage(
+        await this.git.commitMessageAt(commit, signal), skill, commit)
+      const current = await read(latest)
+      if (current !== undefined) return current
+      for (let offset = 1; ; offset += 32) {
+        // Path-filtered history drops unchanged terminal audit commits.
+        const page = await this.git.projectFiles().historyAt(latest, 32, undefined, signal, offset, marker)
+        for (const entry of page) {
+          signal?.throwIfAborted()
+          const outcome = await read(entry.commit)
+          if (outcome !== undefined) return outcome
+        }
+        if (page.length < 32) return undefined
+      }
     })
   }
 
@@ -541,9 +700,11 @@ export class DesignFilesStore {
   ): Promise<DesignInvocationAuditResult> {
     requireSkillName(skill)
     if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,255}$/u.test(audit.eventId)
-      || !['failed', 'cancelled', 'no-progress'].includes(audit.outcome)) {
+      || !['failed', 'cancelled', 'no-progress'].includes(audit.outcome)
+      || (audit.diagnostics !== undefined && (!Array.isArray(audit.diagnostics) || audit.diagnostics.some(item => typeof item !== 'string')))) {
       throw new Error(`design invocation audit rejected for ${JSON.stringify(skill)}: invalid metadata`)
     }
+    const diagnostics = audit.diagnostics === undefined ? undefined : [...audit.diagnostics]
     return this.access.mutate(async () => {
       const metadata = Object.freeze({ eventId: audit.eventId, kind: 'invocation', outcome: audit.outcome })
       const marker = `${EVENT_TRAILER}${Buffer.from(JSON.stringify(metadata), 'utf8').toString('base64url')}`
@@ -567,7 +728,8 @@ export class DesignFilesStore {
           ? undefined
           : typeof content === 'string' ? content : Uint8Array.from(content))
       }
-      const message = `design(${skill}): agent ${audit.outcome}\n\n${publishedSkillMarker(skill)}\n${marker}`
+      const detail = diagnostics === undefined ? '' : `\n${INVOCATION_DIAGNOSTICS_TRAILER}${Buffer.from(JSON.stringify({ eventId: audit.eventId, diagnostics }), 'utf8').toString('base64url')}`
+      const message = `design(${skill}): agent ${audit.outcome}\n\n${publishedSkillMarker(skill)}\n${marker}${detail}`
       const receipt = await this.git.commitExactReceipt(message, frozen, head, signal, true)
       const commit = receipt.commit
       if (commit === undefined) throw new Error('design invocation audit: forced commit returned no revision')

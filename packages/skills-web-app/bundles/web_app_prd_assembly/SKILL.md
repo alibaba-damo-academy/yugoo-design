@@ -20,20 +20,22 @@ knowing DSH, Bundle schemas, state revisions, or internal artifact mechanics.
 
 The foreground Producer owns the complete logical job:
 
-1. read the template, current canonical PRD, and current evidence;
+1. inspect the template, current PRD state, relevant passages and their evidence;
 2. create or target-edit `web_app_prd_assembly/prd.html` and its canonical JSON;
-3. finalize the existing HTML through the shared contract's file-mode script call,
-   which materializes visuals and validates the result before writing it;
+3. run the shared contract's file-mode check on the whole HTML document,
+   finalizing new documents or changed visual projections and validating
+   prose-only edits of finalized HTML;
 4. inspect its exit status and diagnostics with the exact source files, state and Bundle-owned template;
 5. use every returned diagnostic to make the smallest targeted repair;
 6. keep the accepted state and artifact bytes in the WorkingCopy;
 7. call `design_publish({action:"complete"})` only after the script and normal
    schema/declarative validation pass.
 
-For a presentation-only revision, the shared contract permits reusing already
-finalized, byte-unchanged figures with the same source bindings. Update only the
-Bundle-owned document stylesheet and validate the complete HTML before normal
-publication; a source or projection change still requires finalization.
+After successful finalization, a prose-only correction or a presentation-only
+stylesheet update can reuse the existing figures if their bytes, directives,
+source bindings and visual inputs still match. Run `validate-html-file`
+on the edited document, including when the correction occurs in the same
+invocation. A new, missing or changed visual projection requires finalization.
 `validate-html-file` is read-only and returns JSON diagnostics: pass `input_file`
 and the complete state/source inputs, and omit `output_file`. Artifact-writing
 calls require HTML stdout; diagnostic JSON is never an HTML artifact.
@@ -253,8 +255,7 @@ the stylesheet, headings and visual markers intact. Do this before composing
 chapter prose: never generate the complete PRD in one write or edit call.
 Read owner states as needed per chapter; independent evidence reads may run
 together, but do not preload every visual artifact into model context.
-If a document already exists, use the interrupted-generation/revision path
-below instead of reseeding the shell or resetting its provenance.
+If a document already exists, continue in that file with its current provenance.
 
 When reading a version 6 or 7 project, drop legacy `status`,
 `failure_reason`, and `source_digests`, migrate to version 8, and treat its `html_file` as accepted
@@ -262,61 +263,21 @@ only when the referenced document is readable. Normalize the legacy
 Bundle-relative `prd.html` value to the project-relative
 `web_app_prd_assembly/prd.html` reference. Git publications provide history.
 
-### 2. Work chapter by chapter
+### 2. Write in bounded sections
 
-For each applicable template chapter:
-
-1. inspect only its declared source owners and referenced artifacts;
-2. extract product decisions, not schema telemetry;
-3. reconcile terminology and cross-chapter references;
-4. allocate an unused provenance ID and persist its assumption in the existing
-   `ai_provenance` array before writing an unsupported decision; use that same
-   ID in the passage and chapter heading, without marking grounded prose;
-5. make one bounded `edit` to `web_app_prd_assembly/prd.html`: an ordinary short
-   chapter, one functional requirement or a small related group, or one
-   process/page description with its empty visual-item pair. A large chapter
-   requires multiple edits, not a larger single output;
-6. keep the prescribed outer visual region pair verbatim. Within distributed
-   BPMN and Page regions, write the relevant prose and empty per-artifact
-   reference pairs in natural reading order; never author figure bytes yourself.
-
-Prefer targeted `edit` operations after the first write. Never restart a
-complete document because one chapter, marker, or visual directive fails.
-Use the template's unique guidance comment as the insertion anchor. For
-multi-part chapters, retain that comment until all required items are written;
-insert process/page items immediately before the corresponding existing outer
-visual end marker, preserving it for the next insertion. Keep each inserted
-HTML block balanced. Remove the chapter guidance only after checking its
-coverage, and remove inapplicable conditional chapters rather than filling
-them with invented requirements.
-
-Only one Producer writes the PRD. Do not create chapter fragment files,
-delegate concurrent edits to this HTML, or introduce a progress ledger.
-The existing template anchors and landed content are sufficient.
-
-### Interrupted generation or later revision
-
-Inspect the current canonical JSON and bounded portions of the existing HTML.
-Find remaining template guidance/title placeholders and compare the written
-functional requirements and process/page sections with the current owner
-records. Resume at the first unfinished item using a small edit; preserve
-completed prose, IDs, stylesheet and embedded visuals. Do not reset the
-provenance array or assume a missing tool result means its write did not land:
-check the file before retrying that insertion.
-
-An empty `data-prd-provenance-ids` is valid for grounded content, not an
-unfinished-work signal. Reconcile orphan provenance entries and missing rails
-left by interruption using the actual passage and existing ledger; do not
-allocate a second ID for the same temporary decision. For an existing accepted
-document, preserve its reference and edit only the requested content.
-
-If output was truncated, reduce the next edit's scope instead of repeating
-the same full chapter/document. Repeated truncation without landed progress
-must be reported as incomplete; do not claim success or loop indefinitely.
+Group adjacent short chapters when their evidence is ready. Split dense chapters
+by function, process, page or another independently readable requirement. Work
+in the single existing HTML file. For revisions, follow the changed fact only
+to passages, figures and provenance that actually depend on it. After an
+interruption, use the last verified passage or remaining template anchor to
+locate the next unfinished item. For examples, editing anchors and recovery details, read the
+[section editing guide](reference/section-editing.md) as needed.
 
 ### 3. Cross-check the product model
 
-Before finalization, verify at least:
+For a new PRD, check the whole product model. For a revision, apply these
+checks to the affected requirements and their actual dependents. The file-mode
+HTML check covers the complete document in either case.
 
 - no title placeholder or unfulfilled template guidance remains; required
   chapters and applicable owner entities have actual prose, not just headings;
@@ -331,11 +292,11 @@ Before finalization, verify at least:
 
 ## Post-write Design projection self-check
 
-Before publication, review all chapters in bounded reads against the current
-owner evidence, without reading embedded image/SVG bytes into context. Compare the document headings, source
-annotations, provenance IDs, pending assumptions, and deterministic visuals
-with the pinned owner
-evidence. Repair source-proven document issues within the requested scope,
+Review newly written or revised chapters and the passages that depend on them
+against the current revision’s pinned owner evidence. Check their headings, source annotations,
+provenance IDs, pending assumptions and visual references with bounded text
+reads. Pass the HTML to the file-mode check by path. Repair source-proven
+document issues within the requested scope,
 then recheck the affected chapters and source annotations. Ask the user when a
 real product decision is required. If an owner Bundle or referenced artifact is
 missing, malformed, or unresolved, report that non-blocking evidence gap
@@ -348,9 +309,10 @@ Keep `<html lang>` in the authored document's language. Fixed visual labels use
 that language as described in the shared contract; source business names remain
 unchanged and switching the Host UI does not translate the document.
 
-Once prose and provenance are complete, run the shared contract’s file-mode finalization against the already-written HTML. Do not rewrite the document or transport visual bytes through model context.
+Once prose and provenance are complete, run the file-mode check selected above
+on the already-written HTML with the complete state and source inputs.
 
-If finalization exits nonzero, keep the existing HTML and sources, leave a new
+If the file-mode check exits nonzero, keep the existing HTML and sources, leave a new
 `html_file` null, and report the specific operation as incomplete. Ordinary
 schema validity cannot override that failure. Apply the smallest useful repair
 and retry only when an input or capability has actually changed. A repeated identical diagnostic with no file or

@@ -187,11 +187,13 @@ A direct unchanged quotation may use `prd-verbatim-source` and its exact
 `data-prd-source-ref`. Validation checks those claims against supplied files.
 
 One Producer owns the complete document. Start from the shell, then make bounded
-edits per chapter or per function/process/page. Resume existing content rather
+edits sized to the available evidence and chapter density. Resume existing content rather
 than writing the whole PRD in one tool call. Preserve the template anchors until
 their content is complete; no parallel chapter files or concurrent authors of
 the same HTML. Read bounded prose regions, not the embedded images/SVG, and
-use file-mode scripts for transforms and final checks.
+use file-mode scripts for transforms and final checks. Consult the
+[section editing guide](section-editing.md) when grouping chapters, resuming an
+interrupted edit or tracing the scope of a revision.
 
 ## File-mode finalization
 
@@ -201,8 +203,8 @@ and empty-state labels (`en`/`en-*` use English; existing Chinese/default output
 is retained otherwise). It does not translate source business text or follow
 the Host UI language. Materialization and validation use the same document language.
 
-Once the prose and provenance are complete, finalize the already-written HTML;
-do not rewrite it for finalization. Call `run_skill_script` with
+For a new document or a changed visual projection, finalize the already-written
+HTML once the prose and provenance are complete. Call `run_skill_script` with
 `path: "prd.mjs"`, `args: ["finalize-html-file"]`, and both `input_file` and
 `output_file` equal to `web_app_prd_assembly/prd.html`. This existing file-mode
 operation materializes the visuals and validates the resulting document before
@@ -257,12 +259,17 @@ write its diagnostic JSON over `prd.html`. The Host-supplied `script_io` context
 identifies an actual output destination; the validator rejects one before writing.
 Neither a successful
 materialization alone nor ordinary `design_validate` replaces the complete HTML
-check. For a presentation-only revision of an already finalized PRD, preserve
-the accepted embedded figure bytes and their exact source/projection bindings.
-Replace only the document stylesheet from the current Bundle template and run
-`validate-html-file` with the complete state and source inputs before normal
-publication. Changed sources or projections require finalization again; do not
-relabel a changed image as an unchanged accepted projection.
+check.
+
+After successful finalization, a prose-only edit can use `validate-html-file`
+on the whole edited document with the complete current state and sources. This
+also applies to a correction before publication in the same invocation. Preserve
+the embedded bytes, visual directives, source and projection bindings, and all
+inputs that produced those figures. A presentation-only update of the document
+stylesheet from the current template uses this same read-only check. For a
+changed visual input, binding, directive or projection, or a missing required
+figure, call `finalize-html-file` to regenerate and validate the projections.
+
 On a diagnostic, preserve landed prose and sources, repair the relevant
 input, and retry only with meaningful progress. Never label missing renderer
 capability as "no source visuals" or remove directives to obtain a passing check.

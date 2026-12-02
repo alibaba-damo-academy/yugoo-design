@@ -28,8 +28,6 @@ by the Producer.
 The Producer runs
 `design_validate({outcome:"complete"})`, repairs every completion issue, and calls
 `design_publish({action:"complete"})` to publish the reviewable proposal.
-A panel save already persists the user's edits; later runs read and
-preserve them.
 
 ## Maintaining existing design
 
@@ -58,13 +56,12 @@ Keep sequence and handoffs with `flow_design`, permissions with `role_access`, i
 5. Split statements with multiple outcomes under different conditions.
 6. Use notes only for a boundary, special case, or example; notes cannot hide a second outcome.
 7. Check source evidence and neighboring rules for overlap or contradiction.
-8. Preserve stable IDs and the complete order, validate, and repair every completion issue.
 
 The condition/outcome pair supports validation, calculations, routing, automation, exceptions, and unconditional constraints without forcing an “if—then” classification.
 
 ## Close-out evidence
 
-Close only after material rules are persisted and reviewable, with every completion issue repaired. Use the saved conditions, outcomes and exceptions as evidence for the shared current-state assessment, rather than a fixed score increment. Report what is clear and what remains unresolved. Vague, overlapping, contradictory, or untestable rules do not improve clarity.
+Use the saved conditions, outcomes and exceptions as evidence for the shared current-state assessment, rather than a fixed score increment. Report what is clear and what remains unresolved. Vague, overlapping, contradictory, or untestable rules do not improve clarity.
 
 ## Present the proposal
 

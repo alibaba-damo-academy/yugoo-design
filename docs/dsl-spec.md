@@ -35,6 +35,47 @@ ui: {…}
 
 `evidence_workbook | capability_map | process | lifecycle | page_spec | document`
 
+### Workspace entry placement
+
+Workspace entry placement belongs to the Bundle's `skill.yaml`:
+
+```yaml
+presentation:
+  mode: declarative
+  navigation: secondary      # optional: primary | secondary
+```
+
+Use `presentation.navigation: secondary` when the standalone view supports an
+occasional inventory or audit task rather than a permanent primary work step.
+Omission or `primary` retains the existing tab strip. This is not a top-level
+`panel.yaml` field and is distinct from `sections[].navigation`: it declares
+workspace entry placement, not a record relationship or execution policy.
+See the [Bundle presentation contract](bundle-contract.md#workspace-entry-placement).
+
+Secondary entries remain in the shared **All panels** menu even when the tab
+strip does not overflow. Selecting one opens its original Panel and shows its
+active tab for orientation; switching away removes that secondary tab from the
+permanent strip, while its menu entry remains available. New secondary owners do
+not steal focus merely because they were loaded. Existing activity selection
+with an explicit target remains supported; menu and reference selection use the
+normal navigation path. If only secondary owners exist, or
+the selected owner is removed, the normal loaded-owner fallback still opens an
+available Panel. Invalid definitions do not silently hide entries.
+
+The Bundle remains loaded. Its owner state, references, related-record port,
+drafts, pending inputs, dirty/unread signals, normal Save/Cancel and conflict
+checks stay in the same workspace authority. Entry placement never grants edits,
+changes publication, removes records or creates another store. The same metadata
+applies to declarative, native and generated Panels; omission preserves their
+existing entry and activity behavior. A secondary view should provide a useful,
+complete on-demand task; it must not be a redundant empty shell.
+
+For example, a current-object workspace can embed associated candidate review
+through `related_record_workspace`, while the real candidate owner supplies an
+on-demand inventory with clear collection boundaries and valid create policies.
+The associated component's existing read/edit scope does **not** gain creation
+or lifecycle permissions from either entry placement.
+
 ### UI text and locale resources
 
 Declare the locale-to-file map at the manifest root, alongside `sections`,
@@ -282,6 +323,16 @@ For a dedicated visualization view, optional component `description` supplies th
 no-matching-artifacts or not-yet-generated status instead of an empty block; it does not hide a failed
 or missing file belonging to a matching record.
 
+Static record, document and artifact-report HTML previews hydrate relative
+`img src` PNG/JPEG/WebP references only within the HTML file's own Bundle and
+from its indexed artifacts. They retain the existing restricted binary reader,
+10 MiB per-file operation limit, CSP and iframe sandbox. The newly projected
+data-URL text is bounded to 32 MiB per preview, counting every repeated image
+occurrence; excess or unavailable images fail locally without hiding readable
+HTML or valid siblings. Container signature validation is separate from actual
+pixel decoding. CSS resources and `srcset` are not hydrated. This does not
+change the existing resource scopes of interactive or frozen Scenario previews.
+
 When that artifact section declares `navigation: contextual`, related records
 appear inline rather than as duplicate sidebar entries or child-count prompts.
 Their interpretation/source form remains available through the inline details
@@ -337,7 +388,13 @@ Within a `record_workspace`, `navigation: contextual` declares a child-record
 collection rather than another top-level navigation group. The renderer finds
 its owning parent from a `record_select` or `record_multi_select` field whose
 `options_from_section` names the parent section, then renders the generic
-outline `parent record → child collection → child records`. Child records can
+outline `parent record → child records` for a single child collection. Its
+collection-tail Add remains bound to that actual parent. Multiple applicable
+child types retain their named collection groups so records and Add actions
+stay distinguishable; an explicit same-section hierarchy is a separate branch.
+The count is based on the applicable child types, not just nonempty types.
+This omits a classification row, never the real parent or child records.
+Child records can
 be added and selected from that outline; the fixed inspector edits only the
 selected record and summarizes, rather than duplicates, its child collections.
 No section id, field name, or domain vocabulary is built into this behavior.
@@ -357,13 +414,102 @@ Bundle. **Structure navigation** renders records or chapters, optional hierarchy
 and explicitly supplied status/annotations. A flat list is its zero-hierarchy
 case: `record_workspace.navigation_layout: list` shows primary records and
 collection-tail add actions without category/contextual nodes, while retaining
-related editors. `tree` (the default) exposes the declared grouping/hierarchy.
+related editors. `tree` (the default) exposes actual records and their declared
+hierarchy: a single contextual child type has direct child rows, while multiple
+applicable types or parallel explicit hierarchies retain meaningful groups.
 Both use the same wrapping labels, selection treatment and row geometry as
 record boards, diagram, artifact and document workspaces. **Card navigation**
 combines a title and secondary context, as in `question_workspace` rounds.
 Do not choose round cards merely because a collection is flat. These are shared
 renderer defaults, not new DSL components or arbitrary style overrides. The
 Bundle supplies information bindings; status never creates canonical facts.
+
+Editable card and record sidebars use the collection's declared `sections[].order`
+as their initial reading order and capability binding. Drag a row before or after a sibling, or focus its
+navigation button and press Alt+Up / Alt+Down. The drop indicator marks the exact
+position; cross-parent moves are not offered. Read-only consumers, sections without
+an order binding, and `form.reorder: false` retain navigation without move controls.
+Dragging or using the navigation shortcut immediately remembers a local project
+display preference. Refresh and reopening retain it; cancelling design edits does
+not revert it. The preference contains record identities, never record contents,
+and does not write the canonical order array or make the design draft dirty.
+New identities append after the remembered visible records; absent records stay
+absent. Selection, descendants and active editors stay in place, and ordering
+never changes parent references. Explicit form move actions still write business
+order through the ordinary draft and Save/Cancel channel.
+
+### Singleton parent context
+
+An authored tree workspace can explicitly promote a fixed single parent to its
+existing header/action area, leaving the sidebar to navigate its actual children:
+
+```yaml
+ui:
+  component: record_workspace
+  id: chapter-workspace
+  sources: [projects, chapters]
+  singleton_parent:
+    source: projects
+    children: [{section: chapters, reference: project_id}]
+    overview_label: $t:overview # optional; defaults to Overview / 总览
+  children:
+    - {component: record_inspector, id: details}
+```
+
+Keep the parent in `sources`. Each child section is declared once, uses
+`navigation: contextual`, and declares one existing `record_select` or
+`record_multi_select` reference to the parent. Its creation policy is `context`
+or `none`. Nested section bindings and durable order retain their existing
+meaning; aliases of one canonical collection are not distinct child collections.
+`overview_label` uses the normal locale resolver, never a saved value or parent-ID
+template. This authored option is not available to generated A2UI.
+
+This first composition supports tree/default navigation and split/default views.
+Explicit list, switch, graph, navigation grouping and navigation-hierarchy
+combinations are unsupported authoring declarations. Additional undeclared
+primary collections retain the ordinary tree rather than being hidden. Compact
+navigation also needs the existing canonical overview header: v1 supports a single
+ordinary `record_inspector`, optionally followed by `record_preview`. Reading-card
+inspectors, specialist readers and other detail compositions retain the ordinary
+tree with a local explanation, so the parent always remains reachable.
+
+The compact projection applies only when the complete canonical parent collection
+contains exactly one resolvable record, its section explicitly has `add_mode:
+none`, and the declared ownership binding resolves uniquely. Neither a missing
+plus, temporary read-only permission, a visible filter, a label nor the first
+record establishes a singleton. Multiple valid parent records use the ordinary
+tree without a singleton-count notice: their visible hierarchy already explains
+the normal navigation. Zero parents, enabled parent creation or structural
+ambiguity retain their existing local feedback. Nested
+editing scopes that expose only filtered parent collections also retain the
+ordinary tree; a locally visible singleton cannot establish the complete count. These are
+presentation fallbacks, not new project-opening, save, publication or execution
+gates. Invalid explicit declarations use the existing authoring diagnostics.
+
+The real parent remains editable through the shared header's overview entry and
+the same canonical inspector, draft and save channel. It is not copied into a
+second form or context store, and no second toolbar is added. Repeated overview
+selection is idempotent; returning restores the previous valid child, while
+ordinary sidebar selection clears that explicit return context. The initial
+compact selection is the first ordered child, or the parent overview when no
+children exist. Eligibility changes do not replace the workspace identity,
+discard a valid selection or reset pending drafts.
+
+Children follow their declared section and record-ID order, including integer-like
+IDs and remaining records absent from the order list. A child collection has one
+allowed creation action at its tail, not a plus on every record. Creation resolves
+the current real parent identity at the click and reuses contextual insertion,
+preserving scalar/array reference shape and updating the record map and order
+together. It never uses a static parent ID or rewrites old children. Isolated
+missing or invalid child references retain the compact valid branch and the
+existing selectable unlinked/reference warnings; they do not force a page-wide
+fallback, disappear or become automatically assigned.
+
+Omission preserves ordinary roots, including meaningful grouping, multiple
+selectable roots and read-only trees. `add_mode: none` retains its existing
+creation/deletion lifecycle restrictions; it neither proves singleton cardinality
+nor makes ordinary fields read-only. Display containment grants no extra
+`delete_children` or other ownership authority.
 
 Nested form collections use the same content-group composition as ordinary
 record details: parent-owned 16px between complete field groups, 8px within a
@@ -440,8 +586,11 @@ repeated targets visually while preserving every canonical handoff row.
 In a workspace with a `relation_graph`, the graph's edge section remains in
 the editing scope but is not duplicated as a sidebar tree. Select relationships
 from the canvas to edit them in the same inspector. The same single-collection
-navigation rule applies with or without a graph. Multi-collection and contextual
-trees retain their declared grouping. A switching workspace reuses the shared
+navigation rule applies with or without a graph. Multiple primary collections
+retain their named boundaries. A single contextual child type without another
+explicit hierarchy branch shows actual child rows and its collection-tail Add
+directly beneath the real parent; multiple applicable child types retain their
+named groups, including an empty type with its own Add. A switching workspace reuses the shared
 sidebar-edge canvas toggle and the same detail-form spacing as ordinary forms;
 switching views changes neither records nor their stable identities.
 Relationships with missing endpoints cannot be drawn but must not disappear:
@@ -1091,6 +1240,33 @@ Full-height workspace components preserve scroll and navigation ownership:
 behavior through explicit data bindings rather than Kit names. These are reusable
 capabilities, not a guarantee that every record schema fits every workspace.
 
+### `canvas_workspace` topic hierarchy
+
+An authored native canvas workspace may reuse `navigation_hierarchy` with
+`root_source` and `child_source` both equal to its single `source`. The field
+binds a declared editable `record_select` back to that source. Without this
+optional binding, existing flat navigation remains supported. Hierarchy is
+canonical topic organization, separate from the section's order and from native
+scene geometry. No scene format, ID or file path changes when a board gains a
+parent. The shared tree supplies selection, independent disclosure, sibling-only
+reordering, and context actions for a new sibling or child (also Shift+F10).
+The root collection-tail action remains top-level.
+
+Creation follows the bound section's existing `add_mode`: `none` disables every
+local creation entry without disabling editing. The Whiteboard declares
+`default`; its `canvas_workspace` owns the one index-and-scene draft operation.
+For same-source organization leaves, the first child is reached by right-click
+or Shift+F10. Expanded existing child collections keep one trailing Add, while
+the menu remains available. Already-present typed business child collections
+retain their empty-state Add. These are the same operation and capability, not
+separate creation policies.
+
+New scenes use the existing pending-artifact and atomic Save/Cancel ports.
+Deleting a parent with descendants asks once: cancel, delete only this record
+and promote its direct children, or explicitly delete its subtree. Retained
+scene bytes and unrelated records remain untouched. This is an independent-topic
+navigation rule, not a replacement for domain-owned business deletion semantics.
+
 ### `record_board` — card navigation and overview
 
 `record_board.board.detail_sources` can embed exactly one `record_workspace`
@@ -1134,8 +1310,8 @@ Header, group and detail
 bindings cannot duplicate the body fields. Ordinary section creation/deletion and
 reordering remain available when the existing section allows them; request-based
 creation retains its host-owned workflow.
-Grouped reordering swaps adjacent visible records within their current group in
-the durable order, leaving other groups and filtered-out records in place. The
+Explicit card move actions swap adjacent visible records within their current group in
+the durable business order, leaving other groups and filtered-out records in place. The
 first and last records in that group disable their respective move actions.
 Description, body, title and badge edits use the Panel's existing Save/Cancel boundary;
 cards do not add a second save mode. Rejected records remain inspectable without
@@ -1180,6 +1356,101 @@ the selected record's form title, rather than above the whole inspector. It
 still updates the same relation edge, rejects cycles, retains the source-record
 navigation and shows the actual parent in read-only mode. Omission preserves
 the prior inspector presentation; neither view creates an extra parent field.
+
+### `related_record_workspace` — native candidates from another Bundle
+
+An authored `record_workspace` may embed this view for its selected real parent:
+
+```yaml
+component: related_record_workspace
+id: associated-materials
+source: topics
+related:
+  panel_type: material_owner
+  section_id: materials
+  reference_field: topic_id
+  media_field: media_file       # optional, read-only in this view
+  editable_fields: [decision, observation, repair, notes]
+```
+
+The component ID must be unique within its source Panel; ambiguous IDs are
+rejected. Editor callbacks also identify the exact source section and target
+owner, so identical target declaration text never redirects an edit.
+
+The target's `topic_id` must be an actual scalar `record_select` field with
+`options_from_panel: {panel_type: source_owner, section_id: topics}`. Both sides
+retain their own `records_path`, `fields_path`, map IDs and saved order. This
+component uses the parent's navigation and content scroll; it does not create
+another workspace, parent record, copied collection or derived report.
+
+Candidate selection opens the existing native media preview without autoplay.
+After a temporary read or playback failure, selecting that same candidate again
+reloads only its media and preserves the owner form and pending field input.
+Media references resolve only under the target owner's indexed artifacts, using
+the existing versioned, bounded readers. Missing or unsupported media fails in
+that preview; the record form and sibling candidates remain readable. No file
+is inferred from remarks, receipts or HTML. `default_open: false` supports
+on-demand read-only history; `editable_fields: []` grants no edits.
+
+Only listed, editable target fields may receive direct field edits. Each edit
+uses the **current complete target draft**, preserving the owner's conditional
+clearing and derived-field rules. An edit that indirectly changes its parent
+reference, record identity or media is rejected atomically. Creation, deletion,
+reordering, artifact staging, source replacement and generated A2UI are excluded.
+The original owner form remains authoritative; media need not be read-only in
+that original form just because this associated view previews it read-only.
+
+The trusted workspace adapter supplies loaded declarative owner definitions and
+its existing draft store, field-editor flush/discard barrier and Save/Cancel.
+Dirty and pending input belong to the target owner. Saves recheck each actual
+owner's writable/running state immediately before its normal save; unrelated
+owners do not block it. The existing whole-owner `before` conflict preserves
+concurrent saved changes and the user's draft. A new HEAD or a new draft object
+alone is not a reason to reject continuous input. Session, selection, definition
+and actual relationship changes retire old editor callbacks. A standalone
+renderer without the trusted owner port shows a local unavailable state.
+
+### `record_media` — selected source and edit audition
+
+An authored `record_workspace` can show media for its selected canonical record:
+
+```yaml
+component: record_media
+id: source-audition
+source: cuts
+media:
+  reference: take_id         # optional scalar cross-Panel record_select
+  file: media_file           # text field on that target; local when reference omitted
+  duration: duration_s       # optional recorded measurement on that same owner
+  timing:                   # optional numeric fields on the selected source record
+    in: in_s
+    out: out_s
+    rate: rate              # omission defaults to 1
+    hold: hold_after_s      # omission defaults to 0
+    sequence: mix_id        # optional scalar local record_select
+```
+
+`reference` uses the existing `options_from_panel` owner, section and complete
+current draft, including its `records_path` and `fields_path`. The loader checks
+that the file and optional duration fields exist on that owner. Without a
+reference, `file` identifies a text field of the current record. Media resolves
+only under the actual owner's indexed `artifacts/` using the existing confined,
+versioned readers. No absolute path, URL, script or extra file permission is
+declared. Selection alone never loads media or starts playback. An explicit
+Review action loads one file; failure stays local, and retry preserves the form.
+
+With `timing`, the view derives `(out − in) / rate + hold` and its position in
+canonical saved order, filtered by the actual `sequence` value when present.
+Invalid or unfinished numeric values leave the form editable and the timeline
+unknown; they do not invent a duration. The edit audition plays the original
+media at the declared speed over the range, then pauses at its endpoint for
+the final hold. Pause, restart and navigation stop the old playback. This is a
+browser audition of a draft, not a render, frame-count check, synchronized mix
+or proof that a retained result matches the current edit. Show an actual rendered
+result through its own media field. This view writes no state; edits, ordering,
+Save and Cancel retain their existing owners. Contextual reorder swaps siblings
+within their existing canonical order slots, preserving other parent groups.
+`record_media` is authored-only and does not grant generated-A2UI capability.
 
 ### `diagram_workspace` — BPMN and node details
 
@@ -1278,11 +1549,9 @@ Each group may declare a `presentation` object containing only optional boolean
 shared component behavior, not Bundle-specific styling. `always_expanded` presents
 the group as one compact form: single choices use the shared dropdown, multiple
 choices wrap horizontally, and fields use two columns when space permits. Each
-question keeps its label and answer without another card or disclosure. Choice
-context shares one optional editor: existing member details are shown in order,
-with their text preserved. Only an explicit edit consolidates that text into the
-first choice record’s `detail` and clears the merged member details through the
-existing draft transaction; Cancel restores the original records. Empty single
+question keeps its label and answer without another card or disclosure. Each choice
+question owns its optional multiline `detail`. Editing or clearing it updates only that question's record.
+A free-text question edits only `answer`. Empty single
 choices show “Not sure yet” without adding an Unanswered option or writing a
 user decision. Ordinary groups retain their independent question disclosures.
 Omission preserves the usual answer, detail and attachment behavior. Hiding a
@@ -1302,6 +1571,35 @@ backward-compatible alias for this workspace behavior. Optional
 The client keeps pending bytes in a reserved browser-only transport, strips it
 before schema validation, and atomically saves only files still referenced by
 canonical state. The transport is framework state, never a Bundle field.
+
+With an authored `rounds_source` title and
+`question_policy.numbered_rounds: false`, navigation shows that title alone,
+without an inferred round number or “Base questions” caption. This supports
+persistent topics using the existing grouping contract. Explicit numbered
+interviews retain round captions; groups without an authored title retain their
+existing fallback label. This affects presentation only, not stored round
+values, ordering or `history_readonly` editing policy.
+
+The section selected by `rounds_source` can bind an optional saved order with
+`order: round_order`. Array entries are the original metadata map keys, such as
+`["2", "0", "1"]`. Without an array, the existing chronological order remains;
+real question groups omitted from a saved array remain reachable at its end.
+The latest/current group, chronological captions and historical answer editing
+still derive from the actual questions, independently of the display order.
+Metadata without questions does not create a navigation item or a pending round.
+
+An editable, visible `title` field in that section uses the shared title editor
+and writes the original metadata field. Renaming a legacy group without metadata
+creates only that group's title and empty description after the user edits it;
+reading and ordering do not backfill metadata or alter a question's prompt.
+Question workspaces may reuse `navigation_hierarchy` with both `root_source` and
+`child_source` equal to `rounds_source`, and `field` bound to a declared string
+`record_select` referencing that section. Unlike a record inspector's parent
+editor, this reference may be read-only: it declares containment for the sidebar
+without adding a parent-editing control. Parent selection shows only its own
+questions; the separate arrow expands its children. Missing and cyclic references
+retain readable groups and the existing local reference feedback, without changing
+saved relationships. No hierarchy depth is imposed by the shared renderer.
 
 Authored `question_workspace` / `question_rounds` nodes may explicitly set
 `question_policy.allow_choice_actions: true`. Expanded editable dynamic single

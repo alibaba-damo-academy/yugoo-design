@@ -87,7 +87,7 @@ export async function materializeDesignFilesKnowledge(options: ProjectionSource 
   // Removal retires the current version, retaining the provider's version history.
   // A grouping change can retire a child node without changing its parent's
   // source evidence. Compare file/locator content, not representation membership.
-  const evidenceSignature = designEvidenceSignatures(store, signal)
+  const evidenceSignature = designEvidenceSignatures(store, signal, checkpoint)
   const projectedFiles = new Set([...beforeEntities.filter(owns), ...entities].map(node => node.properties.file))
   const changedEvidence = new Set<string>()
   for (const edge of beforeRelations) if (!owns(edge) && !removed.has(edge.from) && !removed.has(edge.to)) {

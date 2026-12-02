@@ -1,3 +1,4 @@
+import { relatedRecordBindingIssues, mediaRecordBindingIssues } from './panel-dsl.ts'
 /**
  * Design Kit content loader. Reads a pure-content kit directory (mindset.md plus
  * skills/<name>/SKILL.md and optional declarative manifests) into a DesignKit.
@@ -246,6 +247,9 @@ function assertSkillRuntime(manifest: Record<string, unknown>, path: string): vo
   }
   if (config.mode !== 'native' && config.mode !== 'declarative' && config.mode !== 'auto' && config.mode !== 'none') {
     throw new Error(`design kit: ${path} presentation.mode must be "native", "declarative", "auto", or "none"`)
+  }
+  if (config.navigation !== undefined && config.navigation !== 'primary' && config.navigation !== 'secondary') {
+    throw new Error(`design kit: ${path} presentation.navigation must be "primary" or "secondary"`)
   }
   if (config?.renderer !== undefined && (typeof config.renderer !== 'string' || config.renderer.trim() === '')) {
     throw new Error(`design kit: ${path} presentation.renderer must be a non-empty string`)
@@ -696,6 +700,21 @@ function assertCrossPanelReferences(skills: readonly DesignSkill[]): void {
     return panel === undefined ? [] : [[skill.name, panel as PanelManifest] as const]
   }))
   for (const [skillName, panel] of panels) {
+    const visit = (node: import('./panel-dsl.ts').ComponentNode): void => {
+      if (node.related) {
+        const issues = relatedRecordBindingIssues(skillName, node, panels.get(node.related.panel_type))
+        if (issues.length) throw new Error(`design kit: ${skillName}/${node.id}: ${issues.join('; ')}`)
+      }
+      if (node.media?.reference) {
+        const ref = panel.fields.find(field => field.key === node.media!.reference && field.applies_to?.includes(node.source ?? ''))?.options_from_panel
+        const issues = mediaRecordBindingIssues(node, panel, ref ? panels.get(ref.panel_type) : undefined)
+        if (issues.length) throw new Error(`design kit: ${skillName}/${node.id}: ${issues.join('; ')}`)
+      }
+      node.children?.forEach(visit)
+      if (node.slots) Object.values(node.slots).forEach(visit)
+    }
+    visit(panel.ui)
+
     const references = [
       ...panel.fields.flatMap((field) => field.options_from_panel === undefined ? [] : [field.options_from_panel]),
       ...panel.fields.flatMap((field) => (field.columns ?? []).flatMap((column) => column.options_from_panel === undefined ? [] : [column.options_from_panel])),
@@ -1090,6 +1109,10 @@ export async function loadDesignKit(
   if (meta.version !== undefined && typeof meta.version !== 'string') {
     throw new Error(`design kit: mindset file "version" frontmatter must be a string: ${paths.mindsetPath}`)
   }
+  const runMode = meta.run_mode === undefined ? 'interactive' : meta.run_mode
+  if (runMode !== 'interactive') {
+    throw new Error(`design kit: mindset file "run_mode" must be "interactive", received ${JSON.stringify(runMode)}: ${paths.mindsetPath}`)
+  }
   const version = DesignKitVersion(meta.version ?? '1.0')
   const relationsPath = paths.relationsPath ?? resolve(paths.rootDir, 'relations.yaml')
   let relationsSource: string | undefined
@@ -1173,6 +1196,7 @@ export async function loadDesignKit(
     version,
     ...(typeof meta.description === 'string' ? { description: meta.description } : {}),
     ...(pickerDescription === undefined ? {} : { pickerDescription }),
+    runMode,
     mindsetSource: mindsetText,
     mindset: body,
     relationVocabulary,

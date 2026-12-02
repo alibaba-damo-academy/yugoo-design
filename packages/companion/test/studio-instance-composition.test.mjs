@@ -170,9 +170,11 @@ relations:
   }
 })
 
-test('real loader failures, unsafe captures, pin mismatch and absent authority are never successful validation', async () => {
+test('real loader failures, unsafe captures, identity mismatch and absent authority are never successful validation', async () => {
   const f = await fixture(), files = f.bundleFiles.get(originalPin.name), target = { name: 'local_bundle_rejected', version: '1.0' }
-  await assert.rejects(f.composition.forkBundle({ files, from: { ...originalPin, version: '99.0' }, to: { ...target, version: '99.0' }, runtimeName: originalPin.name }), /exact pin/)
+  const relabelled = await f.composition.forkBundle({ files, from: { ...originalPin, version: '99.0' }, to: { ...target, version: '99.0' }, runtimeName: originalPin.name })
+  assert.equal(textOf(relabelled, 'SKILL.md'), textOf(files, 'SKILL.md'), 'upstream version metadata does not block a retained local source')
+  await assert.rejects(f.composition.forkBundle({ files, from: { ...originalPin, name: 'wrong_identity' }, to: target, runtimeName: originalPin.name }), /identity|name|pin/)
   await assert.rejects(f.composition.forkBundle({ files, from: originalPin, to: target, runtimeName: 'wrong' }), /runtime name/)
   const invalid = files.map(file => file.path === 'schema.yaml' ? entry(file.path, 'properties: [') : file)
   await assert.rejects(f.composition.forkBundle({ files: invalid, from: originalPin, to: target, runtimeName: originalPin.name }))
@@ -244,7 +246,9 @@ test('standalone retained Bundle preview has no invented Kit and uses retained s
   const kitLie = await f.composition.preview({ ...input, kit: kitPin })
   assert.equal(kitLie.preview, undefined)
   assert.equal(kitLie.diagnostics[0].code, 'preview.request')
-  const mismatch = await f.composition.preview({ ...input, bundle: { ...forkPin, version: '9.9' } })
+  const relabelled = await f.composition.preview({ ...input, bundle: { ...forkPin, version: '9.9' } })
+  assert.deepEqual(relabelled.diagnostics, [], 'local preview does not require an upstream version upgrade')
+  const mismatch = await f.composition.preview({ ...input, bundle: { ...forkPin, name: 'wrong_identity' } })
   assert.equal(mismatch.preview, undefined)
   const wrongRuntime = await f.composition.preview({ ...input, runtimeName: 'wrong_runtime' })
   assert.equal(wrongRuntime.diagnostics[0].code, 'preview.bundle_pin')
@@ -307,7 +311,7 @@ test('retained Kit preview verifies real Kit and mount pins and captures revisio
   const f = await fixture(), retained = structuredClone(f.bundleFiles.get(originalPin.name))
   let reads = 0
   const input = { kind: 'kit', kit: { ...kitPin }, kitFiles: f.projected, bundle: { ...originalPin }, mounts: mountsFor(originalPin), revision: 8,
-    resolveBundle: async pin => { reads++; assert.deepEqual(pin, originalPin); return { files: retained, sourceId } } }
+    resolveBundle: async pin => { reads++; assert.deepEqual(pin, { bindingKey: originalPin.name, ...originalPin }); return { files: retained, sourceId } } }
   const pending = f.composition.preview(input)
   input.revision = 99; input.kit.name = 'other_kit'; input.bundle.version = '9.9'; input.sampleSource = '{}'
   const result = await pending
@@ -317,11 +321,12 @@ test('retained Kit preview verifies real Kit and mount pins and captures revisio
   assert.equal(result.preview.revision, 8)
   assert.equal(reads, 1, 'compiled Panel and default sample use the same retained selected source')
   const base = { ...input, kit: kitPin, bundle: originalPin, revision: 9, sampleSource: undefined }
-  assert.equal((await f.composition.preview({ ...base, kit: { ...kitPin, version: '9.9' } })).preview, undefined)
+  assert.deepEqual((await f.composition.preview({ ...base, kit: { ...kitPin, version: '9.9' } })).diagnostics, [])
+  assert.equal((await f.composition.preview({ ...base, kit: { ...kitPin, name: 'wrong_identity' } })).preview, undefined)
   assert.equal((await f.composition.preview({ ...base, bundle: otherPin })).diagnostics[0].code, 'preview.bundle_pin')
 })
 
-test('existing shared Kit preview keeps exact pin checks and compiles independent Panel overlays', async () => {
+test('existing shared Kit preview keeps identity checks and compiles independent Panel overlays', async () => {
   const f = await fixture(), kitRoot = join(packageRoot, 'kits/web_app'), bundleRoot = join(packageRoot, 'bundles', originalPin.name)
   const overrides = new Map(f.projected.map(file => [join(kitRoot, file.path), Buffer.from(file.base64, 'base64').toString('utf8')]))
   const source = {
@@ -333,8 +338,9 @@ test('existing shared Kit preview keeps exact pin checks and compiles independen
   const result = await prepareStudioPanelPreview(source, kitRoot, request, options)
   assert.deepEqual(result.diagnostics, [])
   assert.deepEqual(result.preview.kit, kitPin)
-  assert.equal((await prepareStudioPanelPreview(source, kitRoot, { ...request, kit: { ...kitPin, version: '9.9' } }, options)).diagnostics[0].code, 'preview.kit_pin')
-  assert.equal((await prepareStudioPanelPreview(source, kitRoot, { ...request, bundle: { ...originalPin, version: '9.9' } }, options)).diagnostics[0].code, 'preview.bundle_pin')
+  assert.deepEqual((await prepareStudioPanelPreview(source, kitRoot, { ...request, kit: { ...kitPin, version: '9.9' }, bundle: { ...originalPin, version: '9.9' } }, options)).diagnostics, [])
+  assert.equal((await prepareStudioPanelPreview(source, kitRoot, { ...request, kit: { ...kitPin, name: 'wrong_identity' } }, options)).diagnostics[0].code, 'preview.kit_pin')
+  assert.equal((await prepareStudioPanelPreview(source, kitRoot, { ...request, bundle: { ...originalPin, name: 'wrong_identity' } }, options)).diagnostics[0].code, 'preview.bundle_pin')
   assert.equal((await prepareStudioPanelPreview(source, kitRoot, { ...request, panelSource: 'components: [' }, options)).diagnostics[0].code, 'preview.definition')
 })
 
@@ -360,6 +366,7 @@ test('new source objects save and reopen through the real adapter; incomplete Bu
   const title = { zh: '空白创作', en: 'New authoring' }
   const kit = await service.create({ kind: 'kit', title })
   const mindset = await service.readFile({ id: kit.id, path: 'mindset.md' })
+  assert.equal(parseFrontmatter(mindset.content, 'mindset.md').meta.run_mode, 'interactive')
   const saved = await service.saveFile({ id: kit.id, expectedRevision: kit.revision, path: 'mindset.md', content: mindset.content + '\nMy domain purpose.\n' })
   const bundle = await service.create({ kind: 'bundle', title })
   const rejected = await service.preview({ id: bundle.id, expectedRevision: bundle.revision })
@@ -370,6 +377,7 @@ test('new source objects save and reopen through the real adapter; incomplete Bu
   assert.deepEqual(mounted.mounts[0].bundle.name, originalPin.name)
   const reopened = await createStudioInstances(options)
   const reopenedMindset = (await reopened.readFile({ id: kit.id, path: 'mindset.md' })).content
+  assert.equal(parseFrontmatter(reopenedMindset, 'mindset.md').meta.run_mode, 'interactive')
   assert.match(reopenedMindset, /My domain purpose\./)
   assert.doesNotMatch(reopenedMindset, /<design_skills>/)
   const preview = await reopened.preview({ id: kit.id, expectedRevision: mounted.revision, bundle: originalPin })

@@ -22,6 +22,18 @@ plan and report views without creating a second plan document.
 
 Use `artifact_kind: "research_direction"`, round-scoped `artifact_id: "{round_id}/{direction_id}"` and the exact findings file for delegation or serial focus. Conclusion focus uses `research_conclusion`, round ID and the exact conclusion file. Each author writes/repairs its artifact; the executor reads findings for actual synthesis, updates the corresponding refs and sources, then validates and publishes the integrated round. A reference is accepted only after the file exists. Ordinary Bundle validation remains the state/publication authority; the read-only file check below does not transform or publish state.
 
+For a plan extension, preserve each existing direction and its accepted file
+refs and source URLs, add only the requested directions, and keep the complete
+order. The [synthetic pending-plan extension](plan-extension-example.json) is
+available when that merged shape needs illustration; do not read or copy it for
+every new plan, or use its absent refs to clear accepted evidence. It is not a
+user requirement or an execution result.
+
+For execution of a confirmed research plan, use [Executing a confirmed
+round](executing-a-round.md) for the full direction, acceptance and synthesis
+procedure. Reconstruction uses the observed report sources, bounds and
+representation rules in this contract.
+
 ## Host call for the source-set check
 
 After integrating accepted findings and the conclusion, call `run_skill_script`
@@ -202,14 +214,22 @@ displays them as text. Self-contained HTML belongs in the conclusion artifact.
 
 ## Conclusion HTML
 
-Start from [the conclusion template](conclusion-template.html) and read
-[the synthetic example](conclusion-example.html) for qualitative visual organization,
-not research facts. The template supplies the report reading shell; set `<html lang>` to the authored report language, and
-replace the title/question placeholders and content comment
-with this round's accepted evidence. Preserve its compact typography and rhythm.
-The organization inside the shell follows the evidence, with no fixed card,
-chart or finding count. Keep domain diagrams and cited evidence visually distinct
-from document headings; the shell is not a product's UI or brand design.
+For each external document cited in the conclusion, use a clickable
+`<a href="https://…">source title</a>` in the text and the corresponding
+Sources entry. Markdown links render as plain text inside HTML. A conclusion
+that cites no external documents may have zero links.
+
+Follow the document requirements below. Use
+[the conclusion template](conclusion-template.html) when creating or repairing
+a reading shell and no suitable saved shell or already-read resource is available.
+Consult [the synthetic example](conclusion-example.html) only when its worked
+visual organization helps explain the current evidence; it is not a mandatory
+second read. Reuse unchanged resources already available in context.
+Set `<html lang>` to the authored report language, preserve the compact typography
+and rhythm, and fill the shell with accepted evidence. Organize it without a
+fixed card, chart or finding count. A local revision preserves a valid shell and
+unaffected evidence instead of regenerating it. Domain diagrams and cited evidence
+remain distinct from headings; the shell is not the product's UI or brand design.
 
 **Document shape:**
 - Full `<!DOCTYPE html>` … `<html><head><meta charset><style>…</style></head><body>…</body></html>`. ALL CSS inline in one `<style>`. No external CSS/JS/fonts, no `<script>`, no network deps. Self-contained so it renders in a sandboxed iframe. Before publication, the executor rereads `conclusion.html` and checks these document requirements, including complete tag structure and the absence of Markdown code fences; repair truncated, fence-wrapped or unbalanced content in the same owned artifact before publishing. This is an Agent review duty: `design_validate` enforces the installed schema and declared rules, which do not inspect HTML structure, and this Bundle provides no HTML validator script. A renderable preview or successful structural validation does not establish that these document requirements were met.
@@ -232,8 +252,7 @@ decisions. Review whether a reader can scan the answer, follow the mechanism,
 compare conditions and find the supporting evidence without assembling it from
 long paragraphs.
 
-A [synthetic reading example](conclusion-example.html) demonstrates this report's typography. It is illustrative content, not user evidence, a completed
-Design task or proof of Agent execution.
+Synthetic examples are not user evidence, a completed Design task or proof of Agent execution.
 
 ### Compose a decision-led synthesis
 
@@ -290,3 +309,32 @@ presentation revision, retain source URLs, qualifications and decisions while
 changing the organization. Recheck visual labels against the accepted findings
 and confirm that a new arrow, emphasis or grouping has not implied a stronger
 fact or an unapproved product rule.
+
+## New plan example
+
+This synthetic example illustrates shape, not current user facts or permission to replace existing work.
+
+A new plan needs direction identity, title and research points; file refs may
+remain absent or null until accepted artifacts exist. For example:
+
+```json
+{
+  "rounds": {
+    "R-001": {
+      "round_id": "R-001",
+      "topic": "Research topic for this round (e.g. 'Notion feature analysis')",
+      "stage": "identified",
+      "directions": {
+        "D-001": {
+          "direction_id": "D-001",
+          "title": "Direction title",
+          "research_points": ["point1", "point2"]
+        }
+      },
+      "direction_order": ["D-001"]
+    }
+  },
+  "round_order": ["R-001"],
+  "current_round_id": "R-001"
+}
+```
