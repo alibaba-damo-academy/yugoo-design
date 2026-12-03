@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "c672ac9e2606f0eba0c32732eb729cbb162ad2e1",
+  "revision": "e35237b8ad57e7d1f0a25fcf5244b5822786f07c",
   "policySha256": "63ff93e11943624049d9d978f7099a6453db4478057190a7932c58b4265141f4",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -124,11 +124,11 @@
       "mode": "100644"
     },
     "README.en.md": {
-      "sha256": "cb219d44eb9378599b849ce0a1c6665a20dc083f46cf83f6aa98f5034e3f9c6f",
+      "sha256": "1d6bfdf82322735fe60713a16ff0afdd4c0c4a7e2b0bfb272e2a81c430a8b85b",
       "mode": "100644"
     },
     "README.md": {
-      "sha256": "80bdf01a29a1699bcf435eeb0a105e7bf33582cde9a08706534c9912a75e8a8f",
+      "sha256": "5c3341f36e449ec9033786d85ce4b13740a3169539c1d43313d14516f928c5e9",
       "mode": "100644"
     },
     "SECURITY.md": {

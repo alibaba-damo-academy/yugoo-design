@@ -45,6 +45,14 @@
 
    DSH 用户请按所选语构发行包核对宿主版本。本候选支持从 `0.1.7-alpha.1` 开始的 DSH `0.1.x` 和 `0.2.x`。各宿主的安装方式和后台审查支持见[宿主指南](docs/wiki/hosts.md)。
 
+   已有通过 DSH 官方工具管理的语构安装，也可以直接使用插件管理器更新聚合包：
+
+   ```text
+   dsh plugin --profile web add --workspace-root --save-exact @yugoo-design/dsh-design-system-dsh@<exact-version>
+   ```
+
+   将 `<exact-version>` 换成已发布稳定版的精确版本，将 `web` 换成现有 profile 名称。如果通过 `latest` 选择版本且它指向预发布版本，请说明并停止。
+
 2. **创建设计项目。** 安装完成后，在宿主的对话窗口里输入下面这句话。
 
    ```text

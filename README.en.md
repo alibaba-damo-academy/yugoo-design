@@ -45,6 +45,14 @@ Before installing, check that your host agent is working. During installation, *
 
    For DSH, check the Host range of the selected Yugoo release. This candidate requires DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The [host guide](docs/wiki/hosts.en.md) covers installation and background review support for each app.
 
+   If your existing Yugoo installation is managed through DSH's official tools, you can also update the aggregate package directly with its plugin manager:
+
+   ```text
+   dsh plugin --profile web add --workspace-root --save-exact @yugoo-design/dsh-design-system-dsh@<exact-version>
+   ```
+
+   Replace `<exact-version>` with an exact published stable version and `web` with your existing profile name. If you select a version through `latest` and it points to a prerelease, report and stop.
+
 2. **Create a design project.** Once Yugoo is installed, enter this in your host app’s chat.
 
    ```text
