@@ -359,3 +359,72 @@ test('rendering also bounds externally supplied locator plans and never truncate
   assert.equal(JSON.parse(transportBound.split('\n')[1]).coverage.partial,true)
   assert.equal(renderAdvisoryRelatedSources(small,()=>false),'','required review material takes precedence over optional locator metadata')
 })
+
+function declarationFixture() {
+  const f=relatedFixture()
+  const record=(id,file,pointer,label,values)=>({id,entityType:'design-record',label,lifecycle:'observed',
+    properties:{file,pointer,owner:file.split('/')[0],recordKind:'design-record',identityQuality:'stable',
+      fields:Object.entries(values).map(([name,text])=>({pointer:pointer+'/'+name,text}))},
+    provenance:{producer:'design-file-projection',checkpoint:current,evidence:[{source:file,revision:current,locator:pointer}]}})
+  f.graph.entities=[record('seed','functions/functions.json','/rules/R','Changed rule',{outcome:'Administrator may append a Correction record'}),
+    record('object','ledger/ledger.json','/objects/O-9','Correction record',{id:'O-9',name:'Correction record'}),
+    record('role','access/access.json','/roles/A-1','Administrator',{name:'Administrator'}),
+    record('step','flow/flow.json','/steps/S-2','Save',{remarks:'ledger:O-9',process:'P-2'}),
+    record('process','flow/flow.json','/processes/P-2','Correction',{name:'Correction'}),
+    record('other-process','flow/flow.json','/processes/P-1','Unrelated',{name:'Unrelated'}),
+    record('policy','access/access.json','/policies/Q-1','Append',{when:'Correction record is append only'}),
+    {...record('artifact','flow/fix.bpmn','','fix.bpmn',{}),entityType:'design-artifact',properties:{file:'flow/fix.bpmn',owner:'flow',recordKind:'design-artifact',identityQuality:'stable'}}]
+  const edge=(id,from,to,relationType)=>({id,from,to,relationType,lifecycle:'observed',properties:{},
+    provenance:{producer:'design-file-projection',checkpoint:current,evidence:[]}})
+  f.graph.relations=[edge('typed','step','process','identifier-match'),edge('artifact-link','process','artifact','references-artifact'),edge('containment','step','other-process','contains')]
+  f.changed=['Administrator may append a Correction record']
+  return f
+}
+
+test('current changed strings discover declared-name candidates with explicit owner identity and local artifact witnesses',async()=>{
+  const f=declarationFixture(), result=await findAdvisoryRelatedSources(f.knowledge,[path],f.query,'standard',f.changed)
+  assert.deepEqual(result.sources.map(x=>x.path),['design_files/ledger/ledger.json','design_files/flow/flow.json','design_files/access/access.json','design_files/flow/fix.bpmn'])
+  assert.ok(result.sources[1].locators.includes('/processes/P-2'))
+  assert.ok(!JSON.stringify(result).includes('P-1'))
+  assert.ok(!JSON.stringify(result).includes('/roles/A-1'),'common role mention is not a bridge')
+  assert.equal(result.sources[0].via[0].origin,'text-mention')
+  assert.equal(result.coverage.partial,false)
+  assert.deepEqual((await findAdvisoryRelatedSources(f.knowledge,[path],f.query,'light',f.changed)).sources,[])
+  assert.deepEqual((await findAdvisoryRelatedSources(f.knowledge,[path],f.query,'standard',[])).sources,[])
+})
+
+test('ambiguous names, absent or unrelated owner-ID text, and incomplete inventory do not expand review scope',async()=>{
+  for(const mode of ['duplicate-name','unqualified','unrelated-id','missing-reference','partial-inventory']) {
+    const f=declarationFixture()
+    if(mode==='duplicate-name')f.graph.entities.push({...structuredClone(f.graph.entities[1]),id:'duplicate'})
+    if(mode==='unqualified')f.graph.entities.find(x=>x.id==='step').properties.fields[0].text='O-9'
+    if(mode==='unrelated-id')f.graph.entities.find(x=>x.id==='step').properties.fields[0].text='ledger:O-8; elsewhere O-9'
+    if(mode==='missing-reference')f.graph.entities=f.graph.entities.filter(x=>x.id!=='step')
+    const query=mode==='partial-inventory'?async args=>{
+      const page=await f.query(args)
+      return args.recordKinds?{...page,page:{...page.page,nextOffset:args.offset+64}}:page
+    }:f.query
+    const plan=await findAdvisoryRelatedSources(f.knowledge,[path],query,'standard',f.changed)
+    assert.deepEqual(plan.sources,[],mode)
+    if(mode==='partial-inventory')assert.equal(plan.coverage.partial,true)
+  }
+})
+
+test('declaration discovery preserves all current pins and handles paged inventories',async()=>{
+  const f=declarationFixture()
+  for(let i=0;i<65;i++)f.graph.entities.unshift({...structuredClone(f.graph.entities[0]),id:'padding'+i,label:'padding'+i})
+  const result=await findAdvisoryRelatedSources(f.knowledge,[path],f.query,'standard',f.changed)
+  assert.ok(result.sources.some(x=>x.path==='design_files/flow/fix.bpmn'))
+  assert.ok(f.calls.some(x=>x.recordKinds && x.offset===64))
+  await assert.rejects(findAdvisoryRelatedSources(f.knowledge,[path],async args=>{
+    const page=await f.query(args);return args.recordKinds?{...page,checkpoint:'other'}:page
+  },'standard',f.changed),/pins/)
+})
+
+test('changed text contains current changed leaves only, not unchanged old rules or deleted text',async()=>{
+  const {advisoryChangedText}=await import('../src/advisory-knowledge.ts')
+  const before={rules:{old:{outcome:'Administrator across all projects'},changed:{outcome:'reason required'},deleted:'removed'}}
+  const after={rules:{old:{outcome:'Administrator across all projects'},changed:{outcome:'reason optional'}}}
+  assert.deepEqual(advisoryChangedText(before,after),['reason optional'])
+  assert.deepEqual(advisoryChangedText(after,after),[])
+})

@@ -4,8 +4,9 @@ const { register } = await import('tsx/esm/api'); register()
 const { registerServiceTools } = await import('../src/service-tools.ts')
 const { registerDshProducerDesignTools, createDesignSkillScriptTool } = await import('../src/dsh-producer-design-tools.ts')
 const { renderDesignSkillCatalog, DESIGN_CORE_PROGRESSION_PROMPT } = await import('../src/design-core-prompt.ts')
-const { DESIGN_SKILL_RESOURCE_GUIDANCE } = await import('../src/design-generation-guidance.ts')
+const { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_SKILL_RESOURCE_GUIDANCE } = await import('../src/design-generation-guidance.ts')
 const { producerSystemPrompt } = await import('../src/dsh-design-execution-plugin.ts')
+const { designFileToolDenial } = await import('../src/design-file-tool-policy.ts')
 const { designSkillResourceEntryPaths } = await import('../src/reconstruction-prompt.ts')
 
 function registry() {
@@ -16,6 +17,16 @@ const skill = name => ({ name, title: { zh: name, en: name }, label: { zh: name,
   description: 'A bounded design capability.', content: 'Domain method, injected only into execution.',
   execution: { mode: 'main', handoff: 'none' } })
 const exec = { agent: {}, signal: new AbortController().signal }
+
+test('ordinary main context explains read-only access after scoped execution without reopening a Bundle', () => {
+  assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE))
+  assert.match(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, /current request's tool schemas/)
+  assert.match(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, /committed Design reads outside.*design_git_read/)
+  assert.match(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, /recover an interrupted invocation or make authorized new edits/)
+  assert.match(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, /not.*merely to read/)
+  assert.doesNotMatch(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, /file_path|old_string|old_text/)
+  assert.match(DESIGN_SKILL_RESOURCE_GUIDANCE, /Outside an active invocation.*skill.*path/)
+})
 
 test('resource discovery selects the bound Bundle entry without injecting content or unrelated assets', () => {
   const contract = 'reference/artifact-contract.md'
@@ -166,6 +177,82 @@ test('invocation file tools explain the Design Files root rather than the native
     await r.definitions.get('edit').execute({ path: 'warehouse_planning/state.json', old_text: 'before', new_text: 'after' }, exec)
     assert.equal(edits[0][0], 'warehouse_planning/state.json', 'canonical paths still go unchanged to the workspace')
   }
+})
+
+test('executor examples use bound Design tools and preserve the native reader schema in either placement', async t => {
+  const { mkdtemp, mkdir, readFile, writeFile, rm } = await import('node:fs/promises')
+  const { tmpdir } = await import('node:os')
+  const { join, dirname } = await import('node:path')
+  const fixture = await mkdtemp(join(tmpdir(), 'design-tool-roots-'))
+  t.after(() => rm(fixture, { recursive: true, force: true }))
+  const selected = skill('warehouse_planning')
+  const root = join(fixture, 'saved projects/current/design_files')
+  const application = join(fixture, 'unrelated/application')
+  const path = `${selected.name}/${selected.name}.json`
+  const original = '{"note":"<exact existing text>"}'
+  const cwd = process.cwd()
+  const projectRoot = dirname(root)
+  for (const directory of [root, application]) {
+    await mkdir(dirname(join(directory, path)), { recursive: true })
+  }
+  await writeFile(join(application, path), 'Unrelated Host-cwd file must stay unchanged.')
+  for (const mode of ['main', 'subagent']) {
+    await writeFile(join(root, path), original)
+    const prompt = producerSystemPrompt({ ...selected, execution: { ...selected.execution, mode } },
+      { allowed: ['read'], unavailableOptional: [] }, application, false, {}, root)
+    const example = name => {
+      const match = prompt.match(new RegExp(`\\b${name}\\((\\{[^\\n]*?\\})\\)`))
+      assert.ok(match, `${mode} supplies a concrete ${name} example`)
+      return JSON.parse(match[1])
+    }
+    const read = example('read_design_file'), edit = example('edit'), nativeRead = example('read')
+    assert.deepEqual(read, { path })
+    assert.equal(edit.path, path)
+    assert.deepEqual(Object.keys(edit), ['path', 'old_text', 'new_text'])
+    assert.deepEqual(nativeRead, { file_path: `${root}/${path}` })
+    const denied = designFileToolDenial({
+      name: 'edit', arguments: { file_path: nativeRead.file_path, old_string: edit.old_text, new_string: edit.new_text },
+      projectRoot, designFilesRoot: root, workingDirectory: application, isSubagent: false,
+    })
+    assert.match(denied, /run_design_skill for its owning Bundle with the bounded change/)
+    assert.match(denied, /Host-native mutation is not an active Bundle-scoped edit/)
+    assert.match(denied, /do not retry another Host writer/)
+    assert.match(prompt, /registered Design-scoped mutation tools/)
+    assert.match(prompt, /an inherited Host-native writer is not the same capability/)
+    assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /managed-file refusal requires the correct route/)
+    assert.equal(designFileToolDenial({
+      name: 'edit', arguments: { file_path: `${projectRoot}/notes.md` },
+      projectRoot, designFilesRoot: root, workingDirectory: application, isSubagent: false,
+    }), undefined, 'ordinary Host notes keep their existing authorization')
+    const r = registry(), calls = []
+    registerDshProducerDesignTools(r.ctx, {
+      async read(...args) {
+        calls.push(['read', ...args])
+        return { encoding: 'utf8', content: await readFile(join(root, args[0]), 'utf8') }
+      },
+      async edit(...args) {
+        calls.push(['edit', ...args])
+        const file = join(root, args[0]), before = await readFile(file, 'utf8')
+        assert.ok(before.includes(args[1]), 'the example supplies exact current text')
+        await writeFile(file, before.replace(args[1], args[2]))
+        return { replacements: 1 }
+      },
+    }, {}, 'none', {}, () => [], undefined, ['read'])
+    assert.equal(r.definitions.has('read'), false, 'the native reader retains its schema')
+    assert.equal((await r.definitions.get('read_design_file').execute(read, exec)).content, original)
+    assert.equal(await readFile(nativeRead.file_path, 'utf8'), original, 'the native example addresses the same Design file')
+    await r.definitions.get('edit').execute(edit, exec)
+    assert.equal(calls[0][1], path)
+    assert.deepEqual(calls[1].slice(1, 4), [path, edit.old_text, edit.new_text])
+    assert.equal(await readFile(join(root, path), 'utf8'), '{"note":"<replacement text>"}')
+    assert.equal(await readFile(join(application, path), 'utf8'), 'Unrelated Host-cwd file must stay unchanged.')
+    assert.equal(process.cwd(), cwd, 'main/child guidance does not change the real process cwd')
+    assert.match(r.definitions.get('read_design_file').description, /method.*project-scoped.*read/)
+    assert.match(prompt, /method.*project-scoped list\/read.*read_design_file/)
+  }
+  const noNative = producerSystemPrompt(selected, { allowed: [], unavailableOptional: [] },
+    '/application', false, {}, root)
+  assert.doesNotMatch(noNative, /\bread\(\{"file_path":/)
 })
 
 test('read_design_file returns only the requested text lines with their original endings', async () => {

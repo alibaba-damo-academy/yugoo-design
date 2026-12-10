@@ -393,14 +393,15 @@ export function createDesignSkillScriptTool(
     description: 'Run one ordinary script bundled under the active Skill scripts/ directory. '
       + 'Call this executable directly; do not read its source before use. The Host binds the installed Skill and executes it outside the Design Project. '
       + 'Use input_json for a small structured request, or input_file when the script processes a Design Project file. '
+      + 'input_file alone sends raw file bytes on stdin. For a script requiring a context header, supply its declared selectors in non-empty input_context and/or its authority files in input_files; the Host sends one JSON context line followed by the original file bytes. '
       + 'Use output_file only when stdout is an artifact, never for validation or diagnostic JSON.',
     parameters: {
       path: { type: 'string', required: true, description: 'Path below scripts/, for example layout.mjs.' },
       args: { type: 'array', items: { type: 'string' }, description: 'Optional literal argv entries; no shell expansion.' },
       input_json: { type: 'object', additionalProperties: true, description: 'Small structured script input. Use this or input_file, never both.' },
-      input_file: { type: 'string', description: 'UTF-8 input relative to design_files/, e.g. <bundle>/<file>, without the design_files/ prefix.' },
-      input_files: { type: 'array', items: { type: 'string' }, description: 'Optional additional Working-copy UTF-8 files. The Host supplies their exact bytes to the script as input_files keyed by paths relative to design_files/.' },
-      input_context: { type: 'object', additionalProperties: true, description: 'Optional small structured context accompanying input_file. In a structured file input, the Host owns input_files and script_io input_file/output_file metadata and overrides caller values.' },
+      input_file: { type: 'string', description: 'UTF-8 input relative to design_files/, e.g. <bundle>/<file>, without the design_files/ prefix. This supplies file bytes, not missing script context.' },
+      input_files: { type: 'array', items: { type: 'string' }, description: 'Optional additional Working-copy UTF-8 authority files. A non-empty list adds a JSON context header containing their Host-read bytes as input_files keyed by paths relative to design_files/.' },
+      input_context: { type: 'object', additionalProperties: true, description: 'Script-declared selectors or metadata accompanying input_file. A non-empty object selects a JSON context header followed by raw file bytes. The Host owns input_files and script_io input_file/output_file metadata and overrides caller values. If both context and file list are empty or omitted, raw-file mode is retained.' },
       output_file: { type: 'string', description: 'Only for artifact stdout: on exit 0, write UTF-8 to this path relative to design_files/, without that prefix, and return a compact receipt. Omit for validation or diagnostic JSON.' },
     },
     output: {
@@ -779,7 +780,8 @@ export function registerDshProducerDesignTools(
     name: READ_DESIGN_FILE_TOOL,
     description: 'Read one Design-Files-relative file from the current Design Project working copy. '
       + 'This reads canonical Design JSON and artifacts independently of the native session cwd. '
-      + 'For a text excerpt use offset (first line, starting at 1) and limit (line count). You may also use an inherited Host-native reader on the same current file under the disclosed Design Files root, with its available range or pagination options.',
+      + 'Use this for a method\'s project-scoped read in either main or child execution; path omits the design_files/ prefix. '
+      + 'For a text excerpt use offset (first line, starting at 1) and limit (line count). An inherited Host-native reader retains its own parameter schema and uses an absolute path under the disclosed Design Files root, with its available range or pagination options.',
     parameters: {
       path: { type: 'string', required: true, description: 'Path relative to design_files/, without that prefix.' },
       offset: { type: 'integer', description: 'First text line, counting from 1. Defaults to 1.' },
@@ -851,11 +853,10 @@ export function registerDshProducerDesignTools(
     },
   }))
 
-  // Prefer the Host's native `read` when it was inherited. The Producer runs
-  // with the Design Files root as cwd, so relative reads still cover the whole
-  // Design Project, while absolute Host-authorized paths can inspect the
-  // application workspace. Keep the scoped fallback for deployments without a
-  // native reader; never register a same-name wrapper that would shadow it.
+  // Retain an inherited Host `read` with its real schema and cwd. Main execution
+  // keeps the Host cwd; only an isolated Producer uses the Design Files cwd.
+  // read_design_file is bound to the Design root in either placement. Keep the
+  // scoped fallback for deployments without a native reader; never shadow one.
   if (!inheritedTools.includes('read')) register(defineTool({
       name: 'read',
       description: 'Read one Design-Files-relative file from the current Design Project working copy. '

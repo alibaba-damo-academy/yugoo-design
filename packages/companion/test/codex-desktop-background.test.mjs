@@ -64,6 +64,22 @@ async function withReads(f, reads) {
   await writeFile(f.input.transcriptPath, text(rows))
 }
 
+test('native full-read proof rejects missing structured originals even with legacy assignment text', async t => {
+  const evidenceReuse={projectId:'p',checkpoint:'current',reads:[{path:'design_files/a/a.json',content:'Exact original',oid:'blob'}],stats:{hits:1}}
+  for(const v2 of [true,false]) {
+    const f=await fixture(t,{v2,assignment:'Bound review: review-exact; revision: pinned.'})
+    const connection=join(f.root,'connection.private.json');f.context.getConnectionPath=()=>connection
+    const request={reviewId:'review-exact',notBefore:base,evidenceReuse}
+    await withReads(f,[consumed(connection,'review-exact')])
+    await assert.rejects(verifyCodexDesktopReviewChild(f.input,f.context,request),/not assigned this exact review/)
+    const full=consumed(connection,'review-exact',3.5)
+    const read=JSON.parse(full.payload.item.result.content[0].text);read.evidenceReuse=evidenceReuse
+    full.payload.item.result.content[0].text=JSON.stringify(read)
+    await withReads(f,[full])
+    assert.equal((await verifyCodexDesktopReviewChild(f.input,f.context,request)).available,true)
+  }
+})
+
 test('v2 native successful exact-service request reads bind without exposing opaque prompt content', async t => {
   const f = await fixture(t, { v2: true }), connection = join(f.root, 'connection.private.json')
   f.context.getConnectionPath = () => connection

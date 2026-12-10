@@ -382,6 +382,13 @@ test('main assembly shares Core evidence rules while preserving methods, fallbac
     assert.equal(published.isError, false, JSON.stringify(published))
     assert.equal(activeMainBundleWork(agent), undefined)
     assert.equal(mainText(await assemble(agent)), undefined, 'settlement disposes the method and assembly hook')
+    coreText = DESIGN_CORE_PROGRESSION_PROMPT
+    const after = await assemble(agent)
+    assert.equal(agent.ctx.tools.get('read_design_file', agent), undefined, 'settlement removes scoped file access')
+    const guidance = after.sections.find(section => section.name === 'design:progression').text
+    assert.match(guidance, /committed Design reads outside.*design_git_read/)
+    assert.match(guidance, /not.*merely to read/)
+    assert.ok(!guidance.includes(skill.content), 'ordinary read/recovery guidance does not revive the completed method')
   }
   assert.equal(fallbacks, 2)
 })

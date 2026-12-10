@@ -916,6 +916,7 @@ export function producerEvidenceTools(
 }
 
 export function producerSystemPrompt(skill: DesignSkill, tools: ProducerEvidenceTools, applicationWorkspaceRoot?: string, reconstruct = false, resources: Readonly<Record<string, string>> = {}, designFilesRoot?: string, kit?: Pick<DesignKit, 'name' | 'version' | 'mindset' | 'runMode'>): string {
+  const statePath = `${skill.name}/${skill.name}.json`
   return [
     ...(kit === undefined || skill.execution.mode === 'main' ? [] : [renderActiveDesignMindset(kit)]),
     skill.execution.mode === 'main'
@@ -924,13 +925,17 @@ export function producerSystemPrompt(skill: DesignSkill, tools: ProducerEvidence
     reconstruct
       ? 'Extract and restore source facts using the Bundle output contract below. This is not the forward-design workflow.'
       : 'Execute the complete Skill Body agentically.',
-    'You may read the entire Design Project and the Host-authorized application workspace, but write, edit, move, or delete only files owned by the current Bundle; the tools enforce this authority.',
+    'You may read the entire Design Project and the Host-authorized application workspace. Use this invocation\'s registered Design-scoped mutation tools to write, edit, move, or delete only files owned by the current Bundle; an inherited Host-native writer is not the same capability. The tools enforce this authority.',
     skill.execution.mode === 'main'
       ? `Your native session cwd is unchanged. Design Files are at ${JSON.stringify(designFilesRoot)}. You can use absolute paths under this root for Host-native Design File reads. The application workspace root is ${JSON.stringify(applicationWorkspaceRoot)}.`
       : `Your session cwd is the Design Files root. The application workspace root is ${applicationWorkspaceRoot === undefined ? 'not disclosed by this Host' : JSON.stringify(applicationWorkspaceRoot)}. Use absolute paths when leaving the Design Files cwd. Do not ask the main Agent to copy source contents into your prompt.`,
-    `The canonical state file is ${skill.name}/${skill.name}.json. Read existing state and artifacts before deciding whether this is initial generation, continuation, or a targeted revision. Preserve correct material outside the requested change.`,
+    `The canonical state file is ${statePath}. Read existing state and artifacts before deciding whether this is initial generation, continuation, or a targeted revision. Preserve correct material outside the requested change.`,
     'Canonical state is strict JSON: use double-quoted keys and strings, escape ASCII double quotes and control characters inside strings, and omit comments and trailing commas. Unicode text and punctuation are valid JSON. When parsing reports a line and column, inspect and repair the actual token in this same working copy; do not guess that valid Unicode punctuation is the cause.',
-    'Use the file tools that are actually available as ordinary file operations. read_design_file and scoped Design list/write/edit plus Bundle scripts use paths relative to the bound Design Files root, independent of native cwd. Host-native read/read_image/glob/grep can also inspect current Design Files and application/source evidence using Host path semantics and permissions. For long files, you can use the Host reader\'s available range or pagination options to read relevant text. Do not invent other renamed source-reading tools or deprecated Design-specific file tools. Mutations remain ordinary uncommitted Design Project changes until design_publish validates and commits them. A failed validation preserves the same files for repair; continue editing them and retry design_publish.',
+    `A method's project-scoped list/read means the bound list and read_design_file tools, not the Host reader. Read the current state with read_design_file(${JSON.stringify({ path: statePath })}). Scoped write uses path/content; for an exact replacement use edit(${JSON.stringify({ path: statePath, old_text: '<exact existing text>', new_text: '<replacement text>' })}). These paths are relative to the bound Design Files root, without design_files/, in both main and child execution.`,
+    'Host-native read/read_image/glob/grep can also inspect current Design Files and application/source evidence using Host path semantics and permissions. Follow their current parameter schema, independently of scoped Design tools. For long files, you can use the Host reader\'s available range or pagination options to read relevant text. Design-scoped mutations remain ordinary uncommitted Design Project changes until design_publish validates and commits them. A failed validation preserves the same files for repair; continue editing them and retry design_publish.',
+    ...(tools.allowed.includes('read') && designFilesRoot !== undefined ? [
+      `For a Host-native read whose schema declares file_path, the same current file is read(${JSON.stringify({ file_path: resolve(designFilesRoot, statePath) })}). Use that declared field and absolute path, not the scoped reader's path argument or a relative path resolved from the main session cwd.`,
+    ] : []),
     'Treat implementation and documentation as evidence, not unquestionable product intent. Distinguish directly observed facts, reasonable inferences, and unresolved product decisions. Do not mechanically turn source folders, components, routes, or database tables into product structure.',
     reconstruct
       ? 'Report unresolved decisions without inventing answers.'

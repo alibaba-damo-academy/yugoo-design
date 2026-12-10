@@ -198,14 +198,32 @@ observed product, preserving its actual objects, roles, states and navigation.
 
 ## Validate and integrate each file
 
-For every serial or delegated Page artifact, call `run_skill_script` with
-`path: "page-design.mjs"`, `args: ["validate-html-file"]`, `input_file`
-equal to its exact pre-bound HTML path, `input_context: {"page_id":"<page-id>"}`,
-and `input_files` containing exactly these authoritative paths:
+For every serial or delegated Page artifact, call `run_skill_script` with the
+assigned Page ID and its exact pre-bound HTML path. This synthetic `PG-001`
+example shows the complete call; replace that ID/path with the assigned values:
 
 ```json
-["page_design/page_design.json", "design_style/design_style.json", "design_style/tokens.css"]
+{
+  "path": "page-design.mjs",
+  "args": ["validate-html-file"],
+  "input_file": "page_design/pages/PG-001.html",
+  "input_context": {"page_id": "PG-001"},
+  "input_files": [
+    "page_design/page_design.json",
+    "design_style/design_style.json",
+    "design_style/tokens.css"
+  ]
+}
 ```
+
+`input_file` alone sends raw HTML, while this validator needs one JSON context
+line followed by that HTML body. The non-empty `input_context` and authoritative
+`input_files` above select that existing file-envelope mode; the Host does not
+infer a Page ID or invent missing inputs. If a call reports a missing context
+header or Page ID, correct those arguments using this example. A missing-material
+diagnostic lists all missing authority paths and repeats the complete call;
+supply that complete set together rather than discovering files one at a time.
+Keep the HTML in its file, not `input_json`. Native-shell callers use the CLI equivalent below.
 
 The Host reads those files directly; the script derives state, assets and token
 names from their bytes. Do not send copied `state`, `style_authority`, SVG or

@@ -1,22 +1,26 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture, threadId } from './fixture.mjs'
-import { readFile } from 'node:fs/promises'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { callCompanion } from '../src/connection-file.mjs'
 import { createNativeReviewScheduler } from '../src/native-review-scheduler.mjs'
-import { DesignReviewPublicationQueue } from '../../core/lib/index.js'
+import { createCompanionReviews } from '../src/reviews.mjs'
+import { DesignReviewPublicationQueue, designProjectRecordsRoot, writeDesignReviewPolicy } from '../../core/lib/index.js'
 
 test('continuous native notices create fresh cycles at the same checkpoint and do not overlap active requests', async t=>{
   t.mock.timers.enable({apis:['setTimeout']})
-  let current={mode:'continuous',autoMergeWindowMs:30000,continuousIntervalMs:60000}, busy=false
+  let current={mode:'continuous',autoMergeWindowMs:30000,continuousIntervalMs:60000}, busy=false, obsoletePrepared=false
   const q=new DesignReviewPublicationQueue(current), cycles=[], messages=[]
   const scheduler=createNativeReviewScheduler({
     getPolicy:async()=>current,
     getConnectionPath:()=>'/test/connection.json',
     project:{project:{metadata:{name:'fixture'},designFilesRoot:'/test/design_files'},refreshAccess:async()=>({writable:true}),readWorkspace:async()=>({checkpoint:'same'})},
     connection:{send:async()=>{throw Error('Background notice must not use user-input transport')},sendEvent:async message=>{messages.push(message);return {accepted:true}}},
-    reviews:{publicationQueue:async fn=>fn(q,{}),publishedRevision:async()=>({checkpoint:'same'}),readReviewStatus:async()=>busy?[{status:'running'}]:[],preparePublicationReviews:async target=>{cycles.push(target.cycleId);return {requests:[{reviewId:target.cycleId,dispatch:true}]}}},
+    reviews:{publicationQueue:async fn=>fn(q,{}),publishedRevision:async()=>({checkpoint:'same'}),
+      reconcileAutomaticReviews:async()=>{obsoletePrepared=false},
+      readReviewStatus:async()=>obsoletePrepared?[{status:'prepared'}]:busy?[{status:'running'}]:[],
+      preparePublicationReviews:async target=>{assert.equal(target.dispatchSource,'automatic-publication');cycles.push(target.cycleId);return {requests:[{reviewId:target.cycleId,dispatch:true}]}}},
     onError:error=>{throw error},
   })
   const flush=async()=>{for(let i=0;i<60;i++)await Promise.resolve()}
@@ -27,17 +31,20 @@ test('continuous native notices create fresh cycles at the same checkpoint and d
     assert.equal(messages.length,2)
     assert.notEqual(cycles[0],cycles[1])
     assert.match(messages[0],/queued notice is not a running reviewer/)
+    obsoletePrepared=true;t.mock.timers.tick(60000);await flush()
+    assert.equal(messages.length,3,'scheduler reconciles obsolete prepared work before checking whether the clock is busy')
     busy=true;t.mock.timers.tick(60000);await flush()
-    assert.equal(messages.length,2)
+    assert.equal(messages.length,3)
     current={...current,mode:'off'};await scheduler.configure()
     t.mock.timers.tick(600000);await flush()
-    assert.equal(messages.length,2)
+    assert.equal(messages.length,3)
   } finally {await scheduler.close()}
 })
 const policy = mode => ({ mode, autoMergeWindowMs: 1000 })
 test('definite input setup failure retains exact prepared refs without an automatic retry loop', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
-  const current = policy('every-publication'), q = new DesignReviewPublicationQueue(current), state = {}
+  let current = {...policy('auto'),autoMergeWindowMs:0}
+  const q = new DesignReviewPublicationQueue(current), state = {}
   const refs = [{ reviewId: 'same-review', dispatch: true }]
   let available = false, prepared = 0, sends = 0
   const scheduler = createNativeReviewScheduler({
@@ -45,7 +52,7 @@ test('definite input setup failure retains exact prepared refs without an automa
     project: { project: { metadata: { name: 'fixture' }, designFilesRoot: '/test/design_files' }, refreshAccess: async () => ({ writable: true }) },
     connection: { send: async () => { sends++; return available ? { accepted: true } : { accepted: false, status: 'unavailable', notSubmitted: true } } },
     reviews: { publicationQueue: async fn => fn(q, state), publishedRevision: async checkpoint => ({ checkpoint }),
-      preparePublicationReviews: async () => { prepared++; return { requests: refs } } },
+      preparePublicationReviews: async target => { assert.equal(target.dispatchSource, 'automatic-publication'); prepared++; return { requests: refs } } },
     onError: error => { throw error },
   })
   const flush = async () => { for (let i = 0; i < 100; i++) await Promise.resolve() }
@@ -55,8 +62,10 @@ test('definite input setup failure retains exact prepared refs without an automa
     assert.equal(sends, 1); assert.equal(prepared, 1)
     assert.equal(state.nativeDelivery.status, 'prepared-unavailable')
     assert.deepEqual(state.nativeDelivery.requests, refs)
+    assert.equal(state.nativeDelivery.target.dispatchSource,'automatic-publication')
     t.mock.timers.tick(600000); await flush()
     assert.equal(sends, 1, 'unavailable input does not create a timer retry')
+    current=policy('every-publication')
     available = true
     await scheduler.resumePending()
     t.mock.timers.tick(0); await flush()
@@ -66,6 +75,54 @@ test('definite input setup failure retains exact prepared refs without an automa
     t.mock.timers.tick(600000); await flush()
     assert.equal(sends, 2, 'accepted delivery is not replayed')
   } finally { await scheduler.close() }
+})
+
+test('native admission provenance survives queue restore and both policy switch directions',async t=>{
+  for(const [admittedMode,dispatchMode,legacy] of [
+    ['every-publication','auto',false], ['auto','every-publication',false], ['auto','auto',true],
+  ])await t.test(`${admittedMode} to ${dispatchMode}${legacy?' legacy unknown':''}`,async()=>{
+    const f=await fixture(), messages=[]
+    let current=policy(admittedMode), available=false, scheduler
+    const api=()=>createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId})
+    let reviews=api()
+    const create=()=>createNativeReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>current,
+      canDispatch:async()=>available,getConnectionPath:()=>f.server.connectionPath,
+      connection:{sendEvent:async message=>{messages.push(message);return {accepted:true}}},onError:error=>{throw error}})
+    const policyRoot=join(designProjectRecordsRoot(f.options.projectRoot),'reviews')
+    const registry=join(f.options.stateRoot,f.server.project.project.metadata.id,`reviews-${threadId}.json`)
+    try {
+      await writeDesignReviewPolicy(policyRoot,current,f.options.projectRoot)
+      scheduler=create()
+      const first=await f.server.project.savePanel({skill:'smart_questions',state:state('first'),eventId:'mode-first'})
+      await scheduler.notify('',{checkpoint:first.commit})
+      const persisted=JSON.parse(await readFile(registry,'utf8'))
+      assert.equal(persisted.publicationQueue.pending.length,1)
+      assert.equal(persisted.publicationQueue.pending[0].target.dispatchSource,
+        admittedMode==='auto'?'automatic-publication':undefined)
+      // Existing queues with no source cannot be reclassified from their
+      // persisted mergeable flag or the mode in effect during recovery.
+      if(legacy){delete persisted.publicationQueue.pending[0].target.dispatchSource;await writeFile(registry,JSON.stringify(persisted))}
+      await scheduler.close()
+      await f.server.project.savePanel({skill:'smart_questions',state:state('later fact'),eventId:'mode-later'})
+      current=policy(dispatchMode)
+      await writeDesignReviewPolicy(policyRoot,current,f.options.projectRoot)
+      reviews=api();scheduler=create();available=true
+      await scheduler.resumePending()
+      await until(()=>messages.length===1,30000)
+      await scheduler.close()
+      const refs=JSON.parse(messages[0].match(/Exact prepared review references: (\[[^\n]+\])\./)[1])
+      const request=await reviews.readReview({reviewId:refs[0].reviewId})
+      assert.equal(request.revision.checkpoint,first.commit)
+      assert.equal(request.revisionChanged,true)
+      const automatic=admittedMode==='auto'&&!legacy
+      assert.equal(request.dispatchSource,automatic?'automatic-publication':undefined)
+      const bound=await reviews.bindReviewRun({reviewId:request.reviewId,nativeRun:{
+        runId:'00000000-0000-4000-8000-000000000096',parentRunId:threadId,transcriptPath:join(f.root,'mode-child.jsonl')}})
+      assert.equal(bound.status,automatic?'stale':'running',
+        automatic?'auto origin remains current-only after switching to every-publication':'historical or unknown origin keeps its binding semantics after switching to auto')
+      assert.equal(!!bound.nativeRun,!automatic)
+    }finally{await scheduler?.close();await f.close()}
+  })
 })
 const state = answer => ({ questions: { goal: { prompt: 'Goal', kind: 'text', answer } } })
 async function until(check,timeoutMs=10000) {
@@ -99,6 +156,7 @@ test('native auto coalesces publications into one background notice with committ
       assert.equal(status.status,'prepared')
       assert.equal(status.revisionChanged,false)
       const request=await call('readReview',{reviewId:status.reviewId})
+      assert.equal(request.dispatchSource,'automatic-publication')
       assert.equal(request.revision.checkpoint,last.commit)
       assert.ok(request.prompt.includes(`read only Design Files committed at ${last.commit}`))
     }
@@ -151,9 +209,16 @@ test('native publication reviewers use library Git pins and retain historical ev
       assert.match(request.prompt,/Preserve project, checkpoint, path and any from pin/)
       assert.match(request.prompt,/Do not omit or replace the checkpoint/)
       assert.match(request.prompt,/report the concrete coverage limitation/)
-      assert.match(request.prompt,/A historical publication is intentional/)
+      assert.match(request.prompt,/checkpoint remains an immutable historical evidence pin/)
+      assert.equal(request.dispatchSource, undefined, 'explicit every-publication and manual historical requests are not current-only automatic work')
       assert.doesNotMatch(request.prompt,/git ls-tree|git show/)
     }
+    const runId='00000000-0000-4000-8000-000000000098', transcriptPath=join(f.root,'historical-publication-child.jsonl')
+    const nativeRun={runId,parentRunId:threadId,transcriptPath}
+    await writeFile(transcriptPath,JSON.stringify({type:'session_meta',payload:{id:runId,cwd:f.options.projectRoot,
+      source:{subagent:{thread_spawn:{parent_thread_id:threadId}}}}})+'\n'+JSON.stringify({type:'event_msg',payload:{type:'task_started'}})+'\n')
+    assert.equal((await call('bindReviewRun',{reviewId:refs[0].reviewId,nativeRun})).status,'running','explicit every-publication historical coverage is preserved after HEAD advances')
+    assert.equal((await call('submitReview',{reviewId:refs[0].reviewId,nativeRun,result:{schemaVersion:1,inconsistencies:[]}})).status,'stale','historical result still cannot become current advice')
     const pins={project,checkpoint:first.commit}
     const list=await call('readGit',{...pins,action:'list',path:'design_files'})
     assert.equal(list.checkpoint,first.commit)

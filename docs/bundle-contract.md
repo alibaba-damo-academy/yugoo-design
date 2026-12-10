@@ -523,6 +523,12 @@ contains only the additional files actually read by this invocation, including
 an empty map when none were supplied. This describes the current operation, not a
 permission token. Raw file input without structured context and `input_json`
 retain their existing bytes. Producer and file Worker tools share this behavior.
+An `input_file` alone, or with empty `input_context` and `input_files`, therefore
+keeps raw stdin. A script requiring a JSON context line followed by a raw body
+must document a complete invocation with its real selectors and authoritative
+additional file paths. Missing transport context is an actionable invocation
+error, not evidence that HTML or another raw artifact is invalid. Do not invent
+selectors or source contents to manufacture the envelope.
 Use `output_file` only for artifact stdout; validation and diagnostic JSON remain
 tool results and must not overwrite an artifact.
 

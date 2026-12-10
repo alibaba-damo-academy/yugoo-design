@@ -107,6 +107,58 @@ test('review dispatch reuses one revision warmup instead of queueing a second KA
   } finally { scheduler.dispose() }
 })
 
+for (const initial of ['unavailable', 'error', 'ready']) test(`later same-revision review uses available Knowledge after a settled ${initial} warmup`, async () => {
+  const agent = { id: `agent-settled-${initial}`, status: 'idle', session: { events: [] } }
+  const projectId = '11111111-1111-4111-8111-111111111111'
+  const change = { journalRevision: 6, commit: 'a'.repeat(40), kit: 'fixture', version: '1.0' }
+  const target = { project: projectId, checkpoint: change.commit }
+  const knowledge = await readAdvisoryDesignKnowledge(target, {
+    query: async () => ({ revision: 'rev:ready', entities: [], relations: [] }),
+  }, 20, {}, 'rev:ready')
+  const completions = [], warnings = []
+  let reads = 0, deliveredContext, prompt
+  const scheduler = new DshAdvisoryScheduler({
+    design: {
+      advisoryDesignKnowledge: async (_agent, selection) => {
+        assert.deepEqual(selection, target)
+        reads += 1
+        if (reads === 1 && initial === 'unavailable') return undefined
+        if (reads === 1 && initial === 'error') throw new Error('provider temporarily unavailable')
+        return knowledge
+      },
+      kitForAgent: () => ({ name: 'fixture', version: '1.0' }),
+      readDesignJournal: async () => ({ snapshot: { latestDesignChange: change, design: {}, advisories: [] } }),
+      projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
+      refreshAdvisoryProjection: async () => {},
+      recordAdvisoryReviewCompletion: async (_agent, completion) => { completions.push(completion) },
+    },
+    subagents: { start: async (_provider, request) => {
+      deliveredContext = request.knowledgeContext
+      prompt = request.prompt[0].text
+      return { result: Promise.resolve({ stopReason: 'completed', structured: { schemaVersion: 1, inconsistencies: [] },
+        knowledgeUsed: true }), dispose: async () => {} }
+    } },
+    warn: message => warnings.push(message),
+  }, { profiles: [OFFICIAL_GROUNDING_PROFILE] })
+  try {
+    scheduler.startKnowledgeWarmup(agent, change.journalRevision)
+    // Finish the original attempt before Knowledge becomes available to the later review.
+    await scheduler.knowledgeWarmups.get(agent.id).promise
+    assert.equal(reads, 1)
+    await scheduler.runProfile(agent, OFFICIAL_GROUNDING_PROFILE, change.journalRevision,
+      new AbortController().signal, () => {})
+    assert.equal(reads, initial === 'ready' ? 1 : 2, 'reuse a successful snapshot, but refresh a settled miss')
+    assert.equal(deliveredContext, knowledge.context)
+    assert.doesNotMatch(prompt, /knowledge-fallback/)
+    assert.equal(completions.length, 1)
+    assert.equal(completions[0].knowledgeUsed, true)
+    assert.equal(completions[0].knowledgeSourceCheckpoint, change.commit)
+    assert.equal(completions[0].fallbackReason, undefined)
+    assert.equal(warnings.length, initial === 'error' ? 1 : 0)
+    if (initial === 'error') assert.match(warnings[0], /provider temporarily unavailable/)
+  } finally { scheduler.dispose() }
+})
+
 test('slow KAG warmup falls back to Design Files without a second queued read', async () => {
   const agent = { id: 'agent-slow', status: 'idle', session: { events: [] } }
   const change = { journalRevision: 4, commit: 'checkpoint-4', kit: 'web_app', version: '1.0' }
@@ -360,4 +412,113 @@ test('DSH related-source discovery uses its existing pinned query port, independ
       else assert.deepEqual(selections,[['design_files/functions/functions.json','design_files/rules/rules.json']])
     } finally {scheduler.dispose()}
   }} finally {if(previous===undefined)delete process.env.YUGOO_ADVISORY_EVIDENCE_REUSE;else process.env.YUGOO_ADVISORY_EVIDENCE_REUSE=previous}
+})
+
+async function publicationDiscoveryFixture({ depth = 'standard', mode = 'auto', graphAvailable = true,
+  changedText = ['Append a Correction record'], preparationError, onPreparation, ordinaryEdge = false, controller = new AbortController() } = {}) {
+  const { queryKnowledgeSnapshot, knowledgeReadResult } = await import('../src/design-knowledge-query.ts')
+  const projectId = '11111111-1111-4111-8111-111111111111', checkpoint = 'a'.repeat(40), revision = 'rev:publication'
+  const record = (id, file, pointer, label, values) => ({ id, entityType: 'design-record', label, lifecycle: 'observed',
+    properties: { file, pointer, owner: file.split('/')[0], recordKind: 'design-record', identityQuality: 'stable',
+      fields: Object.entries(values).map(([name, text]) => ({ pointer: `${pointer}/${name}`, text })) },
+    provenance: { producer: 'design-file-projection', checkpoint, evidence: [{ source: file, revision: checkpoint, locator: pointer }] } })
+  const graph = { revision, entities: [
+    record('seed', 'functions/functions.json', '/rules/R', 'Changed rule', { outcome: changedText[0] ?? 'Unchanged' }),
+    record('declaration', 'ledger/ledger.json', '/objects/O-9', 'Correction record', { id: 'O-9', name: 'Correction record' }),
+    record('reference', 'workflow/workflow.json', '/steps/S-2', 'Save', { remarks: 'ledger:O-9' }),
+  ], relations: ordinaryEdge ? [{ id: 'ordinary-reference', from: 'seed', to: 'reference', relationType: 'reference',
+    lifecycle: 'observed', properties: {}, provenance: { producer: 'design-file-projection', checkpoint,
+      evidence: [{ source: 'workflow/workflow.json', revision: checkpoint, locator: '/steps/S-2' }] } }] : [] }
+  const knowledge = await readAdvisoryDesignKnowledge({ project: projectId, checkpoint },
+    { query: async () => ({ revision, entities: [], relations: [] }) }, 30, {}, revision)
+  const change = { journalRevision: 5, commit: checkpoint, kit: 'fixture', version: '1.0', skill: 'functions' }
+  const journal = { snapshot: { latestDesignChange: change, design: {}, advisories: [] } }
+  const calls = [], preparations = [], selections = [], warnings = [], prompts = []
+  const agent = { id: 'publication-discovery', status: 'idle', session: { events: [] } }
+  const scheduler = new DshAdvisoryScheduler({ design: {
+    advisoryDesignKnowledge: async () => graphAvailable ? knowledge : undefined,
+    advisoryPublicationChangedText: async (caller, target, signal) => {
+      assert.equal(caller, agent)
+      assert.deepEqual(target, { project: projectId, checkpoint, skill: 'functions' })
+      assert.equal(signal, controller.signal)
+      preparations.push(target)
+      onPreparation?.()
+      if (preparationError) throw preparationError
+      return changedText
+    },
+    queryStoredKnowledge: async (_caller, args, signal) => { signal.throwIfAborted(); calls.push(args)
+      return knowledgeReadResult(projectId, checkpoint, queryKnowledgeSnapshot(graph, { ...args, projectId })) },
+    reusableAdvisoryEvidence: async (_caller, _checkpoint, _signal, options) => { selections.push(options.paths) },
+    readReviewPolicy: async () => ({ mode, depth, autoMergeWindowMs: 30000 }),
+    kitForAgent: () => ({ name: 'fixture', version: '1.0' }), readDesignJournal: async () => journal,
+    projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
+    refreshAdvisoryProjection: async () => {}, recordAdvisoryReviewCompletion: async () => {},
+  }, subagents: { start: async (_provider, request) => { prompts.push(request.prompt[0].text)
+    return { result: Promise.resolve({ stopReason: 'completed', structured: { schemaVersion: 1, inconsistencies: [] } }), dispose: async () => {} } } },
+  warn: message => warnings.push(message) }, { profiles: [OFFICIAL_GROUNDING_PROFILE] })
+  const run = (attemptId, publication = journal) => scheduler.runProfile(agent, OFFICIAL_GROUNDING_PROFILE, 5,
+    controller.signal, () => {}, attemptId, undefined, publication)
+  return { scheduler, run, calls, preparations, selections, warnings, prompts, projectId, checkpoint, revision, graph }
+}
+
+test('DSH publication changed-text reaches declaration-only candidates with identical reuse on/off scope', async () => {
+  const previous = process.env.YUGOO_ADVISORY_EVIDENCE_REUSE, seen = []
+  try { for (const reuse of ['on', 'off']) {
+    process.env.YUGOO_ADVISORY_EVIDENCE_REUSE = reuse
+    const f = await publicationDiscoveryFixture()
+    try {
+      assert.deepEqual(f.graph.relations, [], 'ordinary edges cannot independently supply these candidates')
+      await f.run()
+      assert.equal(f.preparations.length, 1)
+      assert.ok(f.calls.some(args => args.recordKinds?.includes('design-record')))
+      assert.ok(f.calls.every(args => args.project === f.projectId && args.checkpoint === f.checkpoint && args.revision === f.revision))
+      const plan = JSON.parse(f.prompts[0].split('Related original-source locators (')[1].split('\n')[1])
+      assert.deepEqual(plan.sources.map(source => source.path), ['design_files/ledger/ledger.json', 'design_files/workflow/workflow.json'])
+      assert.deepEqual(plan.sources[1].locators, ['/steps/S-2/remarks'])
+      seen.push(plan)
+      assert.deepEqual(f.selections, reuse === 'off' ? [] : [['design_files/functions/functions.json', ...plan.sources.map(source => source.path)]])
+      assert.deepEqual(f.warnings, [])
+    } finally { f.scheduler.dispose() }
+  } } finally { if (previous === undefined) delete process.env.YUGOO_ADVISORY_EVIDENCE_REUSE; else process.env.YUGOO_ADVISORY_EVIDENCE_REUSE = previous }
+  assert.deepEqual(seen[0], seen[1])
+})
+
+test('DSH publication changed-text failure retains existing graph-edge discovery', async () => {
+  const f = await publicationDiscoveryFixture({ ordinaryEdge: true, preparationError: new Error('canonical JSON unavailable') })
+  try {
+    await f.run()
+    assert.equal(f.preparations.length, 1)
+    assert.equal(f.warnings.length, 1)
+    assert.match(f.warnings[0], /canonical JSON unavailable/)
+    assert.match(f.prompts[0], /design_files\/workflow\/workflow.json/)
+    assert.ok(!f.calls.some(args => args.recordKinds), 'failed delta preparation does not invent changed-name scope')
+  } finally { f.scheduler.dispose() }
+})
+
+test('DSH publication changed-text stays absent for manual periodic light and unavailable-graph reviews', async () => {
+  for (const options of [{ attemptId: 'human-recheck' }, { mode: 'continuous', attemptId: 'periodic-5' }, { depth: 'light' }, { graphAvailable: false }]) {
+    const f = await publicationDiscoveryFixture(options)
+    try {
+      await f.run(options.attemptId)
+      assert.deepEqual(f.preparations, [], JSON.stringify(options))
+      assert.equal(f.prompts.length, 1, 'ordinary review remains available')
+    } finally { f.scheduler.dispose() }
+  }
+  const unchanged = await publicationDiscoveryFixture({ changedText: [] })
+  try {
+    await unchanged.run()
+    assert.equal(unchanged.preparations.length, 1)
+    assert.ok(!unchanged.calls.some(args => args.recordKinds))
+  } finally { unchanged.scheduler.dispose() }
+})
+
+test('DSH publication changed-text cancellation does not fall through to graph queries or reviewer launch', async () => {
+  const controller = new AbortController(), reason = new Error('selected project closed')
+  const f = await publicationDiscoveryFixture({ controller, onPreparation: () => controller.abort(reason) })
+  try {
+    await assert.rejects(f.run(), error => error === reason)
+    assert.equal(f.preparations.length, 1)
+    assert.deepEqual(f.calls, [])
+    assert.deepEqual(f.prompts, [])
+  } finally { f.scheduler.dispose() }
 })

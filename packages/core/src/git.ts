@@ -1074,8 +1074,9 @@ export class GitVersioning {
     if (this.nativeEnabled) return (await this.nativeValue<{ diff: string }>({ kind: 'diff-between', from, to, ...(this.pathPrefix === undefined ? {} : { pathPrefix: this.pathPrefix }), ...(path === undefined ? {} : { path }) }, signal)).diff
     await this.requireSuccess(['git', 'cat-file', '-e', `${from}^{commit}`], signal)
     await this.requireSuccess(['git', 'cat-file', '-e', `${to}^{commit}`], signal)
+    const selected = path === undefined ? this.pathPrefix : this.repositoryPath(path)
     const result = await this.requireSuccess([
-      'git', 'diff', '--no-ext-diff', from, to, ...this.pathspec(path),
+      'git', 'diff', '--no-ext-diff', from, to, ...(selected === undefined ? [] : ['--', `:(literal)${selected}`]),
     ], signal)
     return result.stdout
   }

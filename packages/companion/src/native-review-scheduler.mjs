@@ -10,13 +10,15 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
   const reduce = operation => reviews.publicationQueue(operation)
   const clock = new DesignContinuousReviewClock(async () => {
     if (closed || draining || (await getPolicy()).mode !== 'continuous' || !await canDispatch()) return
+    const queued=await pending()
     if ((await reviews.readReviewStatus()).some(row=>['prepared','running'].includes(row.status))) return
-    if ((await pending()).size) return
+    if (queued.size) return
     if (!(await project.refreshAccess()).writable) return
     const workspace = await project.readWorkspace()
     if (!workspace.checkpoint || closed || (await getPolicy()).mode !== 'continuous') return
     const revision = await reviews.publishedRevision(workspace.checkpoint)
-    await drain({checkpoint:workspace.checkpoint,revision,context:'',exactPublication:true,cycleId:`periodic-${randomUUID()}`})
+    await drain({checkpoint:workspace.checkpoint,revision,context:'',exactPublication:true,
+      dispatchSource:'automatic-publication',cycleId:`periodic-${randomUUID()}`})
   }, onError)
   function schedule(delay) {
     clearTimeout(timer)
@@ -25,6 +27,7 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
   }
   async function pending() {
     const policy = await getPolicy()
+    await reviews.reconcileAutomaticReviews?.()
     clock.configure(policy)
     return reduce((queue, state) => {
       queue.configure(policy)
@@ -88,7 +91,7 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
         `Background GRA rule notice; connection: ${getConnectionPath()}. Published checkpoint: ${target.checkpoint}.`,
         `Exact prepared review references: ${JSON.stringify(refs)}.`,
         REVIEW_REQUEST_READ_GUIDANCE,
-        'Read the project GRA policy first. If off, do not launch these automatic reviews. Otherwise use the plugin native-execution reference to launch independent native background reviewers for these exact IDs, and follow the host binding instructions for those actual launches. Where main owns binding, bind them in one batch. Each reviewer reads its own request and submits its own result. These reviews are immutable publication snapshots: a historical revision is intentional, not permission to change its target. Do not prepare another batch, wait for reviews, busy-poll, or block the user task. If the host cannot spawn native children, report that capability limitation; a queued notice is not a running reviewer.',
+        'Read the project GRA policy first. If off, do not launch these automatic reviews. Immediately before each actual native spawn, including after a capacity wait or failed launch, read design_read_review with view="status" once for that exact reviewId. For dispatchSource="automatic-publication", do not spawn if revisionChanged or superseded is true, the request is settled, or nativeRun already exists; report that status without preparing a replacement or retrying in a loop. Otherwise follow the plugin native-execution reference to launch independent native background reviewers for these exact IDs and bind their actual launches. Each child first reads its full request and stops before investigation or binding if that new unbound automatic request is already obsolete. Immutable checkpoint pins never authorize switching to current files. Explicit manual historical reviews and already bound reviewers retain their normal execution and settlement. Do not prepare another batch, wait for reviews, busy-poll, or block the user task. If the host cannot spawn native children, report that capability limitation; a queued notice is not a running reviewer.',
       ].join('\n\n'))
       inputUnavailable = result?.accepted !== true && result?.notSubmitted === true
       await reduce((_queue, state) => {
@@ -114,11 +117,15 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
     notify(_context = '', workspace) {
       const next = tail.then(async () => {
         if (closed || !workspace?.checkpoint || !(await project.refreshAccess()).writable) return
+        await reviews.reconcileAutomaticReviews?.()
         const policy = await getPolicy()
         const revision = await reviews.publishedRevision(workspace.checkpoint)
         const admitted = await reduce(queue => {
           queue.configure(policy)
-          return queue.publish({ checkpoint: workspace.checkpoint, revision, context: '', exactPublication: true }, Date.now())
+          // Provenance belongs to admission, not the policy at later drain or
+          // retry time. The existing queue persists this exact target unchanged.
+          return queue.publish({ checkpoint: workspace.checkpoint, revision, context: '', exactPublication: true,
+            ...(policy.mode==='auto'?{dispatchSource:'automatic-publication'}:{}) }, Date.now())
         })
         if (!closed && admitted && await canDispatch()) { const next = await pending(); schedule(next.delay) }
       })

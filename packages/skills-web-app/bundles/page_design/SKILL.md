@@ -49,6 +49,10 @@ hotspot bindings because a WorkingCopy search found no script. If the actual
 resource or script tool fails, report its diagnostic and keep the affected
 artifact unaccepted until repaired.
 
+For HTML validation, use the [complete file-backed call](reference/artifact-contract.md#validate-and-integrate-each-file).
+Its `input_context.page_id` and `input_files` supply the validation context;
+`input_file` supplies the HTML body. An HTML path alone is not the complete call.
+
 For forward design, also read [reference/task-to-page-method.md](reference/task-to-page-method.md)
 before deciding the map. It defines task synthesis, navigation choices and
 bounded Worker briefs using the existing state fields. Reconstruction preserves

@@ -255,6 +255,9 @@ test('plugin Worker receives its own artifact and script tools, with exact outpu
       assert.deepEqual(JSON.parse(prompt.match(/<bundle_resources>\s*([^<]+)<\/bundle_resources>/)[1]),
         ['reference/artifact-contract.md'])
       assert.ok(prompt.includes('read_skill_resource using these current-Bundle relative paths'))
+      assert.match(prompt, /Host-native.*current parameter schema/)
+      assert.match(prompt, /absolute.*disclosed.*Design Files root/)
+      assert.match(prompt, /input_file.*relative to design_files\//)
       assert.ok(!prompt.includes('Exact installed contract body'))
       assert.ok(!prompt.includes('large-catalog.yaml'))
       assert.ok(!prompt.includes('other_bundle/'))
@@ -321,7 +324,7 @@ test('plugin Worker receives its own artifact and script tools, with exact outpu
   assert.equal(revokedArtifactChecks, 1)
   assert.equal(files.get('page_design/a.html').content, '<html>rendered</html>')
   assert.deepEqual(scriptInputs, ['{}',
-    '{"artifact_id":"a","script_io":{"input_file":"page_design/a.html","output_file":"page_design/a.html"}}\n<html>rendered</html>'])
+    '{"artifact_id":"a","script_io":{"input_file":"page_design/a.html","output_file":"page_design/a.html"},"input_files":{}}\n<html>rendered</html>'])
   await assert.rejects(retainedArtifact(), /no longer active/)
   const workerTools = childTools[0]
   await assert.rejects(workerTools.get('run_skill_script').execute({

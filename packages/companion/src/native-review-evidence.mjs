@@ -1,5 +1,6 @@
 /** A successfully returned page from one already bound native reviewer, never UI transcript rows. */
 import { isAbsolute } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { advisoryEvidenceReceiptFromPage } from '../../core/lib/index.js'
 
 export function nativeReviewEvidenceReceipt(args, result, expected) {
@@ -20,10 +21,11 @@ export function nativeReviewEvidenceReceipt(args, result, expected) {
 /** A native receipt must contain the full method, schema and pinned input.
  * A status-only projection can never establish initial request consumption.
  */
-export function isCompleteNativeReviewRequest(read) {
+export function isCompleteNativeReviewRequest(read, expected) {
   const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
   return record(read) && (read.view === undefined || read.view === 'full')
     && typeof read.prompt === 'string' && read.prompt.trim().length > 0
     && record(read.schema) && Object.keys(read.schema).length > 0
     && record(read.input) && Array.isArray(read.input.pins) && read.input.pins.length > 0
+    && (!expected?.evidenceReuse?.reads?.length || isDeepStrictEqual(read.evidenceReuse, expected.evidenceReuse))
 }

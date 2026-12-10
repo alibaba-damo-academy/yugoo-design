@@ -1767,6 +1767,13 @@ bounded existing disposition records; rejection does not expire automatically or
 forbid findings supported by new evidence. Exact repeated evidence/actions are
 suppressed at the shared journal boundary; semantic similarity is not a discard rule.
 
+For Codex Reviewer binding, pass the actual launch `runId` alone in `nativeRun`
+when available, otherwise its exact `launchCallId`. A unique `agentPath` is a
+compatibility fallback that requires a bounded uniqueness scan. If that scan
+reaches the history limit, correct the same child/request locator from its
+existing launch receipt; never choose the first path match or raise the limit.
+Exact IDs still require native lineage, freshness and complete request consumption.
+
 Native paginated readiness and new-child verification inspect recent parent
 pages through the exact current-service launch and concurrency proof. A long
 still-open Host turn does not require replaying its entire earlier prefix.
@@ -1791,6 +1798,28 @@ Only current validated historical raw reads may be preloaded. Unread paths and
 JSON pointers remain locators for ordinary source reading; partial, unavailable
 or empty discovery does not establish missing dependencies or block a review.
 
+For a current user task that explicitly names saved subjects, the main Agent can
+supply `investigationFocus: {projectId, taskId, paths}` alongside `userContext`
+through the existing prepare/recheck tools. Paths are exact project-relative
+`design_files/<Bundle>/...` locators, resolved from that task rather than earlier
+reviewer reads. The service admits only paths present in the request's pinned
+project/Kit; missing paths are disclosed and ordinary reading remains available.
+The normalized scope participates in request identity, including default-batch
+reuse and the managed queue. Omission does not inherit an earlier task's scope;
+a retry with the same manual request ID retains its original request. No model
+classifier, synthetic active work or additional KAG maintenance is introduced.
+The main-Agent entry instructions describe how to supply this input. Automatic
+publication notices have no invented task focus. This Companion input does not
+add an equivalent structured input to the separate DSH Agent adapter.
+When task scope changes at the same checkpoint, existing automatic request
+currentness checks still apply: an obsolete unbound publication request cannot
+bind, and main reads its exact status before native launch. Managed execution
+coalesces pending task scopes and rechecks before calling the Host executor;
+explicit per-publication and restored unknown-origin work keep their pending
+coverage. Admission origin survives policy changes and is not inferred from a
+missing manual ID. Already executing children settle normally. An explicit
+manual retry resolves its own request before joining another running pass.
+
 Companion additionally budgets optional locators and revalidated excerpts against
 a 48 KiB target for the complete serialized initial MCP text response, including
 JSON escaping, methods, schema, pins and guidance. Locators take priority; only
@@ -1799,6 +1828,13 @@ remain available through ordinary pinned reads. This target is not a universal
 Host limit: required methods, schema and input are never cut or refused to meet
 it, even when they alone exceed the target. Receipt reuse on/off retains the
 same locator selection before optional raw input is considered.
+
+Native and foreground full reads place those originals in `evidenceReuse.reads`,
+including source and range pins; the prompt points to that field. Consume the
+whole response, not just its prompt or evidence counters. Native binding checks
+the supplied originals against the stored request. Service-managed executors
+currently receive only prompt/schema and therefore keep their originals inline.
+Neither representation crops an observed range or changes the preload budget.
 
 Reviewers initially call `design_read_review` with its default/full view to
 consume the complete method, schema and pinned input themselves. Later
@@ -1836,6 +1872,14 @@ returned continuation rather than guessing another offset.
 Original-source observations may be shared across review profiles; each run still
 selects its current relevant paths/depth and revalidates every blob and range.
 Review methods, conclusions and dispositions remain independent.
+
+For standard-depth automatic publication reviews, current changed fields can
+also locate uniquely named records with explicit owner-qualified references in
+other current records. These textual candidates retain source pointers and do
+not establish dependencies or findings. Ordinary source reading remains necessary
+when names are ambiguous, references are absent or the bounded inventory is partial.
+This optional discovery does not inherit previous review focus or change light,
+manual or whole-project review policy.
 
 Reviews can reuse selected original text ranges whose current Git blob identity
 still matches a prior observed read. The observations live in the project's

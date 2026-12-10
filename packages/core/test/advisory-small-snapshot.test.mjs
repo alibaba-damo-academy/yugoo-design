@@ -38,7 +38,7 @@ async function fixture(entries = { 'design_files/facts.txt': 'Saved facts.' }, o
       return Uint8Array.from(bytes)
     },
   }
-  const kit = { name: 'fixture', version: '1.0', resources: {}, skills: [
+  const kit = { name: 'fixture', version: '1.0', resources: {}, skills: options.skills ?? [
     { name: 'example', version: '1.0', content: 'Complete method.', metadata: { schemaYaml: 'type: object\n' } },
   ] }
   const evidence = await createAdvisoryEvidence({ git, commit: COMMIT, projectId: PROJECT, signal: freshSignal(),
@@ -68,6 +68,23 @@ test('creating ordinary evidence does not pre-read facts or alter the existing t
   assert.deepEqual(f.evidence.list('design_files/'), ['design_files/facts.txt'])
   assert.equal(f.evidence.resource('example', 'schema.yaml', 0, 12000, freshSignal()).content, 'type: object\n')
   assert.equal(f.reads().length, 1, 'discovery and Bundle resources must not eagerly read project facts')
+})
+
+test('immutable owner bindings include saved Kit owners and exclude fileless or foreign names', async () => {
+  const skills = ['published', 'imported_owner', 'fileless', 'directory_name_only'].map(name => ({
+    name, catalogName: `qualified_${name}`, version: '1.0', content: 'Complete method.', metadata: {},
+  }))
+  const f = await fixture({
+    'design_files/published/published.json': '{"new":"saved"}',
+    'design_files/imported_owner/imported_owner.json': '{"old":"saved"}',
+    'design_files/foreign_owner/foreign_owner.json': '{"foreign":"not in Kit"}',
+    'design_files/directory_name_only': 'A file is not an owning Bundle directory.',
+    'notes/fileless/fileless.json': 'Not an authoritative Design File.',
+  }, { skills })
+  assert.deepEqual(f.evidence.manifest.facetRefs, ['published', 'imported_owner'])
+  assert.deepEqual(f.reads().map(call => call.path), ['project.json'], 'owner discovery does not read fact bodies')
+  assert.equal(f.calls.filter(call => call.kind === 'list').length, 1)
+  assert.equal(f.evidence.manifest.bundles.find(bundle => bundle.bindingKey === 'imported_owner').name, 'qualified_imported_owner')
 })
 
 test('a small snapshot contains every allowed original fact page, including empty, Unicode and non-JSON artifacts', async () => {

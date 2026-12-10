@@ -253,7 +253,7 @@ export function createCodexHistoryBackgroundAdapter(context, legacy) {
         // must not poison a later complete read by the same fresh child.
         if (typeof read?.reviewId !== 'string' || !read.reviewId) continue
         if (read?.reviewId !== request.reviewId) fail('native-history-review-conflict')
-        if (isCompleteNativeReviewRequest(read) && i.arguments?.connection === connection && i.result?.error == null) consumed = true
+        if (isCompleteNativeReviewRequest(read, request) && i.arguments?.connection === connection && i.result?.error == null) consumed = true
       }
       if (!consumed) fail('native-history-review-read-unverified')
     } else if (life.observedThrough === null) {

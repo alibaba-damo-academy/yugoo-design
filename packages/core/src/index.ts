@@ -19,6 +19,7 @@ export { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, DESI
 export { designFileToolDenial, type DesignFileToolPolicyInput } from './design-file-tool-policy.ts'
 export { operateExperience, type ExperienceRequest } from './experience-service.ts'
 export { GitVersioning, GitBlobSizeLimitError, collectGitStdout, type GitCommitReceipt, type GitHistoryEntry, type SpawnFn } from './git.ts'
+export { retireSupersededDesignRuntimeContexts, registerDshDesignRuntimeContextProjection } from './dsh-runtime-context-projection.ts'
 export { projectBundleExecutionOutcome, type DesignBundleExecutionOutcomeRead } from './bundle-execution-outcome.ts'
 export { readDesignGit, designGitReadArguments, DESIGN_GIT_READ_ACTIONS, DESIGN_GIT_READ_DESCRIPTION,
   type DesignGitReadArguments, type DesignGitReadPorts } from './design-git-read.ts'
@@ -245,6 +246,7 @@ export {
 export {
   impactAdvisoryKnowledge,
   findAdvisoryRelatedSources,
+  advisoryChangedText,
   renderAdvisoryRelatedSources,
   readAdvisoryDesignKnowledge,
   sameAdvisoryDesignKnowledge,

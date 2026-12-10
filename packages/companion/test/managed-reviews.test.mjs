@@ -216,3 +216,179 @@ test('service collects independent profiles and publishes clarity without a nati
   assert.equal(f.messages.length,0)
  }finally{await f.close()}
 })
+
+
+test('managed task scope survives the queue and a different manual scope does not join an active review',async()=>{
+ const f=await fixture();let scheduler,release
+ const barrier=new Promise(resolve=>{release=resolve}),calls=[],errors=[]
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'managed-task-focus'})
+  const reviews=api(f),focus={projectId:f.server.project.project.metadata.id,taskId:'task-1',paths:['design_files/smart_questions/smart_questions.json']}
+  const claim=reviews.claimManagedReview
+  reviews.claimManagedReview=async params=>{const request=await claim(params);if(request)calls.push(request);return request}
+  scheduler=createManagedReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>({mode:'auto',autoMergeWindowMs:30000}),
+   execute:async input=>{assert.match(input.prompt,/Current-task investigation locators/);if(calls.length===1)await barrier;return {result:alignment}},onError:error=>errors.push(String(error))})
+  assert.equal((await scheduler.requestDue({profiles:['alignment'],userContext:'Check current saved question',investigationFocus:focus})).outcome,'accepted')
+  await until(()=>calls.length===1,2000)
+  assert.deepEqual(calls[0].investigationFocus,focus)
+  const changed={...focus,taskId:'task-2'}
+  assert.equal((await scheduler.requestManual({requestId:'scope-two',profiles:['alignment'],userContext:'New scoped question',investigationFocus:changed})).outcome,'accepted')
+  const queued=await reviews.publicationQueue((_q,state)=>state.manualPublications)
+  assert.deepEqual(queued[0].investigationFocus,changed)
+  assert.equal((await scheduler.requestManual({requestId:'scope-two',profiles:['alignment']})).outcome,'noop')
+  release()
+  await until(async()=>calls.length===2 && await reviews.publicationQueue((_q,state)=>!state.activePublication),2000)
+  assert.deepEqual(calls[1].investigationFocus,changed)
+  assert.notEqual(calls[0].requestKey,calls[1].requestKey)
+  assert.deepEqual(errors,[])
+  await assert.rejects(scheduler.requestDue({profiles:['alignment'],userContext:'Foreign',investigationFocus:{...focus,projectId:'foreign'}}),/this project/)
+ }finally{release();await scheduler?.close();await f.close()}
+})
+
+
+test('managed same-checkpoint pending automatic scope is replaced before execute while the active child settles',async()=>{
+ const f=await fixture();let scheduler,release
+ const barrier=new Promise(resolve=>{release=resolve}),calls=[],errors=[]
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'scope-queue-replace'})
+  const reviews=api(f),focus={projectId:f.server.project.project.metadata.id,taskId:'old-task',paths:['design_files/smart_questions/smart_questions.json']}
+  const claim=reviews.claimManagedReview
+  reviews.claimManagedReview=async params=>{const r=await claim(params);if(r)calls.push(r);return r}
+  let executing=false
+  scheduler=createManagedReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>({mode:'auto',autoMergeWindowMs:30000}),
+   execute:async()=>{if(calls.length===1){executing=true;await barrier}return {result:calls.at(-1).profile==='grounding'?{schemaVersion:1,inconsistencies:[]}:alignment}},onError:e=>errors.push(String(e))})
+  await scheduler.requestDue({profiles:['grounding','alignment'],userContext:'Old task',investigationFocus:focus})
+  await until(()=>executing,2000)
+  await scheduler.requestDue({profiles:['alignment'],userContext:'Intermediate task',investigationFocus:{...focus,taskId:'intermediate'}})
+  const latest={...focus,taskId:'latest-task'}
+  await scheduler.requestDue({profiles:['alignment'],userContext:'Latest task',investigationFocus:latest})
+  const state=await reviews.publicationQueue((_q,s)=>s)
+  assert.deepEqual(state.agentPublications.map(r=>r.investigationFocus.taskId),['latest-task'])
+  assert.deepEqual(state.activePublication.remainingProfiles,[])
+  release()
+  await until(async()=>calls.length===2 && await reviews.publicationQueue((_q,s)=>!s.activePublication && !s.agentPublications.length),2000)
+  assert.deepEqual(calls.map(r=>[r.profile,r.investigationFocus.taskId]),[['grounding','old-task'],['alignment','latest-task']])
+  assert.equal((await reviews.readReview({reviewId:calls[0].reviewId})).status,'completed','already executing child is not cancelled')
+  assert.deepEqual(errors,[])
+ }finally{release();await scheduler?.close();await f.close()}
+})
+
+test('managed scope changes after claim but before execute spend no model call on the obsolete request',async()=>{
+ const f=await fixture();let scheduler,release
+ const barrier=new Promise(resolve=>{release=resolve}),claimed=[],executed=[],errors=[]
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'scope-before-execute'})
+  const reviews=api(f),focus={projectId:f.server.project.project.metadata.id,taskId:'obsolete',paths:['design_files/smart_questions/smart_questions.json']}
+  const claim=reviews.claimManagedReview
+  reviews.claimManagedReview=async params=>{const r=await claim(params);if(r){claimed.push(r);if(claimed.length===1)await barrier}return r}
+  scheduler=createManagedReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>({mode:'auto',autoMergeWindowMs:30000}),
+   execute:async input=>{executed.push(input.prompt);return {result:alignment}},onError:e=>errors.push(String(e))})
+  await scheduler.requestDue({profiles:['alignment'],userContext:'Old task',investigationFocus:focus})
+  await until(()=>claimed.length===1,2000)
+  await scheduler.requestDue({profiles:['alignment'],userContext:'New task',investigationFocus:{...focus,taskId:'replacement'}})
+  release()
+  await until(async()=>claimed.length===2 && await reviews.publicationQueue((_q,s)=>!s.activePublication && !s.agentPublications.length),2000)
+  assert.equal(executed.length,1);assert.match(executed[0],/"taskId":"replacement"/)
+  const old=await reviews.readReview({reviewId:claimed[0].reviewId})
+  assert.equal(old.status,'interrupted');assert.equal(old.resultDigest,undefined)
+  assert.match(old.error,/scope changed before managed execution/)
+  assert.deepEqual(errors,[])
+ }finally{release();await scheduler?.close();await f.close()}
+})
+
+
+test('review correction: omitted managed scope is distinct',async()=>{
+ const f=await fixture()
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'scope-correction'})
+  const reviews=api(f),revision=await reviews.reviewRevision(await f.server.project.readWorkspace())
+  const focus={projectId:f.server.project.project.metadata.id,taskId:'task-a',paths:['design_files/smart_questions/smart_questions.json']}
+  const scoped=await reviews.claimManagedReview({profile:'alignment',ownerId:'owner',revision,exactPublication:true,userContext:'Scoped',investigationFocus:focus})
+  await reviews.finishManagedReview({...identity(scoped),result:alignment})
+  const plain=await reviews.claimManagedReview({profile:'alignment',ownerId:'owner',revision,exactPublication:true,userContext:'Default scope'})
+  assert.ok(plain,'omitted focus must not match an earlier explicit scope')
+  assert.equal(plain.investigationFocus,undefined)
+  await reviews.finishManagedReview({...identity(plain),result:alignment})
+  const back=await reviews.claimManagedReview({profile:'alignment',ownerId:'owner',revision,exactPublication:true,userContext:'Scoped again',investigationFocus:focus})
+  assert.ok(back,'A to default to A must compare the newest request at the checkpoint')
+  assert.notEqual(back.reviewId,scoped.reviewId)
+  await reviews.finishManagedReview({...identity(back),result:alignment})
+
+ }finally{await f.close()}
+})
+
+for(const source of ['explicit-publication',undefined])for(const phase of ['claimed','executing'])test(`review correction: managed ${source??'unknown'} publication survives a new task scope (${phase})`,async()=>{
+ const f=await fixture();let scheduler,release
+ const barrier=new Promise(resolve=>{release=resolve}),calls=[],errors=[]
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'protected-publication'})
+  const reviews=api(f),claim=reviews.claimManagedReview
+  let executing=false,policy={mode:'every-publication',autoMergeWindowMs:0}
+  reviews.claimManagedReview=async params=>{const r=await claim(params);if(r){calls.push(r);if(calls.length===1&&phase==='claimed')await barrier}return r}
+  const results={grounding:{schemaVersion:1,inconsistencies:[]},reflection:{schemaVersion:1,researchNeeds:[]},alignment,
+   clarity:{summary:'评估',u:{score:60,evidence:'目标'},s:{score:30,evidence:'部分'},t:{score:10,evidence:'待补'}}}
+  scheduler=createManagedReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>policy,
+   execute:async()=>{const r=calls.at(-1);if(calls.length===1){executing=true;await barrier}return {result:results[r.profile]}},onError:e=>errors.push(String(e))})
+  if(source)await scheduler.notify('Each published revision')
+  else {
+   const revision=await reviews.reviewRevision(await f.server.project.readWorkspace())
+   await reviews.publicationQueue((_q,s)=>{s.activePublication={checkpoint:revision.checkpoint,revision,context:'Restored unknown source',exactPublication:true,remainingProfiles:['grounding','reflection','alignment']}})
+   await scheduler.resumePending()
+  }
+  await until(()=>phase==='claimed'?calls.length===1:executing,2000)
+  policy={mode:'auto',autoMergeWindowMs:0}
+  await scheduler.configure()
+  const focus={projectId:f.server.project.project.metadata.id,taskId:'new-task',paths:['design_files/smart_questions/smart_questions.json']}
+  await scheduler.requestDue({profiles:['alignment'],investigationFocus:focus,userContext:'New task'})
+  const pending=await reviews.publicationQueue((_q,s)=>s.activePublication)
+  assert.deepEqual(pending.remainingProfiles,['reflection','alignment'],'explicit and unknown publication coverage must survive')
+  release()
+  await until(async()=>await reviews.publicationQueue((_q,s)=>!s.activePublication&&!s.agentPublications?.length),2000)
+  assert.deepEqual(calls.filter(r=>r.profile!=='clarity').map(r=>[r.profile,r.dispatchSource]),[
+   ['grounding',source],['reflection',source],['alignment',source],['alignment','agent-initiative']])
+  assert.deepEqual(errors,[])
+ }finally{release();await scheduler?.close();await f.close()}
+})
+
+
+test('review correction: exact manual replay precedes active joining',async()=>{
+ const f=await fixture()
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'manual-replay-correction'})
+  const reviews=api(f),focus={projectId:f.server.project.project.metadata.id,taskId:'task-a',paths:['design_files/smart_questions/smart_questions.json']}
+  const revision=await reviews.publishedRevision((await f.server.project.readWorkspace()).checkpoint)
+  const a=await reviews.claimManagedReview({profile:'alignment',ownerId:'owner',revision,exactPublication:true,manualRequestId:'manual-a',investigationFocus:focus,userContext:'A'})
+  await reviews.finishManagedReview({...identity(a),result:alignment})
+  const b=await reviews.claimManagedReview({profile:'alignment',ownerId:'owner',revision,exactPublication:true,manualRequestId:'manual-b',investigationFocus:focus,userContext:'B'})
+  const replay=await reviews.prepareManualReviews({requestId:'manual-a',profiles:['alignment'],investigationFocus:focus,userContext:'Retry A'})
+  assert.equal(replay.requests[0].reviewId,a.reviewId,'same manual ID must win over a newer running review')
+  assert.equal(replay.requests[0].dispatch,false)
+  await reviews.finishManagedReview({...identity(b),result:alignment})
+ }finally{await f.close()}
+})
+
+test('review correction: retained explicit queue work does not supersede an Agent task',async()=>{
+ const f=await fixture();let scheduler,release
+ const barrier=new Promise(resolve=>{release=resolve}),calls=[],errors=[]
+ try {
+  await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'retained-explicit'})
+  const reviews=api(f),claim=reviews.claimManagedReview
+  let executing=false
+  reviews.claimManagedReview=async params=>{const r=await claim(params);if(r)calls.push(r);return r}
+  const results={grounding:{schemaVersion:1,inconsistencies:[]},reflection:{schemaVersion:1,researchNeeds:[]},alignment}
+  scheduler=createManagedReviewScheduler({reviews,project:f.server.project,getPolicy:async()=>({mode:'auto',autoMergeWindowMs:0}),
+   execute:async()=>{const r=calls.at(-1);if(calls.length===1){executing=true;await barrier}return {result:results[r.profile]}},onError:e=>errors.push(String(e))})
+  const focus={projectId:f.server.project.project.metadata.id,taskId:'current-task',paths:['design_files/smart_questions/smart_questions.json']}
+  await scheduler.requestDue({profiles:['grounding','alignment'],investigationFocus:focus,userContext:'Current task'})
+  await until(()=>executing,2000)
+  // The existing manual-preemption path retains a pass in this pending list.
+  // Its position does not turn an explicit historical pass into a new task.
+  await reviews.publicationQueue((_q,s)=>{const {checkpoint,revision}=s.activePublication;s.agentPublications.push({
+   checkpoint,revision,context:'Retained publication',exactPublication:true,dispatchSource:'explicit-publication',remainingProfiles:['reflection']})})
+  release()
+  await until(async()=>calls.length===3 && await reviews.publicationQueue((_q,s)=>!s.activePublication&&!s.agentPublications.length),2000)
+  assert.deepEqual(calls.map(r=>[r.profile,r.dispatchSource]),[
+   ['grounding','agent-initiative'],['alignment','agent-initiative'],['reflection','explicit-publication']])
+  assert.deepEqual(errors,[])
+ }finally{release();await scheduler?.close();await f.close()}
+})

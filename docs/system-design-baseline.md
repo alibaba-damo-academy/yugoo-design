@@ -378,6 +378,40 @@ limit is not a limit on the project's accessible history, and truncated data
 must not be presented as a complete result. This capability grants no arbitrary
 command, write, rollback, branch switch or publication authority.
 
+Live worktree status is an observation, not an immutable paged snapshot. Its
+model-facing response must stay bounded and distinguish a complete observation
+from an explicitly incomplete preview, retaining the real dirty state and the
+amount omitted. Do not invent a continuation cursor for changing worktree
+bytes. Inspect omitted current changes through the Host's existing read-only
+worktree tools when available; committed path lists and historical file reads
+do not recover omitted uncommitted state. Harmless directory-prefix spellings
+may normalize to the same confined query, while traversal and repository
+internal paths remain rejected.
+
+Design working-copy tools and inherited Host file tools keep distinct roots
+and schemas. A bound Design reader resolves its project independently of the
+native conversation cwd. Main-mode Bundle engagement does not change that cwd,
+and its scoped write capabilities end at settlement. Methods and recovery
+guidance must identify the currently available reader and path convention;
+neither a prior tool's arguments nor a completed invocation grants a later
+write. Read-only committed inspection remains available through the existing
+Git capability without starting another Producer.
+
+An authorized Design revision outside an invocation routes to its owning Bundle
+with the bounded change, or to an ordinary persisted Panel edit. An inherited
+Host writer is not a Bundle-scoped mutator even when the tools share a name.
+A managed-file refusal explains that route; it does not require another user
+approval or broader filesystem permissions. Ordinary source, notes and authorized
+project-owned Kit definition edits retain their Host permissions.
+
+Model-facing reader descriptions and registered parameter definitions expose
+the actual paging contract. GRA's immutable file and Skill-resource readers share
+the existing 12,000-character page ceiling and return continuation offsets;
+clients follow `nextOffset` until `complete`, rather than re-reading the full file
+or borrowing a Host reader's arguments. SDKs without numeric-range schema fields
+state the supported range in their parameter description and keep the same
+execution-side validation.
+
 Post-publication Journal or diff-projection failures retain the exact committed
 receipt and recovery stage; they cannot be reported as pre-commit rejection.
 An exact event replay can reconcile its
@@ -685,6 +719,15 @@ Grounding, reflection, and alignment are the three advisory review profiles; imp
 
 All three review profiles investigate the pinned Design Project checkpoint with read-only file and Git tools. They do not depend on prompt-injected file bodies or KAG availability. A Design State summary or KAG query may accelerate discovery when available, but every finding is verified against published Design Files. KAG does not establish decision authority. Review Agents have no graph-write tool; optional evidence-backed relationship observations are returned through the review result and validated by the runtime as described below. The profiles have no shared issue taxonomy, owner-arbitration phase, aggregate review transaction, or inter-loop state machine.
 
+Grounding's affected-owner choices come from the same immutable evidence capture:
+the pinned Kit's Bundle bindings intersected with Design Files actually present
+in that commit. A partial publication Journal is not the complete owner catalog.
+The native input, output schema and final parser use that same derived set;
+unknown or fileless Bundles remain unavailable as repair targets. The set names
+owners of possible corrections, not permission to write their files. Each
+Grounding correction names at least one affected owner through the existing
+normal Bundle route.
+
 These profiles produce bounded reminders and suggestions. They never silently rewrite authoritative design state. After a human accepts a recommendation, the host submits its acceptance instruction as ordinary user-authorized input to the main Agent, which uses the normal Kit, Bundle, validation, and persistence mechanisms. Inferred relationships remain marked as derived with their method, model or rule version, confidence, sources, and input revisions.
 
 Acceptance authority is independent of notification transport. In DSH, the
@@ -732,6 +775,21 @@ and keep later small entries eligible. Oversized required pin metadata follows
 the existing optional-Knowledge failure path. Empty/unavailable candidates preserve scoped
 source reading and do not prove an absence of dependencies.
 
+Standard automatic-publication review may additionally discover textual
+candidates from the changed string leaves of that publication's canonical file,
+compared with its prior committed version. It never inherits a previous task's
+focus or uses the historical read list to decide relevance. A complete, bounded
+inventory of current stable file-projected records supplies unique declared
+names. A name mention becomes a bridge only with an explicit owner-qualified
+record identifier in another current record; common names alone do not expand
+scope. Name matches and textual references remain labelled candidates, not
+typed dependencies or findings. Follow at most two outgoing local typed-reference
+or owned-artifact steps from those referring records, excluding containment and
+semantic transitivity. Keep exact source pointers and ambiguity/partial coverage;
+an incomplete declaration inventory cannot establish name uniqueness. Light,
+manual and source-unknown entry behavior is unchanged. This discovers locators,
+not successful original reads; current blob and range validation still owns reuse.
+
 Companion fits optional locators and original excerpts within a 48 KiB target
 for the whole serialized initial MCP text response, counting UTF-8 and JSON
 escaping alongside the required method, schema and input. Locator selection is
@@ -739,6 +797,14 @@ independent of receipt reuse; complete observed ranges may fill the remaining
 space. Skipped ranges are not preload hits and remain available to ordinary
 pinned reads. This is optional-context sizing, not a Host compatibility claim or
 a restriction on required input: oversized required material stays complete.
+Native and foreground full responses carry selected originals in
+`evidenceReuse.reads`, with their project, checkpoint, blob and range metadata;
+the prompt refers to that field instead of embedding its JSON text. Complete
+native-read proof checks the supplied field against the saved request, so a
+prompt-only receipt cannot establish consumption of separate originals.
+Service-managed executors that consume only prompt/schema retain inline
+originals. Both representations use the same whole-response budget and preserve
+complete ranges; moving a field alone establishes no model-cost improvement.
 Native launch guidance requires successful complete initial consumption before
 investigation. Missing or truncated identity is unverified proof, while an
 explicit different identity remains a conflict. Neither a wrapper nor a status
@@ -816,6 +882,47 @@ Each result names its exact authoritative input revisions. If an input changes b
 An accepted Design Files write and its matching DesignJournal `design/changed` fact mark the latest Design Project revision dirty for detached Grounding, Reflection, and Alignment analysis. The DSH adapter waits until the authoritative change burst has remained quiet for its configured window; a newer revision resets that window and coalesces pending work to the latest target. A healthy running pass remains finite; stale-result fencing prevents an obsolete result from being published as current. Each review reads the published Git commit recorded by its target revision, never the live worktree. Foreground Design production therefore does not block review of the preceding completed revision and its unpublished bytes cannot enter the evidence set. When `run_design_skill` is still attached, its Bundle name and brief are supplied only as transient activity context, not as an exclusion rule or Design evidence; earlier completed content from that same Bundle remains reviewable in the pinned commit. One Bundle publication may cover many files, and several publications in one attached foreground turn coalesce to the latest revision rather than scheduling per-file reviews. Each profile still owns an independent latest-wins loop, explores the pinned Design Files commit with read-only Git commands, performs its own stale checks, and publishes its own result without waiting for either sibling. Raw filesystem activity, temporary artifacts, and uncommitted Worker output never trigger or enter review. Project, Kit, Design, and commit pins suppress only the result whose input became stale. Profile enablement and budgets remain deployment tunables. The Design Core always owns the gap-driven foreground loop.
 
 The scheduler isolates each configured profile run. A Grounding, Reflection, or Alignment failure is recorded as a bounded profile error while the remaining profiles continue against the same pinned input. `/yugoo status` reports the installed profile roster, scheduler phase, last successful publication, and bounded last error; an absent scheduler is reported as unavailable rather than as an idle healthy runtime.
+
+Grounding and Alignment use the same authority test: a saved claim establishes
+what an artifact says, not which conflicting claim governs. Grounding proposes a
+deterministic repair only with a cited user decision or established constraint
+that selects its direction. When current behavior demonstrably conflicts and no
+governing authority can be established, Alignment retains both source references
+and the concrete consequence in its existing question result if a user decision
+is necessary now and no safe reversible default exists. Existing rejection,
+deferral and current-necessity rules still apply. Saying another profile owns the
+issue does not transfer it: independent reviews have no automatic sibling handoff.
+A retained Alignment finding follows the existing advisory acceptance and
+main-Agent action-selection path; it grants no background repair authority.
+
+Companion preparation accepts optional current-task `investigationFocus`
+(`projectId`, `taskId`, exact project-relative `paths`) alongside `userContext`.
+Main resolves subjects explicitly named by the current user task; this is scope
+provenance, not a read receipt, business authority or observed active edit. The
+normalized focus participates in prepared-request identity and managed queue
+admission. Only paths in the pinned Kit and published inventory become source
+candidates; unavailable locators fall back to ordinary scoped reading without
+inheriting prior task paths. Receipt reuse on/off uses the same current locators;
+original-byte, range and budget validation remains unchanged. Explicit manual
+request-ID replay resolves the original request before joining any newer running
+pass. Scope equality includes omission at every reuse entry; an omitted focus
+never acts as a wildcard. Automatic publication notices do
+not inherit task focus. This Companion contract does not imply an implemented
+DSH structured-focus entry or model-verified relevance.
+After a new preparation, older requests are visible as superseded even at an
+unchanged checkpoint. The existing automatic-publication guard rejects a new
+unbound obsolete request at binding and reconciles it during scheduler lifecycle;
+main checks its exact status immediately before native spawn, and the child
+checks the initial full request before investigation. Manual historical requests
+and already bound reviews retain their existing semantics. The managed queue
+coalesces unstarted Agent-initiated scopes at one checkpoint and checks again
+before execution. Trusted admission provenance is persisted as `agent-initiative`,
+`automatic-publication`, or `explicit-publication`; only the first two permit
+scope replacement. Explicit every-publication and restored unknown-origin work
+retain their pending coverage, including after policy changes or manual
+preemption. Provenance is not request identity and is never inferred from an
+absent manual ID. An already executing child settles normally. Source/API tests
+of these boundaries do not prove that a real Host avoided a model launch.
 
 G/R/A review execution receives only non-mutating investigation tools. Optional
 access to `DesignKnowledgeService` is read-only. Advisory publication and human
@@ -999,11 +1106,41 @@ unless the user revisits it or materially new evidence changes its relevance.
 
 DSH model routes can either replace the system prompt or retain changed system
 prompts in history. Stable sections prevent whole-method duplication on the
-in-history route and preserve the system prefix on the replace route. Changed
-runtime contexts are still retained snapshots, not zero-cost replacements;
-unchanged ones are deduplicated. Measure each actual route with its cache and
-non-cache usage. Logged system snapshots or character counts alone cannot prove
-token or billing savings.
+in-history route and preserve the system prefix on the replace route. The Host
+appends changed runtime-context snapshots and deduplicates unchanged ones. Before
+the Host constructs a request, the DSH Design adapter uses the public
+`agent/request` boundary to retire superseded Design runtime snapshots from the
+current message surface. It considers only user-role nodes with
+`source.kind = "runtime-context"`, `source.form = "snapshot"` and one of the exact Core
+sections `design:state`, `design:knowledge-status`, `design:advisories` or
+`design:clarity-input`. The latest complete typed runtime-context snapshot stays
+intact, including its other sections. If that latest context is legacy,
+unstructured or incomplete, retirement is skipped. Other source kinds and older
+nodes without a recognized Core section remain untouched.
+
+Each eligible older node is replaced separately through public `Session.append`
+with `surfaceOp` selecting exactly that node and `sourceEventSeqs` citing it. The
+replacement is an empty developer message from the existing `yugoo-design`
+source; the Host derives no model message from its empty content. The original
+accepted event and its text remain in the durable log. This does not replace a
+range across user decisions, approval or advice-acceptance records, assistant
+messages or tool call/result pairs. It uses the existing Session-history
+compatibility reader, not private log access or a new direct deprecated event
+reader. It neither registers a projection for native `user/message` events nor
+imitates compaction, rewrites Host reminder text or changes the native request's
+identity. The `session/event` observer and the frozen `llm/stream` request are not
+mutation boundaries.
+
+Keeping the latest committed snapshot preserves unchanged-context deduplication
+and current context when cancellation or request preparation stops the next
+admission. The Host can append one refreshed snapshot after the retirement hook,
+so these recognized Design runtime snapshots are bounded to the retained prior
+snapshot plus the current one at a request, not necessarily one snapshot. No such
+bound is asserted for unknown or legacy contexts. Restore, fork and compaction
+remain Host-owned. The final request's latest typed assessment input still owns
+Clarity binding. Measure each actual route with its cache and non-cache usage:
+surface replacement can change prefix reuse, and neither retained-event counts
+nor character reductions prove token or billing savings.
 In a main-conversation Bundle invocation, the scoped executor section omits an
 unchanged shared resource, KAG or evidence-cooperation block only when that same
 request's Core section supplies its complete text. The full method and output

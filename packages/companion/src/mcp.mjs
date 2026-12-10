@@ -202,8 +202,13 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
   register('design_finish_run', 'finishNativeRun', 'Validate on-disk files and checkpoint the registered run through existing settlement. This does not mark a native agent stopped.', {
     runId: nativeId, scope: z.enum(['state', 'completion']).optional(), outcome: z.enum(['complete', 'pause', 'failed', 'cancelled', 'no-progress']).optional(),
   })
+  const investigationFocus = z.object({
+    projectId:z.string().min(1), taskId:z.string().min(1).max(128),
+    paths:z.array(z.string().min(1).max(1024)).min(1).max(64),
+  }).strict().optional().describe('When the current user task explicitly names saved subjects, resolve them to project-relative design_files/... paths and provide this current project ID and task/turn ID. Pair with userContext containing that user request. Omit when no such scope is established; never populate from historical reviewer reads or pretend these are active edits. Scope hints only, not evidence or permission.');
   register('design_prepare_review', 'prepareReview', 'Prepare one existing bounded background review. Skip spawning when the returned request is not new; never wait for GRA in foreground.', {
     profile: z.enum(['grounding', 'reflection', 'alignment', 'clarity']),
+    investigationFocus,
     userContext: z.string().max(8192).optional().describe('Current user intent and current editing scope, including requests to simplify or defer. Not authority to change Design Files.'),
   })
   register('design_read_review_policy', 'readReviewPolicy', 'Read the existing project GRA policy. A read never changes policy or dispatches reviews.', {}, true)
@@ -213,12 +218,14 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
   register('design_recheck_reviews', 'recheckReviews', 'ONLY for an explicit human request to check/recheck Design. May run while GRA is off or already completed; does not change the user policy. Keep requestId and executionMode unchanged when retrying. Default background retains ordinary dispatch ownership and native binding. Use executionMode=foreground ONLY when the user chooses to occupy the main conversation for this batch: main reads each request and submits its result without nativeRun, not a new child or model client. Never call autonomously or silently fall back to foreground.', {
     requestId:z.string().regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/),
     profiles:z.array(z.enum(['grounding','reflection','alignment'])).min(1).max(3).optional(),
+    investigationFocus,
     userContext:z.string().max(8192).optional(),
     executionMode:z.enum(['background','foreground']).optional(),
   })
   register('design_bind_review', 'bindReviewRun', 'Bind an exact native runId or Codex launch reference. The adapter resolves paths and verifies native evidence; never search session files yourself.', { reviewId: z.string().min(1), nativeRun:nativeLaunch })
   register('design_prepare_reviews', 'prepareReviews', 'Prepare selected independent reviews together, returning short references. Only dispatch=true is new work; reused requests require inspection, not duplicate spawning. Does not spawn agents.', {
     profiles: z.array(z.enum(['grounding', 'reflection', 'alignment', 'clarity'])).min(1).max(4).optional().describe('Normally omit: service selects G/R/A, without another U/S/T evaluator. Explicit subsets are for scoped reviews or diagnostics.'),
+    investigationFocus,
     userContext: z.string().max(8192).optional(),
   })
   register('design_read_review', 'readReview', 'Read the full exact review request and schema initially (default/full). After that, use view=status to check its current pins, changed/superseded flags and registered nativeRun without repeating the prompt, schema or evidence. Status alone is not proof of complete request consumption. Full remains available for recovery. Changed or superseded evidence must not be presented as current. Does not create or start work.', {

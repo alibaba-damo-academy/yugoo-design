@@ -13,7 +13,7 @@ import { createCodexTranscript } from './codex-transcript.mjs'
 
 // The launch receipt is a locator. The existing binding operation independently
 // checks the launch, child lineage and assignment evidence before registering it.
-export const desktopReviewerBinding = 'After your successful design_read_review, check its status. If settled, report that status and finish. For an active request with a registered nativeRun, use it to submit. For an unbound request call design_bind_review with this exact reviewId and your own native launch locator (runId, agentPath or launchCallId) from the host or your parent’s spawn receipt. Use the nativeRun returned by that binding to call design_submit_review yourself. Never construct a locator from a role name, search transcripts or bind another child.'
+export const desktopReviewerBinding = 'After your successful full design_read_review, check its status, dispatchSource, revisionChanged, superseded and nativeRun. For a new unbound dispatchSource="automatic-publication" request, revisionChanged or superseded means stop before investigation or binding, report the obsolete request and finish without a result or replacement. If settled, report that status and finish. For an active request with a registered nativeRun, use it to submit its normal result even if the evidence changed after it started. For another unbound request call design_bind_review with this exact reviewId and your actual native runId alone as nativeRun:{runId} from the host or your parent’s spawn receipt. If that ID is unavailable, use the exact launchCallId; agentPath is a compatibility fallback only. A path-only uniqueness scan can hit the native history limit: obtain the actual ID from the existing launch receipt and correct this same locator, without choosing the first path match, raising the limit or spawning another child. If binding returns stale, finish without investigation or a fabricated empty result. Explicit manual historical and source-unknown requests retain their existing path. Use a running binding’s nativeRun to call design_submit_review yourself. Never construct a locator from a role name, search transcripts or bind another child.'
 
 const WINDOW_BYTES = 4 * 1024 * 1024
 const LINE_BYTES = 1024 * 1024
@@ -117,7 +117,7 @@ async function childLifetime(input, context, observation) {
     version: header?.payload?.multi_agent_version, terminal: !!terminal }
 }
 
-function successfulReviewRead(event, life, since) {
+function successfulReviewRead(event, life, since, expected) {
   const payload = event.payload, item = payload?.item, at = millis(event.timestamp)
   if (event.type !== 'event_msg' || payload?.type !== 'item_completed' || payload.turn_id !== life.turn
     || item?.type !== 'McpToolCall' || item.server !== 'design-system' || item.tool !== 'design_read_review'
@@ -136,7 +136,8 @@ function successfulReviewRead(event, life, since) {
     const read = JSON.parse(result.content[0].text)
     if (!read || typeof read !== 'object' || Array.isArray(read) || read.reviewId !== args.reviewId) return undefined
     if (!isCompleteNativeReviewRequest(read)) return undefined
-    return { reviewId: read.reviewId, connection: args.connection }
+    return { reviewId: read.reviewId, connection: args.connection,
+      complete: isCompleteNativeReviewRequest(read, expected) }
   } catch { return undefined }
 }
 
@@ -226,15 +227,17 @@ export async function verifyCodexDesktopReviewChild(input, context, request) {
       const text = (Array.isArray(blocks) ? blocks : []).map(block => typeof block.text === 'string' ? block.text : '').join('\n')
       return [{ text, legacy }]
     })
-    const reads = life.version === 'v2' ? life.first.map(event => successfulReviewRead(event, life, since)).filter(Boolean) : []
+    const reads = life.version === 'v2' || request.evidenceReuse?.reads?.length
+      ? life.first.map(event => successfulReviewRead(event, life, since, request)).filter(Boolean) : []
     if (incoming.some(({ text }) => [...text.matchAll(/Bound review: ([^;\r\n]+);/g)].some(match => match[1] !== request.reviewId))
       || reads.some(read => read.reviewId !== request.reviewId)) throw Error('Native child was not assigned this exact review: conflicting review assignments or consumption.')
-    const assigned = incoming.some(({ text, legacy }) => legacy && text.includes('Bound review: ' + request.reviewId + ';'))
+    // Prompt-only legacy assignment cannot prove receipt of separate originals.
+    const assigned = !request.evidenceReuse?.reads?.length && incoming.some(({ text, legacy }) => legacy && text.includes('Bound review: ' + request.reviewId + ';'))
     // v2 hides task text. Only an actual successful native read of this exact
     // service/request can replace readable input; a path supplied by the caller
     // or an Agent's own message is never connection authority.
     const exactConnection = typeof context.getConnectionPath === 'function' ? context.getConnectionPath() : undefined
-    const consumed = isAbsolute(exactConnection ?? '') && reads.some(read => read.connection === exactConnection)
+    const consumed = isAbsolute(exactConnection ?? '') && reads.some(read => read.complete && read.connection === exactConnection)
     if (!assigned && !consumed) throw Error('Native child was not assigned this exact review; a readiness probe cannot be rebound.')
   }
   return observation
@@ -252,7 +255,7 @@ export function codexDesktopBackgroundProtocol(readiness = {}) {
       prompt: 'This is a read-only host capability probe, not a Design review. Call clock.sleep once for 10000 milliseconds, then return READY. Do not inspect or change files, settings or Design; do not spawn children or send messages.',
       parentInstructions: 'Launch this one probe through the native collaboration tool in the exact current conversation. Continue independent ordinary main work while it runs. After its native completion read design_status once. Do not block the main conversation waiting, poll, or repeat a failed/unknown probe automatically. A task name or an accepted spawn alone is not proof.',
     } } : {}),
-    proof: 'Keep the actual launchCallId or unique agentPath from the native launch. Bind each review to its own fresh native child, passing the unchanged prepared prompt containing its Bound review ID. For v2 opaque inputs, the child must first successfully call design_read_review for this exact connection and review ID; binding verifies that native tool receipt. If the host is known to supply each reviewer with its own exact native locator, it can use that directly. Otherwise, as soon as each spawn returns, use collaboration.followup_task once on that same child to pass its actual runId or unique agentPath from the receipt, together with its reviewId. Do not wait for a read or completion event. The child calls design_bind_review after its successful read, then submits with the returned nativeRun. Main continues its own work after forwarding. Never bind a readiness probe as a Reviewer.',
+    proof: 'Keep the actual runId from the native launch and prefer nativeRun:{runId} alone; otherwise use its exact launchCallId. Use a unique agentPath only for compatibility when neither exact ID is available. Bind each review to its own fresh native child, passing the unchanged prepared prompt containing its Bound review ID. For v2 opaque inputs, the child must first successfully call design_read_review for this exact connection and review ID; binding verifies that native tool receipt. If the host is known to supply each reviewer with its own exact native locator, it can use that directly. Otherwise, as soon as each spawn returns, use collaboration.followup_task once on that same child to pass its actual runId from the receipt, together with its reviewId; use an exact launchCallId if no runId was returned, and agentPath only as the compatibility fallback. If a path-only scan reaches the history limit, correct the locator from that same launch receipt rather than picking the first path match, raising the limit or launching a replacement. Do not wait for a read or completion event. The child calls design_bind_review after its successful read, then submits with the returned nativeRun. Main continues its own work after forwarding. Never bind a readiness probe as a Reviewer.',
     completion: 'The main Agent continues independently. The exact child transcript owns completion; submit the requested result with its existing nativeRun binding. Do not poll or block the main conversation waiting for reviews.',
     limitation: 'Only current-service observed native concurrency permits new cooperative review dispatch. This does not verify general Producer/Worker support, change policy, or permit a synchronous/second-model fallback.' }
 }

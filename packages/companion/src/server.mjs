@@ -282,6 +282,7 @@ export async function startCompanion(options) {
     // Historical request targets remain valid. Only the NEW native launch must
     // be current and assigned this exact review, never an old child or READY probe.
     return backgroundAdapter.verifyNewChild(nativeRun, { reviewId,
+      ...(request.evidenceReuse?.reads?.length ? { evidenceReuse: request.evidenceReuse } : {}),
       notBefore: Number.isFinite(request.createdAt) ? Math.max(readinessSince, request.createdAt) : readinessSince })
   }
   const reviewPolicyRoot=join(designProjectRecordsRoot(project.project.root),'reviews')
@@ -643,7 +644,7 @@ export async function startCompanion(options) {
           const includesGra=method==='prepareReview' ? params.profile!=='clarity'
             : params.profiles===undefined || !Array.isArray(params.profiles) || params.profiles.some(profile=>profile!=='clarity')
           if(policy.mode==='off' && includesGra)throw new Error('GRA is disabled by the user. An explicit human recheck is required.')
-          if(managed)return send(response,200,await managed.requestDue({profiles:method==='prepareReview'?[params.profile]:params.profiles,userContext:params.userContext}))
+          if(managed)return send(response,200,await managed.requestDue({profiles:method==='prepareReview'?[params.profile]:params.profiles,userContext:params.userContext,investigationFocus:params.investigationFocus}))
           const workspace = await project.readWorkspace()
           const native = await nativeRuns.read(workspace)
           const activeWork = observedWork(native)

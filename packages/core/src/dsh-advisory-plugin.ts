@@ -104,7 +104,7 @@ export interface DshAdvisorySchedulerPorts {
   readonly design: Pick<DesignService,
     'publishAdvisory' | 'refreshAdvisoryProjection' | 'setAdvisoryInboxLimit' | 'kitForAgent' | 'readDesignJournal' | 'projectForAgent'
     | 'recordAdvisoryReviewCompletion'>
-    & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'queryStoredKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue' | 'reusableAdvisoryEvidence' | 'recordAdvisoryEvidence' | 'automaticReviewFeedback' | 'reviewPublicationUnchanged'>>
+    & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'advisoryPublicationChangedText' | 'queryStoredKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue' | 'reusableAdvisoryEvidence' | 'recordAdvisoryEvidence' | 'automaticReviewFeedback' | 'reviewPublicationUnchanged'>>
   readonly subagents: AdvisorySubagentPort
   warn(message: string): void
 }
@@ -467,6 +467,9 @@ export class DshAdvisoryScheduler {
         this.ports.warn(`Design Knowledge refresh unavailable: ${error instanceof Error ? error.message : String(error)}`)
       }
       return undefined
+    }).finally(() => {
+      // Share only a live read; a settled miss must not hide later Knowledge.
+      entry.promise = undefined
     })
   }
 
@@ -686,9 +689,19 @@ export class DshAdvisoryScheduler {
     let relatedSources: AdvisoryRelatedSources | undefined
     const relatedDepth = reviewPolicy.depth ?? 'standard'
     if (relatedDepth !== 'thorough' && reviewedKnowledge && this.ports.design.queryStoredKnowledge) {
+      let changedText: readonly string[] = []
+      if (relatedDepth === 'standard' && reviewPolicy.mode === 'auto' && publication !== undefined && attemptId === undefined) {
+        try {
+          changedText = await this.ports.design.advisoryPublicationChangedText?.(agent, { ...target, skill: change.skill }, signal) ?? []
+          signal.throwIfAborted()
+        } catch (error) {
+          signal.throwIfAborted()
+          this.ports.warn(`design advisory: publication changed-text unavailable; existing related-source discovery retained: ${String(error)}`)
+        }
+      }
       try {
         relatedSources = await findAdvisoryRelatedSources(reviewedKnowledge, startingPaths,
-          args => this.ports.design.queryStoredKnowledge!(agent, args, signal), relatedDepth)
+          args => this.ports.design.queryStoredKnowledge!(agent, args, signal), relatedDepth, changedText)
       } catch (error) {
         signal.throwIfAborted()
         this.ports.warn(`design advisory: related-source discovery unavailable; scoped original reads retained: ${String(error)}`)

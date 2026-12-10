@@ -12,6 +12,7 @@ import type { AdvisorySubagentPort } from './dsh-advisory-runner.ts'
 import { designUnseededChildSessionMeta } from './dsh-child-session-meta.ts'
 import { designSessionEvents } from './dsh-session-events.ts'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
+import { DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS } from './dsh-producer-design-tools.ts'
 import { dshSubagentBackend, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
 import { renderDesignReviewStartingPoints } from './design-review-depth.ts'
 
@@ -128,8 +129,9 @@ async function startReadOnlyReview(
     const agentOptions = resolveChildAgentOptions(request.parent, undefined, depth)
     const meta = designUnseededChildSessionMeta(request.parent, depth)
     const sessionId = SessionId(randomUUID())
-    const validateOutput = request.validateOutput
     const evidence = await evidenceFor(request.parent, request.reviewCommit, request.signal)
+    if (request.prepareEvidence) request = { ...request, ...request.prepareEvidence(evidence) }
+    const validateOutput = request.validateOutput
     const priorityTargets = request.priorityTargets ?? []
     const startingPoints = priorityTargets.length ? renderDesignReviewStartingPoints(priorityTargets,
       Array.isArray(evidence.manifest.paths) ? evidence.manifest.paths.filter((path): path is string => typeof path === 'string') : evidence.list('')) : ''
@@ -162,7 +164,12 @@ async function startReadOnlyReview(
             Object.freeze(definition)
             definitions.set(definition.name, definition); ctx.tools.register(definition)
           }
-          const paging = { offset: { type: 'integer' as const }, max_chars: { type: 'integer' as const } }
+          const paging = {
+            offset: { type: 'integer' as const, default: 0,
+              description: 'Zero-based Unicode-character offset, at least 0. For the next page, use the previous result\'s nextOffset exactly.' },
+            max_chars: { type: 'integer' as const, default: DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS,
+              description: `Maximum Unicode characters per page, from 1 through ${DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS}. Defaults to ${DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS}; larger values are rejected. Continue from nextOffset until complete is true.` },
+          }
           const output = { schema: { type: 'object' as const, additionalProperties: false as const, properties: { content: { type: 'string' as const, required: true as const } } },
             render: (_args: unknown, value: { content: string }) => [{ type: 'text' as const, text: value.content }] }
           register(defineTool({ name: 'list', description: 'Discover canonical files, exact Bundle pins, or method/schema resource paths and hashes at the bound review commit. Follow nextOffset until complete; no live file or Kit fallback.',
@@ -177,15 +184,15 @@ async function startReadOnlyReview(
               return { content: JSON.stringify(evidence.discover({ kind: (args.kind ?? 'files') as 'files' | 'bundles' | 'resources', bundle: args.bundle,
                 prefix: args.prefix, offset: args.offset, limit: args.limit }, exec.signal)) }
             } }))
-          register(defineTool({ name: 'read', description: 'Read a canonical file at the bound full commit, never the live worktree.',
+          register(defineTool({ name: 'read', description: 'Read one bounded Unicode-character page of a canonical file at the bound full commit, never the live worktree. If complete is false, read the same path from nextOffset; continue until complete is true.',
             parameters: { path: { type: 'string', required: true }, ...paging }, output,
-            async execute(args, exec) { return { content: JSON.stringify(await evidence.read(args.path, args.offset ?? 0, args.max_chars ?? 12000, exec.signal)) } } }))
+            async execute(args, exec) { return { content: JSON.stringify(await evidence.read(args.path, args.offset ?? 0, args.max_chars ?? DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS, exec.signal)) } } }))
           register(defineTool({ name: 'grep', description: 'Bounded literal search of canonical files at the bound review commit.',
             parameters: { text: { type: 'string', required: true } }, output,
             async execute(args, exec) { return { content: JSON.stringify(await evidence.search(args.text, exec.signal)) } } }))
-          register(defineTool({ name: 'read_skill_resource', description: 'Read a method/schema resource from a manifest-listed exact Bundle. These are not project facts.',
+          register(defineTool({ name: 'read_skill_resource', description: 'Read one bounded Unicode-character page of a method/schema resource from a manifest-listed exact Bundle. These are not project facts. If complete is false, read the same Bundle and path from nextOffset; continue until complete is true.',
             parameters: { bundle: { type: 'string', required: true }, path: { type: 'string', required: true }, ...paging }, output,
-            async execute(args, exec) { return { content: JSON.stringify(evidence.resource(args.bundle, args.path, args.offset ?? 0, args.max_chars ?? 12000, exec.signal)) } } }))
+            async execute(args, exec) { return { content: JSON.stringify(evidence.resource(args.bundle, args.path, args.offset ?? 0, args.max_chars ?? DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS, exec.signal)) } } }))
           if (request.knowledgeContext) {
             const pins = JSON.parse(request.knowledgeContext) as Record<string, unknown>
             const original = request.parent.ctx.tools.get('design_query_knowledge', request.parent)

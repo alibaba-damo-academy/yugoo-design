@@ -16,6 +16,7 @@ const { analyzeDshDesignAdvisory } = await import('../src/dsh-advisory-runner.ts
 const { OFFICIAL_GROUNDING_PROFILE } = await import('../src/official-advisory-profiles.ts')
 const { evaluatePublishedDesignClarity } = await import('../src/dsh-clarity-evaluator.ts')
 const { createAdvisoryEvidence } = await import('../src/advisory-evidence.ts')
+const { DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS } = await import('../src/dsh-producer-design-tools.ts')
 const { loadDesignKit, createDirectoryBundleResolver } = await import('../src/kit-loader.ts')
 const { projectKitContentHash } = await import('../src/project-content.ts')
 const { advisoryKnowledgeModelContext, readAdvisoryDesignKnowledge } = await import('../src/advisory-knowledge.ts')
@@ -76,7 +77,8 @@ async function fixture(t, options = {}) {
     }
     await options.created?.(agent)
   })
-  const evidence = options.evidence ?? { manifest: { checkpoint: 'a'.repeat(40), paths: ['project.json'] }, list: () => ['project.json'],
+  const evidence = options.evidence ?? { manifest: { project: '11111111-1111-4111-8111-111111111111',
+    checkpoint: 'a'.repeat(40), paths: ['project.json'], facetRefs: ['prd', 'page_design', 'flow_design', 'facts'] }, list: () => ['project.json'],
     read: async () => ({ content: 'committed fact' }), search: async () => ({ matches: [] }), resource: () => ({ content: 'exact pinned method' }) }
   const port = createDshAdvisoryAgent(options.evidenceFor ?? (async () => evidence))
   const request = { parent: parent.agent, reviewCommit: 'a'.repeat(40), label: 'Read-only test',
@@ -700,10 +702,99 @@ test('oversized initial KAG uses the original readonly pinned query before offic
   assert.equal(f.ctx.agents.get(f.children[0].id), undefined)
 })
 
+test('native reviewer advertises bounded reads and follows exact Unicode evidence pages', async t => {
+  const checkpoint = 'a'.repeat(40), projectId = randomUUID()
+  const file = 'design_files/example/example.json'
+  const fact = JSON.stringify({ text: '文😀'.repeat(6004) }), method = '方法😀段落'.repeat(2501)
+  const skill = { name: 'example', version: '1.0', content: method, metadata: {} }
+  const kit = { name: 'paging-fixture', version: '1.0', skills: [skill], resources: {} }
+  const metadata = { kind: 'dsh-design-project', formatVersion: 3, id: projectId, name: 'Unicode pages',
+    createdAt: '2026-10-18T00:00:00.000Z', knowledge: { provider: 'ladybug-wasm' }, kit: { name: kit.name, version: kit.version } }
+  const evidence = await createAdvisoryEvidence({ commit: checkpoint, projectId, signal: new AbortController().signal,
+    git: { listPathsAt: async () => ['project.json', file],
+      readBytesAt: async (_commit, path) => Buffer.from(path === 'project.json' ? JSON.stringify(metadata) : fact),
+      blobOidAt: async () => 'b'.repeat(40) },
+    resolveKit: () => kit, resolveBundle: () => ({ skill, resources: { 'SKILL.md': method } }) })
+  const filePages = [], resourcePages = []
+  const limit = DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS
+  const f = await fixture(t, { evidence, step(n, request) {
+    const previous = () => request.messages.findLast(message => message.role === 'tool').content.find(block => block.type === 'text').text
+    if (n === 0) {
+      for (const name of ['read', 'read_skill_resource']) {
+        const tool = request.tools.find(tool => tool.name === name)
+        assert.match(tool.description, /nextOffset.*complete/)
+        const properties = tool.parameters.properties
+        assert.equal(properties.max_chars.type, 'integer')
+        assert.equal(properties.max_chars.default, limit)
+        assert.ok(properties.max_chars.description.includes(`from 1 through ${limit}`))
+        assert.match(properties.max_chars.description, /larger values are rejected/)
+        assert.equal(properties.offset.default, 0)
+        assert.match(properties.offset.description, /Unicode-character.*nextOffset/)
+      }
+      return call('read', { path: file, max_chars: 30000 })
+    }
+    if (n === 1) {
+      assert.match(previous(), /max_chars.*12000/)
+      return call('read', { path: file })
+    }
+    if (n === 2 || n === 3) {
+      const page = JSON.parse(previous())
+      assert.equal(page.checkpoint, checkpoint); assert.equal(page.path, file)
+      assert.equal(page.offsetUnit, 'unicode-code-points')
+      assert.equal(page.totalCharacters, Array.from(fact).length)
+      filePages.push(page.content)
+      if (n === 2) {
+        assert.equal(Array.from(page.content).length, limit)
+        assert.equal(page.complete, false); assert.equal(page.nextOffset, limit)
+        return call('read', { path: file, offset: page.nextOffset })
+      }
+      assert.equal(page.offset, limit); assert.equal(page.complete, true); assert.equal(page.nextOffset, undefined)
+      assert.equal(filePages.join(''), fact)
+      return call('read_skill_resource', { bundle: 'example', path: 'SKILL.md', max_chars: 30000 })
+    }
+    if (n === 4) {
+      assert.match(previous(), /max_chars.*12000/)
+      return call('read_skill_resource', { bundle: 'example', path: 'SKILL.md' })
+    }
+    if (n === 5 || n === 6) {
+      const page = JSON.parse(previous())
+      assert.equal(page.bundle, 'example'); assert.equal(page.path, 'SKILL.md')
+      assert.equal(page.sha256, createHash('sha256').update(method).digest('hex'))
+      assert.equal(page.totalCharacters, Array.from(method).length)
+      resourcePages.push(page.content)
+      if (n === 5) {
+        assert.equal(Array.from(page.content).length, limit)
+        assert.equal(page.complete, false); assert.equal(page.nextOffset, limit)
+        return call('read_skill_resource', { bundle: 'example', path: 'SKILL.md', offset: page.nextOffset })
+      }
+      assert.equal(page.offset, limit); assert.equal(page.complete, true); assert.equal(page.nextOffset, undefined)
+      assert.equal(resourcePages.join(''), method)
+      return call('read', { path: file, offset: -1 })
+    }
+    if (n === 7) {
+      assert.match(previous(), /offset/)
+      return call('read_skill_resource', { bundle: 'example', path: 'SKILL.md', max_chars: 0 })
+    }
+    if (n === 8) {
+      assert.match(previous(), /max_chars/)
+      return call('read', { path: file, offset: Array.from(fact).length + 1 })
+    }
+    assert.equal(n, 9); assert.match(previous(), /offset.*exceeds/)
+    return call('structured_output', { value: 'complete bounded evidence' })
+  } })
+  const run = await f.port.start('spawn', f.request)
+  try {
+    assert.deepEqual((await run.result.catch(error => { throw f.modelErrors[0] ?? error })).structured,
+      { value: 'complete bounded evidence' })
+    assert.deepEqual(f.results.map(result => result.isError), [true, false, false, true, false, false, true, true, true, false],
+      'invalid page requests remain real native tool errors; valid continuations are successful')
+  } finally { await run.dispose() }
+})
+
 test('manual depth reaches the native reviewer without shrinking ordinary evidence pages', async t => {
   const reads = []
   const f = await fixture(t, { evidence: {
-    manifest: {checkpoint:'a'.repeat(40), paths:['project.json', 'design_files/changed/changed.json']}, list: () => ['project.json'],
+    manifest: {checkpoint:'a'.repeat(40), paths:['project.json', 'design_files/changed/changed.json'], facetRefs:['changed']}, list: () => ['project.json'],
     read: async (path, offset, maxChars) => { reads.push([path, offset, maxChars]); return {content:'pinned fact'} },
     resource: (bundle, path, offset, maxChars) => { reads.push([bundle, path, offset, maxChars]); return {content:'exact method'} },
     search: async () => ({matches:[]}),
@@ -718,7 +809,7 @@ test('manual depth reaches the native reviewer without shrinking ordinary eviden
       assert.doesNotMatch(JSON.stringify(request), /"bundle":"unsaved"/)
       return call('read', {path:'project.json'})
     }
-    if (n === 1) return call('read', {path:'project.json', offset:6000, max_chars:18000})
+    if (n === 1) return call('read', {path:'project.json', offset:6000, max_chars:12000})
     if (n === 2) return call('read_skill_resource', {bundle:'test', path:'SKILL.md'})
     return call('structured_output', {schemaVersion:1, inconsistencies:[]})
   } })
@@ -730,7 +821,7 @@ test('manual depth reaches the native reviewer without shrinking ordinary eviden
     signal:f.request.signal, stillCurrent:() => true,
   }, f.port).catch(error => { throw f.modelErrors[0] ?? error })
   assert.equal(outcome.status, 'produced')
-  assert.deepEqual(reads, [['project.json',0,12000], ['project.json',6000,18000], ['test','SKILL.md',0,12000]])
+  assert.deepEqual(reads, [['project.json',0,12000], ['project.json',6000,12000], ['test','SKILL.md',0,12000]])
   assert.equal(f.children.length, 1, 'no classifier Agent is created to choose manual depth')
 })
 
@@ -774,6 +865,95 @@ test('normal text and failed structured result cannot become successful review c
   const run = await f.port.start('spawn', f.request)
   try { await assert.rejects(run.result, /did not complete normally/) } finally { await run.dispose() }
   assert.ok(f.results.some(r => r.name === 'structured_output' && r.isError))
+})
+
+function savedGroundingOwners() {
+  const project = randomUUID(), checkpoint = 'a'.repeat(40)
+  const kit = { name: 'fixture', version: '1.0', resources: {}, skills:
+    ['page_design', 'flow_design', 'function_modules', 'smart_questions', 'fileless_owner'].map(name => ({
+      name, catalogName: `qualified_${name}`, version: '1.0', content: 'Exact pinned method.', metadata: {},
+    })) }
+  const metadata = { kind: 'dsh-design-project', formatVersion: 3, id: project, name: 'Saved cross-Bundle owners',
+    createdAt: '2026-10-15T00:00:00.000Z', knowledge: { provider: 'ladybug-wasm' }, kit: { name: kit.name, version: kit.version } }
+  const files = new Map([['project.json', JSON.stringify(metadata)],
+    ...['page_design', 'flow_design'].map(name => [`design_files/${name}/${name}.json`, '{"help":"请选择本次报修日期。"}']),
+    ...['function_modules', 'smart_questions', 'foreign_owner'].map(name => [`design_files/${name}/${name}.json`, '{"help":"请选择这次报修的日期。"}'])])
+  const calls = []
+  const capture = (signal, overrides = {}) => createAdvisoryEvidence({ commit: checkpoint, projectId: project, signal,
+    git: {
+      async listPathsAt(commit) { calls.push(['list', commit]); return [...files.keys()] },
+      async readBytesAt(commit, path) { calls.push(['read', commit, path]); return files.has(path) ? Buffer.from(files.get(path)) : undefined },
+    },
+    resolveKit: () => kit, resolveBundle: () => undefined, ...overrides })
+  const input = { schemaVersion: 1, runId: 'cross-bundle-run', resultId: 'cross-bundle-result',
+    pins: [{ source: 'design-project', revision: project }, { source: 'design-commit', revision: checkpoint },
+      { source: `kit:${kit.name}`, revision: kit.version }], facetRefs: ['page_design', 'flow_design'], userContextSummary: '同步已指定的帮助文字。' }
+  return { project, checkpoint, kit, files, calls, capture, input }
+}
+
+test('Grounding native capture binds saved corrective owners beyond the published Journal subset', async t => {
+  const saved = savedGroundingOwners()
+  const expectedOwners = ['page_design', 'flow_design', 'function_modules', 'smart_questions']
+  const finding = { id: 'help-text-sync', title: '同步剩余报修日期帮助文字',
+    facets: ['page_design', 'flow_design', 'function_modules', 'smart_questions'],
+    summary: '功能模块和智能提问保留旧帮助文字，与已更新的页面和流程不一致。',
+    authoritativeReference: 'design_files/page_design/page_design.json',
+    correction: '将功能模块和智能提问中的帮助文字同步为已确认的新文案。', affectedFacets: ['function_modules', 'smart_questions'] }
+  let captures = 0, currentChecks = 0
+  const f = await fixture(t, { evidenceFor: async (_parent, commit, signal) => {
+    captures++; assert.equal(commit, saved.checkpoint); return saved.capture(signal)
+  }, step(n, request) {
+    assert.ok(n <= 4, 'three invalid targets must be recoverable in this same child')
+    const text = JSON.stringify(request)
+    if (n === 0) {
+      const tool = request.tools.find(tool => tool.name === 'structured_output')
+      const affected = tool.parameters.properties.inconsistencies.items.properties.affectedFacets
+      assert.deepEqual(affected.items.enum, expectedOwners)
+      assert.match(affected.description, /At least one.*never empty/)
+      for (const guidance of ['User-selected review depth: light', 'Observed foreground Design work',
+        'PRESERVED_DISPOSITION_MEMORY', 'Use only the bound read tools', 'No shell, write, process']) assert.ok(text.includes(guidance), guidance)
+      const messages = request.messages.flatMap(message => message.content.filter(block => block.type === 'text').map(block => block.text)).join('\n')
+      assert.ok(messages.includes(JSON.stringify({ ...saved.input, facetRefs: expectedOwners })))
+      return call('read', { path: 'design_files/function_modules/function_modules.json' })
+    }
+    if (n === 1) assert.match(text, /请选择这次报修的日期/)
+    const affectedFacets = n === 1 ? ['fileless_owner'] : n === 2 ? ['foreign_owner'] : n === 3 ? [] : finding.affectedFacets
+    return call('structured_output', { schemaVersion: 1, inconsistencies: [{ ...finding, affectedFacets }] })
+  } })
+  const outcome = await analyzeDshDesignAdvisory({ parent: f.parent.agent, provider: 'spawn', profile: OFFICIAL_GROUNDING_PROFILE,
+    input: saved.input, reviewDepth: 'light', latestChangedSkill: 'page_design', foregroundDesignWork: { skillName: 'smart_questions' },
+    handlingMemory: 'PRESERVED_DISPOSITION_MEMORY', projectRoot: f.root, designFilesRoot: join(f.root, 'design_files'),
+    reviewCommit: saved.checkpoint, signal: f.request.signal, stillCurrent(input) {
+      currentChecks++; assert.deepEqual(input, { ...saved.input, facetRefs: expectedOwners }); return true
+    },
+  }, f.port).catch(error => { throw f.modelErrors[0] ?? error })
+  assert.equal(outcome.status, 'produced')
+  assert.deepEqual(outcome.advisory.actionSpec.targets.map(target => target.skillName).sort(), ['function_modules', 'smart_questions'])
+  assert.equal(outcome.advisory.authorizesDesignWrite, false)
+  assert.equal(currentChecks, 1); assert.equal(captures, 1); assert.equal(f.children.length, 1)
+  assert.deepEqual(saved.calls, [['read', saved.checkpoint, 'project.json'], ['list', saved.checkpoint],
+    ['read', saved.checkpoint, 'design_files/function_modules/function_modules.json']])
+  assert.deepEqual(f.results, [{ name: 'read', isError: false }, ...[true, true, true, false].map(isError => ({ name: 'structured_output', isError }))])
+  assert.deepEqual(saved.input.facetRefs, ['page_design', 'flow_design'], 'normalization does not mutate the caller or its replay input')
+})
+
+test('Grounding evidence preparation rejects mismatched project checkpoint and Kit pins before native creation', async t => {
+  for (const [name, alter] of [
+    ['project', input => ({ ...input, pins: input.pins.map(pin => pin.source === 'design-project' ? { ...pin, revision: randomUUID() } : pin) })],
+    ['checkpoint', input => ({ ...input, pins: input.pins.map(pin => pin.source === 'design-commit' ? { ...pin, revision: 'b'.repeat(40) } : pin) })],
+    ['Kit name', input => ({ ...input, pins: input.pins.map(pin => pin.source.startsWith('kit:') ? { ...pin, source: 'kit:foreign' } : pin) })],
+    ['Kit version', input => ({ ...input, pins: input.pins.map(pin => pin.source.startsWith('kit:') ? { ...pin, revision: '2.0' } : pin) })],
+  ]) await t.test(name, async t => {
+    const saved = savedGroundingOwners()
+    let captures = 0
+    const f = await fixture(t, { evidenceFor: async (_parent, _commit, signal) => { captures++; return saved.capture(signal) },
+      step() { assert.fail('mismatched input must never reach a model adapter') } })
+    await assert.rejects(analyzeDshDesignAdvisory({ parent: f.parent.agent, provider: 'spawn', profile: OFFICIAL_GROUNDING_PROFILE,
+      input: alter(saved.input), projectRoot: f.root, designFilesRoot: join(f.root, 'design_files'), reviewCommit: saved.checkpoint,
+      signal: f.request.signal, stillCurrent() { assert.fail('mismatched input must never reach final settlement') },
+    }, f.port), /immutable evidence project\/checkpoint\/Kit pins mismatch/)
+    assert.equal(captures, 1); assert.equal(f.children.length, 0); assert.equal(f.seen.length, 0)
+  })
 })
 
 test('Grounding rejects oversized references before capture and permits the same child to correct them', async t => {

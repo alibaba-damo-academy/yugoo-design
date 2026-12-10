@@ -67,6 +67,18 @@ function fixture() {
   return { state, reader, adapter, context, input: { runId: child, parentRunId: main, transcriptPath: state.threads[child].path } }
 }
 
+test('paginated full-read proof requires supplied structured originals and recovers on complete read', async()=>{
+  const f=fixture(),evidenceReuse={projectId:'p',checkpoint:'current',reads:[{path:'design_files/a/a.json',content:'Exact original',oid:'blob'}],stats:{hits:1}}
+  const request={reviewId:'review-1',notBefore:base+500,evidenceReuse}
+  await assert.rejects(f.adapter.verifyNewChild(f.input,request),/review-read-unverified/)
+  const item=f.state.entries['child-turn'][0].item,read=JSON.parse(item.result.content[0].text)
+  read.evidenceReuse=structuredClone(evidenceReuse);read.evidenceReuse.reads[0].content='Truncated'
+  item.result.content[0].text=JSON.stringify(read)
+  await assert.rejects(f.adapter.verifyNewChild(f.input,request),/review-read-unverified/)
+  read.evidenceReuse=evidenceReuse;item.result.content[0].text=JSON.stringify(read)
+  assert.equal((await f.adapter.verifyNewChild(f.input,request)).available,true)
+})
+
 test('official paginated source proves exact lineage and overlapping native work without file fallback', async () => {
   const f = fixture(), ready = await f.adapter.readReadiness()
   assert.equal(ready.state, 'ready')
@@ -546,6 +558,59 @@ function longParentFixture() {
     entry('old-'+n,'agentMessage',-900,-800,{text:'Earlier conversation'})))
   return f
 }
+
+test('native locator priority keeps exact run and call proof bounded after a path-only long-parent failure', async () => {
+  const f = longParentFixture()
+  await assert.rejects(f.adapter.resolveRun({ agentPath: '/root/reviewer' }), /native-history-item-bound/)
+  const parentPages = () => f.state.calls.filter(c => c.method === 'thread/items/list' && c.params.threadId === main).length
+  const before = parentPages(), exact = await f.adapter.resolveRun({ runId: child })
+  assert.deepEqual(exact, f.input)
+  assert.equal(parentPages(), before, 'exact run resolution uses Host metadata without a parent uniqueness scan')
+  const evidenceReuse = { projectId: 'fixture', checkpoint: 'pinned',
+    reads: [{ path: 'design_files/access/access.json', oid: 'blob', content: 'Full retained original' }], stats: { hits: 1 } }
+  const item = f.state.entries['child-turn'][0].item, full = JSON.parse(item.result.content[0].text)
+  full.evidenceReuse = structuredClone(evidenceReuse)
+  item.result.content[0].text = JSON.stringify(full)
+  const request = { reviewId: 'review-1', notBefore: base + 1000, evidenceReuse }
+  assert.equal((await f.adapter.verifyNewChild(exact, request)).available, true)
+  assert.equal(parentPages(), before + 1, 'exact review proof still inspects the actual recent launch')
+  const call = await f.adapter.resolveRun({ launchCallId: 'spawn' })
+  assert.deepEqual(call, exact)
+  assert.equal((await f.adapter.verifyNewChild(call, request)).available, true)
+  assert.equal(parentPages(), before + 3, 'call resolution and review verification each stop at their exact launch proof')
+  assert.equal(f.state.legacyReads, 0)
+})
+
+test('native locator priority rejects a shared agent path naming distinct valid children on separate pages', async () => {
+  const f = fixture()
+  f.state.threads[other] = { ...structuredClone(f.state.threads[child]), id: other, sessionId: other, path: `/unreadable/${other}.jsonl` }
+  f.state.turns[other] = [turn('other-turn', 'main-turn')]
+  f.state.entries['other-turn'] = f.state.entries['child-turn'].map(e => ({ ...structuredClone(e), turnId: 'other-turn' }))
+  f.state.entries['main-turn'].push(...Array.from({ length: 20 }, (_, n) =>
+    entry('between-launches-' + n, 'agentMessage', 2000, 2100, { text: 'Current work' })),
+  entry('other-spawn', 'subAgentActivity', 1800, 1800, { kind: 'started', agentThreadId: other, agentPath: '/root/reviewer' }))
+  await assert.rejects(f.adapter.resolveRun({ agentPath: '/root/reviewer' }), /native-history-launch-unverified/)
+  const pages = f.state.calls.filter(c => c.method === 'thread/items/list' && c.params.threadId === main)
+  assert.equal(pages.length, 2, 'path-only resolution checks beyond the first matching page')
+  assert.equal(f.state.calls.some(c => c.method === 'thread/read' && c.params.threadId !== main), false,
+    'an ambiguous path does not choose either child')
+  for (const runId of [child, other]) {
+    const exact = await f.adapter.resolveRun({ runId })
+    assert.equal((await f.adapter.verifyNewChild(exact, { reviewId: 'review-1', notBefore: base + 500 })).available, true)
+  }
+})
+
+test('native locator priority preserves lineage freshness and structured-original rejection for exact run IDs', async () => {
+  const foreign = longParentFixture()
+  foreign.state.threads[child].parentThreadId = other
+  await assert.rejects(foreign.adapter.resolveRun({ runId: child }), /native-history-lineage-mismatch/)
+  const stale = fixture(), old = await stale.adapter.resolveRun({ runId: child })
+  await assert.rejects(stale.adapter.verifyNewChild(old, { reviewId: 'review-1', notBefore: base + 2000 }), /native-history-launch-stale/)
+  const f = longParentFixture(), exact = await f.adapter.resolveRun({ runId: child })
+  const evidenceReuse = { projectId: 'fixture', checkpoint: 'pinned',
+    reads: [{ path: 'design_files/access/access.json', oid: 'blob', content: 'Full retained original' }], stats: { hits: 1 } }
+  await assert.rejects(f.adapter.verifyNewChild(exact, { reviewId: 'review-1', notBefore: base + 1000, evidenceReuse }), /native-history-review-read-unverified/)
+})
 
 test('current native proof in a long open parent turn is found before unrelated historical prefix', async () => {
   const f=longParentFixture()

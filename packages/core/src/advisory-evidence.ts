@@ -145,15 +145,19 @@ export async function createAdvisoryEvidence(input: {
     })
     return { bindingKey: skill.name, name: identity, version: skill.version, resources: entries }
   })
+  // Review targets are owning bindings with saved evidence at this checkpoint,
+  // not just Bundles that happened to publish through the current Journal.
+  const facetRefs = Object.freeze(bundles.filter(bundle => paths.some(name =>
+    name.startsWith(`design_files/${bundle.bindingKey}/`))).map(bundle => bundle.bindingKey))
   const fullManifest = { project: input.projectId, checkpoint: input.commit, kit: metadata.kit,
-    paths, bundles, authority: 'Project facts: committed Design Files. Bundle resources: method/schema only, never new project facts.' }
+    paths, bundles, facetRefs, authority: 'Project facts: committed Design Files. Bundle resources: method/schema only, never new project facts.' }
   const serializedManifest = JSON.stringify(fullManifest)
   const manifestRevision = createHash('sha256').update(serializedManifest).digest('hex')
   // The response bound applies to each discovery page, not the size of an
-  // installed Kit's complete index. Keep small callers byte-compatible. Large
+  // installed Kit's complete index. Small indexes keep their complete form. Large
   // Kits discover every original entry with the existing list capability.
   const manifest = Object.freeze(Buffer.byteLength(serializedManifest) <= MAX_DISCOVERY_BYTES ? fullManifest : {
-    project: input.projectId, checkpoint: input.commit, kit: metadata.kit, authority: fullManifest.authority,
+    project: input.projectId, checkpoint: input.commit, kit: metadata.kit, facetRefs, authority: fullManifest.authority,
     discovery: { complete: false, manifestRevision, tool: 'list', kinds: ['files', 'bundles', 'resources'],
       files: paths.length, bundles: bundles.length, resources: resources.size,
       instruction: 'Use list with kind=files or bundles, then kind=resources and the exact bindingKey. Follow nextOffset until complete=true. Resource pages retain original paths, representations and SHA256; read_skill_resource reads their exact bytes.' },

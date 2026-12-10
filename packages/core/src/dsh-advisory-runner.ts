@@ -3,6 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { ObjectJsonSchema, ToolRestriction } from '@deepseek-ai/dsh-tools'
 import type { AdvisoryEvidenceReadReceipt, reuseAdvisoryEvidence } from './advisory-evidence-reuse.ts'
+import type { AdvisoryEvidence } from './advisory-evidence.ts'
 import { renderAdvisoryRelatedSources, type AdvisoryRelatedSources } from './advisory-knowledge.ts'
 import type { DesignAdvisory } from './design-advisory.ts'
 import { knowledgeReviewSchema, knowledgeReviewGuidance, splitKnowledgeReviewResult, type KnowledgeReviewObservation, type KnowledgeReviewRetraction } from './design-knowledge-review.ts'
@@ -27,6 +28,12 @@ export interface AdvisorySubagentPort {
     readonly outputSchema: ObjectJsonSchema
     /** Trusted local validation before structured capture; throws on invalid advice. */
     readonly validateOutput?: (value: unknown) => void
+    /** Bind the final input and capture contract to the child's one immutable evidence capture. */
+    readonly prepareEvidence?: (evidence: AdvisoryEvidence) => {
+      readonly prompt: ContentBlock[]
+      readonly outputSchema: ObjectJsonSchema
+      readonly validateOutput?: (value: unknown) => void
+    }
     /** Reviews inherit the parent route and expose only their bound read tools. */
     readonly agentOptions?: never
     readonly persona?: never
@@ -129,8 +136,8 @@ export async function analyzeDshDesignAdvisory(
 ): Promise<DshAdvisoryAnalysisOutcome> {
   const definition = officialAdvisoryProfile(request.profile)
   const depth = designReviewDepth(request.reviewDepth)
-  const input = definition.parseInput(request.input)
-  const profile = officialAdvisoryProfile(request.profile, input)
+  let input = definition.parseInput(request.input)
+  let profile = officialAdvisoryProfile(request.profile, input)
   const parseOutput = (value: unknown) => {
     if (request.knowledgeContext && value !== null && typeof value === 'object' && !Array.isArray(value)) {
       const { knowledgeRelations: _extension, knowledgeRetractions: _retractions, ...advisory } = value as Record<string, unknown>
@@ -139,24 +146,13 @@ export async function analyzeDshDesignAdvisory(
     // Optional graph observations have their own validation/error ownership.
     return profile.parseOutput(value)
   }
-  const run = await subagents.start(request.provider, {
-    priorityTargets: [
-      ...(request.latestChangedSkill ? [{ skill: request.latestChangedSkill }] : []),
-      ...(request.foregroundDesignWork ? [{ skill: request.foregroundDesignWork.skillName }] : []),
-    ],
-    reviewCommit: request.reviewCommit,
-    ...(request.reusedEvidence === undefined ? {} : { reusedEvidence: request.reusedEvidence }),
-    ...(request.knowledgeContext === undefined ? {} : { knowledgeContext: request.knowledgeContext }),
-    label: `Design ${request.profile}`,
-    parent: request.parent,
-    signal: request.signal,
+  const prepared = () => ({
     outputSchema: (request.knowledgeContext ? knowledgeReviewSchema(profile.outputSchema, request.relationVocabulary) : profile.outputSchema) as unknown as DshOutputSchema,
     // Host schemas cannot express length limits. Reuse the owning parser while
     // the same child can still correct an invalid structured submission.
-    validateOutput: value => { parseOutput(value) },
-    toolFilter: { allow: [] },
+    validateOutput: (value: unknown) => { parseOutput(value) },
     prompt: [{
-      type: 'text',
+      type: 'text' as const,
       text: [
         profile.prompt,
         renderDesignReviewDepth(depth),
@@ -185,6 +181,34 @@ export async function analyzeDshDesignAdvisory(
         ]),
       ].join('\n'),
     }],
+  })
+  const run = await subagents.start(request.provider, {
+    priorityTargets: [
+      ...(request.latestChangedSkill ? [{ skill: request.latestChangedSkill }] : []),
+      ...(request.foregroundDesignWork ? [{ skill: request.foregroundDesignWork.skillName }] : []),
+    ],
+    reviewCommit: request.reviewCommit,
+    ...(request.reusedEvidence === undefined ? {} : { reusedEvidence: request.reusedEvidence }),
+    ...(request.knowledgeContext === undefined ? {} : { knowledgeContext: request.knowledgeContext }),
+    label: `Design ${request.profile}`,
+    parent: request.parent,
+    signal: request.signal,
+    toolFilter: { allow: [] },
+    ...prepared(),
+    prepareEvidence(evidence) {
+      const { manifest } = evidence
+      const kit = manifest.kit as { name?: unknown; version?: unknown } | undefined
+      if (manifest.checkpoint !== request.reviewCommit || input.pins.some(pin =>
+        pin.source === 'design-commit' && pin.revision !== manifest.checkpoint
+        || pin.source === 'design-project' && pin.revision !== manifest.project
+        || pin.source.startsWith('kit:') && (pin.source !== `kit:${kit?.name}` || pin.revision !== kit?.version))) {
+        throw new Error('design advisory: immutable evidence project/checkpoint/Kit pins mismatch')
+      }
+      if (!Array.isArray(manifest.facetRefs)) throw new Error('design advisory: immutable evidence owner bindings unavailable')
+      input = definition.parseInput({ ...input, facetRefs: manifest.facetRefs })
+      profile = officialAdvisoryProfile(request.profile, input)
+      return prepared()
+    },
   })
   // The reviewer subagent genuinely exists from this point only; a rejected
   // start must never surface a running phase.

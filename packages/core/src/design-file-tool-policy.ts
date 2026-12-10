@@ -91,5 +91,5 @@ export function designFileToolDenial(input: DesignFileToolPolicyInput): string |
   ]
   if (!targets.some(target => target === metadata
     || managedRoots.some(root => target === root || target.startsWith(`${root}/`)))) return undefined
-  return 'Design Files and managed project metadata change only through the Design System (run_design_skill or a persisted Design panel edit). Ordinary authorized Host edits to source, notes and design_kit definitions remain available; file contents do not change that permission.'
+  return 'Design Files and managed project metadata change only through the Design System. For an authorized Design File revision, call run_design_skill for its owning Bundle with the bounded change, or save a persisted Design panel edit. This Host-native mutation is not an active Bundle-scoped edit; do not retry another Host writer or change cwd/permissions. Ordinary authorized Host edits to source, notes and design_kit definitions remain available; file contents do not change that permission.'
 }

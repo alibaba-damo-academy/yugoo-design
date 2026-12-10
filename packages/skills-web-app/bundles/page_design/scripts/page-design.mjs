@@ -350,11 +350,20 @@ function record(value, label) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
 	return value;
 }
+function fileInputHelp() {
+	return operation === "validate-html-file"
+		? 'Use run_skill_script with input_file set to the assigned HTML path, input_context: {"page_id":"<assigned Page ID>"}, and input_files: ["page_design/page_design.json","design_style/design_style.json","design_style/tokens.css"]. Keep HTML in the file, not input_json. Native CLI equivalent: validate-html-file --design-files ROOT --input-file RELATIVE_HTML --page-id PAGE_ID.'
+		: 'Use run_skill_script with input_file: "page_design/page_design.json" and input_files: ["design_style/design_style.json"]. Native CLI equivalent: validate-map-file --design-files ROOT --input-file page_design/page_design.json.';
+}
 function parseFileInput(text) {
 	const boundary = text.indexOf("\n");
-	if (boundary < 0) throw new Error("file input must include structured context");
+	const invalidHeader = () => new Error("File validation requires a JSON context object on the first stdin line, followed by the original file bytes. " + fileInputHelp());
+	if (boundary < 0) throw invalidHeader();
+	let context;
+	try { context = record(JSON.parse(text.slice(0, boundary)), "context"); }
+	catch { throw invalidHeader(); }
 	return {
-		context: record(JSON.parse(text.slice(0, boundary)), "context"),
+		context,
 		content: text.slice(boundary + 1)
 	};
 }
@@ -395,15 +404,14 @@ function fileInputs() {
 }
 function fileAuthority(context) {
 	const files = record(context.input_files, "input_files");
-	const required = path => {
-		if (!Object.hasOwn(files, path) || typeof files[path] !== "string") throw new Error("missing required input_files text: " + path);
-		return files[path];
-	};
-	const style = record(JSON.parse(required(STYLE_STATE)), STYLE_STATE);
+	const requiredPaths = operation === "validate-map-file" ? [STYLE_STATE] : [STYLE_STATE, PAGE_STATE, STYLE_TOKENS];
+	const missing = requiredPaths.filter(path => !Object.hasOwn(files, path) || typeof files[path] !== "string");
+	if (missing.length > 0) throw new Error("missing required input_files text: " + missing.join(", ") + ". " + fileInputHelp());
+	const style = record(JSON.parse(files[STYLE_STATE]), STYLE_STATE);
 	const styleAuthority = record(style.config, STYLE_STATE + "#/config");
 	if (operation === "validate-map-file") return { style_authority: styleAuthority };
-	const state = record(JSON.parse(required(PAGE_STATE)), PAGE_STATE);
-	const css = required(STYLE_TOKENS).replace(CSS_COMMENT, "");
+	const state = record(JSON.parse(files[PAGE_STATE]), PAGE_STATE);
+	const css = files[STYLE_TOKENS].replace(CSS_COMMENT, "");
 	const tokens = Object.fromEntries([...css.matchAll(DS_TOKEN_DECLARATION)].map(match => [match[1], true]));
 	if (Object.keys(tokens).length === 0) throw new Error(STYLE_TOKENS + " contains no --ds-* token declarations");
 	return { state, style_authority: styleAuthority, authoritative_tokens: tokens };
@@ -424,7 +432,7 @@ try {
 	} else if (operation === "validate-html-file") {
 		const { content: html } = input;
 		const pageId = typeof context.page_id === "string" ? context.page_id.trim() : "";
-		if (pageId === "") throw new Error("page_id must be non-empty text");
+		if (pageId === "") throw new Error("validate-html-file requires input_context.page_id (native CLI: --page-id) for the assigned page in page_design/page_design.json. " + fileInputHelp());
 		const state = record(context.state, "state");
 		const tokens = context.authoritative_tokens === void 0 ? void 0 : record(context.authoritative_tokens, "authoritative_tokens");
 		const styleAuthority = context.style_authority === void 0 ? void 0 : record(context.style_authority, "style_authority");

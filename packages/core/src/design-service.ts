@@ -38,6 +38,7 @@ import { registerDesignStateContext, registerLiteralDesignContext } from './prom
 import { nodeFs, registerServiceTools } from './service-tools.ts'
 import { registerDesignClarityTool } from './dsh-design-clarity-tool.ts'
 import { registerDshClarityInputBinding, type DshClarityInputBinding } from './dsh-clarity-input-binding.ts'
+import { registerDshDesignRuntimeContextProjection } from './dsh-runtime-context-projection.ts'
 import { designClarityInputMatches, parseDesignClarityReported } from './design-clarity-report.ts'
 import type { DesignClarityRuntime, SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
 import { designSessionEvents, designDirectUserInputCount } from './dsh-session-events.ts'
@@ -144,7 +145,7 @@ import { readCompleteDesignKnowledge } from './design-knowledge-snapshot.ts'
 import { storedKnowledgeGraph } from './design-knowledge-semantic.ts'
 import { designOntologyCoverage } from './design-ontology.ts'
 import type { DesignKnowledgeService } from './design-knowledge.ts'
-import { ADVISORY_KNOWLEDGE_SOURCE_EQUIVALENCE, readAdvisoryDesignKnowledge, type AdvisoryDesignKnowledge, type AdvisoryKnowledgeSelection } from './advisory-knowledge.ts'
+import { ADVISORY_KNOWLEDGE_SOURCE_EQUIVALENCE, advisoryChangedText, readAdvisoryDesignKnowledge, type AdvisoryDesignKnowledge, type AdvisoryKnowledgeSelection } from './advisory-knowledge.ts'
 import {
   ConversationDesignBindingStore,
   conversationDesignBindingKey,
@@ -408,6 +409,7 @@ export default class DesignService extends Service {
   constructor(ctx: Context, config: DesignServiceConfig = {}) {
     super(ctx, 'design')
     this.clarityRequestInputs = registerDshClarityInputBinding(ctx)
+    registerDshDesignRuntimeContextProjection(ctx)
     this.context = ctx
     const stateRoot = config.stateRoot ?? join(homedir(), '.dsh', 'design-system')
     this.contentStateRoot = config.contentStateRoot ?? stateRoot
@@ -1687,6 +1689,28 @@ export default class DesignService extends Service {
       this.assertProjectSelection(agent,project.projectId,revision)
       return result
     })
+  }
+
+  /** Current changed strings for one admitted publication, never worktree or old Bundle text. */
+  async advisoryPublicationChangedText(agent: Agent, target: AdvisoryKnowledgeSelection & { readonly skill: string }, signal: AbortSignal): Promise<readonly string[]> {
+    const revision = this.selectionForAgent(agent)?.revision
+    const check = () => { signal.throwIfAborted(); this.assertProjectSelection(agent, target.project as DesignProjectId, revision) }
+    check()
+    const project = await this.projectIdentityForAgent(agent, signal)
+    check()
+    const git = new GitVersioning(this.spawnAdapter(), project.root)
+    const path = `design_files/${target.skill}/${target.skill}.json`
+    const history = await git.historyAt(target.checkpoint, 2, path, signal)
+    check()
+    if (history[0]?.commit !== target.checkpoint) return []
+    const current = await git.readBytesAt(target.checkpoint, path, signal, 1048576)
+    check()
+    if (!current) return []
+    const previous = history[1] ? await git.readBytesAt(history[1].commit, path, signal, 1048576) : undefined
+    check()
+    if (history[1] && !previous) return []
+    return advisoryChangedText(previous ? JSON.parse(Buffer.from(previous).toString('utf8')) : undefined,
+      JSON.parse(Buffer.from(current).toString('utf8')))
   }
 
   /** Immutable source capability; no worktree reads or project mutation authority. */

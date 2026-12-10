@@ -46,7 +46,7 @@ export { KnowledgeReadProgress } from '../../core/src/knowledge-read-progress.ts
 export { readCompleteDesignKnowledge } from '../../core/src/design-knowledge-snapshot.ts'
 export { readSourceDesignKnowledge } from '../../core/src/design-knowledge-projection.ts'
 export { storedKnowledgeGraph } from '../../core/src/design-knowledge-semantic.ts'
-export { readAdvisoryDesignKnowledge, findAdvisoryRelatedSources, renderAdvisoryRelatedSources } from '../../core/src/advisory-knowledge.ts'
+export { readAdvisoryDesignKnowledge, findAdvisoryRelatedSources, renderAdvisoryRelatedSources, advisoryChangedText } from '../../core/src/advisory-knowledge.ts'
 export { queryKnowledgeSnapshot, knowledgeQueryFilters, knowledgeReadResult, KNOWLEDGE_AGENTIC_GUIDANCE } from '../../core/src/design-knowledge-query.ts'
 export { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_WORKER_EVIDENCE_GUIDANCE } from '../../core/src/design-generation-guidance.ts'
 export { knowledgeReviewSchema, knowledgeReviewGuidance, splitKnowledgeReviewResult, publishKnowledgeReview, KNOWLEDGE_REVIEW_GUIDANCE } from '../../core/src/design-knowledge-review.ts'

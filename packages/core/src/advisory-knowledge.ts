@@ -65,6 +65,7 @@ export async function findAdvisoryRelatedSources(
   startingPaths: readonly string[],
   query: (args: KnowledgeReadArguments) => Promise<KnowledgeReadResult>,
   depth: 'light' | 'standard' = 'standard',
+  changedText: readonly string[] = [],
 ): Promise<AdvisoryRelatedSources> {
   const relative = (path: string) => {
     const value = path.startsWith('design_files/') ? path.slice('design_files/'.length) : path
@@ -83,7 +84,7 @@ export async function findAdvisoryRelatedSources(
   })
   if (!starts.length) return result([])
   const read = async (filters: KnowledgeReadArguments) => {
-    const page = await query({ ...filters, ...pins, offset: 0, limit: 64 })
+    const page = await query({ offset: 0, ...filters, ...pins, limit: 64 })
     if (page.project !== pins.project || page.checkpoint !== pins.checkpoint || page.revision !== pins.revision) {
       throw new Error('advisory related sources: query changed project/checkpoint/revision pins')
     }
@@ -140,7 +141,111 @@ export async function findAdvisoryRelatedSources(
       if (entity && !['rejected', 'superseded'].includes(entity.lifecycle)) add(entity.provenance.evidence, edge)
     }
   }
+  if (depth === 'standard' && changedText.length) {
+    // A bounded declaration inventory is server-side discovery, never review
+    // input or an observed-original receipt. Incomplete inventories cannot
+    // establish name uniqueness, so leave ordinary scoped reading available.
+    const records: KnowledgeReadResult['entities'][number][] = []
+    let complete = false, offset = 0
+    for (let pageNumber = 0; pageNumber < 4; pageNumber++) {
+      const page = await read({ relationIds: [], recordKinds: ['design-record'], identityQualities: ['stable'], offset })
+      records.push(...page.entities.filter(entity => entity.provenance.producer === 'design-file-projection'
+        && !['rejected', 'superseded'].includes(entity.lifecycle)))
+      if (page.page?.nextOffset === null) { complete = true; break }
+      if (!page.page || page.page.nextOffset <= offset) break
+      offset = page.page.nextOffset
+    }
+    if (complete) {
+      const fields = (entity: typeof records[number]): { pointer: string; text: string }[] =>
+        Array.isArray(entity.properties.fields) ? entity.properties.fields.filter((field): field is { pointer: string; text: string } =>
+          !!field && typeof field === 'object' && typeof field.pointer === 'string' && typeof field.text === 'string') : []
+      const exact = (text: string, token: string) => {
+        const escaped = token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return new RegExp(`(?<![A-Za-z0-9_-])${escaped}(?![A-Za-z0-9_-])`, 'u').test(text)
+      }
+      const qualified = (text: string, owner: string, id: string) => {
+        const escape = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+        return new RegExp(`(?<![A-Za-z0-9_-])${escape(owner)}(?:[:/#.\\s]|的)+${escape(id)}(?![A-Za-z0-9_-])`, 'u').test(text)
+      }
+      const nameCounts = new Map<string, number>()
+      for (const entity of records) nameCounts.set(entity.label, (nameCounts.get(entity.label) ?? 0) + 1)
+      const referenced = new Set<string>()
+      const addCandidate = (entity: typeof records[number], locator: string, witness: string) => {
+        const path = relative(String(entity.properties.file ?? ''))
+        if (!path || starts.includes(path)) return
+        const fullPath = `design_files/${path}`
+        let item = candidates.get(fullPath)
+        if (!item) {
+          if (candidates.size >= 32) { coverage.partial = true; return }
+          item = { path: fullPath, locators: [], via: [] }; candidates.set(fullPath, item)
+        }
+        if (!item.locators.includes(locator)) {
+          if (item.locators.length < 4) item.locators.push(locator); else coverage.partial = true
+        }
+        if (!item.via.some(via => via.id === witness)) {
+          if (item.via.length < 4) item.via.push({ id: witness, origin: 'text-mention', meaning: 'current textual candidate, not a typed dependency or finding' })
+          else coverage.partial = true
+        }
+      }
+      for (const declaration of records) {
+        const name = declaration.label, owner = declaration.properties.owner, pointer = declaration.properties.pointer
+        if (!name || nameCounts.get(name) !== 1 || !changedText.some(text => exact(text, name))
+          || typeof owner !== 'string' || !owner || typeof pointer !== 'string'
+          || starts.includes(String(declaration.properties.file))) continue
+        // A display label must be an actual complete source value, not an ID,
+        // generated label, truncated preview or inferred keyword.
+        if (!fields(declaration).some(field => field.text === name)) continue
+        const key = pointer.split('/').at(-1)?.replace(/~1/g, '/').replace(/~0/g, '~')
+        const ids = [...new Set([key, ...fields(declaration).filter(field => field.pointer === `${pointer}/id`).map(field => field.text)]
+          .filter((id): id is string => !!id && id !== name && !/^\d+$/.test(id)))]
+        const mentions = records.flatMap(entity => entity.properties.file === declaration.properties.file ? [] : fields(entity)
+          .filter(field => ids.some(id => qualified(field.text, owner, id)))
+          .map(field => ({ entity, field })))
+        // A common role/object name alone is never a bridge to other files.
+        if (!mentions.length) continue
+        const witness = `${declaration.properties.file}#${pointer}`
+        addCandidate(declaration, pointer, witness)
+        for (const { entity, field } of mentions) {
+          addCandidate(entity, field.pointer, witness); referenced.add(entity.id)
+        }
+        for (const entity of records) for (const field of fields(entity)) {
+          if (exact(field.text, name)) addCandidate(entity, field.pointer, witness)
+        }
+      }
+      // Only the explicit mention's local typed owner and its owned artifact;
+      // contains, role-name links and arbitrary semantic transitivity stay out.
+      let frontier = [...referenced].slice(0, 64)
+      if (referenced.size > 64) coverage.partial = true
+      for (let hop = 0; hop < 2 && frontier.length; hop++) {
+        const page = await read({ entityIds: [], incidentTo: frontier, direction: 'outgoing',
+          relationOrigins: ['file'], relationTypes: ['references', 'identifier-match', 'references-artifact'] })
+        const onward = page.relations.filter(edge => !['rejected', 'superseded'].includes(edge.lifecycle))
+        const ids = [...new Set(onward.map(edge => String(edge.to)))].slice(0, 64)
+        if (!ids.length) break
+        const targets = await read({ entityIds: ids, relationIds: [] })
+        const byId = new Map([...records, ...targets.entities].map(entity => [String(entity.id), entity]))
+        const next = new Set<string>()
+        for (const edge of onward) {
+          const from = byId.get(String(edge.from)), to = byId.get(String(edge.to))
+          if (!from || !to || ['rejected', 'superseded'].includes(to.lifecycle)) continue
+          if (edge.relationType !== 'references-artifact' && from.properties.file !== to.properties.file) continue
+          if (edge.relationType === 'references-artifact' && from.properties.owner !== to.properties.owner) continue
+          add(to.provenance.evidence, edge)
+          if (edge.relationType !== 'references-artifact') next.add(String(to.id))
+        }
+        frontier = [...next]
+      }
+    } else coverage.partial = true
+  }
   return result([...candidates.values()])
+}
+
+/** Current changed string leaves, not every old record in a published Bundle. */
+export function advisoryChangedText(before: unknown, after: unknown): string[] {
+  if (typeof after === 'string') return after === before ? [] : [after]
+  if (after === null || typeof after !== 'object') return []
+  const previous = before !== null && typeof before === 'object' ? before as Record<string, unknown> : {}
+  return Object.entries(after).flatMap(([key, value]) => advisoryChangedText(previous[key], value))
 }
 
 function relatedSourcesText(plan: AdvisoryRelatedSources): string {

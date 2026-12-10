@@ -394,8 +394,27 @@ prepared requests require inspection of any prior launch before recovery; do not
 spawn duplicates after an uncertain response. A batch shares preparation context,
 not an immutable file snapshot: `revisionChanged:true` means do not dispatch it.
 An explicit publication-rule notice is different: its exact requests deliberately
-pin immutable historical Git commits. Read only that checkpoint, not live files;
-historical results cannot become current advice, Clarity, or KAG observations.
+pin immutable Git commits. That pin preserves the evidence; it does not require
+starting an automatic review after its target became obsolete. The rule entry
+records auto/continuous provenance on the admitted target and preserves it through
+queue recovery, policy changes and delivery retries. New requests inherit
+`dispatchSource: "automatic-publication"` from that target; do not infer the source
+from the policy at dispatch time, `exactPublication`, a missing manual ID, or an old
+notice alone. Reusing an existing equivalent request preserves its original source
+and pin; provenance alone does not authorize a second evaluator.
+Immediately before each actual native spawn, including after a capacity wait or
+failed launch, read that exact request once with `view: "status"`. For this
+explicit automatic source, skip a new launch when `revisionChanged` or
+`superseded` is true, the request is settled, or `nativeRun` already exists.
+Report the status and continue ordinary work; do not refresh its pins, loop on
+prepare, defer the whole user task, or start a replacement batch automatically.
+Explicit manual historical reviews and source-unknown requests keep their
+existing behavior. Explicit `every-publication` mode retains its per-publication
+historical coverage and is not marked as current-only automatic work.
+The existing scheduler lifecycle settles obsolete unbound automatic requests as
+`stale`, including when a child stops after its full read without binding; ordinary
+request reads stay read-only. Read only the named checkpoint, not live files; historical
+results cannot become current advice, Clarity, or KAG observations.
 WorkBuddy requests also pin committed evidence for Agent-initiated preparation;
 follow each exact request's checkpoint and `design_git_read` pagination contract.
 Keep combined visible output bounded when batching source pages; printing whole
@@ -407,6 +426,27 @@ and ranges, and only reuse text actually displayed. Stored replies or
 evidence necessary for each finding and follow only the returned `nextOffset`.
 Pass `userContext` with the current user request, relevant requests to simplify
 or defer, and concrete work still being edited. Do not invent user preferences.
+When that current task explicitly names saved subjects to compare, resolve those
+subjects through the existing project files and pass `investigationFocus` on the
+same `design_prepare_review`, `design_prepare_reviews` or human-requested
+`design_recheck_reviews` call. Its shape is `{projectId, taskId, paths}`: use the
+current bound project ID, a stable identifier for this user task/turn, and exact
+project-relative `design_files/<Bundle>/...` paths. Keep the actual request,
+including relevant record IDs, in `userContext`. For example, a request to check a
+named flow against its rules and access policy can identify those saved files;
+it does not license preloading every file a previous reviewer happened to read.
+Only provide established current-task scope. Omit the field when none is known;
+do not manufacture an active edit, parse intent with a new classifier, or add a
+KAG/model job to fill it. Paths are locators, not observed reads or business
+truth. They are checked against the pinned project/Kit and source inventory;
+unavailable paths remain disclosed and ordinary scoped investigation continues.
+The normalized focus is retained in the request and its identity. A changed or
+omitted focus cannot reuse a request carrying another task's scope. Retrying the
+same explicit manual request ID still replays its original immutable request;
+use a new request ID for a genuinely new human recheck. Automatic publication
+notices do not inherit a previous task's focus. This input changes neither the
+user's review policy nor the obligation to keep foreground work moving.
+
 Observed running targets are not exclusions: an Agent can still be alive after
 settlement or resume after a pause. Review saved evidence and avoid judging
 in-progress output as complete. Report any coverage limitation separately to the
@@ -444,9 +484,16 @@ boundary and this request assignment on first binding; an old task or READY
 probe cannot become a new Reviewer, even when it belongs to the same session.
 Exact already-bound historical evidence remains readable after reopening.
 Launch independent children together when
-the host supports it. On Codex Desktop, forward each actual launch locator and
-review ID to the same child with one native follow-up as soon as spawn returns.
-Skip the follow-up when the host already supplies the child with its exact locator.
+the host supports it. On Codex Desktop, forward each actual `runId` and review
+ID to the same child with one native follow-up as soon as spawn returns. Bind
+with `nativeRun: {runId}` alone. If the launch did not return that ID, use its
+exact `launchCallId`; a unique `agentPath` remains a compatibility fallback.
+A path-only locator requires a bounded uniqueness scan and can fail in a long
+parent conversation. When it reaches the history limit, obtain the actual ID
+from the existing launch receipt and correct the same child/request locator.
+Do not choose the first same-path match, raise the limit or launch a replacement.
+Exact IDs still require native lineage, freshness and complete request-consumption
+proof. Skip the follow-up when the host already supplies the child with its exact ID.
 After its successful request read the reviewer uses `design_bind_review` and
 the returned `nativeRun` to submit; a settled request needs no further work.
 The parent can continue as soon as it hands over the launch receipts.
@@ -466,12 +513,24 @@ full-request consumption. If the full request was unavailable or lost, explicitl
 read `view: "full"` again. Staleness never silently expands a status read into a
 full request or authorizes an automatic restart.
 Before investigation or binding, require a parseable full response containing
-the complete prompt, schema and input pins. A successful MCP call, nested wrapper,
+the complete prompt, schema and input pins, plus any supplied `evidenceReuse.reads`
+originals and their source/range pins. The prompt references these separate
+originals; prompt-only text or evidence counters do not replace them.
+A successful MCP call, nested wrapper,
 truncation marker or `READ_OK` text is not proof of consumption. If required
 material is missing or clipped, stop and report the transport failure to the
 parent; do not continue reasoning, submit from partial material, scan logs or
 start repeated model attempts. A later complete native receipt must still meet
 the existing child identity, lineage and current-service boundaries.
+For a new unbound request explicitly marked `dispatchSource: "automatic-publication"`,
+an initial full read with `revisionChanged: true` or `superseded: true` means stop
+before investigation or binding and report the obsolete request without a
+result. If the request becomes obsolete between that read and its first binding,
+the existing binding entry settles it as `stale`; stop without inventing an empty
+review result. This does not cancel an already bound review: finish its bounded
+pass and submit normally, letting existing settlement retain an outdated result
+as history. Complete-consumption proof, manual historical review and unknown-source
+compatibility remain separate from this automatic start decision.
 If the session's already-loaded MCP schema lacks `view`, use the existing
 [Common bridge](#common-bridge) CLI fallback for this later read with request
 `{"method":"readReview","params":{"reviewId":"<exact reviewId>","view":"status"}}`
