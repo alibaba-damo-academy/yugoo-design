@@ -37,10 +37,13 @@ for semantic integration, and writes the matching canonical state into its
 WorkingCopy. It does not echo complete XML to acknowledge the receipt. The
 Producer remains responsible for complete-Bundle validation, repair and the
 single terminal publication.
-Each delegated call passes `artifact_kind: "flow_bpmn"`, `artifact_id` equal
-to the stable process ID, `artifact_file` equal to the exact BPMN path, and a
-complete `prompt` containing the bounded process contract, relevant evidence,
-the BPMN authoring resource instructions, and the validation/layout loop.
+Bind a Flow Worker with `artifact_kind: "flow_bpmn"`, its stable process ID as
+`artifact_id`, and the exact BPMN path as `artifact_file`. When revising one
+existing diagram and the current user assignment already defines its target
+and requested change, delegate those identifiers so the Worker inherits the
+assignment and reads the diagram. A new diagram, reconstruction, a split
+subtask or a Host requiring an explicit `prompt` uses the bounded process
+contract, relevant evidence, BPMN authoring resources and validation/layout loop.
 These explicit call arguments bind runtime status and panel logs; no task
 declaration or domain validator belongs in `skill.yaml`. Before serially
 authoring or taking over one BPMN, call `design_focus_artifact` with that same
@@ -63,7 +66,7 @@ Producer during serial authoring/takeover) follows the applicable file route and
 final validation, running layout when geometry needs it. As each file receipt settles, the Producer updates only that process in
 canonical JSON; the panel sees each filesystem change without an intermediate
 commit.
-After completion validation, call `design_publish({action:"complete"})` once.
+Once all required file checks pass, `design_publish({action:"complete"})` validates the integrated state before saving.
 
 The Producer keeps step supplements in root `nodes` and `node_order`, alongside `processes`. Each supplement identifies its process with `process_ref`.
 For every newly generated process, deliver its BPMN and grounded details for
@@ -274,8 +277,8 @@ before the BPMN artifacts settle.
    repair ambiguous mappings and report retained `unmapped_nodes`. Recheck
    changed step conditions/results against the corresponding BPMN path; prose
    cannot make a missing branch or handoff exist.
-   Run `design_validate`, repair any canonical-state diagnostic, then call
-   `design_publish({action:"complete"})`.
+   Call `design_publish({action:"complete"})`. On `invalid`, repair the reported
+   canonical-state defects in the same WorkingCopy and retry.
    After all processes are
    published, report the persisted
    evidence that the completed flows add across U/S/T, plus any grounded next

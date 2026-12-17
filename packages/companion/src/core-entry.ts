@@ -72,4 +72,4 @@ export { projectCommittedDesignEvidence } from '../../core/src/design-evidence-f
 
 export * from '../../core/src/advisory-evidence-reuse.ts'
 export { readProjectAdvisoryEvidence, selectAdvisoryEvidenceForReview } from '../../core/src/advisory-evidence-journals.ts'
-export { computeAdvisoryReviewFeedback, changedAdvisoryItems } from '../../core/src/advisory-review-feedback.ts'
+export { computeAdvisoryReviewFeedback } from '../../core/src/advisory-review-feedback.ts'

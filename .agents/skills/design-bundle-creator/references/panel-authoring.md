@@ -15,6 +15,11 @@ PanelManifest 是当前使用的纯数据契约，A2UI 当前通过自定义 Des
 新增平行语法；现有 Bundle 则使用目标运行时实际支持的契约，不猜写尚未接入的
 标准节点。不要让 Kit 提供可执行 JSX、CSS 或脚本。
 
+声明记录分区时，先对照 [分区示例](../../../../docs/dsl-spec.md#sections) 核对
+`schema.yaml`。在 `records_path`（默认用分区 `id`）声明 `type: map`，
+键为记录 ID，`value` 为 `type: object`，单条记录的字段写在 `value.properties`。
+若指定 `order`，对应路径另存记录 ID 的字符串数组。
+
 ## 唯一共享基础与作者边界
 
 所有 Kit 共用一个 Panel 基础，不按 Web App、运筹或企业定制场景分别建设。

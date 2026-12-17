@@ -27,6 +27,7 @@ async function fixture(run) {
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 } }]]),
     projectContentEpochs: new Map(), workspaceContentEpochs: new WeakMap([[agent, 0]]),
     journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
+    async projectIdentityForAgent() { resolutions++; return project },
     async projectForAgent() { resolutions++; return project },
   })
   try { await run({ design, agent, project, resolutions: () => resolutions }) }
@@ -44,6 +45,60 @@ test('the held project mutation reuses its authorized Journal identity without r
   assert.equal(resolutions(), 0)
   assert.equal((await design.readDesignJournal(agent)).revision, 1)
   assert.equal(resolutions(), 1, 'ordinary reads still resolve the registered project')
+}))
+
+test('history reads avoid Kit preparation and both reads pin selection across the Journal queue', async () => fixture(async ({ design, agent, project }) => {
+  let prepared = 0
+  design.projectForAgent = async () => { prepared++; return project }
+  await design.readDesignJournal(agent)
+  assert.equal(prepared, 0)
+  for (const input of ['history', 'kit']) {
+    const read = design.journals.read.bind(design.journals)
+    design.journals.read = async (...args) => {
+      const result = await read(...args)
+      design.activeWorkspaces.get(agent).binding.revision++
+      return result
+    }
+    await assert.rejects(design.readDesignJournal(agent, input), /selected Design Project changed/)
+    design.journals.read = read
+  }
+  assert.equal(prepared, 1)
+}))
+
+test('an empty review projects the current journal without preparing the Kit or notifying a new selection', async () => fixture(async ({ design, agent }) => {
+  const events = []
+  design.notifyWorkspaceChange = change => events.push(change)
+  design.projectForAgent = async () => assert.fail('projection does not use current definitions')
+  await design.refreshAdvisoryProjection(agent)
+  assert.deepEqual(events, [{ kind: 'advisory-changed', agent, journalRevision: 0 }])
+  const read = design.journals.read.bind(design.journals)
+  design.journals.read = async (...args) => {
+    const result = await read(...args)
+    design.activeWorkspaces.get(agent).binding.revision++
+    return result
+  }
+  await assert.rejects(design.refreshAdvisoryProjection(agent), /selected Design Project changed/)
+  assert.equal(events.length, 1)
+}))
+
+test('checking an exact handoff uses durable history, while consuming it still resolves current definitions', async () => fixture(async ({ design, agent, project }) => {
+  let prepared = 0
+  design.foregroundObservations = new WeakMap()
+  design.projectForAgent = async () => { prepared++; return project }
+  const invocationId = 'run-1'
+  const release = { invocationId, panelStateRevision: 'B', pin: { invocationId, projectId: project.projectId,
+    kitName: 'fixture', kitVersion: '1.0', skillName: 'sample', bundleVersion: '1.0', stateRevision: 'A' } }
+  const publish = (origin, commit) => design.journals.append(project.root, project.projectId, {
+    type: 'design/changed', data: { kit: 'fixture', version: '1.0', skill: 'sample', origin, commit, state: {} },
+  })
+  await publish('agent', 'A')
+  await assert.rejects(design.isExecutionHandoffConsumed(agent, release), /missing authoritative later panel/)
+  await publish('panel', 'B')
+  assert.equal(await design.isExecutionHandoffConsumed(agent, release), false)
+  assert.equal(prepared, 0)
+  await design.consumeExecutionHandoff(agent, release)
+  assert.equal(await design.isExecutionHandoffConsumed(agent, release), true)
+  assert.equal(prepared, 1)
 }))
 
 test('a different mutation owner cannot use the fast path', async () => fixture(async ({ design, agent, resolutions }) => {
@@ -106,6 +161,18 @@ test('native Git diagnostics preserve adapter behavior and contain no arguments,
   assert.equal(messages.at(-1).spawnMs, undefined)
   assert.doesNotMatch(JSON.stringify(messages), /private|original native spawn failure/i)
 })
+// These four cases observe or intercept CLI subprocesses. All other saves use the selected backend.
+async function cliSaveFixture(run) {
+  const previous = process.env.YUGOO_GIT_BACKEND
+  process.env.YUGOO_GIT_BACKEND = 'cli'
+  try {
+    return await saveFixture(run)
+  } finally {
+    if (previous === undefined) delete process.env.YUGOO_GIT_BACKEND
+    else process.env.YUGOO_GIT_BACKEND = previous
+  }
+}
+
 /** Actual shared Remote/Service/registry/store/Git/Journal, isolated from any Host. */
 async function saveFixture(run) {
   const root = await mkdtemp(join(tmpdir(), 'panel-save-transaction-'))
@@ -135,6 +202,7 @@ async function saveFixture(run) {
     design = Object.create(DesignService.prototype)
     Object.assign(design, {
       clarityRequestInputs: new DshClarityInputBinding(),
+      claritySnapshots: new WeakMap(),
       context: { get: () => undefined },
       projects: registry, projectMutationScope: new AsyncLocalStorage(), projectMutations: new Map(),
       workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
@@ -145,7 +213,7 @@ async function saveFixture(run) {
       // Kit loading has its own real-source coverage; this fixture owns save/Git cost.
       resolveProjectKit: () => kit, prepareProjectKit: async () => kit, spawnAdapter: () => spawn, notifyWorkspaceChange() {},
     })
-    await design.journals.append(project.stateRoot, String(agent.id), {
+    await design.journals.append(project.root, String(project.projectId), {
       type: 'design/kit-selected', data: { kit: kit.name, version: kit.version, operation: 'activate' },
     })
     const remote = Object.create(DesignPanelRemote.prototype)
@@ -161,7 +229,7 @@ async function saveFixture(run) {
   } finally { design?.journals.dispose(); await rm(root, { recursive: true, force: true }) }
 }
 
-test('ordinary single-file save counts its complete Git path and starts fresh on the next request', async () => saveFixture(async ({ save, calls, command, project, design, agent }) => {
+test('ordinary single-file save counts its complete Git path and starts fresh on the next request', async () => cliSaveFixture(async ({ save, calls, command, project, design, agent }) => {
   const first = await save('First edit', 'cost-first')
   const firstCalls = calls.splice(0)
   // Entry deduplication removes three calls; transaction-local tree metadata
@@ -197,6 +265,58 @@ test('saving changes the runtime assessment identity without rewriting the stabl
   assert.equal(design.renderClarityInput(agent), '', 'a closed project cannot retain the prior identity')
 }))
 
+test('main context tracks published assessment currency separately from the native input binding', async () => saveFixture(async ({ save, design, agent, command, calls, project }) => {
+  const read = () => JSON.parse(design.renderClarityInput(agent).match(/<design_clarity_input>(.*?)<\/design_clarity_input>/)[1])
+  const sample = async () => { await design.sampleSavedClarity(agent); return read().assessment }
+  await save('A new saved fact', 'first-fact')
+  const input = design.clarityInputForAgent(agent)
+  assert.equal(await sample(), 'unassessed')
+  let finish
+  const late = design.sampleSavedClarity(agent, undefined, new Promise(resolve => { finish = resolve }))
+  let tool
+  registerDesignClarityTool({ tools: { register(definition) { tool = definition } } }, design)
+  const dimension = score => ({ score, evidence: 'Private rationale stays in the published report.' })
+  await tool.execute({ input, summary: 'Initial assessment', u: dimension(55), s: dimension(45), t: dimension(35) },
+    { agent, callId: 'report', signal: new AbortController().signal })
+  const scores = { u: 55, s: 45, t: 35 }
+  assert.deepEqual(await sample(), scores)
+  finish({ project: project.projectId, head: input.assessedCheckpoint })
+  await late
+  assert.deepEqual(read(), { ...input, assessment: scores }, 'no repeated rationale or tool input change')
+  calls.length = 0
+  assert.deepEqual(await sample(), scores)
+  assert.ok(calls.length <= 1, JSON.stringify(calls))
+  const head = await command('rev-parse', 'HEAD')
+  calls.length = 0
+  await design.sampleSavedClarity(agent, undefined, Promise.resolve({ project: project.projectId, head }))
+  assert.deepEqual(read().assessment, scores)
+  assert.equal(calls.length, 0, 'same-assembly knowledge HEAD avoids even the repeated HEAD lookup')
+  await command('commit', '--allow-empty', '-m', 'Audit only')
+  assert.deepEqual(await sample(), scores)
+  await save('A different fact', 'changed-fact')
+  assert.equal(read().assessment, undefined, 'admission after a concurrent save never carries the old score')
+  assert.equal(await sample(), 'needs_reassessment')
+  assert.doesNotMatch(design.renderClarityInput(agent), /"u":55|Private rationale/)
+  design.displayFilesForProject = async () => { throw new Error('project unavailable') }
+  assert.equal(await sample(), undefined, 'an unreadable assessment does not block the conversation or claim absence')
+  await assert.rejects(design.sampleSavedClarity(agent, AbortSignal.abort()), { name: 'AbortError' })
+}))
+
+test('equal evidence pins resolve exactly once and still reject missing history', async () => {
+  const calls = []
+  const same = (a, b) => DesignFilesStore.prototype.sameDesignEvidenceAt.call({
+    async designEvidenceRevisionAt(pin) {
+      calls.push(pin)
+      if (pin === 'gone') throw new Error('missing object')
+      return 'tree'
+    },
+  }, a, b)
+  assert.ok(await same('a', 'a'))
+  assert.equal(await same('gone', 'gone'), false)
+  assert.ok(await same('a', 'b'))
+  assert.deepEqual(calls, ['a', 'gone', 'a', 'b'])
+})
+
 test('meaningful save injects exact main-report input after settlement and before returning; replay/noop does not score again', async () => saveFixture(async ({ save, project, design, agent }) => {
   let returned = false
   const inject = agent.inject.bind(agent)
@@ -204,13 +324,14 @@ test('meaningful save injects exact main-report input after settlement and befor
   const first = await save('A meaningful answer', 'main-turn-save')
   returned = true
   const note = agent.notices.at(-1).content[0].text
-  assert.ok(note.includes(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE))
-  assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE), 'the Core entry and the saved-event instruction share one assessment contract')
-  assert.match(note, /must assess.*call report_design_clarity.*before asking the next question/s)
-  assert.match(note, /later user stop, cancellation or instruction not to assess takes priority/)
-  assert.match(note, /reporting capability is unavailable or reporting fails/)
-  assert.doesNotMatch(note, /ordinary main conversation when useful/)
-  assert.match(note, /No second evaluator is required/)
+  assert.ok(!note.includes(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE), 'each diff carries the change, not another copy of the static policy')
+  assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE))
+  assert.match(note, /changed Design evidence.*report_design_clarity.*before replying/s)
+  assert.doesNotMatch(note, /ordinary main conversation when useful|decide whether the saved reasoning needs reassessment/)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /must assess.*call report_design_clarity.*before asking the next question/s)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /later user stop, cancellation or instruction not to assess takes priority/)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /reporting capability is unavailable or reporting fails/)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /No second evaluator is required/)
   const input = JSON.parse(note.match(/input=(.*?) and evidence-based/)[1])
   assert.deepEqual(input, design.clarityInputForAgent(agent))
   assert.equal(input.projectId, project.projectId)
@@ -227,7 +348,7 @@ test('meaningful save injects exact main-report input after settlement and befor
     'a newly audited no-op does not require another score')
 }))
 
-for (const control of ['保存并评估下一步', 'Save and assess next step', '保存并继续设计', 'Save and continue designing']) test(`real save to main report uses the logged native control: ${control}`, async () => saveFixture(async ({ save, design, agent, project }) => {
+for (const control of ['保存并继续', 'Save & continue', '保存并评估下一步', 'Save and assess next step', '保存并继续设计', 'Save and continue designing']) test(`real save to main report uses the logged native control: ${control}`, async () => saveFixture(async ({ save, design, agent, project }) => {
   const first = await save('A saved answer to assess', 'saved-main-report')
   const input = JSON.parse(agent.notices.at(-1).content[0].text.match(/input=(.*?) and evidence-based/)[1])
   const events = agent.session.snapshotEvents()
@@ -264,7 +385,7 @@ test('current and legacy save controls retain the agreed business scope rather t
   const human = text => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
   const intent = human('Design a private notebook for my own notes.')
   const expected = renderDesignClarityUserContext([intent])
-  for (const control of ['保存并评估下一步', 'Save and assess next step', '保存并继续设计', 'Save and continue designing']) {
+  for (const control of ['保存并继续', 'Save & continue', '保存并评估下一步', 'Save and assess next step', '保存并继续设计', 'Save and continue designing']) {
     assert.equal(renderDesignClarityUserContext([intent, human(control)]), expected)
   }
   assert.notEqual(renderDesignClarityUserContext([intent, human('Stop now; do not assess this save.')]), expected,
@@ -296,7 +417,7 @@ async function rejectQueuedSave(context, change, expected, signal = new AbortCon
   await rejected
   assert.equal(calls.some(argv => argv.includes('commit-tree') || argv[1] === 'update-ref'), false)
   assert.deepEqual(JSON.parse(await readFile(join(project.designFilesRoot, 'sample/sample.json'), 'utf8')), { title: 'Initial' })
-  assert.equal((await design.journals.read(project.stateRoot, String(agent.id))).records.some(row => row.type === 'design/changed'), false)
+  assert.equal((await design.journals.read(project.root, String(project.projectId))).records.some(row => row.type === 'design/changed'), false)
   return command('rev-parse', 'HEAD')
 }
 
@@ -416,7 +537,7 @@ test('resolved transaction stores expire rather than becoming another request id
   await assert.rejects(escaped.write('sample', { title: 'Not authorized after return' }, { origin: 'panel', settleEvent: async () => {} }), /scope has ended/)
 }))
 
-test('captured stores expire before the worker cleanup wait, including worktree writes', { timeout: 5000 }, async () => saveFixture(async ({ design, agent, project }) => {
+test('captured stores expire before the worker cleanup wait, including worktree writes', { timeout: 5000 }, async () => cliSaveFixture(async ({ design, agent, project }) => {
   const up = new PassThrough(), down = new PassThrough()
   const parent = Duplex.from({ readable: down, writable: up }), worker = Duplex.from({ readable: up, writable: down })
   let finish, rangeEntered, release
@@ -489,7 +610,7 @@ test('an external HEAD advancement after the prior snapshot is re-read before pu
   assert.equal(await command('rev-parse', `${saved.commit}^`), external, 'writeAuthorized must not reuse the earlier read snapshot HEAD')
 }))
 
-test('HEAD CAS still rejects an external publication at the final update-ref boundary', async () => saveFixture(async ({ save, hooks, command, design, project, agent }) => {
+test('HEAD CAS still rejects an external publication at the final update-ref boundary', async () => cliSaveFixture(async ({ save, hooks, command, design, project, agent }) => {
   let external
   hooks.beforeGit = async request => {
     if (request.argv[1] !== 'update-ref') return
@@ -499,7 +620,7 @@ test('HEAD CAS still rejects an external publication at the final update-ref bou
   }
   await assert.rejects(save('Must lose CAS', 'cas-conflict'), /update-ref|cannot lock ref/)
   assert.equal(await command('rev-parse', 'HEAD'), external)
-  assert.equal((await design.journals.read(project.stateRoot, String(agent.id))).records.some(row => row.type === 'design/changed'), false)
+  assert.equal((await design.journals.read(project.root, String(project.projectId))).records.some(row => row.type === 'design/changed'), false)
   assert.equal(agent.notices.length, 0)
 }))
 
@@ -521,7 +642,7 @@ test('Journal failure retains the committed receipt; same-event retry settles on
   calls.length = 0
   assert.equal((await save('Recover exact event', 'recover-save')).commit, committed)
   assert.equal(calls.some(argv => argv.includes('commit-tree') || argv[1] === 'update-ref'), false)
-  const history = await design.journals.read(project.stateRoot, String(agent.id))
+  const history = await design.journals.read(project.root, String(project.projectId))
   assert.equal(history.records.filter(row => row.type === 'design/changed').length, 1)
   await assert.rejects(save('Different bytes cannot reuse the event', 'recover-save'), /reused with different bytes/)
   assert.equal(await command('rev-parse', 'HEAD'), committed)
@@ -572,7 +693,7 @@ test('review: a failed callback revokes stores inherited by a later async task',
   assert.equal(await command('rev-parse', 'HEAD'), initial.commit)
 }))
 
-test('review: a selection change during a store read is rejected by its post-read fence', async () => saveFixture(async ({ design, agent, project, hooks, command, initial }) => {
+test('review: a selection change during a store read is rejected by its post-read fence', async () => cliSaveFixture(async ({ design, agent, project, hooks, command, initial }) => {
   await assert.rejects(design.withSelectedDesignFilesMutation(agent, nodeFs, new AbortController().signal, async (_project, store) => {
     hooks.afterGit = async request => {
       if (request.argv[1] !== 'rev-parse' || request.argv.at(-1) !== 'HEAD') return
@@ -607,6 +728,6 @@ test('review: rejecting an old queued request leaves a fresh selection save usab
   }, /selection or content changed/)
   const saved = await save('A new request is valid for the new selection', 'review-fresh-after-rejection')
   assert.equal(await command('rev-parse', 'HEAD'), saved.commit)
-  assert.equal((await design.journals.read(project.stateRoot, String(agent.id))).records.filter(row => row.type === 'design/changed').length, 1)
+  assert.equal((await design.journals.read(project.root, String(project.projectId))).records.filter(row => row.type === 'design/changed').length, 1)
   assert.equal(agent.notices.length, 1)
 }))

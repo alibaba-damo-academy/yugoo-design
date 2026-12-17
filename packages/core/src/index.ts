@@ -744,4 +744,4 @@ export { projectCommittedDesignEvidence } from './design-evidence-fingerprint.ts
 
 export * from './advisory-evidence-reuse.ts'
 export { readProjectAdvisoryEvidence, selectAdvisoryEvidenceForReview } from './advisory-evidence-journals.ts'
-export { computeAdvisoryReviewFeedback, changedAdvisoryItems, type AdvisoryReviewFeedback } from './advisory-review-feedback.ts'
+export { computeAdvisoryReviewFeedback, type AdvisoryReviewFeedback } from './advisory-review-feedback.ts'

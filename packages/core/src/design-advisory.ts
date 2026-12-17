@@ -14,6 +14,20 @@ export type DesignAdvisoryId = Branded<'DesignAdvisoryId'>
 /** Versioned identity of the analysis profile that produced an advisory. */
 export type DesignAdvisoryProfileId = Branded<'DesignAdvisoryProfileId'>
 
+/** Stable identity shared by scheduling and post-publication recovery. */
+export function officialAdvisoryAttemptIds(profile: string, revision: number,
+  attempt: string | { readonly automatic: string } | { readonly cycle: string }): {
+  readonly runId: string; readonly resultId: string; readonly advisoryId: string
+} {
+  const suffix = profile.split('/')[0]?.split('.').at(-1) ?? 'profile'
+  const generation = typeof attempt === 'string' ? `.manual.${attempt}`
+    : 'cycle' in attempt ? `.periodic.${attempt.cycle}` : `.auto.${attempt.automatic}`
+  const tail = `${revision}-${suffix}${generation}`
+  const runId = `design-${tail}`
+  const resultId = `result-${tail}`
+  return Object.freeze({ runId, resultId, advisoryId: `${runId}/${resultId}` })
+}
+
 /** Exact authoritative input revision read by an analysis run. */
 export interface DesignAdvisoryInputPin {
   readonly source: string

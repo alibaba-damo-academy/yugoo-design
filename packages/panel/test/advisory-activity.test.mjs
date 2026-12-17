@@ -19,6 +19,94 @@ Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { la
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 after(() => dom.window.close())
 const profiles = ['grounding', 'reflection', 'alignment']
+
+test('advisory consumers follow the same in-flight read for each session, binding and revision', async () => {
+  const source = await readFile(new URL('../src/client/index.tsx', import.meta.url), 'utf8')
+  const excerpt = (from, to) => {
+    const start = source.indexOf(from), end = source.indexOf(to, start)
+    assert.ok(start >= 0 && end > start)
+    return source.slice(start, end)
+  }
+  const code = ts.transpileModule([
+    excerpt('function bumpAdvisoryClientRevision(', '/** The layout frame'),
+    excerpt('const workspaceChannels =', 'function emitWorkspaceFailure('),
+    excerpt('function workspaceChannel(', 'function usePanelWorkspaceFailure('),
+    excerpt('function useAdvisoryEntries(', 'function advisoryReviewEntries('),
+  ].join('\n'), { compilerOptions: { target: ts.ScriptTarget.ES2022 } }).outputText
+  let inbox = 1
+  const calls = [], views = new Map()
+  const { useEntries, publish, refresh } = runInNewContext(code + '\n({ useEntries: useAdvisoryEntries, publish: (id, w) => emitWorkspace(workspaceChannel(id), w), refresh: bumpAdvisoryClientRevision })', {
+    ...React, ABSENT: {}, useObservable: () => inbox, subscribeLivePoll: () => () => {},
+    equalWorkspaceEmission: (a, b) => a.projectId === b.projectId && a.projectPath === b.projectPath && a.journalRevision === b.journalRevision,
+    runtime: { listAdvisories: session => new Promise((resolve, reject) => calls.push({ session, resolve, reject })) },
+  })
+  function Subscriber({ id }) {
+    views.set(id, useEntries({ sessionId: id[0] }))
+    return null
+  }
+  const root = createRoot(document.getElementById('root'))
+  const mount = (...ids) => act(async () => {
+    root.render(ids.map(id => React.createElement(Subscriber, { key: id, id })))
+  })
+  const project = (session, projectId, journalRevision, projectPath = projectId) =>
+    act(async () => { publish(session, { projectId, projectPath, journalRevision }) })
+  try {
+    await mount('a1', 'a2', 'a3', 'b1')
+    await project('a', 'p', 1)
+    await project('b', 'p', 1)
+    assert.deepEqual(calls.map(c => c.session), ['a', 'b'])
+    await act(async () => { calls[1].resolve(['other']); calls[0].resolve(['first']) })
+    for (const id of ['a1', 'a2', 'a3']) assert.equal(views.get(id).entries[0], 'first')
+    assert.equal(views.get('b1').entries[0], 'other')
+    await project('a', 'p', 2)
+    await project('a', null, 0)
+    await project('a', 'p', 2)
+    assert.equal(calls.length, 4, 'rebinding the same project cannot rejoin its detached read')
+    await act(async () => { calls[2].resolve(['old']) })
+    await mount('a1', 'a2', 'a3', 'a4', 'b1')
+    assert.equal(calls.length, 4, 'old settlement must not erase the newer read')
+    await act(async () => { refresh('a') })
+    assert.deepEqual(calls.map(c => c.session), ['a', 'b', 'a', 'a', 'a'], 'explicit refresh belongs to one session')
+    await act(async () => { calls[4].resolve(['opened']); calls[3].resolve(['obsolete']) })
+    for (const id of ['a1', 'a2', 'a3', 'a4']) assert.equal(views.get(id).entries[0], 'opened')
+    await mount('a1', 'a2', 'a3', 'a4', 'a5')
+    assert.equal(calls.length, 6, 'settled results are not a cache')
+    await act(async () => { calls[5].reject(new Error('read failed')) })
+    await mount('a1', 'a2', 'a3', 'a4', 'a5', 'a6')
+    assert.equal(calls.length, 7, 'failed reads can be retried')
+    await act(async () => { calls[6].resolve([]) })
+    for (const id of ['a1', 'a2', 'a5', 'a6']) {
+      assert.equal(views.get(id).loaded, true)
+      assert.equal(views.get(id).entries.length, 0, 'a successful refresh applies to every view, including a previously loaded one')
+    }
+    inbox++
+    await mount('a1', 'a2')
+    assert.equal(calls.length, 8, 'the host inbox changed')
+    await project('a', 'q', 2)
+    assert.equal(calls.length, 9)
+    assert.equal(views.get('a1').loaded, false)
+    await mount()
+    await mount('a1', 'a2')
+    await project('a', 'q', 2)
+    assert.equal(calls.length, 10, 'the old subscription has ended')
+    await act(async () => {
+      calls[9].resolve(['new lifetime'])
+      for (const call of calls.slice(6, 9)) call.resolve(['old lifetime'])
+    })
+    assert.equal(views.get('a1').entries[0], 'new lifetime')
+    await project('a', 'q', 2, '/new-location')
+    assert.equal(views.get('a1').loaded, false, 'another project root cannot display the prior journal')
+    assert.equal(calls.length, 11)
+    await project('a', 'q', 2, '/final-location')
+    assert.equal(calls.length, 12)
+    await act(async () => { calls[10].resolve(['stale location']); calls[11].reject(new Error('unavailable')) })
+    for (const id of ['a1', 'a2']) assert.equal(views.get(id).loaded, false)
+    await act(async () => { refresh('a') })
+    await act(async () => { calls[12].resolve(['current']) })
+    for (const id of ['a1', 'a2']) assert.equal(views.get(id).entries[0], 'current')
+  } finally { await act(async () => root.unmount()) }
+})
+
 const runtime = phases => ({ available: true, profiles,
   phase: phases.includes('running') ? 'running' : phases.includes('scheduled') ? 'scheduled' : phases.includes('failed') ? 'failed' : 'idle',
   profileStatus: phases.map((phase, i) => ({ profile: profiles[i], phase, latestRevision: 10 })),
@@ -377,7 +465,8 @@ test('composer fallback mounts only while sidebar unavailable and keeps the same
     useState: React.useState, useRef: React.useRef, useLayoutEffect: React.useLayoutEffect, useSyncExternalStore: React.useSyncExternalStore,
     useObservable: () => ({ sessionId: 'fallback-test' }), ABSENT: {},
     runtime: { sessions: { currentProvideInfo: {} } },
-    useAdvisoryEntries: () => { reads++; return { entries: advisoryEntries, refresh: async () => { refreshes++ } } },
+    useAdvisoryEntries: () => { reads++; return { entries: advisoryEntries } },
+    bumpAdvisoryClientRevision: () => { refreshes++ },
     advisoryReviewEntries: entries => entries,
     usePanelWorkspace: () => ({ projectId: 'same-project', advisoryRuntime: snapshot }),
     usePanelWorkspaceFailure: () => failure,

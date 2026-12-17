@@ -44,14 +44,14 @@ GROUND, relevant Design evidence, and verified external facts. It uses `write`
 or `edit` to maintain the complete integration design in its owned WorkingCopy.
 This lightweight skill is completed directly by the Producer.
 
-Before publication, the Producer calls `design_validate`. Repair malformed
-state in the same WorkingCopy. A missing external fact is not repaired by a
-plausible value: preserve the record, leave its URL absent or empty, and explain
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
+For a missing external fact, preserve the record, leave its URL absent or empty,
+avoid guessing and explain
 material unknowns in its existing optional remarks and handoff. No selected or
-needed external connection is a valid empty collection. When the scoped design
-is recorded and validation passes, call `design_publish({action:"complete"})`;
-this completes the design task, not an implemented or usable connection. Do not
-repeat an unchanged failing check or invent a record to satisfy completion.
+needed external connection is a valid empty collection. Publication records the
+design. It does not establish a working connection. Do not repeat an unchanged failing check or invent a record to satisfy completion.
 A panel save already persists the user's
 edits; later runs read and preserve them.
 

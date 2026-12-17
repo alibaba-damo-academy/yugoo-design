@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 
 test('shared workspace routes two hotspots to one target with host context and clears stale arrivals', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost/' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const keys = ['window', 'document', 'DOMParser', 'HTMLElement', 'HTMLFormElement', 'DocumentFragment', 'Element', 'getComputedStyle', 'ResizeObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
   const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
@@ -60,13 +61,13 @@ test('shared workspace routes two hotspots to one target with host context and c
       window.dispatchEvent(new dom.window.MessageEvent('message', { source, data: { type: 'design-preview:geometry', channel, issues, ...extra } }))
     })
     await geometry([], window)
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'foreign geometry is rejected')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'foreign geometry is rejected')
     await geometry([], frame().contentWindow, oldChannel, { arbitrary: true })
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'extra geometry keys are rejected')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'extra geometry keys are rejected')
     await geometry([''])
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'invalid issues are rejected')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'invalid issues are rejected')
     await geometry([])
-    assert.ok(document.querySelector('.dsh-navigation-visual-check.is-pass'))
+    assert.ok(document.querySelector('.yg-page-pass'))
 
     await send('first', { context: { selection: 'second' } })
     assert.equal(frame().title, 'List', 'frame payload cannot choose context')
@@ -74,9 +75,9 @@ test('shared workspace routes two hotspots to one target with host context and c
     assert.equal(frame().title, 'List', 'another window cannot navigate')
     await send('first')
     assert.equal(frame().title, 'Detail')
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'new preview clears old geometry')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'new preview clears old geometry')
     await geometry(['body-empty'], old.contentWindow, oldChannel)
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'stale frame/channel geometry is rejected')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'stale frame/channel geometry is rejected')
     await geometry(['body-empty'])
     assert.ok(document.querySelector('.dsh-navigation-visual-check.is-fail'))
     assert.deepEqual(context(), { selection: 'first' })
@@ -89,7 +90,7 @@ test('shared workspace routes two hotspots to one target with host context and c
     assert.deepEqual(context(), { selection: 'second' })
     await act(async () => document.querySelector('.dsh-navigation-preview [data-preview-refresh]').click())
     assert.equal(context(), undefined, 'explicit target document refresh clears arrival')
-    assert.equal(document.querySelector('.dsh-navigation-visual-check'), null, 'refresh clears old geometry')
+    assert.equal(document.querySelector('.dsh-navigation-visual-check, .yg-page-pass'), null, 'refresh clears old geometry')
     await clickItem('List'); await send('second')
     await clickItem('Detail')
     assert.equal(context(), undefined, 'manual same-target selection clears arrival')
@@ -121,6 +122,8 @@ test('shared workspace routes two hotspots to one target with host context and c
     assert.equal(frame().getAttribute('sandbox'), 'allow-scripts allow-forms')
     assert.match(frame().srcdoc, /connect-src 'none'/)
     await clickItem('List')
+    assert.equal(document.querySelector('.dsh-navigation-binding-controls'), null)
+    await act(async () => document.querySelector('.yg-page-tools button:not([role="combobox"])[aria-expanded="false"]').click())
     const selector = document.querySelector('.dsh-navigation-binding-controls select')
     assert.equal(selector.options.length, 2, 'outgoing connections are available from the preview header')
     await act(async () => { selector.value = 'second'; selector.dispatchEvent(new dom.window.Event('change', { bubbles: true })) })
@@ -164,6 +167,7 @@ test('shared workspace routes two hotspots to one target with host context and c
 
 test('navigation gestures are readonly; explicit frame creation preserves existing records', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   // A zero-sized JSDOM viewport makes D3's zoom interpolation undefined.
   // This fixture tests event/state behavior, not browser geometry.
   Object.defineProperties(dom.window.HTMLElement.prototype, {
@@ -291,6 +295,7 @@ test('navigation gestures are readonly; explicit frame creation preserves existi
 
 test('digested workspace preserves its current arrival and form across unrelated inventory changes without weakening bind fences', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://panel.test/' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   for (const key of ['window', 'document', 'DOMParser', 'HTMLElement', 'HTMLFormElement', 'DocumentFragment', 'Element', 'Node']) globalThis[key] = dom.window[key]
   Object.assign(globalThis, { getComputedStyle: dom.window.getComputedStyle, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} },
     requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout, IS_REACT_ACT_ENVIRONMENT: true })
@@ -337,6 +342,8 @@ test('digested workspace preserves its current arrival and form across unrelated
     assert.equal(context(), undefined, 'a changed actual incoming context is still invalidated')
     assert.equal(frame() === current, false)
     await select('Renamed unrelated screen')
+    assert.equal(document.querySelector('.dsh-navigation-binding-controls'), null)
+    await act(async () => document.querySelector('.yg-page-tools button:not([role="combobox"])[aria-expanded="false"]').click())
     const pick = () => document.querySelector('.dsh-navigation-binding-controls button[aria-pressed]')
     await act(async () => pick().click())
     const old = frame(), channel = config(old).channel

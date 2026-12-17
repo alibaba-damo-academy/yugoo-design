@@ -41,7 +41,10 @@ test('loaded research plans support a bounded start and larger evidence scopes w
   })
   assert.equal(skill.execution.handoff, 'user_continue')
   const validate = validatorFromSchemaYaml(skill.metadata.schemaYaml)
-  const initial = JSON.parse(skill.content.match(/```json\n([\s\S]*?)\n```/)[1])
+  const contract = resources['reference/artifact-contract.md']
+  const plan = contract.match(/^## New plan example\s+[^]*?^```json\n([^]*?)\n```/m)
+  assert.ok(plan, 'the installed contract provides the initial plan example')
+  const initial = JSON.parse(plan[1])
   assert.deepEqual(validate(initial), { ok: true })
   assert.deepEqual(await validateSkillDesign(skill, initial, { scopes: ['state'] }), [])
   const path = skill.content.match(/\[synthetic extension example\]\(([^)]+)\)/)[1]
@@ -50,7 +53,7 @@ test('loaded research plans support a bounded start and larger evidence scopes w
   assert.deepEqual(await validateSkillDesign(skill, extended, { scopes: ['state'] }), [])
   const round = extended.rounds[extended.current_round_id]
   assert.deepEqual(round.direction_order, Object.keys(round.directions))
-  assert.ok(resources['reference/artifact-contract.md'].includes('plan-extension-example.json'))
+  assert.ok(contract.includes('plan-extension-example.json'))
   assert.ok(resources['reference/conclusion-template.html'].includes('<html'))
   assert.ok(resources['reference/conclusion-example.html'].includes('<html'))
   const large = structuredClone(initial), current = large.rounds[large.current_round_id]
@@ -82,6 +85,22 @@ test('current-round source sets agree, deduplicate shared documents and allow a 
   assert.equal(JSON.stringify(f), before)
   fails(f, /maxSources 1.*2 distinct/, { maxSources: 1 })
   assert.equal(result(f).valid, true, 'no source cap is invented')
+})
+
+test('a missing input cannot establish that a conclusion cites an absent source', () => {
+  const f = fixture(), round = f.state.rounds['R-1']
+  const path = 'research/R-1/D-2.md'
+  round.directions['D-2'] = { findings_file: path, source_urls: [b] }
+  round.conclusion_file = 'research/R-1/conclusion.html'
+  f.files[round.conclusion_file] = html(`<a href="${b}">B</a>`, [b])
+  const incomplete = fails(f, /missing required input_files text: .*D-2\.md/)
+  assert.equal(incomplete.kind, 'input_error')
+  assert.doesNotMatch(incomplete.diagnostics.join('\n'), /source not present/)
+  f.files[path] = md(`[B](${b})`, [b])
+  assert.equal(result(f).valid, true)
+  // A genuinely pending direction adds no accepted source.
+  round.directions['D-2'].findings_file = null
+  fails(f, /source not present in accepted findings.*\/b/)
 })
 
 test('body, bibliography, canonical and conclusion mismatches are actionable', () => {
@@ -210,6 +229,14 @@ test('the existing Host script tool supplies authoritative file bytes and script
   assert.equal(value.exit_code, 0, value.stdout + value.stderr)
   assert.deepEqual(JSON.parse(value.stdout), result(f, { maxSources: 1 }))
   assert.deepEqual(reads, [canonical, ...Object.keys(f.files)])
+  const candidate = structuredClone(f.state)
+  delete candidate.rounds['R-1'].directions['D-1'].findings_file
+  inputs[canonical] = JSON.stringify(candidate)
+  const unbound = await tool.execute({ path: 'research.mjs', args: ['validate-round-file'], input_file: canonical,
+    input_files: Object.keys(f.files) }, { signal: new AbortController().signal })
+  assert.equal(unbound.exit_code, 2)
+  assert.match(unbound.stdout, /unreferenced.*D-1\.md/)
+  inputs[canonical] = JSON.stringify(f.state)
 
   // The Host-facing example must be discoverable in the reader's first chunk
   // and executable through the real file-input tool, including its conclusion.
@@ -222,9 +249,22 @@ test('the existing Host script tool supplies authoritative file bytes and script
   documentedState.rounds['R-1'].directions['D-1'].findings_file = findingPath
   documentedState.rounds['R-1'].conclusion_file = conclusionPath
   inputs[canonical] = JSON.stringify(documentedState)
+  const mixed = await tool.execute({ ...example, input_files: [...example.input_files, ...Object.keys(f.files)] },
+    { signal: new AbortController().signal })
+  assert.equal(mixed.exit_code, 2)
+  assert.match(mixed.stdout, /unreferenced.*D-1\.md/)
   const documented = await tool.execute(example, { signal: new AbortController().signal })
   assert.equal(documented.exit_code, 0, documented.stdout + documented.stderr)
   assert.equal(JSON.parse(documented.stdout).counts.conclusion, 1)
+
+  // A report revision can change citation membership with unchanged refs and state.
+  inputs[conclusionPath] = html(`<a href="${b}">B</a>`, [b])
+  const revised = await tool.execute(example, { signal: new AbortController().signal })
+  assert.equal(revised.exit_code, 1)
+  assert.match(JSON.parse(revised.stdout).diagnostics.join('\n'), /source not present in accepted findings/)
+  inputs[conclusionPath] = html(`<a href="${a}">Revised text</a>`, [a])
+  const repaired = await tool.execute(example, { signal: new AbortController().signal })
+  assert.equal(repaired.exit_code, 0, repaired.stdout + repaired.stderr)
 })
 
 test('missing, unsafe and malformed authoritative inputs fail without fallback', () => {
@@ -283,4 +323,54 @@ test('standalone copied CLI uses exact file-mode bytes, confines native reads an
     assert.match(escaped.stdout, /realpath escapes/)
     assert.equal(readFileSync(outside, 'utf8'), md(`[A](${a})`, [a]))
   } finally { rmSync(temp, { recursive: true, force: true }) }
+})
+
+test('one missing section boundary is diagnosed once per report, preserving each citation', () => {
+  const f = fixture(`[A](${a}) [B](${b})`, [a, b])
+  const direction = 'research/R-1/D-1.md', conclusion = 'research/R-1/conclusion.html'
+  f.state.rounds['R-1'].conclusion_file = conclusion
+  f.files[direction] = f.files[direction].replace('## Sources', '**References here**')
+  f.files[conclusion] = html(`<a href="${a}">A</a><a href="${b}">B</a>`, [a, b])
+    .replace('<h2>Sources</h2>', '<div><strong>References here</strong></div>')
+  const { diagnostics } = fails(f, /Sources: missing.*heading/i)
+  assert.equal(diagnostics.length, 2)
+  for (const [i, example] of ['## Sources', '<h2 id="sources">'].entries()) {
+    assert.ok(diagnostics[i].includes(example))
+    assert.ok([a, b].every(url => diagnostics[i].includes(url)))
+  }
+  f.files[direction] = md(`[A](${a}) [B](${b})`, [a, b])
+  f.files[conclusion] = html(`<a href="${a}">A</a>`, [a, b])
+  assert.equal(fails(f, /unused source/).diagnostics.length, 1)
+  f.files[conclusion] = html(`<a href="${a}">A</a>`, [a])
+  assert.equal(result(f).valid, true)
+})
+
+test('Markdown masking preserves section coordinates after supplementary characters', () => {
+  for (const hidden of ['<!-- 🪴🪴🪴🪴 -->', '~~~\n🪴🪴🪴🪴\n~~~', '    🪴🪴🪴🪴', '[id]: https://example.org/🪴🪴🪴🪴']) {
+    const f = fixture()
+    const path = 'research/R-1/D-1.md'
+    f.files[path] = hidden + '\n\n' + f.files[path]
+    assert.equal(result(f).valid, true, hidden)
+    f.files[path] = f.files[path].replace('[Document](' + a, '[Document](' + b)
+    fails(f, /missing cited source/)
+    fails(f, /unused source/)
+  }
+})
+
+test('report syntax belongs to a file and registered sources belong to each direction', () => {
+  const f = fixture()
+  const path = 'research/R-1/D-1.md', directions = f.state.rounds['R-1'].directions
+  directions['D-2'] = { ...directions['D-1'], direction_id: 'D-2', source_urls: [] }
+  f.files[path] = f.files[path].replace('## Sources', '~~~\n## Sources')
+  const broken = fails(f, /unclosed Markdown code fence/)
+  assert.equal(broken.diagnostics.filter(s => s.includes('unclosed')).length, 1)
+  assert.ok(!broken.diagnostics.some(s => s.includes('missing recognized heading')))
+  assert.match(broken.diagnostics.join('\n'), /D-2.*source_urls/)
+  f.files[path] = f.files[path].replace('~~~\n## Sources', '**Reading**')
+  assert.equal(fails(f, /missing recognized heading/).diagnostics.filter(s => s.includes('heading')).length, 1)
+  f.files[path] = md(`[A](${a})`, [a])
+  directions['D-2'].source_urls = [a]
+  f.state.rounds['R-1'].conclusion_file = 'research/R-1/conclusion.html'
+  f.files['research/R-1/conclusion.html'] = html(`<a href="${a}">A</a>`, [a]).replace('</h2>', '</h3>')
+  assert.equal(fails(f, /unclosed HTML heading/).diagnostics.length, 1)
 })

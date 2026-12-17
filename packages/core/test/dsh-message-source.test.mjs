@@ -20,6 +20,8 @@ test('Yugoo messages retain immutable identity/content and producer-owned notice
   const task = createYugooDesignMessage({ content: [{ type: 'text', text: 'Delegated task' }] })
   assert.deepEqual(task.source, { kind: 'yugoo-design' })
   assert.notEqual(task.id, message.id)
+  const entry = createYugooDesignMessage({ content: [], projectEntrySelection: 'changed' })
+  assert.equal(applyAdvisoryInboxEvent(4, { type: 'agent/inbox/spliced', data: { inserted: [entry] } }), 4)
   const long = createYugooDesignMessage({ content: [], notice: 'x'.repeat(200) })
   assert.equal(long.source.summary, 'x'.repeat(200), 'attribution does not rewrite existing notice metadata')
 })
@@ -44,7 +46,7 @@ test('advisories retain the non-waking inject operation and never claim direct h
   }
 })
 
-test('all native producer sites use owned attribution; explicit user commands keep their own source', async () => {
+test('all native producer sites use owned attribution; command prompts never impersonate user prose', async () => {
   // Exhaustive source inventory prevents one rarely exercised Worker/repair path
   // from retaining the retired wrapper. Runtime admission is tested separately.
   const counts = new Map()
@@ -67,5 +69,5 @@ test('all native producer sites use owned attribution; explicit user commands ke
     'dsh-file-worker-agent.ts': 1, 'dsh-producer-agent.ts': 2, 'panel-remote.ts': 1,
   })
   const service = await readFile(new URL('../src/design-service.ts', import.meta.url), 'utf8')
-  assert.match(service, /invocation\.agent\.steer\(createUserMessage\(\{[\s\S]*?source: \{ kind: 'user' \}/)
+  assert.doesNotMatch(service, /createUserMessage\(/)
 })

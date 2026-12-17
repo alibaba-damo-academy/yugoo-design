@@ -32,9 +32,10 @@ executor selected by `execution.mode` reads the saved state, GROUND and the
 relevant evidence with project-scoped file tools. It writes or edits the
 complete acceptance state in its own WorkingCopy. No Workers are needed.
 
-Use the current Host's validation and publication tools. In DSH, run
-`design_validate({outcome:"complete"})`, repair completion issues in the same
-WorkingCopy, then call `design_publish({action:"complete"})`.
+Use the current Host's validation and publication tools.
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
 
 ## Maintaining existing design
 

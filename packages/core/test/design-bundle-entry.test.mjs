@@ -5,8 +5,8 @@ const { registerServiceTools } = await import('../src/service-tools.ts')
 const { registerDshProducerDesignTools, createDesignSkillScriptTool } = await import('../src/dsh-producer-design-tools.ts')
 const { renderDesignSkillCatalog, DESIGN_CORE_PROGRESSION_PROMPT } = await import('../src/design-core-prompt.ts')
 const { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_SKILL_RESOURCE_GUIDANCE } = await import('../src/design-generation-guidance.ts')
-const { producerSystemPrompt } = await import('../src/dsh-design-execution-plugin.ts')
-const { designFileToolDenial } = await import('../src/design-file-tool-policy.ts')
+const { producerSystemPrompt, bindProducerWorkspace } = await import('../src/dsh-design-execution-plugin.ts')
+const { designFileMutationPaths, designFileToolDenial } = await import('../src/design-file-tool-policy.ts')
 const { designSkillResourceEntryPaths } = await import('../src/reconstruction-prompt.ts')
 
 function registry() {
@@ -17,6 +17,57 @@ const skill = name => ({ name, title: { zh: name, en: name }, label: { zh: name,
   description: 'A bounded design capability.', content: 'Domain method, injected only into execution.',
   execution: { mode: 'main', handoff: 'none' } })
 const exec = { agent: {}, signal: new AbortController().signal }
+
+test('Host mutations use the session directory for relative drive and share paths', () => {
+  for (const root of ['C:\\Work\\Project', '\\\\server\\share\\Project']) {
+    const base = { projectRoot: root, designFilesRoot: root + '\\design_files', workingDirectory: root + '\\notes', isSubagent: false }
+    const target = { ...base, name: 'edit', arguments: { file_path: '..\\project.json' } }
+    const absolute = root.replaceAll('\\', '/').toLowerCase()
+    assert.deepEqual(designFileMutationPaths(target), [absolute + '/project.json'])
+    assert.ok(designFileToolDenial(target))
+    const move = { ...base, name: 'apply_patch', arguments: { patch: '*** Update File: note.md\n*** Move to: ../design_files/item.md' } }
+    assert.deepEqual(designFileMutationPaths(move), [absolute + '/notes/note.md', absolute + '/design_files/item.md'])
+    assert.ok(designFileToolDenial(move))
+    assert.equal(designFileToolDenial({ ...base, name: 'write', arguments: { path: '..\\design_kit\\method.md' } }), undefined)
+    assert.equal(designFileToolDenial({ ...target, workingDirectory: root + '\\notes\\drafts' }), undefined)
+  }
+})
+
+test('mutation descriptions expose the captured owner and exact canonical path without changing file operations', async () => {
+  for (const bundle of ['warehouse_planning', 'community_events']) {
+    const r = registry(), calls = []
+    const scope = Object.freeze({ bundle, canonicalFile: `${bundle}/saved-facts.json`, artifactPrefix: `${bundle}/artifacts/` })
+    registerDshProducerDesignTools(r.ctx, {
+      writeScope: scope,
+      async write(...args) { calls.push(['write', ...args]) },
+      async edit(...args) { calls.push(['edit', ...args]); return { replacements: 1 } },
+      async remove(...args) { calls.push(['delete', ...args]) },
+      async move(...args) { calls.push(['move', ...args]) },
+    }, {}, 'none', {})
+    for (const name of ['write', 'edit', 'delete', 'move', 'copy']) {
+      const description = r.definitions.get(name).description
+      assert.ok(description.includes(`Bound Bundle ${JSON.stringify(bundle)}`), `${name} names its actual owner`)
+      assert.ok(description.includes(JSON.stringify(scope.canonicalFile)), `${name} preserves the supplied canonical path`)
+      assert.ok(description.includes(`declared owned artifacts in ${JSON.stringify(scope.artifactPrefix)}`), `${name} discloses the artifact namespace without granting every path`)
+      assert.ok(!description.includes(`${bundle}/${bundle}.json`), 'registration does not guess a canonical filename')
+    }
+    await r.definitions.get('write').execute({ path: scope.canonicalFile, content: '{}' }, exec)
+    await r.definitions.get('edit').execute({ path: scope.canonicalFile, old_text: '{}', new_text: '{"changed":true}' }, exec)
+    await r.definitions.get('delete').execute({ path: `${scope.artifactPrefix}old.html` }, exec)
+    await r.definitions.get('move').execute({ from: `${scope.artifactPrefix}old.html`, to: `${scope.artifactPrefix}new.html` }, exec)
+    assert.deepEqual(calls.map(call => call.slice(0, -1)), [
+      ['write', scope.canonicalFile, { encoding: 'utf8', content: '{}' }],
+      ['edit', scope.canonicalFile, '{}', '{"changed":true}', false],
+      ['delete', `${scope.artifactPrefix}old.html`],
+      ['move', `${scope.artifactPrefix}old.html`, `${scope.artifactPrefix}new.html`],
+    ], 'display metadata never changes the existing operations or their arguments')
+    assert.equal(r.definitions.get('read_design_file').description.includes('Bound Bundle'), false, 'project-wide read scope stays unchanged')
+  }
+  const generic = registry()
+  registerDshProducerDesignTools(generic.ctx, {}, {}, 'none', {})
+  assert.doesNotMatch(generic.definitions.get('edit').description, /Bound Bundle|undefined/)
+  assert.match(generic.definitions.get('edit').description, /current invocation Bundle/)
+})
 
 test('ordinary main context explains read-only access after scoped execution without reopening a Bundle', () => {
   assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE))
@@ -70,10 +121,11 @@ test('mounted entry stays generic, with full methods limited to the selected exe
         { allowed: [], unavailableOptional: [] }, '/application', false, {}, '/project/design_files')
       assert.ok(prompt.includes(selected.content))
       assert.match(prompt, /design_publish\(\{action:"failed", diagnostics:/)
-      assert.match(prompt, /preserves working files and the earlier publication/)
-      assert.match(prompt, /final prose statement.*not a structured terminal action/)
+      assert.match(prompt, /to preserve working files and the earlier publication/)
+      assert.match(prompt, /Prose alone leaves the Host default in effect/)
       assert.equal(prompt.split(DESIGN_SKILL_RESOURCE_GUIDANCE).length, 2)
       assert.match(prompt, /Host-native read\/read_image\/glob\/grep can also inspect current Design Files/)
+      assert.match(prompt, /Group independent grep calls in one reply if supported/)
       assert.match(prompt, /For long files, you can use the Host reader's available range or pagination options/)
       assert.doesNotMatch(prompt, /Always use read_design_file|reserved for Host-authorized application\/source evidence|directly only to explore/)
       assert.match(prompt, /only files owned by the current Bundle/)
@@ -214,10 +266,14 @@ test('executor examples use bound Design tools and preserve the native reader sc
       name: 'edit', arguments: { file_path: nativeRead.file_path, old_string: edit.old_text, new_string: edit.new_text },
       projectRoot, designFilesRoot: root, workingDirectory: application, isSubagent: false,
     })
-    assert.match(denied, /run_design_skill for its owning Bundle with the bounded change/)
+    assert.match(denied, /run_design_skill for its owning Bundle.*Host transfers.*only name/)
     assert.match(denied, /Host-native mutation is not an active Bundle-scoped edit/)
     assert.match(denied, /do not retry another Host writer/)
     assert.match(prompt, /registered Design-scoped mutation tools/)
+    assert.match(prompt, /Use the file you already read.*unrelated files/)
+    assert.match(prompt, /Reuse visible search hits.*changed.*incomplete/)
+    assert.match(prompt, /caller checks cross-file coverage/)
+
     assert.match(prompt, /an inherited Host-native writer is not the same capability/)
     assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /managed-file refusal requires the correct route/)
     assert.equal(designFileToolDenial({
@@ -274,4 +330,155 @@ test('read_design_file returns only the requested text lines with their original
   assert.equal((await read('absent', { limit: 1 })).kind, 'missing')
   await assert.rejects(read('image', { limit: 1 }), /text file/)
   await assert.rejects(read('text', { offset: 0 }), /positive whole|minimum/)
+})
+
+test('working-copy list lets a recursive path segment span zero or more directories', async () => {
+  const owned = ['unit/draft.json', 'unit/a1.txt', 'unit/nest/a2.txt', 'unit/nest/deeper/b.json']
+  const bound = await bindProducerWorkspace({
+    async list() { return ['top.json', 'unit/removed.json', 'other/file.json'] },
+    async openWorkingCopy() { return { async list() { return owned } } },
+  }, 'revision', skill('unit'))
+  const r = registry()
+  registerDshProducerDesignTools(r.ctx, bound.port, {}, 'none', {})
+  const list = async pattern => (await r.definitions.get('list').execute(pattern === undefined ? {} : { pattern }, exec)).paths
+  assert.deepEqual(await list('**/*'), await list())
+  assert.deepEqual(await list('**/*.json'), ['other/file.json', 'top.json', 'unit/draft.json', 'unit/nest/deeper/b.json'])
+  assert.deepEqual(await list('unit/**/*'), [...owned].sort())
+  assert.deepEqual(await list('unit/**/a?.txt'), ['unit/a1.txt', 'unit/nest/a2.txt'])
+  assert.deepEqual(await list('unit/*'), ['unit/a1.txt', 'unit/draft.json'])
+  assert.deepEqual(await list('unit/*/*.json'), [])
+  assert.deepEqual(await list('unit/a?.txt'), ['unit/a1.txt'])
+})
+
+test('inline execution supplies the real initial read including draft bytes without inventing missing files', async () => {
+  const draft = '{\r\n  "title": "New working draft"\r\n}\r\n'
+  const signal = new AbortController().signal
+  const path = 'sample/sample.json', reads = []
+  let bytes = Buffer.from(draft)
+  const bound = await bindProducerWorkspace({
+    async list() { return [path] },
+    async openWorkingCopy() {
+      return { async readBytes(key) { reads.push(key); return bytes } }
+    },
+    async readBytes() { throw new Error('do not read the older publication') },
+  }, 'revision', { name: 'sample' })
+  assert.equal(await bound.initialState(signal), draft)
+  assert.deepEqual(reads, [path])
+  assert.equal((await bound.port.read(path, signal)).content, draft)
+  bytes = undefined
+  assert.equal(await bound.initialState(signal), undefined)
+  bytes = Buffer.from([255])
+  assert.equal(await bound.initialState(signal), undefined)
+  await assert.rejects(bound.initialState(AbortSignal.abort()), { name: 'AbortError' })
+})
+
+test('bound Producer edits insert literal text once or at all requested locations', async () => {
+  const path = 'sample/sample.json'
+  const original = '请选择这次报修的日期。'
+  const literal = "示例 $$ $& $` $' $1"
+  const signal = new AbortController().signal
+  let content = `前缀${original}后缀`
+  const writes = []
+  const bound = await bindProducerWorkspace({
+    async list() { return [path] },
+    async openWorkingCopy() {
+      return {
+        async readBytes() { return Buffer.from(content) },
+        async writeText(key, value) { writes.push([key, value]); content = value },
+      }
+    },
+  }, 'revision', { name: 'sample' })
+  const edit = all => bound.port.edit(path, original, literal, all, signal)
+  assert.deepEqual(await edit(false), { replacements: 1, changedLines: [1] })
+  assert.deepEqual(writes, [[path, `前缀${literal}后缀`]])
+  await assert.rejects(edit(false), /not found/)
+  content = original + original
+  await assert.rejects(edit(false), /occurs 2 times/)
+  assert.equal(writes.length, 1)
+  assert.deepEqual(await edit(true), { replacements: 2 })
+  assert.deepEqual(writes[1], [path, literal + literal])
+  content = '标签“草稿”'
+  const wrongQuotes = () => bound.port.edit(path, '标签"草稿"', '标签"提交"', false, signal)
+  await assert.rejects(wrongQuotes(), /quotation marks.*标签“草稿”/)
+  assert.equal(content, '标签“草稿”')
+  content += '标签“草稿”'
+  await assert.rejects(wrongQuotes(), e => /not found/.test(e.message) && !/quotation marks/.test(e.message))
+  await assert.rejects(bound.port.edit(path, '标签“发布”', '草稿', true, signal), /not found/)
+  assert.equal(writes.length, 2, 'hints never change strict matching or write automatically')
+})
+
+test('bound exact edits use one original, reject ambiguity and never write a prefix of a batch', async () => {
+  const path = 'other/terms.txt'
+  const original = '\ufeffnorth\r\naaa 零🧊 文字 “引文”\r\nsouth'
+  let bytes = Buffer.from(original)
+  const reads = [], writes = []
+  const { port } = await bindProducerWorkspace({
+    async list() { return [path] },
+    async openWorkingCopy() {
+      return {
+        async readBytes(key) { reads.push(key); return bytes },
+        async writeText(key, value) { writes.push([key, value]) },
+      }
+    },
+  }, 'revision', { name: 'other' })
+  const ctl = new AbortController()
+  const edit = (old_text, new_text = '') => ({ old_text, new_text })
+  const swap = [edit('south', 'north'), edit('north', 'south'), edit('零🧊', '$&$1')]
+  const run = (edits, check = () => {}) => port.editArtifact(path, edits, ctl.signal, check, false)
+  await assert.rejects(run([]), /non-empty/)
+  await assert.rejects(run([swap[0], edit('')]), /non-empty/)
+  await assert.rejects(run([swap[0], edit('aa')]), /occurs 2 times/)
+  await assert.rejects(port.edit(path, 'aa', 'z', false, ctl.signal), /occurs 2 times/)
+  await assert.rejects(run([swap[0], edit('out')]), /overlap/)
+  await assert.rejects(run([swap[0], swap[0]]), /overlap/)
+  await assert.rejects(run([swap[0], edit('"引文"')]), /quotation marks/)
+  await assert.rejects(run([edit('north', 'east'), edit('east')]), /not found/)
+  const expired = () => { throw new Error('assignment expired') }
+  await assert.rejects(run(swap, expired), /expired/)
+  for (const all of [false, true]) await assert.rejects(port.editArtifact(path, [swap[0]], ctl.signal, expired, all), /expired/)
+  assert.deepEqual(writes, [])
+  reads.length = 0
+  assert.deepEqual(await run(swap), { replacements: 3, changedLines: [1, 2, 3] })
+  assert.deepEqual(reads, [path])
+  assert.deepEqual(writes, [[path, '\ufeffsouth\r\naaa $&$1 文字 “引文”\r\nnorth']])
+  assert.deepEqual(await port.edit(path, 'aa', 'z', true, ctl.signal), { replacements: 1 })
+  assert.equal(writes[1][1], original.replace('aa', 'z'))
+  const moved = [edit('south', 'x'), edit('文字', 'text'), edit('north', 'α\r\nβ'), edit('零🧊', '一')]
+  assert.deepEqual(await run(moved), { replacements: 4, changedLines: [1, 3, 4] })
+  assert.equal(writes[2][1], '\ufeffα\r\nβ\r\naaa 一 text “引文”\r\nx')
+  assert.deepEqual(await run([edit('north\r\n'), edit('south', 'x')]), { replacements: 2, changedLines: [1, 2] })
+  assert.equal((await port.read(path, ctl.signal)).content, original.slice(1), 'ordinary text consumers decode a BOM')
+  bytes = Buffer.concat([Buffer.from('north'), Buffer.from([255])])
+  await assert.rejects(port.edit(path, 'north', 'x', false, ctl.signal), /utf-?8/i)
+  await assert.rejects(run([edit('north')]), /utf-?8/i)
+  bytes = Buffer.from(original)
+  const pending = run(swap)
+  ctl.abort()
+  await assert.rejects(pending, /abort/i)
+  assert.equal(writes.length, 4)
+})
+
+test('a precise saved edit starts with its owners, including a shared change across Bundles', () => {
+  const entry = DESIGN_CORE_PROGRESSION_PROMPT.split('All /yugoo project commands')[0]
+  assert.match(entry, /run_design_skill.*each authorized owner/)
+  assert.match(entry, /design_files\/.*run_design_skill.*edit\/write calls outside an active Bundle will fail/)
+  assert.match(entry, /user_request_scope=multiple_bundles/)
+  assert.match(entry, /one owner per call.*without pre-reading/)
+  assert.doesNotMatch(entry, /Brief .*exact old and new text/)
+  assert.match(entry, /executor verifies.*current file/)
+  assert.match(entry, /Read first only to resolve/)
+  assert.match(entry, /reuse current hits.*grep.*read.*offset.*limit.*expand/i)
+  assert.match(entry, /Group independent grep calls in one reply if supported/)
+  assert.match(entry, /owner locates the fields/)
+  assert.match(entry, /self-contained.*only name.*routing parameters/)
+  assert.match(entry, /Summaries may omit nested fields.*cannot rule out matches/)
+  assert.match(entry, /Verify counts from saved receipts/)
+  assert.match(entry, /focused lookup/)
+  assert.match(entry, /remaining targets to one owner per call.*exact user wording, including whitespace/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /verified locations.*file and change.*guessing field names/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Saved JSON pointers.*brief.*keys and IDs.*array indexes/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Worker receipt covers its artifact only.*additional saved changes.*scope deviations/)
+
+  assert.doesNotMatch(DESIGN_CORE_PROGRESSION_PROMPT, /persistent result clearly owned by one active-Kit skill/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Never try a general Host writer first/)
 })

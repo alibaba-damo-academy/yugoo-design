@@ -1,17 +1,21 @@
 /** Foreground file-worker delegation installed only in a Producer scope. */
 import { createHash, randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
-import type { AgentOptions } from '@deepseek-ai/dsh-agent'
+import type { Agent, AgentOptions } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SubagentResult, SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import { defineTool, type ToolDefinition, type ToolRunContext } from '@deepseek-ai/dsh-tools'
-import { createDesignSkillScriptTool, type DesignProducerSkillScriptPort, type ProducerProjectWorkspacePort } from './dsh-producer-design-tools.ts'
+import {
+  createDesignSkillScriptTool, designEditResult, designFileRangeParameters, editReceiptProperties, readDesignFileRange,
+  type DesignProducerSkillScriptPort, type ProducerProjectWorkspacePort,
+} from './dsh-producer-design-tools.ts'
 import type { DesignFileWorkerRequest } from './dsh-file-worker-agent.ts'
 import type { DesignExecutionAttemptPayload } from './types.ts'
 import type { DesignArtifactAttemptRegistry } from './artifact-attempt-registry.ts'
 import { RECONSTRUCTION_WORKER_METHOD } from './reconstruction-prompt.ts'
-import { KNOWLEDGE_AGENTIC_GUIDANCE } from './design-knowledge-query.ts'
-import { DESIGN_WORKER_EVIDENCE_GUIDANCE } from './design-generation-guidance.ts'
+import { DSH_KNOWLEDGE_GUIDANCE } from './design-knowledge-query.ts'
+import { DESIGN_WORKER_SOURCE_GUIDANCE } from './design-generation-guidance.ts'
+import type { DesignExecutionFileWorker } from './design-execution-runtime.ts'
 
 export const DESIGN_DELEGATE_TOOL = 'design_delegate'
 export const DESIGN_DELEGATE_FRONTIER_TOOL = 'design_delegate_frontier'
@@ -39,15 +43,33 @@ export const WORKER_DENIED_PRODUCER_TOOLS = Object.freeze([
 export interface DshProducerDesignDelegation {
   install(ctx: Context): void
   settlementDiagnostics(): readonly string[]
+  /** Explicit engagement assignment, before the executor's first model step. */
+  startAssigned?(agent: Agent, signal: AbortSignal): Promise<AssignedFileWorkerResult | undefined>
+}
+
+type AssignedFileWorkerResult = DesignExecutionFileWorker & (
+  | { readonly status: 'completed'; readonly artifact: ArtifactReceipt }
+  | { readonly status: 'failed'; readonly diagnostic: string }
+)
+
+/** A real Host operation result; not a fabricated model tool call or publication. */
+export function assignedFileWorkerContext(result: AssignedFileWorkerResult | undefined): string {
+  return result === undefined ? '' : '\n\nHost result for this engagement\'s assigned file Worker:\n'
+    + '<assigned_file_worker_result>\n' + JSON.stringify(result) + '\n</assigned_file_worker_result>'
 }
 
 export interface DshDesignDelegationOptions {
   readonly skillName: string
   readonly reconstruct?: boolean
+  /** Checked read-only root shared with the Producer on a reconstruction. */
+  readonly reconstructionSourceRoot?: string
   readonly provider: string
   readonly startSubagent: (provider: string, request: SubagentStartRequest) => Promise<SubagentRun>
   /** Explicit plugin-owned Worker route; other configured providers retain their native route. */
   readonly startFileWorker?: (request: Omit<DesignFileWorkerRequest, 'descriptor'>) => Promise<SubagentRun>
+  /** Current engagement only. A single matching artifact task can reuse the human request and caller plan. */
+  readonly singleArtifactAssignment?: string | undefined
+  readonly initialArtifact?: DesignExecutionFileWorker & { readonly prompt: string }
   readonly workerEvidenceTools?: readonly string[]
   /** Documentation entry paths from the invocation's bound Bundle snapshot. */
   readonly workerResourcePaths?: readonly string[]
@@ -67,6 +89,7 @@ interface WorkerAssignment {
   readonly attempt: string
   readonly claimAttempt: string
   child?: string
+  /** Only the latest attempted output can attest this assignment. */
   written?: boolean
 }
 
@@ -78,6 +101,8 @@ interface PreparedFrontierItem {
   readonly attempt: string
   readonly claims: readonly string[]
 }
+
+type WorkerTarget = Pick<PreparedFrontierItem, 'artifactKind' | 'artifactId' | 'path'>
 
 type ArtifactReceipt = Readonly<{ path: string; sha256: string; bytes: number; attempt: string }>
 
@@ -93,6 +118,12 @@ type FrontierItemResult = Readonly<{
 interface FrontierBatchEntry {
   readonly fingerprint: string
   readonly promise: Promise<Readonly<{ batch_id: string; items: FrontierItemResult[] }>>
+}
+
+// Identifiers are normalized. Task text is also the input to frontier replay identity.
+function workerPrompt(value: string): string {
+  nonEmpty(value, 'design delegation prompt')
+  return value
 }
 
 function nonEmpty(value: string, name: string): string {
@@ -136,13 +167,15 @@ function promptText(
   artifactId: string,
   path: string,
   assignmentId: string,
-  reconstruct: boolean,
-  resourcePaths?: readonly string[],
+  { reconstruct, reconstructionSourceRoot, workerResourcePaths: resourcePaths, workerEvidenceTools, startFileWorker }: DshDesignDelegationOptions,
 ): string {
+  // Native providers inherit through a deny list. Only the plugin Worker
+  // has a closed list of inherited tools known before dispatch.
+  const graph = !startFileWorker || workerEvidenceTools?.includes('design_query_knowledge')
   return [
     prompt,
-    DESIGN_WORKER_EVIDENCE_GUIDANCE,
-    KNOWLEDGE_AGENTIC_GUIDANCE,
+    DESIGN_WORKER_SOURCE_GUIDANCE,
+    ...(graph ? [DSH_KNOWLEDGE_GUIDANCE] : []),
     '', '<delegation_artifact>', JSON.stringify({ artifact_kind: artifactKind, artifact_id: artifactId, artifact_file: path }), '</delegation_artifact>',
     '', `Your only Design Project output is the pre-bound artifact ${JSON.stringify(path)}.`,
     `Use ${READ_ARTIFACT}, ${WRITE_ARTIFACT}, and ${EDIT_ARTIFACT} with assignment_id ${JSON.stringify(assignmentId)} to inspect, create, and repair that file.`,
@@ -153,11 +186,17 @@ function promptText(
       '<bundle_resources>', JSON.stringify(resourcePaths), '</bundle_resources>',
       'Read the applicable output, validation and CLI contract with read_skill_resource using these current-Bundle relative paths, unless its relevant content is already supplied. Follow only relevant links. If required guidance is unavailable, report the gap rather than guessing.',
     ]),
-    'Run Bundle scripts directly through run_skill_script using their documented CLI contract in the Bundle references. Use input_json only for small structured requests; input_file, optional input_files and output_file are relative to design_files/, without that prefix. Use optional input_context for small metadata so artifact bytes do not pass through your context. Omit output_file for validation and diagnostic JSON. Do not read or inspect executable script source before running it unless the script itself reports an unexplained internal failure.',
-    `For a successful result, write only the complete artifact that satisfies the Bundle contract directly with ${WRITE_ARTIFACT}; keep narration brief rather than restating its contents.`,
-    `Do not call ${READ_ARTIFACT} merely to check whether a write was complete, and do not rewrite the whole artifact based only on that check. Read only when the active Skill's validation or repair loop requires inspection.`,
-    'Do not return artifact bytes as structured JSON. A successful result requires this attempt to write the complete artifact on disk, even when the accepted bytes are unchanged. If the Bundle contract cannot be satisfied, finish with a brief failure diagnostic and leave the assigned artifact unwritten; preserve any existing artifact. Do not create an empty, placeholder, or diagnostic-only artifact to satisfy the file requirement.',
-    ...(reconstruct ? ['<reconstruction_assignment>', RECONSTRUCTION_WORKER_METHOD, '</reconstruction_assignment>'] : []),
+    'Run scripts assigned to the Worker through run_skill_script using their documented CLI contract. Leave checks assigned to the integrating executor to that executor. Use input_json only for small structured requests. Paths in input_file, optional input_files and output_file are relative to design_files/, without that prefix. Use optional input_context for small metadata so artifact bytes do not pass through your context. Omit output_file for validation and diagnostic JSON. Do not read or inspect executable script source before running it unless the script itself reports an unexplained internal failure.',
+    `For a new artifact or full replacement, write the complete artifact that satisfies the Bundle contract with ${WRITE_ARTIFACT}. For an existing artifact revision, use ${EDIT_ARTIFACT} for exact changes and preserve unaffected content. You need not resend the complete file through ${WRITE_ARTIFACT}. Check the complete artifact against the assignment, perform the Bundle's Worker validation and repair steps, and keep narration brief.`,
+    `Do not call ${READ_ARTIFACT} merely to check whether a write was complete, and do not rewrite the whole artifact based only on that check. The replacement count confirms exact edits. If validation or repair requires inspecting a change, use offset and limit around its changedLines in the saved text.`,
+    'After the assigned Worker checks and repairs, finish briefly. The Host returns the file receipt to the executor and discards success prose. No success report or extra validation for a report is needed.',
+    'Do not return artifact bytes as structured JSON. A successful result requires this attempt to save the complete valid artifact on disk through its bound mutation tools or authorized script output, even when the accepted bytes are unchanged. If the Bundle contract cannot be satisfied, finish with a brief failure diagnostic and leave the assigned artifact unwritten; preserve any existing artifact. Do not create an empty, placeholder, or diagnostic-only artifact to satisfy the file requirement.',
+    ...(reconstruct ? [
+      '<reconstruction_assignment>',
+      ...(reconstructionSourceRoot === undefined ? [] : [`Read-only evidence root: ${JSON.stringify(reconstructionSourceRoot)}`]),
+      RECONSTRUCTION_WORKER_METHOD,
+      '</reconstruction_assignment>',
+    ] : []),
   ].join('\n')
 }
 
@@ -175,6 +214,19 @@ function assignmentFor(
   return assignment
 }
 
+function assertClaim(options: DshDesignDelegationOptions, assignment: WorkerAssignment): void {
+  if (!options.attempts.isActive(assignment.artifactId, assignment.claimAttempt)
+    || !options.attempts.isActive(`path:${assignment.path}`, assignment.claimAttempt)) {
+    throw new Error('design artifact assignment is no longer active')
+  }
+}
+
+async function artifactBytes(workspace: ProducerProjectWorkspacePort, path: string, signal: AbortSignal) {
+  if (workspace.readBytes) return workspace.readBytes(path, signal)
+  const file = await workspace.read(path, signal)
+  return file && Buffer.from(file.content, file.encoding)
+}
+
 /** Install generic exact-file capabilities that delegated Workers inherit from the Producer scope. */
 function registerArtifactTools(
   ctx: Context,
@@ -184,25 +236,22 @@ function registerArtifactTools(
 ): void {
   const active = (assignment: WorkerAssignment): void => {
     assertLive?.()
-    if (!options.attempts.isActive(assignment.artifactId, assignment.claimAttempt)
-      || !options.attempts.isActive(`path:${assignment.path}`, assignment.claimAttempt)) {
-      throw new Error('design artifact assignment is no longer active')
-    }
+    assertClaim(options, assignment)
   }
   ctx.tools.register(defineTool({
     name: READ_ARTIFACT,
-    description: 'Read the exact artifact pre-bound to this Worker.',
-    parameters: { assignment_id: { type: 'string', required: true } },
+    description: 'Read the pre-bound artifact. Use offset and limit for specific text lines.',
+    parameters: { assignment_id: { type: 'string', required: true }, ...designFileRangeParameters },
     output: { schema: { type: 'object', additionalProperties: false, properties: {
       found: { type: 'boolean', required: true },
       path: { type: 'string', required: true },
       encoding: { type: 'string', enum: ['utf8', 'base64'] },
       content: { type: 'string' },
-    } }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    } }, render: (_args, value) => [{ type: 'text', text: value.found && value.encoding === 'utf8' ? value.content! : JSON.stringify(value) }] },
     async execute(args, exec) {
       const assignment = assignmentFor(assignments, args.assignment_id, exec)
       active(assignment)
-      const file = await options.workspace.read(assignment.path, exec.signal)
+      const file = await readDesignFileRange(options.workspace, assignment.path, args, exec.signal)
       return file === undefined
         ? { found: false, path: assignment.path }
         : { found: true, path: assignment.path, ...file }
@@ -223,6 +272,10 @@ function registerArtifactTools(
     async execute(args, exec) {
       const assignment = assignmentFor(assignments, args.assignment_id, exec)
       active(assignment)
+      assignment.written = false
+      if (args.encoding === 'base64' ? !Buffer.from(args.content, 'base64').length : !args.content.length) {
+        throw new Error('Cannot write an empty Worker artifact')
+      }
       await options.workspace.write(assignment.path, {
         encoding: args.encoding === 'base64' ? 'base64' : 'utf8',
         content: args.content,
@@ -231,31 +284,45 @@ function registerArtifactTools(
       return { path: assignment.path, written: true }
     },
   }))
+  const batch = options.workspace.editArtifact !== undefined
+  const literal = batch ? { type: 'string' } as const : { type: 'string', required: true } as const
   ctx.tools.register(defineTool({
     name: EDIT_ARTIFACT,
-    description: 'Repair UTF-8 text in the exact artifact pre-bound to this Worker.',
+    description: 'Repair UTF-8 text in the exact artifact pre-bound to this Worker.'
+      + (batch ? ' Submit independent changes together in edits (unique, non-overlapping original literals, all or none), or use old_text/new_text for a single edit.' : ''),
     parameters: {
       assignment_id: { type: 'string', required: true },
-      old_text: { type: 'string', required: true },
-      new_text: { type: 'string', required: true },
+      ...(batch ? { edits: { type: 'array', items: { type: 'object', additionalProperties: false, properties: {
+        old_text: { type: 'string', required: true },
+        new_text: { type: 'string', required: true },
+      } } } } as const : {}),
+      old_text: literal,
+      new_text: literal,
       replace_all: { type: 'boolean' },
     },
-    output: { schema: { type: 'object', additionalProperties: false, properties: {
-      path: { type: 'string', required: true },
-      replacements: { type: 'integer', required: true },
-    } }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    output: { schema: { type: 'object', additionalProperties: false, properties: editReceiptProperties }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args, exec) {
       const assignment = assignmentFor(assignments, args.assignment_id, exec)
       active(assignment)
-      const result = await options.workspace.edit(
-        assignment.path,
-        args.old_text,
-        args.new_text,
-        args.replace_all === true,
-        exec.signal,
-      )
+      assignment.written = false
+      const { edits, old_text, new_text, replace_all } = args
+      if (edits && (old_text !== undefined || new_text !== undefined || replace_all !== undefined)) {
+        throw new Error('Use edits alone for independent replacements')
+      }
+      const single = old_text !== undefined && new_text !== undefined ? { old_text, new_text } : undefined
+      if (!single && !edits) throw new Error('Supply old_text and new_text or edits')
+      let result
+      if (options.workspace.editArtifact) {
+        result = await options.workspace.editArtifact(assignment.path, edits ?? [single!], exec.signal, content => {
+          active(assignment)
+          if (!content) throw new Error('Cannot write an empty Worker artifact')
+        }, replace_all === true)
+      } else {
+        if (!single) throw new Error('This workspace requires a single exact edit')
+        result = await options.workspace.edit(assignment.path, single.old_text, single.new_text, replace_all === true, exec.signal)
+      }
       if (result.replacements > 0) assignment.written = true
-      return { path: assignment.path, replacements: result.replacements }
+      return designEditResult(assignment.path, result)
     },
   }))
 }
@@ -269,13 +336,13 @@ async function runWorker(
   attempt: string,
   claimAttempt: string,
   assignments: Map<string, WorkerAssignment>,
-  exec: ToolRunContext,
+  exec: Pick<ToolRunContext, 'agent' | 'signal'>,
 ): Promise<ArtifactReceipt> {
   let run: SubagentRun | undefined
   let primaryError: unknown
   assignments.set(attempt, { path, artifactId, attempt, claimAttempt })
   try {
-    const promptBlocks: ContentBlock[] = [{ type: 'text', text: promptText(prompt, artifactKind, artifactId, path, attempt, options.reconstruct === true, options.workerResourcePaths) }]
+    const promptBlocks: ContentBlock[] = [{ type: 'text', text: promptText(prompt, artifactKind, artifactId, path, attempt, options) }]
     run = options.startFileWorker === undefined ? await options.startSubagent(options.provider, {
       label: `${artifactKind} · ${artifactId}`, parent: exec.agent!, signal: exec.signal,
       // Official DSH composes the parent scope before applying toolFilter.
@@ -293,9 +360,8 @@ async function runWorker(
         const assignment = assignments.get(attempt)
         if (assignment === undefined) throw new Error('design artifact assignment unavailable during setup')
         const assertActive = (output?: string): void => {
-          if (assignments.get(attempt) !== assignment
-            || !options.attempts.isActive(artifactId, claimAttempt)
-            || !options.attempts.isActive(`path:${path}`, claimAttempt)) throw new Error('design artifact assignment is no longer active')
+          if (assignments.get(attempt) !== assignment) throw new Error('design artifact assignment is no longer active')
+          assertClaim(options, assignment)
           if (output !== undefined && output !== path) throw new Error('script output must match the assigned artifact')
         }
         assertActive()
@@ -309,7 +375,11 @@ async function runWorker(
             await options.workspace.write(outputPath, file, signal)
             assignment.written = true
           },
-        }, options.scripts, (output, signal) => { signal.throwIfAborted(); assertActive(output) }))
+        }, options.scripts, (output, signal) => {
+          signal.throwIfAborted()
+          assertActive(output)
+          if (output !== undefined) assignment.written = false
+        }))
       },
     })
     if (run.localAgent === undefined) throw new Error('direct artifact delegation requires a local Worker')
@@ -324,12 +394,13 @@ async function runWorker(
     const result = await run.result
     const failure = workerFailure(result)
     if (failure !== undefined) throw failure
-    const file = await options.workspace.read(path, exec.signal)
-    if (assignment.written !== true || file === undefined) throw new Error([
+    const content = assignment.written ? await artifactBytes(options.workspace, path, exec.signal) : undefined
+    exec.signal.throwIfAborted()
+    assertClaim(options, assignment)
+    if (content === undefined) throw new Error([
       `Design artifact worker completed without writing ${JSON.stringify(path)}`,
       ...workerFailureDetails(result),
     ].join('\n'))
-    const content = file.encoding === 'utf8' ? Buffer.from(file.content, 'utf8') : Buffer.from(file.content, 'base64')
     if (content.length === 0) throw new Error(`Design artifact worker wrote an empty artifact ${JSON.stringify(path)}`)
     const receipt = Object.freeze({ path, sha256: createHash('sha256').update(content).digest('hex'), bytes: content.length, attempt })
     options.recordAttempt({ artifactId, artifactKind, artifactFile: path, attemptId: attempt, runId: String(run.id), parentRunId: String(exec.agent!.session.id), role: 'worker', phase: 'completed', receipt: { path, sha256: receipt.sha256, bytes: receipt.bytes } })
@@ -355,7 +426,7 @@ function preparedFrontierItem(raw: {
   const artifactKind = nonEmpty(raw.artifact_kind, 'design delegation artifact_kind')
   const artifactId = nonEmpty(raw.artifact_id, 'design delegation artifact_id')
   const path = artifactPath(raw.artifact_file, skillName)
-  const prompt = nonEmpty(raw.prompt, 'design delegation prompt')
+  const prompt = workerPrompt(raw.prompt)
   return Object.freeze({
     artifactKind,
     artifactId,
@@ -485,7 +556,7 @@ async function runFrontier(
 function frontierTool(
   options: DshDesignDelegationOptions,
   assignments: Map<string, WorkerAssignment>,
-  frontier: { active: number },
+  frontier: { active: number; admitted(item: WorkerTarget & { prompt: string }): void },
   batches: Map<string, FrontierBatchEntry>,
   maxConcurrency: number,
 ): ToolDefinition {
@@ -494,7 +565,7 @@ function frontierTool(
       artifact_kind: { type: 'string', required: true, description: 'Opaque activity label interpreted only by the active Bundle presentation.' },
       artifact_id: { type: 'string', required: true, description: 'Stable node id used to bind native execution activity to the panel.' },
       artifact_file: { type: 'string', required: true, description: 'Exact Bundle-owned artifact path this Worker must write.' },
-      prompt: { type: 'string', required: true, description: 'Complete bounded assignment with source evidence, the requested method, artifact requirements, and Bundle validation instructions.' },
+      prompt: { type: 'string', required: true, description: 'Requested behavior, relevant upstream evidence or references, and Bundle validation. The Worker reads its bound file and locates the edits.' },
     },
   } as const
   const resultItemSchema = {
@@ -565,6 +636,7 @@ function frontierTool(
         frontier.active -= items.length
         throw error
       }
+      for (const item of items) frontier.admitted(item)
       const promise = runFrontier(
         options,
         batchId,
@@ -583,18 +655,22 @@ function frontierTool(
 
 function delegationTool(
   options: DshDesignDelegationOptions,
-  assignments: Map<string, WorkerAssignment>,
-  frontier: { active: number },
+  executeOne: (args: DesignExecutionFileWorker & { readonly prompt?: string }, exec: Pick<ToolRunContext, 'agent' | 'signal'>) => Promise<ArtifactReceipt>,
 ): ToolDefinition {
+  const currentAssignment = options.initialArtifact?.prompt ?? options.singleArtifactAssignment
   return defineTool({
     name: DESIGN_DELEGATE_TOOL,
     description: 'Start one foreground Worker for one explicitly identified, pre-bound Design artifact. '
-      + 'The Producer assignment and Bundle artifact contract define the task and validation; the Host only binds execution status, logs, and the final file receipt.',
+      + (options.initialArtifact
+        ? 'Only a retry of the initially assigned kind, id and path can reuse its assignment. Supply a prompt for a different target, a revised task or any subsequent revision retry.'
+        : currentAssignment
+        ? 'When the current request names the file and its requested change, delegate by kind, id and path immediately. The Worker receives that request and finds the edits in its bound file. Supply a prompt for any other file or subtask, and after revising the assignment.'
+        : 'Supply the bounded assignment and relevant evidence references. The Worker reads the bound artifact and applies the Bundle contract.'),
     parameters: {
       artifact_kind: { type: 'string', required: true, description: 'Opaque activity label interpreted only by the active Bundle presentation.' },
       artifact_id: { type: 'string', required: true, description: 'Stable node id used to bind native execution activity to the panel.' },
       artifact_file: { type: 'string', required: true, description: 'Exact Bundle-owned artifact path this Worker must write.' },
-      prompt: { type: 'string', required: true, description: 'Complete bounded assignment with source evidence, the requested method, artifact requirements, and Bundle validation instructions.' },
+      prompt: { type: 'string', ...(currentAssignment ? {} : { required: true as const }), description: 'Specific Worker assignment and evidence references.' },
     },
     output: { schema: { type: 'object', additionalProperties: false, properties: {
       artifact_kind: { type: 'string', required: true },
@@ -607,23 +683,8 @@ function delegationTool(
     } }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
     isConcurrencySafe: () => true,
     async execute(rawArgs, exec) {
-      if (exec.agent === undefined) throw new Error('design_delegate requires a calling Producer Agent')
       const artifactKind = nonEmpty(String(rawArgs.artifact_kind ?? ''), 'design delegation artifact_kind')
-      const artifactId = nonEmpty(String(rawArgs.artifact_id ?? ''), 'design delegation artifact_id')
-      const path = artifactPath(String(rawArgs.artifact_file ?? ''), options.skillName)
-      const prompt = nonEmpty(String(rawArgs.prompt ?? ''), 'design delegation prompt')
-      const attempt = randomUUID()
-      const claims = Object.freeze([artifactId, `path:${path}`])
-      options.attempts.claimAll(claims, attempt, { role: 'worker', sessionId: String(exec.agent.session.id) }); frontier.active += 1
-      options.recordAttempt({ artifactId, artifactKind, artifactFile: path, attemptId: attempt, parentRunId: String(exec.agent.session.id), role: 'worker', phase: 'queued' })
-      try {
-        return {
-          artifact_kind: artifactKind,
-          artifact: await runWorker(options, artifactKind, prompt, artifactId, path, attempt, attempt, assignments, exec),
-        }
-      } finally {
-        options.attempts.retireAll(claims, attempt); frontier.active -= 1
-      }
+      return { artifact_kind: artifactKind, artifact: await executeOne(rawArgs, exec) }
     },
   })
 }
@@ -635,12 +696,72 @@ export function createDshDesignDelegation(options: DshDesignDelegationOptions): 
   const maxConcurrency = options.maxConcurrency ?? DEFAULT_FRONTIER_CONCURRENCY
   if (!Number.isSafeInteger(maxConcurrency) || maxConcurrency <= 0) throw new Error('maxConcurrency must be a positive safe integer')
   const assignments = new Map<string, WorkerAssignment>()
-  const frontier = { active: 0 }
   const batches = new Map<string, FrontierBatchEntry>()
+  const initial = options.initialArtifact === undefined ? undefined : {
+    artifact_kind: nonEmpty(options.initialArtifact.artifact_kind, 'design delegation artifact_kind'),
+    artifact_id: nonEmpty(options.initialArtifact.artifact_id, 'design delegation artifact_id'),
+    artifact_file: artifactPath(options.initialArtifact.artifact_file, options.skillName),
+    prompt: workerPrompt(options.initialArtifact.prompt),
+  }
+  // An implicit assignment describes one file. Bind it on the first actual
+  // claim if the caller did not pre-bind it. A revised assignment for that
+  // target makes a later prompt-less retry ambiguous, including across batches.
+  let reusablePrompt = initial?.prompt ?? options.singleArtifactAssignment
+  let bound: WorkerTarget | undefined = initial && {
+    artifactKind: initial.artifact_kind, artifactId: initial.artifact_id, path: initial.artifact_file,
+  }
+  const matches = ({ artifactKind, artifactId, path }: WorkerTarget) => !bound ||
+    (bound.artifactKind === artifactKind && bound.artifactId === artifactId && bound.path === path)
+  const frontier = {
+    active: 0,
+    admitted(item: WorkerTarget & { prompt: string }) {
+      if (reusablePrompt === undefined) return
+      bound ??= item
+      // A new owner of the same file supersedes the task even when its
+      // activity label or node id changed. Other files remain independent.
+      if (item.path === bound.path && (!matches(item) || item.prompt !== reusablePrompt)) reusablePrompt = undefined
+    },
+  }
+  let initialRun: Promise<ArtifactReceipt> | undefined
+  const runOne = async (raw: DesignExecutionFileWorker & { readonly prompt?: string }, exec: Pick<ToolRunContext, 'agent' | 'signal'>): Promise<ArtifactReceipt> => {
+    if (exec.agent === undefined) throw new Error('design_delegate requires a calling Producer Agent')
+    const artifactKind = nonEmpty(raw.artifact_kind, 'design delegation artifact_kind')
+    const artifactId = nonEmpty(raw.artifact_id, 'design delegation artifact_id')
+    const path = artifactPath(raw.artifact_file, options.skillName)
+    const target = { artifactKind, artifactId, path }
+    const prompt = workerPrompt(raw.prompt ?? (matches(target) ? reusablePrompt : undefined) ?? '')
+    const attempt = randomUUID()
+    const claims = Object.freeze([artifactId, `path:${path}`])
+    options.attempts.claimAll(claims, attempt, { role: 'worker', sessionId: String(exec.agent.session.id) })
+    frontier.active += 1
+    try {
+      options.recordAttempt({ artifactId, artifactKind, artifactFile: path, attemptId: attempt, parentRunId: String(exec.agent.session.id), role: 'worker', phase: 'queued' })
+      frontier.admitted({ ...target, prompt })
+      return await runWorker(options, artifactKind, prompt, artifactId, path, attempt, attempt, assignments, exec)
+    } finally {
+      options.attempts.retireAll(claims, attempt)
+      frontier.active -= 1
+    }
+  }
   return Object.freeze({
+    async startAssigned(agent: Agent, signal: AbortSignal) {
+      if (!initial) return undefined
+      signal.throwIfAborted()
+      const identity = { artifact_kind: initial.artifact_kind, artifact_id: initial.artifact_id, artifact_file: initial.artifact_file }
+      try {
+        // Only the automatic initial dispatch is one operation. Later explicit
+        // delegate calls can repair changed/invalid bytes or retry a failure.
+        const artifact = await (initialRun ??= runOne(initial, { agent, signal }))
+        signal.throwIfAborted()
+        return { ...identity, status: 'completed' as const, artifact }
+      } catch (error) {
+        signal.throwIfAborted()
+        return { ...identity, status: 'failed' as const, diagnostic: error instanceof Error ? error.message : String(error) }
+      }
+    },
     install(ctx: Context) {
       if (options.startFileWorker === undefined) registerArtifactTools(ctx, options, assignments)
-      ctx.tools.register(delegationTool(options, assignments, frontier))
+      ctx.tools.register(delegationTool(options, runOne))
       ctx.tools.register(frontierTool(options, assignments, frontier, batches, maxConcurrency))
     },
     settlementDiagnostics: () => frontier.active === 0 ? Object.freeze([]) : Object.freeze([`${frontier.active} delegated Worker call(s) are still active`]),

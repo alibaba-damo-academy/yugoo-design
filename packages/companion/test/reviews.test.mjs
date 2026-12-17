@@ -282,6 +282,9 @@ test('background results use exact native identity, shared journal policy and re
   try {
     await f.server.project.savePanel({ skill: 'smart_questions', state, eventId: 'initial' })
     const task = await call('prepareReview', { profile: 'grounding' })
+    const initial = await call('readReview', { reviewId: task.reviewId })
+    assert.match(initial.prompt, /No suggestion-handling records were supplied/)
+    assert.doesNotMatch(initial.prompt, /Reuse the supplied review disposition memory|deferral postpones/)
     assert.equal((await call('prepareReview', { profile: 'grounding' })).reviewId, task.reviewId)
     const nativeRun = await child()
     const result = { schemaVersion: 1, inconsistencies: [{ id: 'audience', facets: ['smart_questions', 'research'],
@@ -331,6 +334,11 @@ test('background results use exact native identity, shared journal policy and re
     assert.equal((await call('readWorkspace')).clarity.assessment.u, 70)
     assert.equal((await call('readWorkspace')).clarity.explanation.u, assessment.u.evidence, 'native review evidence reaches the shared UI without truncation')
     const late = await call('prepareReview', { profile: 'alignment' }), lateRun = await child()
+    const followup = await call('readReview', { reviewId: late.reviewId })
+    assert.ok(followup.prompt.includes(submitted.advisoryId))
+    assert.equal(followup.prompt.match(/deferral postpones/g)?.length, 1)
+    assert.match(followup.prompt, /accepted suggestion is not a fact until the owner files reflect it/)
+    assert.doesNotMatch(followup.prompt, /No suggestion-handling records were supplied|Reuse the supplied review disposition memory/)
     await call('bindReviewRun', { reviewId: late.reviewId, nativeRun: lateRun })
     await f.server.project.savePanel({ skill: 'smart_questions', state: { ...state, questions: { overview: { ...state.questions.overview, answer: '学生' } } }, eventId: 'new-answer' })
     assert.equal((await call('submitReview', { reviewId: late.reviewId, nativeRun: lateRun, result: { schemaVersion: 1, questions: [] } })).status, 'stale')
@@ -338,6 +346,28 @@ test('background results use exact native identity, shared journal policy and re
     await assert.rejects(call('updateSettings', { maxSuggestions: 11 }), /1 through 10/)
     assert.equal((await call('updateSettings', { maxSuggestions: 2 })).maxSuggestions, 2)
   } finally { await f.close() }
+})
+
+test('settings acknowledge before automatic recovery, but shutdown joins recovery behind the review lock', async () => {
+  const f = await fixture()
+  const call = (method, params) => callCompanion(f.server.connectionPath, { method, params })
+  const api = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId })
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  let lock, closing
+  try {
+    // Let startup recovery finish before blocking the independent settings recovery.
+    await call('readWorkspace')
+    lock = api.publicationQueue(async () => { entered.resolve(); await release.promise })
+    await entered.promise
+    assert.equal((await call('updateSettings', { maxSuggestions: 2 })).maxSuggestions, 2)
+    closing = f.close()
+    assert.equal(await Promise.race([closing.then(() => 'closed'),
+      new Promise(resolve => setTimeout(() => resolve('waiting'), 80))]), 'waiting')
+  } finally {
+    release.resolve()
+    await lock
+    await (closing ?? f.close())
+  }
 })
 
 test('project clarity ordering spans native threads and rejects prototype review IDs', async () => {

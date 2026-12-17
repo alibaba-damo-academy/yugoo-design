@@ -218,7 +218,7 @@ foreground Producer to author and inspect the preview. Once the complete HTML
 exists in the WorkingCopy, write its direct reference into that same pending
 state before the landed-file preview check. Publish only after validation. Do not call
 `design_publish` for this intermediate filesystem state.
-Run the shared contract’s landed-file token and preview checks, repair their diagnostics, then validate and publish the complete artifact set. Return a short summary of persisted output and material fixes.
+Run the shared contract’s landed-file token and preview checks and repair their diagnostics. Then use `design_publish({action:"complete"})` to validate and publish the complete artifact set. Return a short summary of persisted output and material fixes.
 
 Treat `DESIGN.md`, `tokens.css`, and preview HTML refs in canonical config as
 the complete Design Style artifact set. When the design changes, explicitly

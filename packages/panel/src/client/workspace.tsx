@@ -113,11 +113,12 @@ export interface DesignRuntime {
   readArtifactHistory?: (sessionId: string, skill: string) => Promise<readonly import('./types.ts').DesignArtifactHistoryEntry[]>
   /** Open a main-Agent turn with an explicit host-generated instruction. */
   sendPrompt: (sessionId: string, text: string, requestId?: string,
-    saved?: readonly { readonly eventId: string; readonly commit?: string }[]) => Promise<void>
+    saved?: readonly { readonly eventId: string; readonly commit?: string }[],
+    question?: import('./next-step-question.ts').DesignSaveQuestion) => Promise<void>
   /** Explicit project commands use the public host registry, never a model prompt. */
   sendCommand?: (sessionId: string, line: string) => Promise<void>
-  /** Release only the machine-identified optional next-step recommendation. */
-  cancelPendingNextStepQuestion: (sessionId: string) => Promise<boolean>
+  /** Capture the held step without waking the Agent before admission. */
+  captureSaveQuestion?: (sessionId: string) => Promise<import('./next-step-question.ts').DesignSaveQuestion | undefined>
   /** The "+ new panel" picker's skill catalog source. */
   listSkills: (sessionId: string) => Promise<SkillCatalogResponse>
   /** Registered Design Projects newest-first plus installed Mindsets. */
@@ -606,12 +607,9 @@ export function DesignWorkspace(props: {
           settleSavedDraft(skill, prepared.state)
         }
       }
-      // The writes above are already authoritative. Release only the optional
-      // post-Design recommendation so this saved user intent is not queued
-      // behind a stale choice; a failed/absent cancel never invalidates save.
-      await runtime.cancelPendingNextStepQuestion(sessionId)
+      const question = await runtime.captureSaveQuestion?.(sessionId)
       assertSaveAccess()
-      await runtime.sendPrompt(sessionId, isZh ? PANEL_SAVE_VISIBLE_MESSAGE.zh : PANEL_SAVE_VISIBLE_MESSAGE.en, browserRandomUuid(), receipts)
+      await runtime.sendPrompt(sessionId, isZh ? PANEL_SAVE_VISIBLE_MESSAGE.zh : PANEL_SAVE_VISIBLE_MESSAGE.en, browserRandomUuid(), receipts, question)
     })()
       .then(
         () => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false) },
@@ -656,9 +654,9 @@ export function DesignWorkspace(props: {
           settleSavedDraft(skill, prepared.state)
         }
       }
-      await runtime.cancelPendingNextStepQuestion(sessionId)
+      const question = await runtime.captureSaveQuestion?.(sessionId)
       assertSaveAccess()
-      await runtime.sendPrompt(sessionId, regenerateInstruction(skill), browserRandomUuid(), receipts.length ? receipts : undefined)
+      await runtime.sendPrompt(sessionId, regenerateInstruction(skill), browserRandomUuid(), receipts.length ? receipts : undefined, question)
     })()
       .then(
         () => { saveAdmission.busy = false; if (isCurrentSave()) setSaving(false) },

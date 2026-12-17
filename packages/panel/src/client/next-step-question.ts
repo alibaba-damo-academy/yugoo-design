@@ -44,29 +44,41 @@ export function createPendingDesignInteractionSource(face: UiSessionPendingFace)
   } }
 }
 
-/**
- * Cancel only the one machine-identified Design next-step recommendation.
- * Other native questions, multi-question requests, plan reviews, and absent
- * interactions are deliberately untouched. An optional lookup or cancellation
- * failure cannot block continuation after the panel save already committed.
- */
-export async function cancelPendingDesignNextStepQuestion(
+export interface DesignSaveQuestion {
+  readonly releaseRecommendation?: () => Promise<boolean>
+}
+
+/** A question holds the current step. Only an optional recommendation can be released by a save. */
+export function captureDesignSaveQuestion(
   source: PendingInteractionSource,
   sessionId: string,
-): Promise<boolean> {
+): DesignSaveQuestion | undefined {
   try {
     const candidate = source.getSnapshot().get(sessionId) as PendingQuestionLike | undefined
-    if (candidate?.kind !== 'question' || !Array.isArray(candidate.questions) || candidate.questions.length !== 1) return false
+    if (candidate?.kind !== 'question' || !Array.isArray(candidate.questions) || !candidate.questions.length) return
     const question = candidate.questions[0]
-    if (typeof question !== 'object' || question === null || (question as { id?: unknown }).id !== DESIGN_NEXT_STEP_QUESTION_ID) return false
+    if (typeof question !== 'object' || question === null) return
+    if (candidate.questions.length !== 1 || (question as { id?: unknown }).id !== DESIGN_NEXT_STEP_QUESTION_ID) return {}
     const cancel = typeof candidate.cancel === 'function' ? candidate.cancel
       : candidate.dismissal === 'cancel' && typeof candidate.dismiss === 'function' ? candidate.dismiss : undefined
     // Current Host tool-call-keyed cards have dismissal='hide': dismissing one
     // leaves the request live, so it must never be reported as cancellation.
-    if (cancel === undefined) return false
-    await cancel.call(candidate)
-    return true
+    if (cancel === undefined) return {}
+    // A new question may replace this one while the Host admits the prompt.
+    // Only the original interaction's bound operation may be released.
+    return { async releaseRecommendation() {
+      try { await cancel.call(candidate); return true }
+      catch { return false }
+    } }
   } catch {
-    return false
+    return undefined
   }
+}
+
+/** Standalone cancellation for callers that are not submitting a saved prompt. */
+export async function cancelPendingDesignNextStepQuestion(
+  source: PendingInteractionSource,
+  sessionId: string,
+): Promise<boolean> {
+  return captureDesignSaveQuestion(source, sessionId)?.releaseRecommendation?.() ?? false
 }

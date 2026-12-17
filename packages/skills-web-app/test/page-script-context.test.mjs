@@ -64,7 +64,7 @@ test('complete file-backed script call validates the actual HTML and Host-read a
   assert.deepEqual(f.writes, [], 'validation never writes the project')
 })
 
-test('the method resource supplies one complete public call that executes without reconstructing missing parameters', async () => {
+test('the method validation step and its reachable contract supply the same complete executable call', async () => {
   const f = fixture(), definitions = new Map()
   registerDshProducerDesignTools({ tools: { register(definition) { definitions.set(definition.name, definition) } } },
     f.workspace, { async read(path) { return readFile(new URL(path, bundle), 'utf8') } }, 'none', {})
@@ -72,19 +72,37 @@ test('the method resource supplies one complete public call that executes withou
   const contractPath = method.match(/\[[^\]]*\]\((reference\/artifact-contract\.md)\)/)?.[1]
   assert.ok(contractPath, 'the injected method retains its output-contract entry')
   const resource = definitions.get('read_skill_resource')
-  let contract = '', offset = 0
-  for (;;) {
-    const page = await resource.execute({ path: contractPath, offset }, exec())
+  const firstPage = await resource.execute({ path: contractPath }, exec())
+  assert.match(firstPage.content, /Worker writes only the assigned HTML and checks its behavior and navigation/)
+  assert.match(firstPage.content, /The Producer owns map and file validation, integration and publication/)
+  const firstValidation = firstPage.content.split('## Validate and integrate each file')[1]
+  assert.ok(firstValidation, 'the default resource page reaches the integration contract for the Worker and Producer')
+  assert.match(firstValidation, /leaves the script to the Producer/)
+  assert.match(firstValidation, /Producer runs this check once on the final inputs/)
+  const firstCall = JSON.parse(firstValidation.match(/```json\n([\s\S]*?)\n```/)[1])
+  assert.deepEqual(firstCall.args, ['validate-html-file'])
+  assert.deepEqual(firstCall.input_context, { page_id: 'PG-001' })
+  assert.deepEqual(firstCall.input_files, authorityPaths)
+  assert.match(firstValidation, /Keep the HTML in its file/)
+  let contract = firstPage.content, page = firstPage
+  while (!page.complete) {
+    page = await resource.execute({ path: contractPath, offset: page.next_offset }, exec())
     contract += page.content
-    if (page.complete) break
-    offset = page.next_offset
   }
   const validation = contract.split('## Validate and integrate each file')[1]
+  assert.match(validation, /Producer arranges repair of the same file and revalidates after repair/)
   const example = JSON.parse(validation.match(/```json\n([\s\S]*?)\n```/)[1])
   assert.ok(example && !Array.isArray(example), 'the public example is the complete tool argument object')
-  const result = await f.tool.execute(example, exec())
-  assert.equal(result.exit_code, 0, result.stdout || result.stderr)
-  assert.equal(JSON.parse(result.stdout).valid, true)
+  const methodStep = method.split('## Ownership and tools')[1].split('\n## ')[0]
+  assert.match(methodStep, /The Producer owns [^\n]*validate-html-file/)
+  assert.match(methodStep, /On failure repair every diagnostic in scope and rerun/)
+  const methodCall = JSON.parse(methodStep.match(/```json\n([\s\S]*?)\n```/)[1])
+  assert.deepEqual(methodCall, example, 'the actual write-to-validation step retains every declared selector and authority file')
+  for (const call of [methodCall, example]) {
+    const result = await f.tool.execute(call, exec())
+    assert.equal(result.exit_code, 0, result.stdout || result.stderr)
+    assert.equal(JSON.parse(result.stdout).valid, true)
+  }
   assert.deepEqual(f.writes, [])
 })
 

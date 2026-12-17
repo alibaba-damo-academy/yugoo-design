@@ -4,7 +4,7 @@ import type DesignService from './design-service.ts'
 import type { RegisteredDesignProject } from './design-project-registry.ts'
 import type { DesignClarityAuthority } from './design-clarity-authority.ts'
 import type { DesignClarityReportedPayload, DesignKit } from './types.ts'
-import { designClarityScopeDigest, renderDesignClarityUserContext } from './design-clarity-context.ts'
+import { captureDesignClarityScope, designClarityScopeDigest } from './design-clarity-context.ts'
 import { designClarityDigest, designClarityInputMatches } from './design-clarity-report.ts'
 import { createDshAdvisoryAgent } from './dsh-advisory-agent.ts'
 import { evaluatePublishedDesignClarity, type ClaritySubagentStart } from './dsh-clarity-evaluator.ts'
@@ -87,11 +87,9 @@ export async function evaluateDesignClarityCheckpoint(request: {
     // authored content once, not object identity or a later-mutated original.
     const kitHash = projectKitContentHash(kit)
     capturedKitHash = kitHash
-    const events = [...designSessionEvents(agent.session)]
-    const scopeDigest = designClarityScopeDigest(events)
+    const { scopeDigest, userContext } = captureDesignClarityScope(designSessionEvents(agent.session))
     if (!/^[a-f0-9]{64}$/.test(scopeDigest)) throw new Error('design clarity checkpoint: a valid scope digest is required')
     capturedScope = scopeDigest
-    const userContext = renderDesignClarityUserContext(events)
 
     const current = (): Promise<boolean> => designClarityCheckpointCurrent({ design, agent, project, kit, commit, scopeDigest, kitHash, signal })
     const matches = (authority: DesignClarityAuthority | undefined): authority is DesignClarityAuthority =>
@@ -114,8 +112,6 @@ export async function evaluateDesignClarityCheckpoint(request: {
       start,
       parent: agent,
       provider: 'spawn',
-      projectRoot: project.root,
-      designFilesRoot: project.designFilesRoot,
       commit,
       kitName: kit.name,
       kitVersion: kit.version,

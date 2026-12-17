@@ -79,6 +79,8 @@ export interface DesignProjectReconstructionSource {
 export interface DesignProjectRegistrySnapshot {
   readonly projectId: DesignProjectIdType
   readonly checkpoint: string
+  /** Full project evidence at this commit, excluding only auxiliary and derived records. */
+  readonly evidenceRevision?: string
   readonly bundleStates: Readonly<Record<string, unknown>>
 }
 
@@ -207,11 +209,7 @@ export class DesignProjectRegistry {
       try {
         signal?.throwIfAborted()
         const result = await operation()
-        for (const [id, pending] of scope.projects) {
-          const original = await pending
-          const current = await this.requireFresh(id, signal)
-          if (!isDeepStrictEqual(original, current)) throw new Error('design project: identity or Kit changed while reading workspace')
-        }
+        for (const pending of scope.projects.values()) await this.assertCurrent(await pending, signal)
         signal?.throwIfAborted()
         return result
       } finally {
@@ -503,6 +501,12 @@ export class DesignProjectRegistry {
     return project
   }
 
+  /** Validate a captured identity against the registry, bypassing any display snapshot. */
+  async assertCurrent(project: RegisteredDesignProject, signal?: AbortSignal): Promise<void> {
+    const current = await this.requireFresh(project.projectId, signal)
+    if (!isDeepStrictEqual(project, current)) throw new Error('design project: identity or Kit changed while reading workspace')
+  }
+
   private async requireFresh(projectId: string, signal?: AbortSignal): Promise<RegisteredDesignProject> {
     const id = DesignProjectId(projectId)
     await this.mutationTail
@@ -542,17 +546,21 @@ export class DesignProjectRegistry {
     return this.status(projectId, signal)
   }
 
-  /** Read canonical Bundle JSON states from the registered project's exact committed HEAD. */
-  async snapshot(projectId: string, signal?: AbortSignal): Promise<DesignProjectRegistrySnapshot> {
+  /** Read canonical Bundle JSON at one commit. 'current' bypasses only the display HEAD hint. */
+  async snapshot(
+    projectId: string,
+    signal?: AbortSignal,
+    head: 'scope' | 'current' = 'scope',
+  ): Promise<DesignProjectRegistrySnapshot> {
     const project = await this.require(projectId, signal)
     const git = new GitVersioning(this.manager.spawn, project.root, 'design_files')
     const scope = this.readScope.getStore()
-    const checkpoint = scope?.active && scope.displayOnly
+    const checkpoint = head === 'scope' && scope?.active && scope.displayOnly
       ? await git.pollHead(signal) : await git.head(signal)
     if (checkpoint === undefined) throw new Error(`design project registry: project ${JSON.stringify(project.projectId)} has no checkpoint`)
     const cached = this.snapshotCache.get(String(project.projectId))
     if (cached?.checkpoint === checkpoint) return cached
-    const paths = await git.listPathsAt(checkpoint, signal)
+    const { paths, evidenceRevision } = await git.designSnapshotAt(checkpoint, signal)
     const canonical = paths.filter((path) => {
       const parts = path.split('/')
       return parts.length === 2 && parts[0] !== '' && parts[1] === `${parts[0]}.json`
@@ -587,7 +595,7 @@ export class DesignProjectRegistry {
     }
     const revalidated = await this.require(project.projectId, signal)
     if (revalidated.root !== project.root) throw new Error('design project registry: project identity changed while loading snapshot')
-    const snapshot = Object.freeze({ projectId: project.projectId, checkpoint, bundleStates: Object.freeze(bundleStates) })
+    const snapshot = Object.freeze({ projectId: project.projectId, checkpoint, evidenceRevision, bundleStates: Object.freeze(bundleStates) })
     this.snapshotCache.delete(String(project.projectId))
     this.snapshotCache.set(String(project.projectId), snapshot)
     while (this.snapshotCache.size > 32) {

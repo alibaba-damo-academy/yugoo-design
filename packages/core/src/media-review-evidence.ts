@@ -13,6 +13,9 @@ export interface MediaInspectionRequest {
   readonly frames?: readonly MediaFrameSelector[]
   readonly audio?: { readonly start: number; readonly end: number }
 }
+// Bound text readers can evaluate saved requirements, never the actual media.
+export const TEXT_REVIEW_GUIDANCE = 'This review has text only. File references, metadata, transcripts and playback controls cannot prove what was seen or heard. Mark any dependent media claim unverified, state the limitation and continue reviewing supported facts. Never upload media or start another model client.'
+
 export const MEDIA_REVIEW_GUIDANCE = [
   'Binary metadata, file existence, hashes, HTML image tags, a transcript and successful playback controls do not prove that media content was seen or heard.',
   'For a consequential media claim, use the native Host\'s existing media tools to obtain bounded derived evidence at the review\'s exact project/checkpoint/path. Start with the affected time span and references; do not decode or submit every asset by default. No decoder/model capability is implied by a filename or Kit.',

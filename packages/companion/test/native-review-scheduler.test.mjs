@@ -4,6 +4,7 @@ import { fixture, threadId } from './fixture.mjs'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { callCompanion } from '../src/connection-file.mjs'
+import { createManagedReviewScheduler } from '../src/managed-reviews.mjs'
 import { createNativeReviewScheduler } from '../src/native-review-scheduler.mjs'
 import { createCompanionReviews } from '../src/reviews.mjs'
 import { DesignReviewPublicationQueue, designProjectRecordsRoot, writeDesignReviewPolicy } from '../../core/lib/index.js'
@@ -266,4 +267,76 @@ test('publication fallback does not duplicate reviews already prepared by Agent 
     const status=await call('readWorkspace')
     assert.deepEqual(status.reviews.filter(item=>item.profile!=='clarity').map(item=>item.reviewId),prepared.requests.map(item=>item.reviewId))
   }finally{await f.close()}
+})
+
+
+test('equivalent evidence cannot erase admitted review coverage on scheduler restore', async t => {
+  const ordinary = policy('auto'), each = policy('every-publication'), zero = {...ordinary, autoMergeWindowMs: 0}
+  for (const managed of [false, true]) await t.test(managed ? 'managed' : 'native', async () => {
+    const f = await fixture()
+    const project = f.server.project
+    const api = () => createCompanionReviews({project, stateRoot: f.options.stateRoot, threadId, managedExecution: managed})
+    const policyRoot = join(designProjectRecordsRoot(f.options.projectRoot), 'reviews')
+    const save = async id => api().publishedRevision((await project.savePanel({
+      skill: 'smart_questions', state: state('equivalent'), eventId: 'policy-coverage-' + id,
+    })).commit)
+    const results = []
+    try {
+      const first = await save('first')
+      if (managed) {
+        const reviews = api()
+        const request = await reviews.claimManagedReview({profile:'alignment', ownerId:'prior', revision:first})
+        await reviews.finishManagedReview({reviewId: request.reviewId, ownerId:'prior', attemptId: request.execution.attemptId,
+          result:{schemaVersion:1, questions:[]}})
+      } else await api().preparePublicationReviews({revision:first})
+      for (const [admitted, current, legacy] of [
+        [ordinary,ordinary], [each,ordinary], [zero,ordinary], [ordinary,each], [zero,each], [ordinary,ordinary,true],
+      ]) {
+        const revision = await save(results.length)
+        assert.notEqual(revision.checkpoint, first.checkpoint)
+        assert.equal(await project.store.sameDesignEvidenceAt(first.checkpoint, revision.checkpoint), true)
+        await api().publicationQueue(queue => {
+          queue.configure(admitted)
+          queue.publish({checkpoint: revision.checkpoint, revision, context:'',
+            exactPublication: !managed || admitted === each,
+            ...(managed ? {profiles:['alignment']} : {}),
+            ...(admitted !== each ? {dispatchSource:'automatic-publication'} : managed ? {dispatchSource:'explicit-publication'} : {})}, 0)
+        })
+        if (legacy) {
+          const registry = join(f.options.stateRoot, project.project.metadata.id, `reviews-${managed ? 'managed' : threadId}.json`)
+          const state = JSON.parse(await readFile(registry, 'utf8'))
+          delete state.publicationQueue.pending[0].reuseUnchanged
+          await writeFile(registry, JSON.stringify(state))
+        }
+        await writeDesignReviewPolicy(policyRoot, current, f.options.projectRoot)
+        const reviews = api(), observed = Promise.withResolvers()
+        const options = {project, getPolicy:async () => current, onError: observed.reject}
+        const scheduler = managed ? createManagedReviewScheduler({...options,
+          reviews:{...reviews, claimManagedReview:async input => {
+            const request = await reviews.claimManagedReview(input)
+            observed.resolve(request ? [request] : [])
+            return request
+          }},
+          execute:async () => ({result:{schemaVersion:1, questions:[]}}),
+        }) : createNativeReviewScheduler({...options,
+          reviews:{...reviews, preparePublicationReviews:async target => {
+            const prepared = await reviews.preparePublicationReviews(target)
+            observed.resolve(prepared.requests.filter(item => item.dispatch))
+            return prepared
+          }},
+          getConnectionPath:() => f.server.connectionPath,
+          connection:{sendEvent:async () => ({accepted:true})},
+        })
+        try {
+          await scheduler.resumePending()
+          const dispatched = await observed.promise
+          results.push(dispatched.length)
+          for (const row of dispatched) assert.equal((await reviews.readReview({reviewId:row.reviewId})).revision.checkpoint, revision.checkpoint)
+          if (managed) await until(() => reviews.publicationQueue((_queue, state) => !state.activePublication), 30000)
+        } finally { await scheduler.close() }
+      }
+      const all = managed ? 1 : 3
+      assert.deepEqual(results, [0, all, all, all, all, all])
+    } finally { await f.close() }
+  })
 })

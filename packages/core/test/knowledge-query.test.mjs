@@ -39,6 +39,58 @@ test('native child reads only its real ancestor project and exact graph revision
   assert.deepEqual(reads[0], { offset: 20, entityIds: ['a'], relationIds: [], projectId, revision: 'rev:7', limit: 30 })
   assert.equal(result.page.nextOffset, null)
 })
+test('DSH pages the final JSON with one cursor for both lists, even across skewed Unicode rows', async () => {
+  const pins = { project: projectId, checkpoint: 'c', revision: 'rev:7', sourceCheckpoint: 's', sourceEquivalence: 'unchanged' }
+  const rows = (count, text) => Array.from({ length: count }, (_, id) => ({ id: String(id), text }))
+  const entities = rows(22, '短文🌱"\n'.repeat(560)), relations = rows(6, 'linked'.repeat(900))
+  const snapshot = { revision: pins.revision, entities, relations }
+  let tool
+  const calls = []
+  registerKnowledgeQueryTool({ tools: { register: definition => { tool = definition } } }, {
+    queryStoredKnowledge: async (_, args) => {
+      calls.push(args.offset)
+      return { ...pins, ...queryKnowledgeSnapshot(snapshot, args) }
+    },
+  })
+  const received = { entities: [], relations: [] }
+  let offset = 0
+  while (offset !== null) {
+    const args = { ...pins, limit: 12, offset }
+    const { content } = await tool.execute(args, { agent: {} })
+    assert.ok(Math.ceil(content.length / 4) + 4 <= 12500, 'fits the default DSH single-text budget')
+    const result = JSON.parse(content)
+    for (const [key, value] of Object.entries(pins)) assert.equal(result[key], value)
+    assert.equal(result.page.offset, offset)
+    assert.equal(result.page.totalEntities, entities.length)
+    assert.equal(result.page.totalRelations, relations.length)
+    const end = offset + Math.max(result.entities.length, result.relations.length)
+    assert.ok(end > offset)
+    assert.equal(result.page.nextOffset, end < entities.length ? end : null)
+    for (const key of Object.keys(received)) received[key].push(...result[key])
+    offset = result.page.nextOffset
+  }
+  assert.deepEqual(received, { entities, relations })
+  assert.ok(calls[1] < relations.length, 'the first continuation still has both lists')
+  assert.ok(calls.some(offset => offset > relations.length), 'the last continuation only has entities')
+})
+
+test('DSH retains a single oversized position for native spill and advances on a relation-only page', async () => {
+  const relations = [{ id: 'a', text: '界'.repeat(60_000) }, { id: 'b' }]
+  const result = { entities: [], relations, page: { offset: 8, nextOffset: null, totalEntities: 0, totalRelations: 10 } }
+  let tool
+  registerKnowledgeQueryTool({ tools: { register: definition => { tool = definition } } }, {
+    queryStoredKnowledge: async () => result,
+  })
+  const read = async () => JSON.parse((await tool.execute({}, { agent: {} })).content)
+  const first = await read()
+  assert.equal(first.page.nextOffset, 9)
+  assert.deepEqual(first.relations, [relations[0]])
+  assert.equal(result.page.nextOffset, null)
+  result.relations = [relations[1]]
+  result.page.offset = 9
+  assert.deepEqual(await read(), result)
+})
+
 test('ordinary query defaults page independently of review capture and preserve every record through continuation', async () => {
   const f = fixture()
   f.receiver.advisoryKnowledgeLimit = 256

@@ -1,5 +1,5 @@
 /** Service-owned review execution; no main-conversation tool calls. */
-import { normalizeReviewInvestigationFocus, sameReviewInvestigationFocus } from './reviews.mjs'
+import { normalizeReviewInvestigationFocus, sameReviewInvestigationFocus, takeReviewPublication } from './reviews.mjs'
 import { randomUUID } from 'node:crypto'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -115,7 +115,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
     const target=manual(state.activePublication) ? state.activePublication
       : explicit??state.activePublication??state.manualPublications?.[0]??state.agentPublications?.[0]
     return {target,size:queue.size+(state.activePublication?1:0)+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),
-      delay:target?0:queue.delay(Date.now())}
+      delay:target?0:queue.delay(Date.now()),lastReviewAt:queue.feedbackAnchorAt}
   }
   async function drain() {
     if(closed||draining)return
@@ -127,7 +127,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
     const epoch=generation
     try {
       const next=await reduceQueue(pending)
-      if(next.size)feedback=await readFeedback({manual:manual(next.target),policy:await getPolicy()})
+      if(next.size)feedback=await readFeedback({manual:manual(next.target),policy:await getPolicy(),lastReviewAt:next.lastReviewAt})
       if(!feedback?.waitForChange && !(feedback?.notBefore>Date.now()) && !next.delay) {
         target=await reduceQueue((queue,state)=>{
           const explicit=manual(state.activePublication)?-1:(state.manualPublications??[]).findIndex(manual)
@@ -137,7 +137,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
             // finite child ends. Preserve that pass in the existing pending list.
             if(state.activePublication){state.agentPublications??=[];state.agentPublications.unshift(state.activePublication)}
             next=state.manualPublications.splice(explicit,1)[0]
-          } else next=state.activePublication??state.manualPublications?.shift()??state.agentPublications?.shift()??queue.take(Date.now())
+          } else next=state.activePublication??state.manualPublications?.shift()??state.agentPublications?.shift()??takeReviewPublication(queue)
           if(next)state.activePublication={...next,remainingProfiles:next.remainingProfiles??next.profiles??['grounding','reflection','alignment']}
           return next ? state.activePublication : undefined
         })
@@ -156,7 +156,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
           if(skipGra||!target.remainingProfiles.includes(profile))continue
           if(replaceableScope(target) && await reduceQueue((_queue,state)=>(state.agentPublications??[]).some(item=>
             item.dispatchSource==='agent-initiative' && item.checkpoint===target.checkpoint && !sameReviewInvestigationFocus(item.investigationFocus,target.investigationFocus))))break
-          feedback=await readFeedback({manual:manual(target),policy})
+          feedback=await readFeedback({manual:manual(target),policy,lastReviewAt:await reduceQueue(queue=>queue.feedbackAnchorAt)})
           if(feedback.waitForChange||feedback.notBefore>Date.now()){skipGra=true;continue}
           // Persist dispatch admission before process launch. On restart,
           // resume only profiles that never entered an attempted dispatch.
@@ -171,7 +171,8 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         if(profile==='clarity')clarityPending=false
         const request=await reviews.claimManagedReview({profile,ownerId,userContext:target?.context??'',
           ...(profile==='clarity'?{}:{revision:target.revision,exactPublication:target.exactPublication,investigationFocus:target.investigationFocus,dispatchSource:target.dispatchSource,
-            ...(target.manualRequestId?{manualRequestId:target.manualRequestId}:{})})})
+            ...(target.manualRequestId ? {manualRequestId:target.manualRequestId}
+              : target.dispatchSource==='agent-initiative' ? {} : {reuseUnchanged:target.reuseUnchanged===true})})})
         if(!request){
           if(profile!=='clarity')await reduceQueue((_queue,state)=>{if(state.activePublication)delete state.activePublication.runningProfile})
           continue
@@ -197,7 +198,20 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       } finally {draining=false}
     }
   }
-  function schedule(delay=debounceMs){clearTimeout(timer);timer=setTimeout(()=>void drain().catch(onError),delay);timer.unref?.()}
+  function schedule(delay=debounceMs){clearTimeout(timer);timer=setTimeout(()=>void drain().catch(onError),Math.min(2_147_483_647,Math.max(0,delay)));timer.unref?.()}
+  async function schedulePending() {
+    clearTimeout(timer)
+    const next=await reduceQueue(pending)
+    if(closed || !await writable() || !next.size&&!clarityPending)return
+    let feedback
+    try {if(next.size)feedback=await getFeedback({manual:manual(next.target),policy:await getPolicy(),lastReviewAt:next.lastReviewAt})}
+    catch(error){onError(error);return}
+    if(manual(next.target) || clarityPending) {
+      // Main assessment is independent of GRA admission. A held GRA target
+      // stays untouched while this ordinary assessment runs once.
+      schedule(feedback?.waitForChange?0:next.delay)
+    } else if(!feedback?.waitForChange)schedule(Math.max(next.delay,(feedback?.notBefore??0)-Date.now(),0))
+  }
   const api = {
     notify(userContext='',suppliedWorkspace) {
       const next=notifyTail.then(async()=>{
@@ -219,7 +233,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
       clarityPending=true
       if(closed)return
       // New publications never abort the finite active evaluator.
-      if(admitted||policy.mode==='off'||policy.mode==='continuous')schedule(policy.mode==='auto'?policy.autoMergeWindowMs:0)
+      if(admitted||policy.mode==='off'||policy.mode==='continuous')await schedulePending()
       })
       notifyTail=next.catch(()=>{})
       return next
@@ -234,8 +248,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         if(policy.mode==='off')state.agentPublications=[]
         return pending(queue,state)
       })
-      if(policy.mode==='off'){clearTimeout(timer);if(clarityPending||next.size)schedule(0)}
-      else if(next.size)schedule(next.delay)
+      await schedulePending()
     },
     async resumePending() {
       const policy=await getPolicy()
@@ -247,7 +260,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         if(policy.mode==='off')state.agentPublications=[]
         return {size:queue.size+(state.activePublication?1:0)+(state.manualPublications?.length??0)+(state.agentPublications?.length??0),delay:state.activePublication||state.manualPublications?.length||state.agentPublications?.length?0:queue.delay(Date.now())}
       })
-      if(next.size&&!closed){clarityPending=true;schedule(next.delay)}
+      if(next.size&&!closed){clarityPending=true;await schedulePending()}
     },
     // Ordinary input/disposition recovery must not manufacture a clarity job.
     async resumeAutomatic() { return api.configure() },
@@ -279,7 +292,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         state.agentPublications.push({checkpoint:revision.checkpoint,revision,context:userContext.slice(0,8192),exactPublication:true,dispatchSource:'agent-initiative',profiles:due,...(investigationFocus?{investigationFocus}:{})})
         return true
       }) : false
-      if(due.length||clarityPending)schedule(0)
+      if(due.length||clarityPending)await schedulePending()
       return {dispatchOwner:'companion',outcome:admitted?'accepted':'noop',requests:[],instruction:'The service owns review execution. Continue the foreground task; do not spawn or wait for native reviewers.'}
     },
     async requestManual({requestId,profiles=['grounding','reflection','alignment'],userContext='',periodic=false,investigationFocus}) {
@@ -307,7 +320,7 @@ export function createManagedReviewScheduler({reviews,project,knowledge,execute,
         state.manualPublications.push({checkpoint:revision.checkpoint,revision,context:userContext.slice(0,8192),exactPublication:true,manualRequestId:requestId,profiles,...(investigationFocus?{investigationFocus}:{}),...(periodic?{periodic:true}:{})})
         return false
       })
-      schedule(0)
+      if(periodic)await schedulePending();else schedule(0)
       return {dispatchOwner:'companion',outcome:joined?'noop':'accepted',reason:joined?'already-active':'manual-recheck-queued',target:{checkpoint:revision.checkpoint},requests:[]}
     },
     async close() {

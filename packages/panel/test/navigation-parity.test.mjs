@@ -4,9 +4,10 @@ import { JSDOM } from 'jsdom'
 
 test('artifact navigation starts with whole-workspace map and preserves manual detail across hydration', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/' })
-  const keys = ['window', 'document', 'HTMLElement', 'Element', 'DOMParser', 'getComputedStyle', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
+  const keys = ['window', 'document', 'HTMLElement', 'HTMLFormElement', 'HTMLSelectElement', 'DocumentFragment', 'Node', 'Element', 'DOMParser', 'getComputedStyle', 'ResizeObserver', 'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
   const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
-  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, Element: dom.window.Element, DOMParser: dom.window.DOMParser, getComputedStyle: dom.window.getComputedStyle, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout, IS_REACT_ACT_ENVIRONMENT: true })
+  Object.assign(globalThis, { window: dom.window, document: dom.window.document, HTMLElement: dom.window.HTMLElement, HTMLFormElement: dom.window.HTMLFormElement, HTMLSelectElement: dom.window.HTMLSelectElement, DocumentFragment: dom.window.DocumentFragment, Node: dom.window.Node, Element: dom.window.Element, DOMParser: dom.window.DOMParser, getComputedStyle: dom.window.getComputedStyle, ResizeObserver: class { observe() {} unobserve() {} disconnect() {} }, requestAnimationFrame: callback => setTimeout(callback, 0), cancelAnimationFrame: clearTimeout, IS_REACT_ACT_ENVIRONMENT: true })
   const { default: React, act } = await import('react'); globalThis.React = React
   const { createRoot } = await import('react-dom/client')
   const { NavigationWorkspace } = await import('../src/navigation-workspace.tsx')
@@ -14,7 +15,7 @@ test('artifact navigation starts with whole-workspace map and preserves manual d
   let data = { pages: {}, links: {}, groups: {}, entries: ['a'] }, writes = 0, editable = true
   const readArtifact = async path => ({ found: true, content: '<h1>' + path + '</h1>' })
   const root = createRoot(document.getElementById('root'))
-  const show = () => root.render(React.createElement(NavigationWorkspace, { node: { id: 'pages', component: 'navigation_workspace', navigation_map: binding }, manifest: { sections: ['pages', 'links', 'groups'].map(id => ({ id, title: id })) }, data, options: { skill: 'pages', editable, onPanelUpdate: () => writes++, readArtifact }, render: (section, id) => React.createElement('output', { 'data-selection': true }, section + ':' + id) }))
+  const show = () => root.render(React.createElement(NavigationWorkspace, { node: { id: 'pages', component: 'navigation_workspace', navigation_map: binding }, manifest: { fields: [], sections: ['pages', 'links', 'groups'].map(id => ({ id, title: id })) }, data, options: { skill: 'pages', editable, onPanelUpdate: () => writes++, readArtifact }, render: (section, id) => React.createElement('output', { 'data-selection': true }, section + ':' + id) }))
   const click = async selector => act(async () => document.querySelector(selector).click())
   try {
     await act(async () => show())
@@ -23,7 +24,7 @@ test('artifact navigation starts with whole-workspace map and preserves manual d
     await act(async () => show())
     assert.ok(document.querySelector('.dsh-workspace-cover-surface .dsh-navigation-map'))
     assert.ok(document.querySelector('.dsh-workspace-cover-base').hasAttribute('inert'))
-    assert.ok(!document.querySelector('.dsh-navigation-inspector'))
+    assert.ok(document.querySelector('.dsh-navigation-inspector')?.hidden)
     const mapElement = document.querySelector('.dsh-navigation-map')
     await click('.dsh-workspace-cover-return')
     await act(async () => [...document.querySelectorAll('.dsh-panel-workspace-tree-item')].find(el => el.getAttribute('aria-label') === 'Beta').click())
@@ -35,8 +36,11 @@ test('artifact navigation starts with whole-workspace map and preserves manual d
     await act(async () => show())
     assert.equal(document.querySelector('.dsh-workspace-cover-surface').style.visibility, 'hidden', 'hydration does not reopen map')
     assert.equal(document.querySelector('.dsh-navigation-preview iframe').title, 'Beta hydrated')
+    assert.equal(document.querySelector('.dsh-navigation-entry'), null)
+    await click('.yg-page-tools button:not([role="combobox"])[aria-expanded="false"]')
     assert.equal(document.querySelector('.dsh-navigation-entry').disabled, false)
     await act(async () => [...document.querySelectorAll('.dsh-panel-workspace-tree-item')].find(el => el.getAttribute('aria-label') === 'Alpha').click())
+    await click('.yg-page-tools button:not([role="combobox"])[aria-expanded="false"]')
     assert.equal(document.querySelector('.dsh-navigation-entry').disabled, true, 'last entry stays protected')
     editable = false; await act(async () => show())
     assert.equal(document.querySelector('.dsh-navigation-entry').disabled, true)

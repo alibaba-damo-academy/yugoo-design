@@ -46,6 +46,8 @@ export interface DesignProjectPortStatus {
 /** Bounded load snapshot of one project at its authoritative checkpoint. */
 export interface DesignProjectSnapshot {
   readonly checkpoint: string
+  /** Full project evidence at this commit, excluding only auxiliary and derived records. */
+  readonly evidenceRevision?: string
   readonly bundleStates: Readonly<Record<string, unknown>>
 }
 
@@ -106,8 +108,12 @@ export interface DesignProjectCommandResult {
   readonly kind: 'success' | 'error'
   readonly text: string
   readonly sourceRevision?: number
+  /** Present when new succeeded but the requested Kit could not be activated. */
+  readonly createdProjectId?: string
   /** Host-neutral user prompt that enters the selected project in conversation. */
   readonly conversationPrompt?: string
+  /** A project entry can also carry a task, as in migration or reconstruction. */
+  readonly projectEntrySelection?: 'changed' | 'unchanged'
 }
 
 /** Recognized `/yugoo` subcommands. */
@@ -118,6 +124,7 @@ const VERBS: readonly string[] = ['new', 'open', 'migrate', 'reconstruct', 'list
 /** One parsed subcommand invocation. */
 export interface DesignProjectInvocation {
   readonly verb: DesignProjectVerb
+  readonly kit?: string
   readonly argument?: string
 }
 
@@ -164,7 +171,7 @@ export async function runDesignProjectCommand(
 ): Promise<DesignProjectCommandResult> {
   switch (invocation.verb) {
     case 'help': return helpResult(ctx)
-    case 'new': return runNew(invocation.argument, ctx)
+    case 'new': return runNew(invocation.argument, ctx, invocation.kit)
     case 'open': return runOpen(invocation.argument, ctx)
     case 'migrate': return runMigrate(invocation.argument, ctx)
     case 'reconstruct': return runReconstruct(invocation.argument, ctx)
@@ -219,7 +226,7 @@ async function runReconstruct(reference: string | undefined, ctx: DesignProjectC
       '材料源保持只读，不整仓复制、镜像或建立额外索引；选定视觉素材的原样复用按上面的素材准备规则处理。Producer 与 Worker 自行读取相关证据，不由主 Agent 搬运整份文件内容。',
       '先对材料做一次有边界的证据扫描，根据实际产品形态自行选择并调用 select_design_mindset 激活最合适的 Kit；只有多个 Kit 同样合理且证据不足时才询问用户。不要让 Host 建立中央源码解析器。',
       '激活 Mindset 后，按上述整体认识与反证核对选择相关 Bundle，不得无脑运行整个 Kit。只执行有材料证据、对产品设计重建必要且有意义的 Bundle；说明跳过原因和检查局限，不把未检查或无法读取说成不存在。按证据依赖组织必要的执行顺序。',
-      '这是用户明确要求的完整但证据驱动的 reconstruction。对选中的每个 Bundle，在 brief 中原样带上上述 source root，设置 reconstruct=true，并把同一路径原样传给 reconstruction_source_root；仍使用原有 Schema、validator、文件所有权与发布流程。区分 observed、inferred 与 unknown，尚未确定的设计问题留到重建结束后统一交给用户审阅，不为补齐未知强行暂停提问。',
+      '这是用户明确要求的完整但证据驱动的 reconstruction。对选中的每个 Bundle，设置 reconstruct=true，将上述路径原样传给 reconstruction_source_root。宿主向执行者和文件 Worker 提供核验后的根路径，supplement.evidence 只需补充重建范围、分工和相对路径等证据。仍使用原有 Schema、validator、文件所有权与发布流程。区分 observed、inferred 与 unknown，尚未确定的设计问题留到重建结束后统一交给用户审阅，不为补齐未知强行暂停提问。',
       '完成后分别报告已重建维度、实际核验范围、尚存偏差与未检查项，以及跳过的维度。不要把格式校验通过等同于忠实还原，也不要创建新的 reconstruction Bundle、Schema、状态机或源码镜像。',
     ].join('\n'),
   }
@@ -251,9 +258,21 @@ async function helpResult(ctx: DesignProjectCommandContext): Promise<DesignProje
   return { kind: 'success', text: `${current}\n\n${HELP_TEXT}` }
 }
 
-async function runNew(name: string | undefined, ctx: DesignProjectCommandContext): Promise<DesignProjectCommandResult> {
+async function runNew(name: string | undefined, ctx: DesignProjectCommandContext, kit?: string): Promise<DesignProjectCommandResult> {
   if (name === undefined || name === '') return { kind: 'error', text: '用法: /yugoo new <name>' }
-  return select(await ctx.projects.create(name), '已创建', ctx)
+  const record = await ctx.projects.create(name)
+  const created = await select(record, '已创建', ctx)
+  if (!kit) return created
+  try {
+    const changed = await ctx.conversation.changeMindset(record.projectId, kit)
+    const text = created.text + '\n' + `已选择设计套件 "${changed.kit}@${changed.version}"。`
+    return { kind: 'success', text, sourceRevision: changed.sourceRevision,
+      conversationPrompt: projectEntryPrompt(text), projectEntrySelection: 'changed' }
+  } catch (error) {
+    // The registry already owns the project. A failed selection must not retry creation.
+    return { kind: 'error', createdProjectId: record.projectId, sourceRevision: created.sourceRevision,
+      text: error instanceof Error ? error.message : String(error) }
+  }
 }
 
 async function runOpen(reference: string | undefined, ctx: DesignProjectCommandContext): Promise<DesignProjectCommandResult> {
@@ -263,7 +282,7 @@ async function runOpen(reference: string | undefined, ctx: DesignProjectCommandC
   if (current?.projectId === record.projectId) {
     const snapshot = await ctx.projects.snapshot(record.projectId)
     const text = `设计项目 "${record.name}" (${record.projectId}) 已是当前选择。root: ${record.root}\n最近 checkpoint: ${snapshot.checkpoint}`
-    return { kind: 'success', text, conversationPrompt: projectEntryPrompt(text) }
+    return { kind: 'success', text, conversationPrompt: projectEntryPrompt(text), projectEntrySelection: 'unchanged' }
   }
   return select(record, '已打开', ctx)
 }
@@ -281,6 +300,7 @@ async function select(
     kind: 'success',
     text: `${verb}设计项目 "${record.name}" (${record.projectId})。root: ${record.root}\n最近 checkpoint: ${snapshot.checkpoint}${kitLine}${warning}`,
     sourceRevision: selected.revision,
+    projectEntrySelection: 'changed',
     conversationPrompt: projectEntryPrompt(
       `${verb}设计项目 "${record.name}" (${record.projectId})。root: ${record.root}\n最近 checkpoint: ${snapshot.checkpoint}${kitLine}${warning}`,
     ),
@@ -381,6 +401,7 @@ function projectEntryPrompt(commandResult: string): string {
     commandResult,
     '',
     '请确认 Yugoo Design 已正确载入并已进入当前 Design Project，用简短消息说明项目名称、根目录和已激活的 Kit（如有）。',
-    '如果尚未激活 Kit，请简要列出当前可用的 Kits（面向用户的名称、内部 id 和一句话用途），并使用直接的操作引导：你可以直接描述设计需求，我会在识别到设计意图时自动匹配并激活合适的 Kit。你也可以手动输入 /yugoo kit <kit> 激活设计 Kit。普通闲聊或非设计任务不要触发 Kit。在提供 Design Studio 的图形宿主中，也可提示用户前往 Studio 查看 Kit 及其挂载的 Bundles，但不要在不支持 Studio 的宿主中虚构入口。',
+    '用户指定了 Kit 时，按目录名称或显示标题精确匹配。用户明确给了备选时，在首次选型调用中按顺序一并提交。没有可用的指定项时说明缺少哪个 Kit，保持当前选择，并停止相关设计工作。',
+    '未指定 Kit 时，有设计意图才自动匹配并激活合适的 Kit。仅进入项目时可简要介绍可用 Kit 的名称、id、用途及 /yugoo kit <kit>。支持 Studio 的宿主可引导用户查看 Kit 及其挂载的 Bundles。',
   ].join('\n')
 }

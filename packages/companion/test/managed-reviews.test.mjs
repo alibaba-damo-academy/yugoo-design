@@ -8,7 +8,7 @@ import {createCompanionReviews} from '../src/reviews.mjs'
 import {reviewSnapshot,createManagedReviewScheduler} from '../src/managed-reviews.mjs'
 import {callCompanion} from '../src/connection-file.mjs'
 import {fork} from 'node:child_process'
-import {GitVersioning} from '../../core/lib/index.js'
+import {GitVersioning,designProjectRecordsRoot,writeDesignReviewPolicy} from '../../core/lib/index.js'
 const alignment={schemaVersion:1,questions:[]}
 const api=(f,id=threadId)=>createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId:id,managedExecution:true})
 const identity=r=>({reviewId:r.reviewId,ownerId:r.execution.ownerId,attemptId:r.execution.attemptId})
@@ -391,4 +391,36 @@ test('review correction: retained explicit queue work does not supersede an Agen
    ['grounding','agent-initiative'],['alignment','agent-initiative'],['reflection','explicit-publication']])
   assert.deepEqual(errors,[])
  }finally{release();await scheduler?.close();await f.close()}
+})
+
+
+for (const origin of ['queued', 'current']) test(`managed publication reuse (${origin}) requires the current method, depth and task input as well as the design evidence`, async () => {
+  const f = await fixture()
+  try {
+    const reviews = api(f), project = f.server.project
+    const policyRoot = join(designProjectRecordsRoot(f.options.projectRoot),'reviews')
+    const results = []
+    let original
+    for (const [depth, userContext] of [
+      ['standard','first'], ['standard','first'], ['thorough','first'], ['thorough','second'],
+      ['thorough','second'], ['standard','first'],
+    ]) {
+      await writeDesignReviewPolicy(policyRoot,{mode:'auto',autoMergeWindowMs:30000,depth},f.options.projectRoot)
+      const saved = await project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'identity-' + results.length})
+      const revision = await reviews.publishedRevision(saved.commit)
+      original ??= saved.commit
+      assert.equal(await project.store.sameDesignEvidenceAt(original,saved.commit),true)
+      const target = {profile:'alignment',ownerId:'owner',userContext,
+        ...(origin==='queued' ? {dispatchSource:'automatic-publication',exactPublication:false,reuseUnchanged:true,revision} : {})}
+      const request = await reviews.claimManagedReview(target)
+      results.push(!!request)
+      if (request) {
+        assert.equal(request.revision.checkpoint, saved.commit)
+        assert.equal(request.depth, depth)
+        await reviews.finishManagedReview({...identity(request),result:alignment})
+      }
+      assert.equal(await reviews.claimManagedReview(target),null,'a replay never duplicates the same published request')
+    }
+    assert.deepEqual(results,[true,false,true,true,false,true])
+  } finally { await f.close() }
 })

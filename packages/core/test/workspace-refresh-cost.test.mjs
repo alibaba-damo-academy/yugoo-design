@@ -65,9 +65,9 @@ test('a selected project with unavailable Kit source replaces the previous Panel
     projects: registry, hostInstanceId: 'source-recovery-test',
     bindings: new ConversationDesignBindingStore({ root: join(root, 'bindings') }),
     workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap(), workspaceContentEpochs: new WeakMap(), projectContentEpochs: new Map(),
-    selectedAgents: new Set(), selectedAgentRefs: new WeakMap(), workspaceChangeListeners: new Set(),
+    selectedAgents: new Set(), selectedAgentRefs: new WeakMap(), workspaceChangeListeners: new Set(), foregroundObservations: new WeakMap(),
     conversationMutations: new WeakMap(), journalMutations: new Map(),
     projectMutationScope: new AsyncLocalStorage(), projectMutations: new Map(),
     journals: new DesignJournalRegistry(state => join(state, 'journal')),
@@ -108,6 +108,16 @@ test('a selected project with unavailable Kit source replaces the previous Panel
   const changed = await remote.pollWorkspace(agent, previous.revision, signal)
   assert.equal(changed.unchanged, false)
   assert.equal(design.projectKits.has(missing.root), false, 'unavailable current definitions cannot reuse a previously cached Kit')
+  // Journal history and pinned blob observations belong to the selected
+  // project, including when its current authoring files need repair.
+  const history = await design.readDesignJournal(agent)
+  assert.equal(history.revision, changed.workspace.journalRevision)
+  const checkpoint = await new GitVersioning(spawn, missing.root).head(signal)
+  const observations = await design.reusableAdvisoryEvidence(agent, checkpoint, signal,
+    { profile: 'grounding', depth: 'standard', paths: [] })
+  assert.deepEqual(observations.reads, [])
+  await design.automaticReviewFeedback(agent, { policy: { mode: 'off' }, maxSuggestions: 3, now: Date.now() })
+  await assert.rejects(design.projectForAgent(agent, signal), /original Kit source unavailable/)
   for (const observed of [changed.workspace, await (async () => {
     design.activeWorkspaces = new WeakMap()
     return remote.readWorkspace(agent, signal)
@@ -143,11 +153,11 @@ test('unchanged panel reads share one bounded HEAD probe; edits and external com
   const design = Object.create(DesignService.prototype)
   Object.assign(design, {
     projects: registry, workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 }, values: {} }]]),
     workspaceContentEpochs: new WeakMap([[agent, 0]]), projectContentEpochs: new Map(), contentPanelGuards: new Map(),
     selectedAgents: new Set(), selectedAgentRefs: new WeakMap(),
-    journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
+    conversationMutations: new WeakMap(), journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
     resolveKit: () => kit, resolveProjectKit: () => kit, latestKit: () => kit, spawnAdapter: () => spawn, executionAttemptsFor: () => [],
   })
   design.readClarityAuthority = async id => {
@@ -296,11 +306,11 @@ test('workspace projects only real edit gates with the exact owner and invalidat
   const design = Object.create(DesignService.prototype)
   Object.assign(design, {
     projects: registry, workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 }, values: {} }]]),
     workspaceContentEpochs: new WeakMap([[agent, 0]]), projectContentEpochs: new Map(), contentPanelGuards: new Map(),
     selectedAgents: new Set(), selectedAgentRefs: new WeakMap(),
-    journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
+    conversationMutations: new WeakMap(), journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
     resolveKit: () => kit, resolveProjectKit: () => kit, latestKit: () => kit, spawnAdapter: () => spawn,
     executionAttemptsFor: () => [], readClarityAuthority: async () => undefined,
   })

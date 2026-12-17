@@ -11,7 +11,7 @@ const { DesignJournalStorage } = await import('../src/design-journal-storage.ts'
 const { parseDesignAdvisory } = await import('../src/design-advisory.ts')
 const { officialAdvisoryProfile, OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_ALIGNMENT_PROFILE } = await import('../src/official-advisory-profiles.ts')
 const item = {id:'i1',title:'missing permission',detail:'source A lacks permission',references:['a#/permission']}
-const advisory = {schemaVersion:1,id:'a1',profile:'design.grounding',items:[item]}
+const advisory = {schemaVersion:1,id:'a1',profile:'design.grounding',attention:'human-review',items:[item]}
 
 function memoryEntry(index, references = [`design_files/example/state.json#/decision-${index}`]) {
   return {
@@ -27,6 +27,72 @@ function memoryEntry(index, references = [`design_files/example/state.json#/deci
     executionStatus: 'completed',
   }
 }
+
+function historyRows(text) {
+  const [, data, guidance] = text.split('\n')
+  const rows = JSON.parse(data)
+  const prefix = 'Shared input pins applying to every record above: '
+  if (guidance?.startsWith(prefix)) {
+    const suffix = JSON.parse(guidance.slice(prefix.length))
+    for (const row of rows) row.inputs = [...row.inputs, ...suffix].sort((a, b) => a.source < b.source ? -1 : a.source > b.source ? 1 : 0)
+  }
+  return rows
+}
+
+test('shared history pins reconstruct each selected record in order, including divergent revisions', () => {
+  const shared = [{ source: 'design-project', revision: 'p'.repeat(64) }, { source: 'kit', revision: 'web' }]
+  const entries = [1, 2, 3].map(i => {
+    const entry = memoryEntry(i)
+    return { ...entry, advisory: { ...entry.advisory, inputs: [shared[0], ...entry.advisory.inputs, shared[1]] } }
+  })
+  const memory = renderAdvisoryReviewMemory(entries)
+  const prefix = 'Shared input pins applying to every record above: '
+  const instruction = memory.split('\n')[2]
+  assert.ok(instruction.startsWith(prefix))
+  assert.deepEqual(JSON.parse(instruction.slice(prefix.length)), shared)
+  for (const [i, row] of historyRows(memory).entries()) {
+    assert.deepEqual(row.inputs, entries[i].advisory.inputs)
+    assert.equal(row.selection.reason, entries[i].selection.reason)
+  }
+  const changed = { ...entries[1].advisory, inputs: [...shared].reverse() }
+  assert.doesNotMatch(renderAdvisoryReviewMemory([{ ...entries[1], advisory: changed }, entries[0]]), /Shared input pins applying/)
+  const oversized = { ...entries[1].advisory, items: [{ ...item, references: ['x'.repeat(50_000)] }] }
+  assert.doesNotMatch(renderAdvisoryReviewMemory([entries[0], { ...entries[1], advisory: oversized }]), /Shared input pins applying/)
+})
+
+test('automatic review identifies only the pending card still offered for this profile', () => {
+  const profile = String(OFFICIAL_ALIGNMENT_PROFILE)
+  const pending = (id, role = profile) => {
+    const entry = memoryEntry(id)
+    return {advisory: {...entry.advisory, profile: role}, status: 'pending'}
+  }
+  const old = pending(1), current = pending(2), other = pending(3, String(OFFICIAL_GROUNDING_PROFILE))
+  const entries = [old, current, other]
+  const render = (rows, limit) => renderAdvisoryReviewMemory(rows, {profile, maxSuggestions: limit})
+  const markers = text => JSON.parse(text.split('\n')[1]).filter(r => r.currentPendingCard).map(r => r.id)
+  const text = render(entries, 2)
+  assert.deepEqual(markers(text), [current.advisory.id])
+  const rows = historyRows(text)
+  assert.deepEqual(rows.map(r => r.currentPendingCard), [false, true, undefined])
+  assert.deepEqual(rows.map(r => r.status), ['pending', 'pending', 'pending'])
+  assert.deepEqual(rows[0].items[0].references, old.advisory.items[0].references)
+  assert.match(text, /pending.*not a user decision/i)
+  assert.match(text, /false.*does not cover.*finding/)
+  assert.doesNotMatch(text, /deferral postpones|still-valid rejection|accepted suggestion is not/)
+  assert.match(text, /only finding repeats the same unresolved choice/)
+  assert.match(text, /correct an earlier mistake or raise a distinct decision/)
+  assert.deepEqual(markers(render(entries, 1)), [])
+  assert.equal(historyRows(render(entries, 1))[1].currentPendingCard, false)
+  assert.doesNotMatch(render(entries, 1), /only finding repeats the same unresolved choice/)
+  assert.deepEqual(markers(render([old, {...current, status: 'accepted'}], 5)), [])
+  assert.deepEqual(markers(renderAdvisoryReviewMemory(entries)), [])
+  assert.doesNotMatch(renderAdvisoryReviewMemory(entries), /currentPendingCard|only finding repeats/)
+  const oversized = pending(4)
+  oversized.advisory.items = [{...oversized.advisory.items[0], references: ['x'.repeat(50_000)]}]
+  const clipped = render([oversized], 5)
+  assert.deepEqual(markers(clipped), [])
+  assert.doesNotMatch(clipped, /only finding repeats the same unresolved choice/)
+})
 
 test('memory budget keeps the newest complete records and their current dispositions', () => {
   const entries = Array.from({ length: 64 }, (_, index) => memoryEntry(index,
@@ -92,7 +158,7 @@ test('review history preserves disposition locators without injecting past machi
   }))
   const before = structuredClone(entries)
   const memory = renderAdvisoryReviewMemory(entries)
-  const records = JSON.parse(memory.split('\n')[1])
+  const records = historyRows(memory)
   assert.deepEqual(records, entries.map(entry => ({
     id: entry.advisory.id, profile: entry.advisory.profile, status: entry.status,
     items: [{ id: item.id, title: item.title, references: item.references }],
@@ -108,6 +174,53 @@ test('review history preserves disposition locators without injecting past machi
     assert.match(prompt, /Respect a still-valid rejection or no-action reason/)
     assert.match(prompt, /recorded Agent choice, not necessarily a direct user statement/)
     assert.doesNotMatch(prompt, /Reuse valid existing advice|reuse the existing ID|Before treating old advice as coverage|Return no new findings when/)
+  }
+})
+
+test('the handling record owns disposition rules for both native and text review prompts', async () => {
+  const { analyzeDshDesignAdvisory } = await import('../src/dsh-advisory-runner.ts')
+  const records = [{ ...memoryEntry(7), status: 'deferred', selection: undefined }]
+  const empty = renderAdvisoryReviewMemory([])
+  const supplied = renderAdvisoryReviewMemory(records)
+  for (const [profile, key] of [[OFFICIAL_GROUNDING_PROFILE, 'inconsistencies'],
+    [OFFICIAL_REFLECTION_PROFILE, 'researchNeeds'], [OFFICIAL_ALIGNMENT_PROFILE, 'questions']]) {
+    const native = officialAdvisoryProfile(profile).prompt
+    for (const handlingMemory of [undefined, empty, supplied]) {
+      const check = text => {
+        assert.match(text, /Do not merge separate action receipts or authorize new writes/)
+        assert.doesNotMatch(text, /Reuse the supplied review disposition memory/)
+        if (handlingMemory === supplied) {
+          assert.equal(text.split(supplied).length, 2)
+          assert.equal(text.match(/deferral postpones/g)?.length, 1)
+          assert.match(text, /same proposed action and underlying decision/)
+          assert.match(text, /Omit that proposal even if unresolved.*empty array/)
+          assert.match(text, /Rejection is not proof of repair/)
+          assert.match(text, /accepted suggestion is not a fact until the owner files reflect it/)
+        } else {
+          assert.equal(text.split(empty).length, 2)
+          assert.doesNotMatch(text, /deferral postpones|currentPendingCard/)
+          assert.doesNotMatch(text, /Omit that proposal/)
+        }
+      }
+      check(native + '\n' + (handlingMemory ?? empty))
+      const checkpoint = 'a'.repeat(40)
+      const outcome = await analyzeDshDesignAdvisory({
+        profile, handlingMemory, parent: {}, provider: 'spawn', design: {},
+        input: { schemaVersion: 1, runId: 'run', resultId: 'result', facetRefs: ['smart_questions'],
+          pins: [{ source: 'design-commit', revision: checkpoint }] },
+        projectRoot: '/project', designFilesRoot: '/project/design_files', reviewCommit: checkpoint,
+        signal: new AbortController().signal, stillCurrent: () => true,
+      }, {
+        async start(_provider, request) {
+          check(request.prompt[0].text)
+          const bound = request.prepareEvidence({ manifest: { checkpoint, facetRefs: ['smart_questions'] } })
+          check(bound.prompt[0].text)
+          const structured = { schemaVersion: 1, [key]: [] }
+          return { id: 'child', result: Promise.resolve({ stopReason: 'completed', structured }), async dispose() {} }
+        },
+      })
+      assert.equal(outcome.status, 'produced')
+    }
   }
 })
 
@@ -163,6 +276,8 @@ test('review memory retains a persisted follow-up choice and its reason after re
       assert.doesNotMatch(prompt, new RegExp(accepted.acceptanceReceiptId), 'Review memory must not transport executable receipts')
     }
     const prompt = renderAdvisoryReviewMemory([])
+    assert.doesNotMatch(prompt, /\[\]|Item titles and references|respect a still-valid rejection/i,
+      'an empty journal has no records, item locators or previous rejection to interpret')
     assert.match(prompt, /source-backed correction/)
     assert.match(prompt, /Host-question\/research selection alone does not prove completion/)
   } finally { await rm(root, { recursive: true, force: true }) }
@@ -181,4 +296,128 @@ test('journal serializes duplicate publications and restores rejection memory af
     assert.equal((await journal.publish('conv',value('third'))).length,1)
     assert.equal((await journal.publish('conv',{...value('fourth'),items:[{...item,detail:'newly observed evidence'}]})).length,2)
   }finally{await rm(root,{recursive:true,force:true})}
+})
+
+
+// Systemic review: exercise the real publication/fold/currentness composition,
+// not a Set helper alone. No Host, model or project files are involved.
+async function systemicHistoryFixture() {
+  const { currentAdvisorySelection } = await import('../src/advisory-inbox-policy.ts')
+  const { deriveAdvisoryStaleness } = await import('../src/design-advisory-events.ts')
+  const root = await mkdtemp(join(tmpdir(), 'gra-systemic-history-'))
+  const storage = new DesignJournalStorage(root), journal = new DesignAdvisoryJournal(storage)
+  const conversation = 'systemic-history', kit = { name: 'sample', version: '1.0' }
+  await storage.append(conversation, { type: 'design/kit-selected', data: { kit: kit.name, version: kit.version, operation: 'activate' } })
+  let sequence = 0
+  return { storage, journal, conversation, async cleanup() { await rm(root, { recursive: true, force: true }) },
+    async finding(label, concern = 'permission', userContextSummary, currentBasis) {
+      const commit = (++sequence).toString(16).padStart(40, '0')
+      const change = await storage.append(conversation, { type: 'design/changed', data: {
+        kit: kit.name, version: kit.version, skill: 'rules', origin: 'agent', state: { label }, commit,
+      } })
+      const input = { schemaVersion: 1, runId: `systemic-${label}`, resultId: 'result', facetRefs: ['rules', 'flow'],
+        pins: [{ source: 'design-revision', revision: String(change.revision) },
+          { source: 'design-commit', revision: commit }, { source: `kit:${kit.name}`, revision: kit.version }],
+        ...(userContextSummary === undefined ? {} : { userContextSummary }) }
+      const profile = officialAdvisoryProfile(OFFICIAL_GROUNDING_PROFILE, input)
+      const output = profile.parseOutput({ schemaVersion: 1, inconsistencies: [{ id: concern,
+        title: `Restore ${concern} confirmation`, facets: ['rules/rules.json#/rule', 'flow/flow.json#/step'],
+        summary: `The flow bypasses the saved ${concern} confirmation.${currentBasis ? ` ${currentBasis}` : ''}`,
+        authoritativeReference: 'rules/rules.json#/rule/authority', correction: `Require ${concern} confirmation on that branch.`,
+        affectedFacets: ['flow'] }] })
+      return { input, advisory: profile.project(profile.parseInput(input), output), commit, designRevision: change.revision }
+    },
+    async finish(finding, attemptId) {
+      // Same settlement order as DshAdvisoryScheduler.runProfile: publish then
+      // record the produced result's itemCount, independently of publication.
+      await journal.publish(conversation, finding.advisory)
+      await journal.recordReviewCompletion(conversation, {
+        profile: finding.advisory.profile, designRevision: finding.designRevision, commit: finding.commit,
+        itemCount: finding.advisory.items.length, knowledgeUsed: false, fallbackReason: 'unavailable',
+        kit: kit.name, kitVersion: kit.version, vocabularyRevision: 'legacy-unavailable',
+        ...(attemptId === undefined ? {} : { attemptId }),
+      })
+      const read = await storage.read(conversation)
+      const current = currentAdvisorySelection(read.snapshot.advisories)
+      return { read, current, visible: current.filter(entry => !deriveAdvisoryStaleness(entry.advisory, {
+        designRevision: finding.designRevision, kit,
+      })) }
+    },
+  }
+}
+
+test('systemic history: an obsolete pending publication cannot hide a later independently rediscovered current finding', async t => {
+  const f = await systemicHistoryFixture(); t.after(() => f.cleanup())
+  const a = await f.finding('A'), first = await f.finish(a)
+  assert.deepEqual(first.visible.map(entry => entry.advisory.id), [a.advisory.id])
+  const b = await f.finding('B', 'return-reason'), second = await f.finish(b)
+  assert.deepEqual(second.current.map(entry => entry.advisory.id), [b.advisory.id])
+  assert.equal(second.read.snapshot.advisories.find(entry => entry.advisory.id === a.advisory.id).status, 'pending',
+    'the older publication is still marked pending even though selection no longer shows it')
+  const input = renderAdvisoryReviewMemory(second.read.snapshot.advisories, { profile: b.advisory.profile, maxSuggestions: 5 })
+  assert.deepEqual(historyRows(input).map(row => [row.id, row.currentPendingCard]),
+    [[a.advisory.id, false], [b.advisory.id, true]], 'the reviewer sees exactly which unresolved proposal is still offered')
+  const c = await f.finding('C'), third = await f.finish(c)
+  assert.deepEqual(c.advisory.items, a.advisory.items, 'the independent current finding has identical wording and source locators')
+  assert.deepEqual(c.advisory.actionSpec, a.advisory.actionSpec)
+  assert.equal(third.read.snapshot.reviewCompletions[0].itemCount, 1, 'the real completion records one produced finding')
+  t.diagnostic(JSON.stringify({ currentRevision: c.designRevision, produced: c.advisory.id,
+    published: third.read.snapshot.advisories.map(entry => entry.advisory.id),
+    selected: third.current.map(entry => entry.advisory.id), visible: third.visible.map(entry => entry.advisory.id),
+    completion: third.read.snapshot.reviewCompletions[0] }))
+  assert.deepEqual(third.visible.map(entry => entry.advisory.id), [c.advisory.id],
+    'a non-current historical pending row must not silently discard the new current finding')
+})
+
+test('systemic history: reconsideration preserves same-text fences and explains a new basis in existing finding fields', async t => {
+  for (const decision of ['deferred', 'rejected']) {
+    const f = await systemicHistoryFixture(); t.after(() => f.cleanup())
+    const a = await f.finding(`before-${decision}`); await f.finish(a)
+    await f.journal.decide(f.conversation, { advisoryId: a.advisory.id, decision })
+    const reconsideration = 'Please reconsider the saved permission-confirmation proposal now; I explicitly want to revisit it.'
+    const sameText = await f.finding(`same-text-${decision}`, 'permission', reconsideration)
+    assert.equal(sameText.input.userContextSummary, reconsideration)
+    assert.deepEqual(sameText.advisory.items, a.advisory.items)
+    const suppressed = await f.finish(sameText, `same-text-reconsider-${decision}`)
+    assert.deepEqual(suppressed.read.snapshot.advisories.map(entry => entry.advisory.id), [a.advisory.id],
+      'new user-context and manual identities alone do not explain why an unchanged rejected or deferred finding should reappear')
+    const basis = 'The current user explicitly requested reconsideration; the cited rules and flow still exhibit this conflict, so this review revisits the proposal without claiming it was repaired.'
+    const c = await f.finding(`explained-${decision}`, 'permission', reconsideration, basis)
+    assert.match(c.advisory.items[0].detail, /current user explicitly requested reconsideration/,
+      'the existing official finding fields carry the concrete new basis')
+    assert.deepEqual(c.advisory.items[0].references, a.advisory.items[0].references)
+    const result = await f.finish(c, `explained-reconsider-${decision}`)
+    assert.equal(result.read.snapshot.reviewCompletions[0].attemptId, `explained-reconsider-${decision}`)
+    assert.deepEqual(result.visible.map(entry => entry.advisory.id), [c.advisory.id])
+    assert.equal(result.read.snapshot.advisories.find(entry => entry.advisory.id === a.advisory.id).status, decision,
+      'explaining a new finding does not overwrite the historical human disposition')
+  }
+})
+
+test('systemic history: unrelated commits and ordinary manual checks preserve pending deferred and rejected duplicate fences', async t => {
+  for (const decision of ['pending', 'deferred', 'rejected']) {
+    const f = await systemicHistoryFixture(); t.after(() => f.cleanup())
+    const a = await f.finding(`original-${decision}`); await f.finish(a)
+    if (decision !== 'pending') await f.journal.decide(f.conversation, { advisoryId: a.advisory.id, decision })
+    const unrelated = await f.finding(`unrelated-${decision}`, 'permission', 'Only adjust the page title; leave this proposal alone.')
+    const result = await f.finish(unrelated, `ordinary-manual-${decision}`)
+    assert.deepEqual(result.read.snapshot.advisories.map(entry => entry.advisory.id), [a.advisory.id],
+      'different checkpoint and manual request identity alone must not reopen a valid old disposition')
+    assert.equal(result.read.snapshot.advisories[0].status, decision)
+  }
+})
+
+test('systemic history: historical deferrals and rejections remain fenced behind a newer distinct publication', async t => {
+  for (const decision of ['deferred', 'rejected']) {
+    const f = await systemicHistoryFixture(); t.after(() => f.cleanup())
+    const a = await f.finding(`historical-${decision}`); await f.finish(a)
+    await f.journal.decide(f.conversation, { advisoryId: a.advisory.id, decision })
+    const b = await f.finding(`distinct-${decision}`, 'return-reason'), second = await f.finish(b)
+    assert.deepEqual(second.current.map(entry => entry.advisory.id), [b.advisory.id])
+    const c = await f.finding(`same-historical-${decision}`, 'permission', 'Only review the current saved files.')
+    const result = await f.finish(c, `ordinary-history-${decision}`)
+    assert.deepEqual(result.read.snapshot.advisories.map(entry => entry.advisory.id), [a.advisory.id, b.advisory.id],
+      'a newer distinct card does not erase a historical human disposition for this exact unchanged proposal')
+    assert.equal(result.read.snapshot.advisories[0].status, decision)
+  }
 })

@@ -13,6 +13,15 @@ const { officialAdvisoryProfile, OFFICIAL_ALIGNMENT_PROFILE, OFFICIAL_REFLECTION
 
 const input = { schemaVersion:1, runId:'review', resultId:'result', pins:[{source:'design-revision',revision:'1'}],facetRefs:['facts'] }
 const output = {schemaVersion:1,questions:[{id:'audience',facets:['facts'],decision:'Audience',question:'Who uses this?',rationale:'Different workflows',impact:'Navigation'}]}
+test('review tools use configured profile identities and distinguish manual review scope', () => {
+  const tools = new Map()
+  registerKnowledgeOrchestrationTools({ tools: { register: tool => tools.set(tool.name, tool) } }, {})
+  for (const name of ['design_request_reviews', 'design_recheck_reviews']) {
+    assert.match(tools.get(name).description, /exact profile IDs from <design-knowledge-status>/)
+  }
+  assert.match(tools.get('design_recheck_reviews').description, /matching active scope and target/)
+})
+
 test('DSH registers callable read/select tools and forwards exact selection arguments',async()=>{
   const tools=[],calls=[]
   registerKnowledgeOrchestrationTools({tools:{register:tool=>tools.push(tool)}},{
@@ -75,16 +84,19 @@ test('restored advisory context preserves deferral without repeatedly routing th
   let journals = new DesignJournalRegistry(() => root)
   const advisory = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input, output)
   await journals.publish(root, 'project', advisory)
-  const render = async () => {
+  const render = async (designRevision = 1) => {
     const agent = { inject() { assert.fail('restoration must not inject another inbox message') } }
     const receiver = {
       activeWorkspaces: new Map([[agent, { project: { projectId: 'project', root } }]]),
       selectionForAgent: () => ({ projectId: 'project' }), journals,
-      advisoryCurrency: () => ({ designRevision: 1 }), currentAdvisoryEntries: entries => entries,
+      advisoryCurrency: () => ({ designRevision }), currentAdvisoryEntries: DesignService.prototype.currentAdvisoryEntries,
     }
     return DesignService.prototype.renderAdvisoryProjection.call(receiver, agent)
   }
   assert.match(await render(), /count="1" actionable="1"/)
+  const stale = await render(2)
+  assert.match(stale, /count="1" actionable="0" stale="1"/)
+  assert.ok(!stale.includes(advisory.id) && !stale.includes(advisory.summary))
   await journals.decide(root, 'project', { advisoryId: advisory.id, decision: 'deferred' }, [])
   journals = new DesignJournalRegistry(() => root)
   const restored = await render()
@@ -108,6 +120,18 @@ test('restored advisory context preserves deferral without repeatedly routing th
   assert.match(mixed, /preserves their references and exact action-receipt pairings, not combined authorization/)
   assert.doesNotMatch(mixed, /reserve one option|leaving at most two/)
   assert.match(mixed, /Do not repeat deferred advice unless/)
+  const outdated = await render(2)
+  assert.match(outdated, /count="2" actionable="0" stale="2"/)
+  assert.ok(!outdated.includes(advisory.id) && !outdated.includes(pending.id))
+  assert.equal(await render(), mixed, 'the inbox and routing context are derived without mutating dispositions')
+  const latest = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(
+    { ...input, runId: 'latest', resultId: 'updated', pins: [{ source: 'design-revision', revision: '2' }] },
+    { ...output, questions: [{ ...output.questions[0], id: 'privacy', decision: 'Privacy', question: 'Who can see submissions?' }] },
+  )
+  await journals.publish(root, 'project', latest)
+  const partial = await render(2)
+  assert.match(partial, /count="2" actionable="1" stale="1"/)
+  assert.ok(partial.includes(latest.id) && !partial.includes(pending.id) && !partial.includes(advisory.id))
   const accepted = await journals.decide(root, 'project', { advisoryId: advisory.id, decision: 'accepted' }, [])
   assert.equal(accepted.find(entry => entry.advisory.id === advisory.id).status, 'accepted', 'explicit later acceptance still works')
 })

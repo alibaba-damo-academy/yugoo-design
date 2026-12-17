@@ -14,7 +14,7 @@ function App(){
  const [design,setDesign]=useState(()=>Object.fromEntries(Object.entries(fixture.states).map(([name,state])=>[name,{state,panelYaml:JSON.stringify(fixture.panels[name]),skillManifest:fixture.manifests[name]}])))
  const [controls,setControls]=useState<any>(),[mode,setMode]=useState('project'),failure=useRef(false)
  const example=useMemo(()=>createPanelComponentExample('record_media','en')!,[])
- const runtime=useMemo(()=>({nativePanels:{subscribe:()=>()=>{},revision:()=>0,get:()=>undefined},readGraph:async()=>({content:JSON.stringify(fixture.graph)}),sendPrompt:async()=>{},cancelPendingNextStepQuestion:async()=>false,
+ const runtime=useMemo(()=>({nativePanels:{subscribe:()=>()=>{},revision:()=>0,get:()=>undefined},readGraph:async()=>({content:JSON.stringify(fixture.graph)}),sendPrompt:async()=>{},
   savePanel:async(_session:string,skill:string,state:unknown,options:unknown,eventId:string)=>{const response=await fetch('/save',{method:'POST',body:JSON.stringify({skill,state,options,eventId})});if(!response.ok)throw Error(await response.text());const result=await response.json();setDesign(old=>({...old,[skill]:{...old[skill],state}}));return result},
   readArtifact:async()=>({found:false}),readBinaryArtifact:async()=>({found:false}),
   resolveMediaArtifact:async(_session:string,path:string)=>{if(failure.current){failure.current=false;throw Error('Temporary test media read failed')}return{found:!!fixture.artifactFiles[path],url:'/media?path='+encodeURIComponent(path),mediaType:path.endsWith('.mp3')?'audio/mpeg':'video/mp4'}},

@@ -5,6 +5,7 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 export type YugooDesignMessageSource = { readonly kind: 'yugoo-design' } & (
   | { readonly form?: never }
   | { readonly form: 'notice'; readonly summary: string }
+  | { readonly form: 'project-entry'; readonly selection: 'changed' | 'unchanged'; readonly command?: string }
 )
 
 declare module '@deepseek-ai/dsh-llm' {
@@ -16,16 +17,20 @@ declare module '@deepseek-ai/dsh-llm' {
 /**
  * Construct plugin-authored context or a delegated task without claiming human
  * input. Callers still choose the existing inject/followup delivery operation.
- * Explicit user commands use the Host's ordinary `kind: 'user'` path instead.
+ * For slash commands, keep the user's input separate from the generated prompt.
  */
 export function createYugooDesignMessage(input: {
   readonly content: Parameters<typeof createUserMessage>[0]['content']
   readonly notice?: string
+  readonly projectEntrySelection?: 'changed' | 'unchanged'
+  readonly command?: string
 }): UserMessage {
-  return createUserMessage({
-    content: input.content,
-    source: input.notice === undefined
-      ? { kind: 'yugoo-design' }
-      : { kind: 'yugoo-design', form: 'notice', summary: input.notice },
-  })
+  let source: YugooDesignMessageSource = { kind: 'yugoo-design' }
+  if (input.projectEntrySelection !== undefined) {
+    source = { kind: 'yugoo-design', form: 'project-entry', selection: input.projectEntrySelection,
+      ...(input.command ? { command: input.command } : {}) }
+  } else if (input.notice !== undefined) {
+    source = { kind: 'yugoo-design', form: 'notice', summary: input.notice }
+  }
+  return createUserMessage({ content: input.content, source })
 }

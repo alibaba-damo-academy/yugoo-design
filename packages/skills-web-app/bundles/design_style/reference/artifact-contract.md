@@ -173,10 +173,10 @@ Before authoring, call `design_focus_artifact` with
 `preview_page.name`, and `artifact_file` equal to the exact
 `design_style/preview_<name>.html` path, so panel activity binds to that one
 artifact. Then author `design_style/preview_<name>.html` and update
-`html_file` to that exact project-relative path in the same working copy. Run
-`design_validate` against the working copy. Field-level validation errors are
-authoritative; correct the named working-copy field or artifact and validate
-again.
+`html_file` to that exact project-relative path in the same working copy.
+Use `design_validate` only for a separate draft check. Field-level validation
+errors are authoritative. Correct the named field or artifact in this copy
+and recheck it.
 
 ## Preview file
 
@@ -267,8 +267,10 @@ The legacy interface applies the same declared-path
 and usable-state checks. Use the file inputs above for Host operations so current
 state comes from the working copy rather than a model-transcribed substitute.
 
-Repair diagnostics, call `design_validate({outcome:"complete"})`,
-then call `design_publish({action:"complete"})` only when both checks pass. The
+Repair diagnostics until both file checks pass. Then call
+`design_publish({action:"complete"})` directly. It validates the integrated
+state before saving. On `invalid`, correct the same working copy, repeat
+the affected file checks and retry publication. The
 Host completion gate independently rejects a `complete` whose
 `config.preview_page.html_file` is null or empty, so the accepted preview ref is
 required before the terminal publication settles; a milestone plan with a null

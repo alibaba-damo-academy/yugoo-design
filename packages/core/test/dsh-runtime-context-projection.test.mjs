@@ -17,7 +17,7 @@ const { retireSupersededDesignRuntimeContexts: retire, registerDshDesignRuntimeC
 const { designSessionEvents: events } = history
 const position = { turn: 2, step: 3 }
 const append = { surfaceOp: 'append' }
-const coreNames = ['design:state', 'design:knowledge-status', 'design:advisories', 'design:clarity-input']
+const coreNames = ['design:state', 'design:file-routing', 'design:knowledge-status', 'design:advisories', 'design:clarity-input']
 const text = value => [{ type: 'text', text: value }]
 
 function session(seed, original) {
@@ -86,8 +86,8 @@ function assertOriginalLog(s, original) {
 function capturedRequestHook() {
   const handlers = []
   register({ on(name, callback) { handlers.push({ name, callback }) } })
-  assert.deepEqual(handlers.map(x => x.name), ['agent/request'], 'never append reentrantly from session/event')
-  return handlers[0].callback
+  assert.deepEqual(handlers.map(x => x.name), ['agent/pre-step', 'agent/request'], 'never append reentrantly from session/event')
+  return handlers.find(h => h.name === 'agent/request').callback
 }
 
 test('public Session accepts empty-developer single-node replacement without an empty model message', () => {
@@ -254,3 +254,116 @@ test.after(() => {
     `restore=${typeof sdk.Session.fromRestore === 'function' ? 'Session.fromRestore(shared-frozen), checked end-seed boundary' : 'seed/reopen with explicit boundary check'}`)
   runtime?.close()
 })
+
+for (const mode of ['next-user', 'next-catalog', 'steer-late', 'substitute', 'multi', 'retry-refresh', 'notices', 'reordered', 'foreign']) {
+  test(`first step snapshot with ${mode} preserves user input and limits retirement`, async () => {
+    const handlers = new Map()
+    register({ on(name, callback) { handlers.set(name, callback) }, systemPrompt: { context(value) { handlers.set('refresh', value.text) } } })
+    const s = session(), old = snapshot(s, 1)
+    const pair = toolPair(s)
+    const existing = user(session(), 'Please revise the rule.').data
+    const other = user(session(), 'Please wait.').data
+    const proposal = snapshot(session(), 2).data
+    const notice = label => user(session(), label, { kind: 'yugoo-design', form: 'notice', summary: label }).data
+    const claimed = mode === 'multi' ? [existing, other]
+      : mode === 'foreign' ? [user(session(), 'Other producer', { kind: 'other' }).data, existing]
+      : mode === 'notices' || mode === 'reordered' ? [notice('first'), notice('second'), existing] : [existing]
+    const step = { turn: 2, step: 1, agent: { session: s }, signal: new AbortController().signal, messages: claimed }
+    const decision = { kind: 'enter', messages: [...(mode === 'substitute' ? [other] : claimed), proposal] }
+    if (mode === 'reordered') [decision.messages[0], decision.messages[1]] = [decision.messages[1], decision.messages[0]]
+    const catalog = user(session(), 'Updated catalog', { kind: 'skill-catalog', form: 'catalog', entries: [], update: true }).data
+    if (mode === 'next-catalog') decision.messages.push(catalog)
+    const start = async () => {
+      assert.equal(await handlers.get('agent/pre-step')(step, async () => decision), decision)
+      await handlers.get('agent/request')(step, async () => ({}))
+      if (mode === 'steer-late') user(s, 'Newer instruction')
+    }
+    if (mode === 'retry-refresh') {
+      await start()
+      assert.equal(handlers.get('refresh')(step), '')
+      assert.ok(!s.deriveMessages().some(m => m.id === old.data.id))
+      await Promise.resolve()
+      assert.ok(s.deriveMessages().some(m => m.id === old.data.id))
+    }
+    await start()
+    assert.equal(handlers.get('refresh')(step), '')
+    const admitted = mode === 'next-user' || mode === 'next-catalog' || mode === 'retry-refresh' || mode === 'notices'
+    assert.equal(s.deriveMessages().some(m => m.id === old.data.id), !admitted)
+    if (admitted) for (const message of decision.messages) s.append('user/message', message, append)
+    await Promise.resolve()
+    const visible = s.deriveMessages()
+    if (admitted) {
+      assert.equal(visible.filter(m => m.id === existing.id).length, 1)
+      assert.deepEqual(visible.filter(m => claimed.some(c => c.id === m.id)), claimed)
+      assert.deepEqual(visible.filter(m => m.source?.kind === 'runtime-context'), [proposal])
+    }
+    assert.ok(visible.some(m => m.id === pair.result.data.message.id))
+    if (mode === 'next-catalog') assert.deepEqual(visible.at(-1), catalog)
+    if (mode === 'steer-late') assert.equal(visible.at(-1).content[0].text, 'Newer instruction')
+  })
+}
+
+for (const mode of ['admit', 'new-catalog', 'extra-user', 'extra-snapshot', 'unknown-catalog', 'prior-request', 'prior-catalog', 'refresh-failure', 'refresh-aborted', 'failed', 'cancelled', 'steer', 'steer-during-step', 'retry', 'different-step', 'legacy', 'other-session']) {
+  test(`native continuation proposal ${mode} preserves decision, session history and tool pairs`, async () => {
+    const handlers = new Map()
+    register({ on(name, callback) { handlers.set(name, callback) }, systemPrompt: { context(value) { handlers.set('refresh', value.text) } } })
+    const s = session(), original = snapshot(s, 1)
+    const existing = mode === 'prior-request' ? user(s, 'Preserve the instruction that started this turn.')
+      : mode === 'prior-catalog' ? user(s, 'Original catalog', { kind: 'skill-catalog', form: 'catalog' }) : undefined
+    const admit = mode === 'admit' || mode === 'new-catalog' || !!existing
+    const pair = toolPair(s), log = events(s)
+    const proposed = mode === 'legacy' ? user(session(), 'unknown', { kind: 'runtime-context' }).data : snapshot(session(), 2).data
+    const controller = new AbortController()
+    const step = { ...position, agent: { session: s }, signal: controller.signal, messages: [] }
+    const catalog = user(session(), 'Updated catalog', { kind: 'skill-catalog', form: 'catalog', update: true, entries: [] }).data
+    const decision = { kind: 'enter', messages: [proposed] }
+    if (mode === 'new-catalog') decision.messages.push(catalog)
+    if (mode === 'extra-user') decision.messages.push(user(session(), 'New instruction').data)
+    if (mode === 'extra-snapshot') decision.messages.push(snapshot(session(), 3).data)
+    if (mode === 'unknown-catalog') decision.messages.push(user(session(), 'Unknown', { kind: 'skill-catalog', form: 'other' }).data)
+    assert.equal(await handlers.get('agent/pre-step')(step, async () => {
+      if (mode === 'steer-during-step') user(s, 'Keep my new request.')
+      return decision
+    }), decision)
+    assertOriginalLog(s, log)
+    if (mode === 'steer') user(s, 'Keep my new request.')
+    if (mode === 'cancelled') controller.abort()
+    const prepare = handlers.get('agent/request')
+    if (mode === 'failed') await assert.rejects(prepare(step, async () => { throw Error('failed') }), /failed/)
+    else if (mode === 'retry') {
+      await assert.rejects(prepare(step, async () => { throw Error('failed') }), /failed/)
+      await prepare(step, async () => ({}))
+    } else {
+      const req = mode === 'different-step' ? { ...step, step: 4 }
+        : mode === 'other-session' ? { ...step, agent: { session: session() } } : step
+      await prepare(req, async () => ({}))
+    }
+    assert.ok(s.deriveMessages().some(m => m.id === original.data.id), 'preparation must not admit tentative state')
+    assert.equal(handlers.get('refresh')(step), '')
+    if (admit) {
+      assert.ok(!s.deriveMessages().some(m => m.id === original.data.id))
+      for (const message of decision.messages) s.append('user/message', message, append)
+    }
+    if (mode === 'new-catalog') assert.deepEqual(s.deriveMessages().at(-1), catalog)
+    if (mode === 'refresh-aborted') controller.abort()
+    await Promise.resolve()
+    if (mode.startsWith('refresh-')) {
+      assert.deepEqual(restoredSession(s).deriveMessages(), log.filter(e => e.surfaceOp === 'append').map(e => e.data.message ?? e.data))
+    }
+    assertOriginalLog(s, log)
+    const received = s.deriveMessages()
+    assert.deepEqual(received.filter(m => m.source?.kind === 'runtime-context'), [admit ? proposed : original.data])
+    assert.ok(received.some(m => m.id === pair.result.data.message.id))
+    if (existing) assert.deepEqual(received[0], existing.data)
+    if (mode.startsWith('steer')) assert.equal(received.at(-1).content[0].text, 'Keep my new request.')
+    if (mode.startsWith('refresh-')) {
+      const retry = { ...step, signal: new AbortController().signal }
+      await handlers.get('agent/pre-step')(retry, async () => decision)
+      await prepare(retry, async () => ({}))
+      handlers.get('refresh')(retry)
+      s.append('user/message', proposed, append)
+      await Promise.resolve()
+      assert.deepEqual(s.deriveMessages().filter(m => m.source?.kind === 'runtime-context'), [proposed])
+    }
+  })
+}

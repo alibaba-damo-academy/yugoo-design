@@ -4,9 +4,32 @@ import assert from 'node:assert/strict'
 import { basename, dirname, resolve } from 'node:path'
 import { stringify } from 'yaml'
 import { loadDesignKit } from '../src/kit-loader.ts'
+import { diagramSources, diagramLines } from '../src/design-record-evidence.ts'
 import { assembleDesignState, renderDeclarativeState, parseDeclarativeSummary } from '../src/renderer.ts'
 
 const root = resolve('/optional-summary-fixture-not-written')
+
+test('a declared node resolves its own diagram and exact neighbouring lines, without guessing a file', () => {
+  const nodes = { source: 'stages', process_field: 'owner', element_field: 'handle', label_field: 'action' }
+  const ui = { component: 'diagram_workspace', source: 'journeys', diagram: { format: 'bpmn', file_field: 'asset', inspector: { nodes } } }
+  const skill = { name: 'campus', metadata: { panelManifest: { ui: { children: [{ slots: { main: ui } }] } } } }
+  const state = { journeys: { museum: { asset: 'campus/map.xml' }, park: { asset: 'other/file' }, bad: { asset: 'campus/../x' } },
+    stages: { 'R~/': { owner: 'museum', handle: 'Visit_1', action: 'Register visit' },
+      wrong: { owner: 'park', handle: 'Visit_2' }, unsafe: { owner: 'bad', handle: 'Visit_3' } } }
+  assert.deepEqual([...diagramSources({ name: 'campus' }, state)], [])
+  const sources = [...diagramSources(skill, state)]
+  assert.equal(sources.length, 1)
+  const [link] = sources
+  assert.equal(link.pointer, '/stages/R~0~1')
+  assert.equal(link.path, 'campus/map.xml')
+  const rows = ['<root name="🚲">', '<task id="Visit_10"/>', '<task id="Visit_1"/>', "<edge from='Visit_1' to='Close'/>",
+    '<terminal id="Close" />', '<edge from="Close" to="Away"/>', '<task id="Away"/>', '</root>']
+  const text = rows.join('\n')
+  const evidence = diagramLines(link, text)
+  assert.deepEqual(evidence.lines, [3, 4, 5].map(line => ({ line, text: rows[line - 1] })))
+  assert.equal(diagramLines(link, '<task id="Visit_10"/>'), undefined)
+  assert.equal(diagramLines(link, rows[2] + 'x'.repeat(4096)), undefined, 'do not truncate a source line')
+})
 const base = resolve(root, 'skills/sample')
 const summary = { fields: [{ source: 'title', title: 'Title' }], collections: [{ source: 'records', title: 'Records', fields: ['title'] }] }
 const state = { title: 'Saved facts', records: { A: { title: 'First' } } }
@@ -29,6 +52,70 @@ export async function loadFixture(options = {}) {
     isDirectory: async path => [...files.keys()].some(file => file.startsWith(path + '/')),
   }, root, { sourceId: 'optional-summary-fixture' })
 }
+
+test('summaries emit each declared cell once even when it supplies the title, without merging equal values', () => {
+  const collection = { title: 'Bookings', source: 'bookings', title_fields: ['label', 'agent.name'],
+    fields: ['room', 'agent.name', 'room', 'guest'], order: 'order' }
+  const skill = { name: 'sample', metadata: { skillManifest: { presentation: { mode: 'declarative' } },
+    rendererManifest: { collections: [collection] } } }
+  const state = { order: ['b', 'a'], bookings: {
+    a: { label: 'Morning', room: 0, guest: 'Morning' },
+    b: { label: ' ', room: 4, agent: { name: 'Sam' }, guest: 'Sam' },
+    c: { room: 4, guest: false },
+    d: {},
+  } }
+  const expected = ['- Bookings: 4', '  - b: room=4 | agent.name=Sam | guest=Sam',
+    '  - a: Morning | room=0 | guest=Morning', '  - c: room=4 | guest=false', '  - d']
+  assert.deepEqual(renderDeclarativeState(state, skill), expected)
+  for (const focus of [undefined, { skill: 'sample', paths: ['/bookings/b/guest'] }]) {
+    const text = assembleDesignState([skill], [{ skill: skill.name, state }], undefined, focus)
+    assert.equal(text, ['### sample', ...expected].join('\n'))
+  }
+  assert.deepEqual(collection.fields, ['room', 'agent.name', 'room', 'guest'])
+})
+
+test('main assessment sees nested originals for changed and related rows once by owner and full pointer', () => {
+  const skills = ['agenda', 'workflow', 'ledger'].map(name => ({ name, metadata: {
+    skillManifest: { presentation: { mode: 'declarative' } },
+    rendererManifest: { collections: [{ title: 'Entries', source: 'items', fields: ['condition', 'description', 'visible.label'] }] },
+  } }))
+  const condition = 'Reserved seats return to inventory after cancellation.'
+  const nested = text => ({ operations: { repeat: { detail: text } } })
+  const states = [
+    { skill: 'agenda', state: { items: { 'one/~': { condition, description: 'Reserved seats return to inventory and notify subscribers.',
+      ...nested('Direct action'), visible: { label: 'Already summarized' } } } } },
+    { skill: 'workflow', state: { items: {
+      'one/~': { condition, ...nested('Another action {{literal}}') },
+      extra: { condition: 'Cancellation.', ...nested('Unrelated') },
+    } } },
+    { skill: 'ledger', state: { items: { other: { condition: 'Independent', ...nested('Hidden') } } } },
+  ]
+  const render = paths => assembleDesignState(skills, states, undefined, paths && { skill: 'agenda', paths })
+  const normal = render()
+  assert.doesNotMatch(normal, /Direct action|Another action/)
+  const focused = render(['/items/one~1~0/description', '/items/one~1~0/condition'])
+  assert.ok(focused.startsWith(normal))
+  assert.match(focused, /agenda#\/items\/one~1~0[^\n]+Direct action/)
+  assert.match(focused, /workflow#\/items\/one~1~0[^\n]+Another action \{\{literal\}\}/)
+  assert.doesNotMatch(focused, /Unrelated|Hidden/)
+  for (const token of ['Direct action', 'Another action', 'Already summarized']) assert.equal(focused.split(token).length, 2)
+  assert.equal(render(['/items/absent/change']), normal)
+  assert.equal(render([]), normal)
+  assert.equal(render(), normal, 'rendering the main context never mutates the Producer summary')
+})
+
+test('comparison context omits oversized originals intact and never guesses hidden records or expands undeclared summaries', () => {
+  const skill = { name: 'menu', metadata: { skillManifest: { presentation: { mode: 'declarative' } },
+    rendererManifest: { collections: [{ title: 'Meals', source: 'meals', fields: ['note'], limit: 1 }] } } }
+  const state = { meals: {
+    a: { note: '次日预定的餐食在闭店前领取', large: { copy: '点'.repeat(4096) } },
+    b: { note: '次日预定的餐食在闭店前领取', nested: { action: 'Do not leak' } },
+  } }
+  const render = () => assembleDesignState([skill], [{ skill: 'menu', state }], undefined, { skill: 'menu', paths: ['/meals/a/note'] })
+  assert.doesNotMatch(render(), /点|Do not leak/)
+  delete skill.metadata.rendererManifest
+  assert.equal(render(), '')
+})
 
 test('missing summary loads both execution placements with a real Panel and emits no guessed facts', async () => {
   for (const mode of ['main', 'subagent']) {
@@ -97,7 +184,7 @@ test('no-summary service/Producer context and execution settlement survive real 
   assert.equal(context.text({ agent }), '')
   assert.equal(valueProvider({ agent }), '{{')
   const input = { brief: 'Edit owned facts', currentDesignState: JSON.stringify(state), userContext: render() }
-  assert.match(producerPrompt(skill, 'engage', input), /Saved facts/)
+  assert.match(producerPrompt('engage', skill, input), /Saved facts/)
   const directory = await mkdtemp(join(tmpdir(), 'optional-summary-save-'))
   try {
     const git = new GitVersioning(async ({ argv, cwd, env, signal }) => {

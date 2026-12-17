@@ -61,8 +61,8 @@ functions by that label when it renders.
 ### Usage
 
 Maintain the function map as complete state JSON, preserving unaffected fields.
-Run `design_validate({outcome:"complete"})`, repair named state defects, and
-publish through `design_publish({action:"complete"})`. The panel renders from
+In DSH, `design_publish({action:"complete"})` validates before saving.
+On `invalid`, repair named state defects in the same WorkingCopy and retry. The panel renders from
 the published Design File. Panel saves already persist the user's card edits;
 do not repeat them.
 

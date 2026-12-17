@@ -38,7 +38,16 @@ test('worked Flow examples load on demand with valid new and accepted state shap
   const examples = resources['reference/flow-examples.md']
   assert.ok(skill.content.includes('(reference/flow-examples.md)'))
   assert.ok(resources['reference/artifact-contract.md'].includes('(flow-examples.md)'))
-  const states = [...examples.matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]))
+  const samples = [...examples.matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]))
+  const states = samples.filter(sample => !Array.isArray(sample))
+  const lists = samples.filter(Array.isArray)
+  assert.equal(lists.length, 1, 'one exception_handling example')
+  const [exceptions] = lists
+  assert.ok(exceptions.length > 0)
+  const withExceptions = structuredClone(preview)
+  withExceptions.processes[withExceptions.process_order[0]].exception_handling = exceptions
+  assert.deepEqual(validate(withExceptions), { ok: true })
+  for (const { scenario, handling } of exceptions) assert.ok(scenario.trim() && handling.trim())
   assert.equal(states.length, 2)
   for (const state of states) {
     assert.deepEqual(validate(state), { ok: true })

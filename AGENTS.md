@@ -44,8 +44,9 @@ flexibility and ordinary repair. Reuse existing authorization and Host abilities
 Any permission gate, timeout, retry, fallback or similar defense needs a concrete
 failure it prevents and an owner; remove redundant mechanisms and their retired
 states/messages. Preserve atomic saves, user content, project-file isolation and
-meaningful conflicts. Read the [full necessity and recovery guidance](docs/contributor-guidance.md#apply-occams-razor)
-when changing those mechanisms or their instructions.
+meaningful conflicts. When changing safeguards, prompts or repeated work,
+use the [necessity and recovery guidance](docs/contributor-guidance.md#apply-occams-razor)
+to trace one user action to its effects and fix the cause at its owner.
 
 ## Work safely and in parallel
 

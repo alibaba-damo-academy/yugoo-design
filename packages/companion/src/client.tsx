@@ -173,7 +173,6 @@ const runtime: DesignRuntime = {
       throw error
     }
   },
-  cancelPendingNextStepQuestion: async () => false,
   listSkills: () => rpc('listSkills'),
   listProjects: () => rpc('listProjects'),
   listAdvisories: () => rpc('listAdvisories'),

@@ -66,13 +66,40 @@ test('discovery never replaces active project source, an unavailable project pin
   service.registerCurrentKitSource({ list: async () => { lists++; return [{ name: 'local', version: '1.0' }] }, load: async () => undefined })
   const agent = { id: 'active', session: { header: {} } }
   service.kitForAgent = value => value === agent ? installed : undefined
-  service.activeWorkspaces.set(agent, { project: { kit: { name: installed.name, version: installed.version } } })
+  service.activeWorkspaces.set(agent, { project: { root: '/project', designFilesRoot: '/project/design_files', kit: { name: installed.name, version: installed.version } } })
   const activePrompt = await assemble(agent)
   assert.match(activePrompt, /<active_design_mindset [^>]*run_mode="interactive">/)
   assert.match(activePrompt, /create_goal/)
+  assert.doesNotMatch(activePrompt, /no active Design Kit/)
   service.kitForAgent = () => undefined
-  assert.match(await assemble(agent), /design_kit_unavailable/)
+  const unavailable = await assemble(agent)
+  assert.match(unavailable, /design_kit_unavailable/)
+  assert.doesNotMatch(unavailable, /no active Design Kit/)
   const child = { id: 'child', session: { header: { origin: 'subagent' } } }
   assert.doesNotMatch(await assemble(child), /- local|create_goal/)
   assert.equal(lists, 0)
+})
+
+test('project selection and Kit activation are distinct from the available catalog on every assembly', async t => {
+  const { service, assemble } = await fixture(t)
+  const main = { id: 'main', session: { header: {} } }
+  const child = { id: 'child', session: { header: { origin: 'subagent' } } }
+  const unpinned = /This project has no active Design Kit\./g
+  const before = await assemble(main)
+  assert.doesNotMatch(before, unpinned)
+  const project = { projectId: 'without-kit' }
+  for (const agent of [main, child]) {
+    service.activeWorkspaces.set(agent, { project })
+    service.workspaceContentEpochs.set(agent, 0)
+  }
+  const prompt = await assemble(main)
+  assert.equal(prompt.match(unpinned)?.length, 1)
+  assert.match(prompt, /installed_kit: Installed source/)
+  assert.match(prompt, /select_design_mindset/)
+  assert.doesNotMatch(await assemble(child), unpinned)
+  service.activeWorkspaces.delete(main)
+  assert.equal(await assemble(main), before)
+  service.kits.clear()
+  service.activeWorkspaces.set(main, { project })
+  assert.equal(await assemble(main), 'This project has no active Design Kit.')
 })

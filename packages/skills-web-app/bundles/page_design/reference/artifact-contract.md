@@ -21,19 +21,36 @@ Shared by authoring and reconstruction; this defines representation, not which P
 
 ## Installed resource addressing
 
-This contract and the validator are installed Bundle resources, not project
-WorkingCopy files. DSH binds `read_skill_resource` to this Bundle: read
-`reference/artifact-contract.md` without a `page_design/` prefix. It binds
-`run_skill_script` below the installed `scripts/` directory: use
-`path:"page-design.mjs"`, not `scripts/page-design.mjs`. The script's
+DSH binds `read_skill_resource` to this installed Bundle. Read
+`reference/artifact-contract.md` without a `page_design/` prefix. A file
+Worker writes only the assigned HTML and checks its behavior and navigation.
+The Producer owns map and file validation, integration and publication.
+For those checks the Producer invokes `run_skill_script` below the installed
+`scripts/` directory with `path:"page-design.mjs"`, not `scripts/page-design.mjs`.
 `input_file` and `input_files` are Design-Files-relative project artifacts.
-An empty project `list`/`glob` for scripts or references does not mean the
-validator is unavailable. Invoke the actual tool; a failure is a diagnostic,
-not permission to invent bindings or omit required file validation.
+Project `list`/`glob` cannot establish whether a validator is installed.
+Report tool failures and repair them before accepting a Page. Never invent bindings.
 
 ## Files and shared inputs
 
 Canonical state is `page_design/page_design.json`. Preserve stable Page/connection IDs, full orders, valid upstream references and user-authored canvas positions/sections. The panel renders the map directly from JSON.
+
+A targeted revision changes only the authorized files and must preserve existing
+content outside the requested change; do not add demonstration records. An
+HTML-only request leaves canonical JSON and other artifacts unchanged. If
+validation or consistency requires edits outside that scope, report them to the
+main conversation rather than extending the revision. When the user explicitly
+requests a Worker, use `design_delegate` before serial focus, then validate and
+integrate the returned file within the same scope. For a targeted revision,
+when the current request already defines one page and its acceptance criteria,
+call `design_delegate` with its kind, Page ID and file. Where the Host exposes an
+optional prompt, the Worker inherits the current assignment. Supply a specific
+brief when the Worker owns a narrower task. The Worker reads the artifact. Inspect additional
+sections in the Producer when needed to resolve scope or verify the result.
+Otherwise serial work and
+optional delegation remain available; report a requested Worker's failure or
+unavailability and use the existing recovery path only within the authorized
+execution and file scope.
 
 `common_spec.source: "design_style"` means the actual saved Style result. Read its JSON and landed tokens before artifact work. The spec contains shared layout description, Logo, ordered navigation with existing Page targets and semantic icon references, and component/pattern decisions; not HTML or a second stylesheet. `logo.mark_ref` resolves to Style's SVG `brand.mark_id`; for raster Logo omit it and use `brand.logo_image.path`. Each navigation `icon_ref` resolves to `config.icons`. `uses_shared_layout: false` preserves a surface with its own layout; menu membership, page hierarchy and shell membership are distinct. Match actual source surfaces during reconstruction, not an invented universal shell.
 
@@ -90,9 +107,72 @@ For forward-design synthesis and the bounded Worker brief, use
 material conditions with excerpts; exact assets and validator inputs remain
 file-backed. Do not require every Worker to reread complete upstream files.
 
+## Validate and integrate each file
+
+The Worker checks behavior, navigation and bindings, writes or repairs the
+assigned HTML and leaves the script to the Producer.
+
+### Producer integration
+
+For every serial or delegated Page, the Producer runs this check once on the final inputs before
+integration. Replace the example ID and path with the assigned values in
+`run_skill_script`.
+
+```json
+{
+  "path": "page-design.mjs",
+  "args": ["validate-html-file"],
+  "input_file": "page_design/pages/PG-001.html",
+  "input_context": {"page_id": "PG-001"},
+  "input_files": [
+    "page_design/page_design.json",
+    "design_style/design_style.json",
+    "design_style/tokens.css"
+  ]
+}
+```
+
+`input_file` alone sends raw HTML, while this validator needs one JSON context
+line followed by that HTML body. The non-empty `input_context` and authoritative
+`input_files` above select that existing file-envelope mode; the Host does not
+infer a Page ID or invent missing inputs. If a call reports a missing context
+header or Page ID, correct those arguments using this example. A missing-material
+diagnostic lists all missing authority paths and repeats the complete call;
+supply that complete set together rather than discovering files one at a time.
+Keep the HTML in its file, not `input_json`. Native-shell callers use the CLI equivalent below.
+
+The Host reads those files directly; the script derives state, assets and token
+names from their bytes. Do not send copied `state`, `style_authority`, SVG or
+`authoritative_tokens` objects. File mode never falls back to those objects when
+a required file is missing. Script inputs are read-only. Never resend
+the complete HTML through model tool arguments. On a non-zero result the
+Producer arranges repair of the same file and revalidates after repair.
+On success, compare the assigned path and returned `bindings`
+with the saved Page reference and navigation bindings. New or changed
+references/bindings are integrated when the current
+task includes the corresponding map revision. An HTML-only revision with its
+accepted path and unchanged bindings preserves canonical JSON byte-for-byte;
+wording in `key_content` or `key_actions` is not an automatic synchronization
+target. If a binding change needs an out-of-scope map edit, report that specific
+alignment instead of broadening the write. Validate every new or changed Page this way,
+persist each successful Page immediately in the current files without an
+intermediate Git publication, then call `design_publish({action:"complete"})`
+to validate and save the integrated state. On `invalid`, repair and retry. Do not assemble every Page HTML
+into a publication payload.
+
+The checks establish mechanical integrity, not source fidelity. If shared source-based Style is missing or wrong, report that exact owning-Bundle issue to the main Agent; do not change Style files or invent a Page-private replacement.
+
+When handing off, the Producer separates observed interaction results from source/file-only
+checks and actions that could not be exercised. State the tested entry,
+object/actor/state and visible outcome, or the concrete reason it remains
+unverified. A valid binding or edited handler does not prove a repaired
+interaction, and a synthetic preview does not prove the same behavior in the
+user's project or installed Host. This is evidence reporting in the existing
+close-out, not a new runtime gate, status field or approval round.
+
 ## Map file check
 
-Before delegating or serially generating HTML, run `page-design.mjs` with
+Before delegating or serially generating HTML, the Producer runs `page-design.mjs` with
 `args: ["validate-map-file"]`, `input_file: "page_design/page_design.json"`
 and `input_files: ["design_style/design_style.json"]`. The script reads the
 exact saved `config` including SVG bytes; never copy or summarize Style into
@@ -124,7 +204,8 @@ local revisions; report screenshots do not determine the Page's layout.
 - Meaningful interactive elements have unique `data-prototype-id` and readable `data-prototype-label`.
 - Mark every outgoing connection exactly once with `data-prototype-connection="<connection-id>"`; do not mark incoming connections.
 - The validator returns `bindings` for canonical `source_element_id` and
-  `source_element_label`; integrate them before publication. The Host resolves
+  `source_element_label`. Integrate changed bindings when the map revision is
+  authorized; preserve unchanged ones. The Host resolves
   clicks from these bindings, not from an arbitrary target attribute. Do not
   invent bindings before HTML exists or reuse one connection for multiple hotspots.
 - No remote dependency, navigation URL or cross-page routing script. Optional `data-design-icon` / `data-design-brand` markers resolve to current Style IDs; they are not fidelity tests.
@@ -196,63 +277,10 @@ Use the [complete-record review path](task-to-page-method.md#complete-records-an
 to check the source and destination together. During reconstruction, apply it to the
 observed product, preserving its actual objects, roles, states and navigation.
 
-## Validate and integrate each file
-
-For every serial or delegated Page artifact, call `run_skill_script` with the
-assigned Page ID and its exact pre-bound HTML path. This synthetic `PG-001`
-example shows the complete call; replace that ID/path with the assigned values:
-
-```json
-{
-  "path": "page-design.mjs",
-  "args": ["validate-html-file"],
-  "input_file": "page_design/pages/PG-001.html",
-  "input_context": {"page_id": "PG-001"},
-  "input_files": [
-    "page_design/page_design.json",
-    "design_style/design_style.json",
-    "design_style/tokens.css"
-  ]
-}
-```
-
-`input_file` alone sends raw HTML, while this validator needs one JSON context
-line followed by that HTML body. The non-empty `input_context` and authoritative
-`input_files` above select that existing file-envelope mode; the Host does not
-infer a Page ID or invent missing inputs. If a call reports a missing context
-header or Page ID, correct those arguments using this example. A missing-material
-diagnostic lists all missing authority paths and repeats the complete call;
-supply that complete set together rather than discovering files one at a time.
-Keep the HTML in its file, not `input_json`. Native-shell callers use the CLI equivalent below.
-
-The Host reads those files directly; the script derives state, assets and token
-names from their bytes. Do not send copied `state`, `style_authority`, SVG or
-`authoritative_tokens` objects. File mode never falls back to those objects when
-a required file is missing. Workers use this same call: script inputs are
-read-only; their only writable file remains their assigned HTML artifact.
-The Host passes the file bytes directly to the script; never read and resend
-the complete HTML through model tool arguments. Repair the same file on a
-non-zero result. On success, use the returned `bindings` and update the
-matching canonical state. Validate every new or changed Page this way,
-persist each successful Page immediately in the current files without an
-intermediate Git publication, then run `design_validate` and close through
-`design_publish({action:"complete"})` once. Do not assemble every Page HTML
-into a publication payload.
-
-The checks establish mechanical integrity, not source fidelity. If shared source-based Style is missing or wrong, report that exact owning-Bundle issue to the main Agent; do not change Style files or invent a Page-private replacement.
-
-When handing off, separate observed interaction results from source/file-only
-checks and actions that could not be exercised. State the tested entry,
-object/actor/state and visible outcome, or the concrete reason it remains
-unverified. A valid binding or edited handler does not prove a repaired
-interaction, and a synthetic preview does not prove the same behavior in the
-user's project or installed Host. This is evidence reporting in the existing
-close-out, not a new runtime gate, status field or approval round.
-
 ## Native CLI equivalent (Codex, Claude Code, Qoder)
 
-When the host uses native shell instead of `run_skill_script`, use the same
-installed script, not a recreated validator. ROOT is the exact Design Files
+When the host uses a native shell, the integrating executor runs the same
+installed script. ROOT is the exact Design Files
 directory returned by the host; SCRIPT is this Bundle's installed script path.
 
 ```sh
@@ -274,10 +302,11 @@ new work uses file-backed inputs. No inline fallback occurs in file mode.
   Repair the named Page defect; a true missing Style asset goes to its owner.
 - Exit 0: mechanical validation passed, not proof of visual/interaction quality.
 
-At resume, inspect accepted refs and existing files at planned stable paths.
+At resume, the Producer inspects accepted refs and existing files at planned stable paths.
 Validate existing HTML against current file inputs before regenerating it. If
-it passes, restore/integrate its artifact ref and returned bindings through the
-executor's canonical JSON tools; the script never writes JSON. An existing file
+it passes, keep an existing accepted ref and unchanged bindings. Restore a
+missing ref or integrate changed bindings through the executor's canonical JSON
+tools when that map edit is in scope; the script never writes JSON. An existing file
 alone is not acceptance. Preserve valid siblings, repair only failed pages, and
 recheck affected artifacts if the shared map or Style changes before publication.
 Do not race map/Style edits with a Worker frontier. Repeated identical diagnostics

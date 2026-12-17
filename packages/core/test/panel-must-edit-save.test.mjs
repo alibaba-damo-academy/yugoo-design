@@ -9,8 +9,13 @@ import { execFile } from 'node:child_process'
 const { register } = await import('tsx/esm/api')
 register()
 const { DesignPanelRemote } = await import('../src/panel-remote.ts')
+const { default: DesignService } = await import('../src/design-service.ts')
+const { DshAdvisoryScheduler } = await import('../src/dsh-advisory-plugin.ts')
+const { OFFICIAL_GROUNDING_PROFILE } = await import('../src/official-advisory-profiles.ts')
+const { computeAdvisoryReviewFeedback } = await import('../src/advisory-review-feedback.ts')
 const { DesignFilesStore } = await import('../src/design-files.ts')
-const { GitVersioning } = await import('../src/git.ts')
+// The fixed native worker entry is owned by the normal compiled package.
+const { GitVersioning } = await import('../lib/index.js')
 const { nodeDesignProjectSpawn } = await import('../src/design-project.ts')
 const { nodeFs } = await import('../src/service-tools.ts')
 const { executeNativeGit } = await import('../src/git-native.ts')
@@ -56,8 +61,14 @@ async function handoffFixture(handoff, run) {
     })
     const published = await publish('Original plan')
     let beforeSaveNative
-    const remote = Object.create(DesignPanelRemote.prototype)
+    const remote = Object.create(DesignPanelRemote.prototype), feedbackChanges = [], events = []
+    let feedbackListener
     remote.design = {
+      foregroundObservations: new WeakMap(), selectionForAgent: () => ({ projectId: project.projectId }),
+      notifyWorkspaceChange: change => { feedbackChanges.push(change); feedbackListener?.(change) },
+      foregroundAwaitingInput: DesignService.prototype.foregroundAwaitingInput,
+      withJournal: async (_agent, operation) => operation(undefined, conversation),
+      journals: { consumeExecutionHandoff: (_workspace, conversation, candidate) => handoffs.consume(conversation, candidate) },
       withSelectedDesignFilesMutation: async (_agent, _fs, signal, operation, entered) => {
         // Exercise the real native adapter and its per-save fail-stop scope.
         const scope = new DshLibraryGitScope(root, signal, async () => {}, undefined,
@@ -78,9 +89,9 @@ async function handoffFixture(handoff, run) {
         await record(data)
         return (await journal.read(conversation)).revision
       },
-      consumeExecutionHandoff: (_agent, candidate) => handoffs.consume(conversation, candidate),
+      consumeExecutionHandoff: (...args) => DesignService.prototype.consumeExecutionHandoff.call(remote.design, ...args),
     }
-    const agent = { session: { header: { origin: 'user' }, snapshotEvents: () => [] }, inject() {} }
+    const agent = { session: { header: { origin: 'user' }, snapshotEvents: () => events }, inject() {} }
     const save = (title, eventId, signal = new AbortController().signal) => remote.savePanel(agent, skill.name, { title }, [], eventId, signal)
     const gate = async () => deriveCurrentDesignExecutionGate({ projectId: project.projectId,
       records: (await journal.read(conversation)).records, kit, skill,
@@ -96,9 +107,58 @@ async function handoffFixture(handoff, run) {
       ]), await store.head())
     }
     await run({ root, store, git, remote, journal, conversation, project, published, publish, save, gate, recordsOnly,
+      agent, events, feedbackChanges,
+      onFeedback: callback => { feedbackListener = callback },
       beforeSaveNative: callback => { beforeSaveNative = callback } })
   } finally { await rm(root, { recursive: true, force: true }) }
 }
+
+test('must-edit wait survives chat, no-op and failed save settlement then wakes on the exact successful Panel save', async () => {
+  await handoffFixture('must_edit', async ({ remote, journal, conversation, agent, events, feedbackChanges, save, gate, onFeedback, store }) => {
+    const originalGate = await gate()
+    DesignService.prototype.observeForegroundExecution.call(remote.design, agent, 0)({ kind: 'await_user', gate: originalGate })
+    const waiting = () => remote.design.foregroundAwaitingInput(agent)
+    events.push({ type: 'user/message', data: { source: { kind: 'user' } } },
+      { type: 'user/message', data: { source: { kind: 'user' } } })
+    assert.equal(waiting(), true, 'chat is not a save')
+    assert.deepEqual(await store.readPublished('sample'), { title: 'Original plan' })
+    assert.deepEqual(await gate(), originalGate)
+    const reviewCalls = [], pause = ms => new Promise(resolve => setTimeout(resolve, ms))
+    const scheduler = new DshAdvisoryScheduler({ design: {
+      automaticReviewFeedback: async (_agent, input) => computeAdvisoryReviewFeedback({ ...input, entries: [], foregroundWaiting: waiting() }),
+    }, subagents: {}, warn: assert.fail }, { profiles: [OFFICIAL_GROUNDING_PROFILE] })
+    scheduler.runProfile = async (_agent, _profile, revision) => { reviewCalls.push(revision) }
+    onFeedback(() => scheduler.feedbackChanged(agent))
+    try {
+      await scheduler.notifyPublication(agent, { revision: 1, records: [], snapshot: {
+        design: {}, latestDesignChange: { journalRevision: 1, commit: 'waiting-publication' },
+      } }, { mode: 'auto', autoMergeWindowMs: 10 })
+      await pause(20); assert.deepEqual(reviewCalls, [])
+      await save('Original plan', 'unchanged-draft')
+      assert.equal(waiting(), true, 'unchanged state has no release authority')
+      assert.equal((await journal.read(conversation)).snapshot.consumedExecutionHandoffs.length, 0)
+      const consume = remote.design.journals.consumeExecutionHandoff
+      remote.design.journals.consumeExecutionHandoff = () => { throw Error('Injected handoff transaction failure') }
+      await assert.rejects(save('Real human answer', 'actual-answer'), /Injected handoff transaction failure/)
+      assert.equal(waiting(), true, 'committing alone cannot stand in for successful consumption')
+      assert.deepEqual(reviewCalls, [])
+      remote.design.journals.consumeExecutionHandoff = consume
+      const beforeRecovery = feedbackChanges.length
+      await save('Real human answer', 'actual-answer')
+      assert.equal(waiting(), false, 'exact retry settles the gate without another user message or model')
+      assert.equal(feedbackChanges.length, beforeRecovery + 1)
+      assert.equal(feedbackChanges.at(-1).kind, 'foreground-input-changed')
+      await pause(20)
+      assert.deepEqual(reviewCalls, [1], 'the real save notification wakes the parked queue without an inbox event')
+      assert.equal(events.length, 2, 'no subsequent continue message was supplied')
+      const consumed = (await journal.read(conversation)).snapshot.consumedExecutionHandoffs
+      assert.equal(consumed.length, 1)
+      assert.deepEqual(consumed[0].pin, originalGate.pin)
+      await save('Real human answer', 'actual-answer')
+      assert.equal(feedbackChanges.length, beforeRecovery + 1, 'exact retry does not repeatedly wake reviews')
+    } finally { scheduler.dispose(); onFeedback(undefined) }
+  })
+})
 
 test('cancelling a native historical probe preserves content and must-edit authority for retry', async () => {
   await handoffFixture('must_edit', async ({ store, published, recordsOnly, save, journal, conversation, beforeSaveNative }) => {
@@ -204,9 +264,13 @@ test('records-only HEAD advancement does not lose the first must-edit save dispo
 })
 
 test('saving a pending user-continue plan preserves its action until actual completion', async () => {
-  await handoffFixture('user_continue', async ({ store, save, gate, recordsOnly, publish }) => {
+  await handoffFixture('user_continue', async ({ agent, store, save, gate, recordsOnly, publish }) => {
+    const notes = []
+    agent.inject = message => notes.push(message.content[0].text)
     assert.equal((await gate()).invocationId, 'original-run')
     await save('Human-adjusted plan', 'plan-edit')
+    assert.match(notes.at(-1), /user_continue.*existing action.*ask_user_question/)
+    assert.equal(notes.at(-1).includes('execute_plan'), false, 'a save cannot issue a resume command')
     await recordsOnly()
     const continued = await gate()
     assert.equal(continued?.kind, 'user_continue')
@@ -218,6 +282,8 @@ test('saving a pending user-continue plan preserves its action until actual comp
     await publish('Finished result', 'complete')
     assert.equal(await gate(), undefined, 'completed execution cannot be resurrected by old Panel facts')
     await save('Human edit after completion', 'after-completion')
+    assert.match(notes.at(-1), /Human edit after completion/)
+    assert.doesNotMatch(notes.at(-1), /user_continue/)
     assert.equal(await gate(), undefined, 'saving completed content does not reopen the old workflow')
   })
 })

@@ -21,10 +21,17 @@ export function registerDshStudioCurrentKitSource(
   const records = async () => (await instances.list({ kind: 'kit', includeReadiness: false })).filter(record => record.kit)
   return design.registerCurrentKitSource({
     async load(name) {
-      const matches = (await records()).filter(record => record.kit!.name === name)
+      const library = await records()
+      let matches = library.filter(record => record.kit!.name === name)
+      const installed = matches.length ? undefined : design.listKits().find(kit => kit.name === name)
+      if (!matches.length && !installed) {
+        matches = library.filter(record => record.title?.zh === name || record.title?.en === name)
+        if (new Set(matches.map(record => record.kit!.name)).size > 1) {
+          throw new Error(`design: more than one Kit has the exact title ${JSON.stringify(name)}; select its catalog name`)
+        }
+      }
       const selected = matches.find(record => record.current) ?? matches[0]
       if (selected) return instances.loadKit({ id: selected.id, expectedRevision: selected.revision })
-      const installed = design.listKits().find(kit => kit.name === name)
       if (!installed) return undefined
       const current = await instances.editCurrent({ kind: 'kit', kit: { name: installed.name, version: String(installed.version) } })
       return instances.loadKit({ id: current.id, expectedRevision: current.revision })
@@ -34,7 +41,7 @@ export function registerDshStudioCurrentKitSource(
         // Users name local Kits by their display title, not the generated identity.
         // This is discovery copy only; the saved Mindset remains unchanged.
         const description = [...new Set([record.title?.zh, record.title?.en, record.description].filter(Boolean))].join(' · ')
-        return { name: record.kit!.name, version: record.kit!.version, ...(description ? { description } : {}) }
+        return { name: record.kit!.name, version: record.kit!.version, titles: [record.title?.zh, record.title?.en].filter((title): title is string => Boolean(title)), ...(description ? { description } : {}) }
       })
     },
   })

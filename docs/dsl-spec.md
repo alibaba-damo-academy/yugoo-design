@@ -139,6 +139,25 @@ each record, and `order` for its durable record-id order list. These are safe
 dotted paths, checked against the Bundle schema when the Kit is loaded; they
 do not change the logical section id.
 
+In `schema.yaml`, the section's record path must resolve to a map keyed by
+record ID. Put the fields of one record under `value.properties`. For the
+`functions` section above, the root schema can start with this shape.
+
+```yaml
+type: object
+properties:
+  functions:
+    type: map
+    value:
+      type: object
+      properties:
+        title: {type: string}
+```
+
+An explicit `records_path` selects the same map shape at that path. If the
+section declares `order`, its path points to a separate list of record IDs
+with schema `{type: array, items: {type: string}}`.
+
 ### New-record labels
 
 Use `create.initial_label` when a newly added record needs a readable, localized
@@ -1321,9 +1340,11 @@ reading order honors the section's durable order; grouping preserves first-group
 and within-group order without changing stored data. `board.overview: false`
 omits the generated mind-map entry when it does not help the task.
 
-Optional `board.body_fields` declares an ordered list of visible text/textarea
-fields, including `description`. It replaces the unlabeled description with labeled
-content using the existing field labels. Editable cards expose those fields and the
+A board requires both `label` and `description`, even when it renders a labeled
+body. If you specify `body_fields`, include the field named by `description`
+exactly once. For example, with `description: notes`, a valid ordering is
+`body_fields: [condition, outcome, notes]` when all three are declared visible
+text/textarea fields. The labeled body replaces only the unlabeled presentation. Editable cards expose those fields and the
 optional group field directly in the shared Panel draft. Readonly cards retain labels
 for required fields even when empty; optional empty values do not occupy reading space.
 Header, group and detail

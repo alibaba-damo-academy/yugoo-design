@@ -325,6 +325,10 @@ export class DesignFilesStore {
 
   async sameDesignEvidenceAt(left: string, right: string, signal?: AbortSignal): Promise<boolean> {
     try {
+      if (left === right) {
+        await this.designEvidenceRevisionAt(left, signal) // Even identical pins must still exist.
+        return true
+      }
       const [a, b] = await Promise.all([this.designEvidenceRevisionAt(left, signal), this.designEvidenceRevisionAt(right, signal)])
       return a === b
     } catch {

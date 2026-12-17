@@ -36,8 +36,11 @@ representation rules in this contract.
 
 ## Host call for the source-set check
 
-After integrating accepted findings and the conclusion, call `run_skill_script`
-with file-input arguments. This example has one accepted direction and a user
+The integrating executor runs `run_skill_script` after linking accepted reports
+in the final working copy, both for initial delivery and revisions. A direction
+Worker checks its own claims, links and source bounds and returns its candidate.
+It does not run this round check or edit the canonical references.
+This example has one accepted direction and a user
 who explicitly capped the whole round at **four cited documents**:
 
 ```json
@@ -53,8 +56,8 @@ who explicitly capped the whole round at **four cited documents**:
 }
 ```
 
-Replace the report paths with every populated current-round `findings_file`
-and `conclusion_file`. **Omit `maxSources` when the user supplied no cited-source
+Supply exactly the populated current-round `findings_file` and `conclusion_file`
+paths. Unlinked candidates are outside this check. **Omit `maxSources` when the user supplied no cited-source
 cap**; four is an example, not a default. Otherwise use the user's actual cap.
 Omit `output_file`: the check returns diagnostics and writes nothing.
 `args` contains only the operation; do not add native `--design-files` or
@@ -62,6 +65,16 @@ Omit `output_file`: the check returns diagnostics and writes nothing.
 arguments. See [check details and the separate native CLI](#check-the-current-rounds-source-sets).
 
 ## User bounds and evidence acceptance
+
+Choose each lookup for evidence still missing, including after takeover. Use the
+Host's available search and fetch tools. Check source availability before acting
+on a truncation notice. Move on from a failed address unless new evidence or
+access changes the reason it failed. Reuse the original passage when visible.
+For a partial document, recover the missing section from retained output or a
+targeted read before fetching the unchanged page again. An unavailable search
+service differs from an empty result: rephrasing cannot restore access. Follow
+a different credible lead within scope or retry when access has changed. Copy
+links from actual retrieval results. Never invent a URL.
 
 For each material claim, first identify what would establish it, then read the
 relevant source passage and determine what it actually covers. Preserve a short
@@ -105,8 +118,9 @@ locators, not independent proof. Repair placeholders, malformed or invented
 links, unsupported claims and source-count excess in the report itself; revise
 claims, inline links, bibliography and `source_urls` together. If retrieval
 evidence is unavailable, leave the affected finding unaccepted. If a direction
-has no usable source passage within the allowed bounds, return the failure
-reason without writing a findings file or diagnostic-only report; the findings
+has no usable source passage within the allowed bounds, return a brief failure
+reason with the access limitation, key sources tried and unresolved question
+without writing a findings file or diagnostic-only report; the findings
 outline applies only to evidence-backed results. Do not replace missing evidence
 with model knowledge or an authentication-error report.
 
@@ -143,8 +157,8 @@ a newly requested limit without an authorized revision.
 
 ## Check the current round's source sets
 
-After integrating the accepted findings and authoring the conclusion, run
-the [Host call above](#host-call-for-the-source-set-check). It checks only
+Run the [Host call above](#host-call-for-the-source-set-check) once per final
+set of inputs, including edits to report text alone. It checks only
 `current_round_id`, not unrelated historical rounds. A plan with no report
 references is valid; existing reports in a partial round are checked.
 

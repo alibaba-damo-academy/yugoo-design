@@ -9,6 +9,7 @@
  */
 import {
   DesignAdvisoryId,
+  officialAdvisoryAttemptIds,
   parseDesignAdvisory,
   type DesignAdvisory,
   type DesignAdvisoryDecision,
@@ -713,6 +714,16 @@ function requireAcceptedActionsMatchSpec(
   }
 }
 
+// A recovered manual receipt settles a previously published result. Its
+// append time must not reorder that review ahead of a later pass (including
+// an empty one). Compare both sides so repairs may arrive in either order.
+function reviewOrder(state: DesignJournalSnapshot, entry: DesignJournalAdvisoryReviewCompletionEntry): number {
+  if (entry.attemptId === undefined || entry.reviewIdentity !== undefined) return entry.journalRevision
+  const { advisoryId } = officialAdvisoryAttemptIds(entry.profile, entry.designRevision, entry.attemptId)
+  return state.advisories.find(({ advisory }) => advisory.profile === entry.profile && advisory.id === advisoryId)
+    ?.publishedRevision ?? entry.journalRevision
+}
+
 /**
  * Apply one exactly-next record to a design journal snapshot.
  * @param state - previous immutable snapshot.
@@ -854,7 +865,8 @@ export function applyDesignJournalRecord(
     const existing = state.reviewCompletions.find((entry) => entry.profile === completion.profile)
     // A late duplicate of an older pass never supersedes a newer completion;
     // the fact stays durable for audit while the fold keeps the newest pass.
-    if (existing !== undefined && completion.designRevision < existing.designRevision) {
+    if (existing !== undefined && (completion.designRevision < existing.designRevision
+      || (completion.designRevision === existing.designRevision && reviewOrder(state, completion) < reviewOrder(state, existing)))) {
       return Object.freeze({ ...state, revision: record.revision })
     }
     const superseded = state.reviewCompletions.filter((entry) => entry.profile !== completion.profile)

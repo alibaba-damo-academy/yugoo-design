@@ -43,7 +43,7 @@ export const DESIGN_ADVISORY_SOURCE_KIND = 'yugoo-design'
 
 /** Minimal shape of one spliced user message source. */
 interface InboxMessageLike {
-  readonly source?: { readonly kind?: string }
+  readonly source?: { readonly kind?: string; readonly form?: string }
 }
 
 /**
@@ -60,7 +60,8 @@ export function applyAdvisoryInboxEvent(revision: number, event: { readonly type
   if (!Array.isArray(inserted)) return revision
   const touched = inserted.some((message) => {
     if (typeof message !== 'object' || message === null) return false
-    return (message as InboxMessageLike).source?.kind === DESIGN_ADVISORY_SOURCE_KIND
+    const source = (message as InboxMessageLike).source
+    return source?.kind === DESIGN_ADVISORY_SOURCE_KIND && source.form !== 'project-entry'
   })
   return touched ? revision + 1 : revision
 }

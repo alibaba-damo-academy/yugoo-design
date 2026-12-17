@@ -137,6 +137,9 @@ test('evaluates the exact commit with real evaluation identity and promotes/read
   assert.equal(result.report.origin, 'evaluator'); assert.equal(result.report, f.state.authority.report)
   const prompt = f.state.requests[0].prompt.map(p => p.text).join('\n')
   assert.match(prompt, new RegExp(COMMIT)); assert.match(prompt, /local prototype/)
+  const context = JSON.parse(prompt.split('Recent user context: ')[1].split('\n')[0])
+  assert.equal(context.order, 'oldest-to-newest')
+  assert.ok(context.messages.some(value => typeof value === 'string' && value.includes('local prototype')))
   assert.match(prompt, /decision_modeling/); assert.match(prompt, /No shell/)
 })
 

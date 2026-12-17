@@ -57,6 +57,46 @@ const delta = (mutationId, expectedRevision, overrides = {}) => Object.freeze({
 
 let provider
 try {
+  // Cache setup is optional, serialized per connection, and retriable after a failed first use.
+  const cacheKey = createHash('sha256').update('semantic-cache-example').digest('hex')
+  const query = ladybug.Connection.prototype.query
+  let creates = 0
+  ladybug.Connection.prototype.query = async function (statement, ...args) {
+    if (/^CREATE NODE TABLE .*DesignSemanticCacheV1/u.test(statement) && ++creates === 1) {
+      throw new Error('synthetic cache setup failure')
+    }
+    return query.call(this, statement, ...args)
+  }
+  try {
+    const cacheProject = 'project:cache-setup'
+    provider = await LadybugDesignKnowledgeProvider.open(cacheProject, config)
+    await assert.rejects(provider.readSemanticCache(cacheKey), /synthetic cache setup failure/u)
+    assert.equal(await provider.revision(cacheProject), 'rev:0')
+    const [, value] = await Promise.all([
+      provider.writeSemanticCache(cacheKey, '[1,0]'), provider.readSemanticCache(cacheKey),
+    ])
+    assert.equal(value, '[1,0]')
+    const other = createHash('sha256').update('other').digest('hex')
+    const missing = createHash('sha256').update('missing').digest('hex')
+    const entries = new Map([[cacheKey, '[0,1]'], [other, 'a "quoted" value']])
+    await provider.writeSemanticCacheBatch(entries)
+    assert.deepEqual(await provider.readSemanticCacheBatch([missing, other, cacheKey, other]), entries)
+    await assert.rejects(provider.writeSemanticCacheBatch(new Map([[cacheKey, 'partial'], ['invalid', 'value']])), /Invalid semantic cache entry/)
+    await assert.rejects(provider.readSemanticCacheBatch([cacheKey, 'invalid']), /Invalid semantic cache key/)
+    assert.equal(await provider.revision(cacheProject), 'rev:0')
+    assert.equal(creates, 2)
+    await provider.close()
+    provider = await LadybugDesignKnowledgeProvider.open(cacheProject, config)
+    assert.equal(await provider.readSemanticCache(cacheKey), '[0,1]')
+    assert.equal(await provider.readSemanticCache(other), entries.get(other))
+    await provider.resetCache(cacheProject)
+    assert.equal(await provider.readSemanticCache(cacheKey), undefined)
+    assert.equal(creates, 3)
+    await provider.close()
+  } finally {
+    ladybug.Connection.prototype.query = query
+  }
+
   provider = await LadybugDesignKnowledgeProvider.open(projectId, config)
   await assert.rejects(
     LadybugDesignKnowledgeProvider.open(projectId, config),

@@ -60,8 +60,16 @@ test('review reads one immutable commit and exact version resources despite live
   await assert.rejects(createAdvisoryEvidence({ ...input, projectId: 'wrong-project' }), /identity/)
   await assert.rejects(createAdvisoryEvidence({ ...input, resolveKit: () => undefined }), /exact committed Kit/)
   await assert.rejects(createAdvisoryEvidence({ ...input, resolveBundle: () => undefined }), /overridden Bundle/)
-  assert.throws(() => evidence.resource('example', 'missing.md', 0, 12000, signal()), /unavailable/)
-  assert.throws(() => evidence.resource('other', 'schema.yaml', 0, 12000, signal()), /unavailable/)
+  const unknownBinding = /bindingKey is unavailable.*list\(kind="bundles"\)/
+  assert.throws(() => evidence.resource('other', 'schema.yaml', 0, 12000, signal()), unknownBinding)
+  assert.throws(() => evidence.discover({ kind: 'resources', bundle: 'other' }, signal()), unknownBinding)
+  const binding = evidence.discover({ kind: 'bundles' }, signal()).entries[0].bindingKey
+  assert.equal(binding, 'example')
+  assert.throws(() => evidence.resource(binding, 'missing.md', 0, 12000, signal()),
+    /resource path is unavailable.*list\(kind="resources", bundle=bindingKey\)/)
+  assert.deepEqual(evidence.discover({ kind: 'resources', bundle: binding, prefix: 'missing' }, signal()).entries, [])
+  const schema = evidence.discover({ kind: 'resources', bundle: binding }, signal()).entries.find(item => item.path === 'schema.yaml')
+  assert.equal(evidence.resource(binding, schema.path, 0, 12000, signal()).content, 'schema 1.0')
   assert.throws(() => evidence.resource('example', 'schema.yaml', 0, 12001, signal()), /max_chars/)
   const cancelled = new AbortController(); cancelled.abort()
   await assert.rejects(evidence.read(file, 0, 10, cancelled.signal))

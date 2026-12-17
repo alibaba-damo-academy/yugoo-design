@@ -89,7 +89,15 @@ function rootFixture() {
   const ctx = {
     design: { registerClarityRuntime: () => () => {}, registerWorkspaceChangeListener: () => () => {} },
     tools: { register: tool => tools.set(tool.name, tool) }, effect: () => {},
-    on: () => () => {}, systemPrompt: { section: () => () => {} },
+    on: () => () => {},
+    systemPrompt: {
+      section: () => () => {},
+      variable(name, render) {
+        assert.equal(name, 'design_native_progress_tools')
+        assert.equal(render({}), '')
+        return () => {}
+      },
+    },
     inject: (names, callback) => { injections.push({ names, callback }) },
   }
   const service = {

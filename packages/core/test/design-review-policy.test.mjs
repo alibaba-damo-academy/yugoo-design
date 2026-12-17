@@ -14,11 +14,12 @@ test('depth changes investigation scope and stopping conditions without a findin
     assert.match(text, /same profile threshold/)
     assert.match(text, /Outside-scope clues.*explicitly unverified/)
     assert.match(text, /without silently broadening/)
-    assert.match(text, /substantiated material findings/)
+    assert.match(text, /substantiated material findings, and none when that threshold is not met/)
     assert.doesNotMatch(text, /single most useful|up to (three|five)|suggested finding count/)
   }
   assert.match(renderDesignReviewDepth('light'), /directly involved saved facts/)
   assert.match(renderDesignReviewDepth('standard'), /relevant neighboring evidence/)
+  assert.match(renderDesignReviewDepth('standard'), /active profile.*explicit dependencies across owning files/)
   assert.match(renderDesignReviewDepth('thorough'), /current saved design results/)
   const paths = ['design_files/changed/changed.json', 'design_files/related/detail.svg', 'scenarios/demo.json']
   const text = renderDesignReviewStartingPoints([{skill:'changed'}, {skill:'related',artifactFile:'related/detail.svg'},
@@ -28,6 +29,48 @@ test('depth changes investigation scope and stopping conditions without a findin
   assert.match(text, /do not exclude other necessary evidence/)
   assert.doesNotMatch(text.split('\n')[0], /unknown|missing|scenarios/)
   assert.equal(renderDesignReviewStartingPoints([{skill:'unknown'}], paths), '')
+})
+
+test('starting-point availability distinguishes supplied complete and partial originals without claiming review coverage', () => {
+  const paths = ['design_files/current/current.json', 'design_files/related/related.json', 'design_files/other/other.json']
+  const text = renderDesignReviewStartingPoints(['current', 'related', 'other'].map(skill => ({ skill })), paths, [
+    { path: paths[0], offset: 0, complete: true },
+    { path: paths[1], offset: 0, complete: false, nextOffset: 12000 },
+    { path: paths[2], offset: 5, complete: true },
+  ])
+  const lines = text.split('\n')
+  const attached = lines.find(line => line.startsWith('Starting files read in full:'))
+  const outstanding = lines.find(line => line.startsWith('Additional priority locations,'))
+  assert.ok(attached)
+  assert.deepEqual(JSON.parse(attached.split(': ').at(-1)), [paths[0]])
+  assert.doesNotMatch(text, /Initial read complete/)
+  assert.match(text, /Reuse them.*within the selected scope.*only missing context/)
+  assert.deepEqual(JSON.parse(outstanding.split(': ').at(-1)), [
+    { bundle: 'related', file: paths[1], nextOffset: 12000 },
+    { bundle: 'other', file: paths[2] },
+  ])
+  assert.match(text, /do not establish review coverage or exclude other necessary evidence/)
+})
+
+test('fully supplied starting files retain target order without narrowing the selected scope', () => {
+  const paths = ['design_files/a/a.json', 'design_files/b/view.svg']
+  const a = { skill: 'a' }
+  const b = { skill: 'b', artifactFile: 'b/view.svg' }
+  const pages = paths.map(path => ({ path, offset: 0, complete: true }))
+  const text = renderDesignReviewStartingPoints([b, a, b], paths, pages)
+  assert.equal(text.split('\n')[0], 'Starting files read in full: ' + JSON.stringify([paths[1], paths[0]]))
+  assert.match(text, /Check related evidence within the selected scope/)
+  assert.doesNotMatch(text, /Additional priority locations|Initial read complete/)
+})
+
+test('a final excerpt alone and an unavailable file cannot establish full coverage', () => {
+  const paths = ['design_files/a/a.json']
+  const text = renderDesignReviewStartingPoints([{ skill: 'a' }], paths, [
+    { path: paths[0], offset: 40, complete: true },
+    { path: 'design_files/missing/missing.json', offset: 0, complete: true },
+  ])
+  assert.doesNotMatch(text, /read in full|Initial read complete|missing.json/)
+  assert.deepEqual(JSON.parse(text.split('\n')[0].split(': ').at(-1)), [{ bundle: 'a', file: paths[0] }])
 })
 
 test('manual review depth persists per project without enabling reviews or changing cadence', async t => {
@@ -126,6 +169,23 @@ test('queue roundtrip resumes pending versions but does not re-admit an attempte
   assert.deepEqual(resumed.take(0), { checkpoint: 'b' })
   assert.equal(resumed.size, 0)
   assert.throws(() => DesignReviewPublicationQueue.restore({schemaVersion: 1, seen: [], pending: [], dueAt: -1}, value=>value))
+})
+test('review backoff anchor is stable across saves, restoration and capacity-independent policy changes', () => {
+  const q = new DesignReviewPublicationQueue()
+  q.publish({checkpoint:'first'},1000)
+  q.publish({checkpoint:'second'},2000)
+  assert.equal(q.feedbackAnchorAt,1000)
+  q.reviewed(5000)
+  q.publish({checkpoint:'third'},9000)
+  const restored = DesignReviewPublicationQueue.restore(JSON.parse(JSON.stringify(q.snapshot())),v=>v)
+  assert.equal(restored.feedbackAnchorAt,5000)
+  restored.configure({mode:'auto',autoMergeWindowMs:100})
+  assert.equal(restored.feedbackAnchorAt,5000)
+  assert.equal(restored.latest().checkpoint,'third')
+  for (const value of [-1,NaN,Infinity,1.5]) assert.throws(()=>restored.reviewed(value))
+  const legacy = q.snapshot(); delete legacy.reviewAnchorAt
+  assert.equal(DesignReviewPublicationQueue.restore(legacy,v=>v).feedbackAnchorAt,9000)
+  assert.throws(()=>DesignReviewPublicationQueue.restore({...q.snapshot(),reviewAnchorAt:-1},v=>v))
 })
 test('long-lived completed identity history does not make persisted queues unreadable',()=>{
   const q=new DesignReviewPublicationQueue({mode:'every-publication',autoMergeWindowMs:30000})
@@ -278,4 +338,26 @@ test('policy operations preserve registry failures, no-selection errors and real
   await assert.rejects(f.service.updateReviewPolicy(f.agent, policy))
   await assert.rejects(f.service.queryDesignGit(f.agent, { action: 'status' }))
   assert.deepEqual(await readDesignReviewPolicy(join(f.projects[1].root, 'design_records/reviews'), f.projects[1].root), DEFAULT_DESIGN_REVIEW_POLICY)
+})
+
+test('a zero-window automatic publication may coalesce but cannot authorize skipping on unchanged evidence',()=>{
+  const q = new DesignReviewPublicationQueue({mode:'auto',autoMergeWindowMs:0})
+  q.publish({checkpoint:'instant'},0)
+  q.configure(DEFAULT_DESIGN_REVIEW_POLICY)
+  const resume = value => DesignReviewPublicationQueue.restore(JSON.parse(JSON.stringify(value)),v=>v)
+  const pending = resume(q.snapshot())
+  assert.equal(pending.takeEntry(30000).reuseUnchanged,false)
+  q.publish({checkpoint:'later'},0)
+  assert.equal(q.size,1)
+  const ordinary=resume(q.snapshot()).takeEntry(30000)
+  assert.equal(ordinary.target.checkpoint,'later')
+  assert.equal(ordinary.reuseUnchanged,true)
+  const legacy=JSON.parse(JSON.stringify(q.snapshot()))
+  delete legacy.pending[0].reuseUnchanged
+  assert.equal(resume(legacy).takeEntry(30000).reuseUnchanged,false,'a legacy entry cannot prove its original window')
+  legacy.pending[0].reuseUnchanged='true'
+  assert.throws(()=>resume(legacy),/pending entry/)
+  legacy.pending[0].mergeable=false
+  legacy.pending[0].reuseUnchanged=true
+  assert.throws(()=>resume(legacy),/pending entry/)
 })

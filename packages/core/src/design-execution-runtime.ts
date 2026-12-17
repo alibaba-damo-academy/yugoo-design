@@ -1,5 +1,6 @@
 /** Host-neutral controller for the complete Design Producer lifecycle. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
+import { normalizeDesignControl } from './design-locale.ts'
 import { DesignProjectId, type DesignProjectId as DesignProjectIdType } from './design-project.ts'
 import type {
   DesignBundleVersion,
@@ -58,14 +59,26 @@ export interface DesignExecutionQuestionAnswer {
   readonly custom?: string
 }
 
+/** Explicit caller assignment; neither a saved artifact reference nor prose selects this topology. */
+export interface DesignExecutionFileWorker {
+  readonly artifact_kind: string
+  readonly artifact_id: string
+  readonly artifact_file: string
+}
+
 /** Focused user context supplied only for a new Bundle engagement. */
 export interface DesignExecutionProducerInput {
   /** Calling Agent’s task plan; not a replacement for the human request. */
   readonly brief: string
+  /** Findings for the claimed target, independent of the caller's additional instructions. */
+  readonly acceptedEvidence?: string
   /** Current-turn direct text and native question answers in arrival order; no old history or generated summaries. */
   readonly currentUserInput?: readonly (string | DesignExecutionQuestionAnswer)[]
-  readonly currentDesignState: string
+  /** Optional initial file read. A Host can bind the working copy after engagement. */
+  readonly currentDesignState?: string
   readonly userContext: string
+  /** One explicitly assigned file Worker runs before the executor's first model step. */
+  readonly fileWorker?: DesignExecutionFileWorker
   /** Source-evidence reconstruction strategy for this engagement only. */
   readonly reconstruct?: true
   /** Canonical absolute Git working tree used as read-only source evidence. */
@@ -303,18 +316,14 @@ export async function engageDesignExecution(
   return runProducer(skill, pin, signal, ports.producer, { mode: 'engage', input })
 }
 
-function normalizeControl(value: string): string {
-  return value.normalize('NFKC').trim().toLowerCase().replace(/[。.!！]+$/u, '').trim()
-}
-
 /** Shared exact-control matching; scope-changing prose never matches a label. */
 export function matchesDesignResumeAction(
   action: Extract<DesignExecutionGate, { kind: 'user_continue' }>['action'], text: string,
 ): boolean {
-  const normalized = normalizeControl(text)
+  const normalized = normalizeDesignControl(text)
   return normalized !== '' && [action.label.zh, action.label.en,
     ...(action.aliases?.zh ?? []), ...(action.aliases?.en ?? [])]
-    .some(label => normalizeControl(label) === normalized)
+    .some(label => normalizeDesignControl(label) === normalized)
 }
 
 /**

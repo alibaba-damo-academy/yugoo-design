@@ -28,7 +28,7 @@ function App() {
       setDesign(old => ({ ...old, [skill]: { ...old[skill], state } }))
       return result
     },
-    sendPrompt: async () => {}, cancelPendingNextStepQuestion: async () => false,
+    sendPrompt: async () => {},
     readArtifact: async (_session: string, path: string) => (await fetch(`/artifact?path=${encodeURIComponent(path)}`)).json(),
     readBinaryArtifact: async () => { throw Error('This fixture only exercises native media.') },
     resolveMediaArtifact: async (_session: string, path: string) => { if (mediaFailure.current) { mediaFailure.current = false; throw Error('Temporary media read failed') }; return ({ found: !!fixture.artifactFiles[path], url: `/media?path=${encodeURIComponent(path)}`, mediaType: path.endsWith('.mp3') ? 'audio/mpeg' : 'video/mp4' }) },

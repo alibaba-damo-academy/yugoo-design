@@ -43,6 +43,18 @@ test('actual npm content inventory relocates the whole Flow Bundle without depen
   const members = await paths(packageRoot)
   assert.ok(members.includes('lib/kits/web_app/kit.yaml'))
   assert.ok(members.includes('lib/bundles/flow_design/SKILL.md'))
+  // The executor reads these resources after receiving the host's completion
+  // instructions. Domain checks must survive without a second whole-copy pass.
+  for (const [guide, fileCheck] of [
+    ['research/reference/executing-a-round.md', 'read-only current-round file check'],
+    ['design_style/reference/artifact-contract.md', 'validate-preview-file'],
+    ['web_app_prd_assembly/reference/artifact-contract.md', 'validate-html-file'],
+  ]) {
+    const method = await readFile(join(packageRoot, 'lib/bundles', guide), 'utf8')
+    assert.ok(method.includes(fileCheck), guide)
+    assert.ok(method.includes('design_publish({action:"complete"})'), guide)
+    assert.doesNotMatch(method, /(?:call|run)\s+(?:normal\s+)?`design_validate\b/iu, guide)
+  }
   assert.ok(!members.some(path => /^(?:kits|bundles|test|scripts)\//u.test(path) || path.includes('node_modules') || path === 'build.mjs'))
   assert.deepEqual(manifest.designSystem.kit, { root: './lib/kits/web_app', mindset: './lib/kits/web_app/mindset.md', manifest: './lib/kits/web_app/kit.yaml', bundles: './lib/bundles' })
   const compiled = new Set(['flow_design/scripts/layout.mjs', 'flow_design/scripts/layout-metrics.mjs', 'flow_design/scripts/layout-search.mjs', 'web_app_prd_assembly/scripts/prd.mjs'])

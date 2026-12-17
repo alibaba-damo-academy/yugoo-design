@@ -1,4 +1,6 @@
-import { recentHumanContext, activeDesignWork, dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
+import { isDesignUserSource } from './dsh-session-events.ts'
+import { shareRead, type PendingRead } from './shared-read.ts'
+import { panelChangeContext, recentHumanContext, activeDesignWork, livePublicationSibling, dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
 import { advisoryEvidenceReuseEnabled } from './advisory-evidence-reuse.ts'
 /** Configurable DSH scheduler for independent background Design advisory profiles. */
 import type { Context } from '@deepseek-ai/cordis'
@@ -8,7 +10,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import { designLiveConfigField, installDesignSettingsSection, readDesignConfigValue } from './dsh-settings-consumer.ts'
 export { DESIGN_ADVISORY_SETTINGS_NAMESPACE } from './dsh-settings-consumer.ts'
 import z from '@deepseek-ai/schemastery'
-import type DesignService from './design-service.ts'
+import type { default as DesignService, ReviewFeedbackReader } from './design-service.ts'
+import type { AdvisoryPublishPort } from './dsh-advisory.ts'
 import { createDshAdvisoryAgent } from './dsh-advisory-agent.ts'
 import { resolveMaxSuggestions, DEFAULT_MAX_SUGGESTIONS } from './advisory-inbox-policy.ts'
 import {
@@ -26,7 +29,9 @@ import {
 } from './official-advisory-profiles.ts'
 import type { DesignAdvisoryRuntimeStatus, DesignAdvisoryRuntimeStatusProvider } from './advisory-runtime-status.ts'
 import { advisoryKnowledgeModelContext, findAdvisoryRelatedSources, type AdvisoryRelatedSources, type AdvisoryDesignKnowledge, type AdvisoryKnowledgeSelection } from './advisory-knowledge.ts'
-import { DEFAULT_DESIGN_REVIEW_POLICY, DesignReviewPublicationQueue, DesignContinuousReviewClock, parseDesignReviewPolicy, type DesignReviewPolicy } from './design-review-policy.ts'
+import { DEFAULT_DESIGN_REVIEW_POLICY, DesignReviewPublicationQueue, type DesignReviewQueueEntry, DesignContinuousReviewClock, parseDesignReviewPolicy, type DesignReviewPolicy } from './design-review-policy.ts'
+import type { AdvisoryReviewFeedback } from './advisory-review-feedback.ts'
+import { manualReviewPlan } from './design-advisory-journal.ts'
 import type { DesignJournalRead } from './design-journal-storage.ts'
 
 export interface Config {
@@ -68,14 +73,47 @@ export const Config: z<Config> = z.object({
   maxSuggestions: designLiveConfigField(maxSuggestionsField),
 }) as unknown as z<Config>
 
+interface PreparedReviewInput {
+  readonly policy: DesignReviewPolicy
+  readonly context: { readonly userContext: string | undefined; readonly activeWork: ReturnType<typeof activeDesignWork> }
+}
+
+function captureReviewInput(agent: Agent, policy: DesignReviewPolicy): PreparedReviewInput {
+  return Object.freeze({ policy: parseDesignReviewPolicy(policy), context: Object.freeze({
+    userContext: recentHumanContext(agent), activeWork: activeDesignWork(agent),
+  }) })
+}
+
+function sameReviewInput(left: PreparedReviewInput | undefined, right: PreparedReviewInput): boolean {
+  return left !== undefined && (left.policy.depth ?? 'standard') === (right.policy.depth ?? 'standard')
+    && left.context.userContext === right.context.userContext
+    && left.context.activeWork?.skillName === right.context.activeWork?.skillName
+    && left.context.activeWork?.brief === right.context.activeWork?.brief
+}
+
+type ReviewPublication = DesignReviewQueueEntry<{ readonly checkpoint: string; readonly journal: DesignJournalRead }>
+
+// Only an explicit recheck owns a caller ID and frozen input. A clock cycle
+// samples current policy and feedback at dispatch like other automatic work.
+type PendingReview = { readonly revision: number } & (
+  | { readonly kind: 'manual'; readonly requestId: string; readonly input: PreparedReviewInput }
+  | { readonly kind: 'periodic'; readonly cycle: string }
+  | { readonly kind: 'due'; readonly reuseUnchanged: boolean }
+  | { readonly kind: 'notify' }
+)
+
 interface ScheduledLoop {
   readonly agentKey: string
   readonly agent: Agent
   readonly profile: OfficialAdvisoryProfileId
   latestRevision: number
-  readyRevision?: number
-  readyAttemptId?: string
-  readyImmediate?: boolean
+  ready?: PendingReview
+  waitingSibling?: string
+  /** Only present between sampling attention and settling admission. */
+  feedbackInvalidated?: boolean
+  runningRevision?: number
+  runningAttemptId?: string
+  runningInput?: PreparedReviewInput
   running: boolean
   phase: DesignAdvisoryRuntimeStatus['phase']
   lastError?: string
@@ -83,14 +121,14 @@ interface ScheduledLoop {
   publishedSequence?: number
   timer?: ReturnType<typeof setTimeout>
   controller?: AbortController
-  seenManualRequests?: Map<string, number>
+  seenManualRequests?: Map<string, { readonly revision: number; readonly input: PreparedReviewInput; completed?: true }>
   publications?: DesignReviewPublicationQueue<{ readonly checkpoint: string; readonly journal: DesignJournalRead }>
+  lastReviewAt?: number
 }
 
 interface KnowledgeWarmup {
   readonly revision: number
   readonly controller: AbortController
-  promise?: Promise<AdvisoryDesignKnowledge | undefined>
   value?: AdvisoryDesignKnowledge
 }
 
@@ -102,8 +140,9 @@ function knowledgeMatchesReview(knowledge: AdvisoryDesignKnowledge | undefined, 
 
 export interface DshAdvisorySchedulerPorts {
   readonly design: Pick<DesignService,
-    'publishAdvisory' | 'refreshAdvisoryProjection' | 'setAdvisoryInboxLimit' | 'kitForAgent' | 'readDesignJournal' | 'projectForAgent'
+    'refreshAdvisoryProjection' | 'setAdvisoryInboxLimit' | 'kitForAgent' | 'readDesignJournal' | 'projectForAgent'
     | 'recordAdvisoryReviewCompletion'>
+    & AdvisoryPublishPort
     & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'advisoryPublicationChangedText' | 'queryStoredKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue' | 'reusableAdvisoryEvidence' | 'recordAdvisoryEvidence' | 'automaticReviewFeedback' | 'reviewPublicationUnchanged'>>
   readonly subagents: AdvisorySubagentPort
   warn(message: string): void
@@ -133,7 +172,12 @@ function resolveConfig(config: Config): ResolvedConfig {
 export class DshAdvisoryScheduler {
   private readonly loops = new Map<string, ScheduledLoop>()
   private readonly statuses = new Map<string, DesignAdvisoryRuntimeStatus>()
+  // The journal and its advice are shared by all conversations on a project.
+  // Keep only in-flight work here. The journal alone decides later reuse.
+  private readonly automaticReviews = new Map<string, Promise<boolean>>()
   private readonly knowledgeWarmups = new Map<string, KnowledgeWarmup>()
+  private readonly knowledgeReads = new Map<string, PendingRead<AdvisoryDesignKnowledge | undefined>>()
+  private readonly relatedReads = new Map<string, PendingRead<AdvisoryRelatedSources>>()
   private readonly ports: DshAdvisorySchedulerPorts
   private readonly config: ResolvedConfig
   private publicationSequence = 0
@@ -144,109 +188,102 @@ export class DshAdvisoryScheduler {
   private readonly continuousClocks = new Map<string, DesignContinuousReviewClock>()
 
   async configureReviews(agent: Agent, value: DesignReviewPolicy): Promise<void> {
+    await this.updateReviewQueues(agent, value)
+  }
+
+  /** Admit the exact post-publication fold, not a later read of the latest HEAD. */
+  async notifyPublication(agent: Agent, journal: DesignJournalRead, policy: DesignReviewPolicy): Promise<void> {
+    await this.updateReviewQueues(agent, policy, { publication: journal })
+  }
+
+  /** Reopen only durably pending work, never reconstruct retries from due status. */
+  async resumePending(agent: Agent, policy: DesignReviewPolicy): Promise<void> {
+    if (!this.ports.design.reviewPublicationQueue) return
+    // Restoration first exposes the binding and later its Kit. Leave durable
+    // targets untouched until the existing readiness notification can run them.
+    if (policy.mode !== 'off' && this.ports.design.captureReviewScope?.(agent)() === false) return
+    await this.updateReviewQueues(agent, policy, { resume: true })
+  }
+
+  private async updateReviewQueues(agent: Agent, value: DesignReviewPolicy,
+    { publication, resume }: { publication?: DesignJournalRead; resume?: boolean } = {}): Promise<void> {
+    if (this.closed) return
     const policy = parseDesignReviewPolicy(value)
     const agentKey = String(agent.id)
     const epoch=this.selectionEpochs.get(agentKey)??0
     this.reviewPolicies.set(agentKey, policy)
     let clock = this.continuousClocks.get(agentKey)
     if (!clock) {
-      clock = new DesignContinuousReviewClock(async () => {
-        const epoch = this.selectionEpochs.get(agentKey) ?? 0
-        if (this.closed || this.reviewPolicies.get(agentKey)?.mode !== 'continuous') return
-        if ([...this.loops.values()].some(entry => entry.agentKey === agentKey && (entry.running || entry.readyRevision !== undefined || entry.publications?.size))) return
+      clock = new DesignContinuousReviewClock(async current => {
+        const idle = () => current() && this.reviewPolicies.get(agentKey)?.mode === 'continuous'
+          && ![...this.loops.values()].some(entry => entry.agentKey === agentKey && (entry.running || entry.ready || entry.publications?.size))
+        if (!idle()) return
         const journal = await this.ports.design.readDesignJournal(agent)
-        if (this.closed || (this.selectionEpochs.get(agentKey) ?? 0) !== epoch || this.reviewPolicies.get(agentKey)?.mode !== 'continuous') return
         const change = journal.snapshot.latestDesignChange
-        if (change?.commit) this.requestManualReviews(agent, change.journalRevision, this.config.profiles, `periodic-${randomUUID()}`)
+        if (change?.commit && idle()) {
+          this.enqueueAutomatic(agent, this.config.profiles, { kind: 'periodic', revision: change.journalRevision, cycle: randomUUID() })
+        }
       }, error => this.ports.warn(`design advisory: periodic review unavailable: ${String(error).slice(0, 1000)}`))
       this.continuousClocks.set(agentKey, clock)
     }
     clock.configure(policy)
-    for (const entry of this.loops.values()) {
-      if (entry.agentKey === agentKey) entry.publications?.configure(policy)
-    }
-    if (this.ports.design.reviewPublicationQueue) {
-      for (const profile of this.config.profiles) {
-        if(this.closed||(this.selectionEpochs.get(agentKey)??0)!==epoch)return
-        await this.ports.design.reviewPublicationQueue(agent,profile,queue=>queue.configure(policy))
+    const change = publication?.snapshot.latestDesignChange
+    const target = publication && change?.commit ? { checkpoint: change.commit, journal: publication } : undefined
+    const current = () => !this.closed && (this.selectionEpochs.get(agentKey) ?? 0) === epoch
+    for (const profile of this.config.profiles) {
+      if (!current()) return
+      const key = this.loopKey(agentKey, profile)
+      const update = (queue: NonNullable<ScheduledLoop['publications']>) => {
+        queue.configure(policy)
+        return { queue, admitted: !!target && queue.publish(target, Date.now()) }
       }
-    }
-    if(this.closed||(this.selectionEpochs.get(agentKey)??0)!==epoch)return
-    if (policy.mode !== 'off') {
-      for(const [key,entry] of this.loops) {
-        if(entry.agentKey===agentKey&&entry.publications?.size&&entry.readyAttemptId===undefined) {
-          this.schedule(key,entry,entry.publications.delay(Date.now()))
+      // Apply policy and admission to the same durable snapshot. Recovery can
+      // use that snapshot directly, without a second read of every profile.
+      const { queue, admitted } = this.ports.design.reviewPublicationQueue
+        ? await this.ports.design.reviewPublicationQueue(agent, profile, update)
+        : update(this.loops.get(key)?.publications ?? new DesignReviewPublicationQueue(policy))
+      if (!current()) return
+      const existing = this.loops.get(key)
+      if (existing) {
+        existing.publications = queue
+        if (policy.mode !== 'continuous' && existing.ready?.kind === 'periodic') {
+          existing.ready = undefined
+          if (!existing.running && !queue.size) {
+            clearTimeout(existing.timer)
+            existing.timer = undefined
+            existing.phase = 'idle'
+          }
         }
+        if (policy.mode !== 'auto' || policy.autoMergeWindowMs === 0) existing.waitingSibling = undefined
       }
-      this.feedbackChanged(agent)
+      const pending = queue.latest()
+      // A duplicate publication can still wake retained work. Only admission
+      // or explicit recovery may create a loop for a previously unseen queue.
+      if (!pending || (!existing && !admitted && !resume)) continue
+      const revision = pending.journal.snapshot.latestDesignChange!.journalRevision
+      const entry: ScheduledLoop = existing ?? {
+        agentKey, agent, profile, latestRevision: revision, running: false, phase: 'idle',
+      }
+      entry.publications = queue
+      if (admitted) entry.waitingSibling = undefined
+      entry.latestRevision = Math.max(entry.latestRevision, revision)
+      this.loops.set(key, entry)
+      this.schedule(key, entry, entry.ready && entry.ready.kind !== 'notify' ? 0 : queue.delay(Date.now()))
+    }
+    if (policy.mode !== 'off') {
+      if (change?.commit) void this.startKnowledgeWarmup(agent, change.journalRevision)
+      if (!publication && !resume) this.feedbackChanged(agent)
+      this.refreshStatus(agentKey)
       return
     }
     for (const entry of this.loops.values()) {
-      if (entry.agentKey !== agentKey || (entry.readyAttemptId !== undefined && !entry.readyAttemptId.startsWith('periodic-'))) continue
+      if (entry.agentKey !== agentKey || entry.ready?.kind === 'manual') continue
       if (entry.timer !== undefined) clearTimeout(entry.timer)
       entry.timer = undefined
-      entry.readyRevision = undefined
-      entry.readyAttemptId = undefined
+      entry.ready = undefined
       if (!entry.running) entry.phase = 'idle'
     }
     // A running pass keeps its honest state; mode changes do not fake cancellation.
-    this.refreshStatus(agentKey)
-  }
-
-  /** Admit the exact post-publication fold, not a later read of the latest HEAD. */
-  async notifyPublication(agent: Agent, journal: DesignJournalRead, policy: DesignReviewPolicy): Promise<void> {
-    if (this.closed) return
-    const epoch=this.selectionEpochs.get(String(agent.id))??0
-    await this.configureReviews(agent, policy)
-    if(this.closed||(this.selectionEpochs.get(String(agent.id))??0)!==epoch)return
-    const change = journal.snapshot.latestDesignChange
-    if (policy.mode === 'off' || !change?.commit) return
-    const agentKey = String(agent.id)
-    for (const profile of this.config.profiles) {
-      if(this.closed||(this.selectionEpochs.get(agentKey)??0)!==epoch)return
-      const key = this.loopKey(agentKey, profile)
-      const entry: ScheduledLoop = this.loops.get(key) ?? {
-        agentKey, agent, profile, latestRevision: change.journalRevision, running: false, phase: 'idle',
-      }
-      entry.publications ??= new DesignReviewPublicationQueue(policy)
-      const admit=(queue: NonNullable<ScheduledLoop['publications']>)=>{
-        const admitted=queue.publish({checkpoint:change.commit!,journal},Date.now())
-        entry.publications=queue
-        return admitted
-      }
-      const admitted=this.ports.design.reviewPublicationQueue
-        ? await this.ports.design.reviewPublicationQueue(agent,profile,admit) : admit(entry.publications)
-      if(this.closed||(this.selectionEpochs.get(agentKey)??0)!==epoch)return
-      if (!admitted) continue
-      entry.latestRevision = Math.max(entry.latestRevision, change.journalRevision)
-      this.loops.set(key, entry)
-      this.schedule(key, entry, policy.mode === 'every-publication' ? 0 : undefined)
-    }
-    this.startKnowledgeWarmup(agent, change.journalRevision)
-    this.refreshStatus(agentKey)
-  }
-
-  /** Reopen only durably pending work, never reconstruct retries from due status. */
-  async resumePending(agent: Agent, policy: DesignReviewPolicy): Promise<void> {
-    if (!this.ports.design.reviewPublicationQueue || this.closed) return
-    const epoch=this.selectionEpochs.get(String(agent.id))??0
-    await this.configureReviews(agent,policy)
-    if(this.closed||(this.selectionEpochs.get(String(agent.id))??0)!==epoch)return
-    if (policy.mode==='off')return
-    const agentKey=String(agent.id)
-    for (const profile of this.config.profiles) {
-      const queue=await this.ports.design.reviewPublicationQueue(agent,profile,queue=>queue)
-      if(this.closed||(this.selectionEpochs.get(agentKey)??0)!==epoch)return
-      const target=queue.latest()
-      if (!target || this.closed)continue
-      const key=this.loopKey(agentKey,profile)
-      const entry: ScheduledLoop=this.loops.get(key)??{
-        agentKey,agent,profile,latestRevision:target.journal.snapshot.latestDesignChange!.journalRevision,running:false,phase:'idle',
-      }
-      entry.publications=queue
-      this.loops.set(key,entry)
-      this.schedule(key,entry,queue.delay(Date.now()))
-    }
     this.refreshStatus(agentKey)
   }
 
@@ -271,8 +308,26 @@ export class DshAdvisoryScheduler {
   feedbackChanged(agent: Agent): void {
     if (this.closed) return
     for (const [key, entry] of this.loops) {
-      if (entry.agentKey === String(agent.id) && !entry.running
-        && (entry.readyRevision !== undefined || entry.publications?.size)) this.schedule(key, entry, 0)
+      if (entry.agentKey !== String(agent.id)) continue
+      if (entry.feedbackInvalidated !== undefined) entry.feedbackInvalidated = true
+      else if (!entry.running && (entry.ready || entry.publications?.size)) this.schedule(key, entry, 0)
+    }
+  }
+
+  /** Release only the queue waiting on this native result (or on the end of its turn). */
+  siblingSettled(session: Agent['session'], callId?: string, pendingSave?: (agent: Agent) => Promise<void> | undefined): void {
+    for (const [key, entry] of this.loops) {
+      const sibling = entry.waitingSibling
+      if (!sibling || entry.agent.session !== session || (callId !== undefined && sibling !== callId)) continue
+      const wake = () => {
+        if (this.closed || this.loops.get(key) !== entry || entry.waitingSibling !== sibling) return
+        entry.waitingSibling = undefined
+        this.schedule(key, entry, 0)
+      }
+      // The tool result can arrive while the sibling's saved journal fact is still entering the queue.
+      const admission = pendingSave?.(entry.agent)
+      if (admission) void admission.then(wake, wake)
+      else wake()
     }
   }
 
@@ -285,10 +340,15 @@ export class DshAdvisoryScheduler {
   }
 
   notify(agent: Agent, journalRevision: number, profiles?: readonly string[]): void {
+    this.enqueueAutomatic(agent, profiles, { kind: 'notify', revision: journalRevision })
+  }
+
+  private enqueueAutomatic(agent: Agent, profiles: readonly string[] | undefined, request: Exclude<PendingReview, { kind: 'manual' }>): void {
     if (this.closed) return
     const agentKey = String(agent.id)
     if (this.reviewPolicies.get(agentKey)?.mode === 'off') return
-    this.startKnowledgeWarmup(agent, journalRevision)
+    const { kind, revision: journalRevision } = request
+    void this.startKnowledgeWarmup(agent, journalRevision, kind === 'periodic')
     // An explicit subset limits this fan-out; the default remains every
     // configured profile for callers that own the due judgement themselves.
     const selected = profiles === undefined
@@ -296,7 +356,7 @@ export class DshAdvisoryScheduler {
       : this.config.profiles.filter((profile) => profiles.includes(profile))
     for (const profile of selected) {
       const key = this.loopKey(agentKey, profile)
-      const entry = this.loops.get(key) ?? {
+      const entry: ScheduledLoop = this.loops.get(key) ?? {
         agentKey,
         agent,
         profile,
@@ -305,12 +365,17 @@ export class DshAdvisoryScheduler {
         phase: 'idle' as const,
       }
       entry.latestRevision = Math.max(entry.latestRevision, journalRevision)
-      entry.readyRevision = entry.latestRevision
+      // An ordinary automatic trigger does not rewrite an explicit pending
+      // user's captured target, scope, or request identity.
+      if (entry.ready?.kind === 'manual') continue
+      if (entry.ready && entry.ready.revision > journalRevision) continue
+      if (entry.ready?.kind === 'due' && entry.ready.revision === journalRevision && kind === 'notify') continue
+      entry.ready = request
       entry.lastError = undefined
       this.loops.set(key, entry)
       // Keep the active pinned pass finite; a newer publication is pending,
       // not a reason to repeatedly cancel and restart the reviewer.
-      this.schedule(key, entry)
+      this.schedule(key, entry, kind === 'notify' ? undefined : 0)
     }
     this.refreshStatus(agentKey)
   }
@@ -321,20 +386,20 @@ export class DshAdvisoryScheduler {
    * per-profile single-flight, latest-wins coalescing, the debounce window as
    * an upper-bound storm guard, and revision pinning with stale discard.
    */
-  requestReviews(agent: Agent, journalRevision: number, profiles: readonly string[]): void {
+  requestReviews(agent: Agent, journalRevision: number, profiles: readonly string[], admittedPolicy?: DesignReviewPolicy): void {
     if (this.closed) throw new Error('design advisory: scheduler is disposed')
     if (this.reviewPolicies.get(String(agent.id))?.mode === 'off') throw new Error('design advisory: GRA disabled by user')
     const unknown = profiles.filter((profile) => !(this.config.profiles as readonly string[]).includes(profile))
     if (profiles.length === 0) throw new Error('design advisory: requestReviews requires at least one profile')
     if (unknown.length > 0) throw new Error(`design advisory: unknown profiles ${JSON.stringify(unknown)}`)
-    this.notify(agent, journalRevision, profiles)
-    for (const profile of profiles) {
-      const entry = this.loops.get(this.loopKey(String(agent.id), profile as OfficialAdvisoryProfileId))
-      if (entry?.readyRevision !== undefined) {
-        entry.readyImmediate = true
-        this.schedule(this.loopKey(entry.agentKey, entry.profile), entry, 0)
-      }
-    }
+    this.enqueueAutomatic(agent, profiles, { kind: 'due', revision: journalRevision,
+      reuseUnchanged: !!admittedPolicy && DesignReviewPublicationQueue.allowsEvidenceReuse(admittedPolicy) })
+  }
+
+  hasManualReview(agent: Agent, profile: string, requestId: string): boolean {
+    const entry = this.loops.get(this.loopKey(String(agent.id), profile))
+    return entry?.runningAttemptId === requestId
+      || (entry?.ready?.kind === 'manual' && entry.ready.requestId === requestId)
   }
 
   /**
@@ -342,7 +407,8 @@ export class DshAdvisoryScheduler {
    * revision. The caller supplies a stable request identity; the journal owns
    * durable replay checks, while this loop joins concurrent same-profile work.
    */
-  requestManualReviews(agent: Agent, journalRevision: number, profiles: readonly string[], requestId: string): readonly string[] {
+  requestManualReviews(agent: Agent, journalRevision: number, profiles: readonly string[], requestId: string,
+    preparedPolicy?: DesignReviewPolicy): readonly string[] {
     if (this.closed) throw new Error('design advisory: scheduler is disposed')
     if (!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(requestId)) throw new Error('design advisory: invalid manual request id')
     if (profiles.length === 0) throw new Error('design advisory: manual request requires at least one profile')
@@ -354,30 +420,35 @@ export class DshAdvisoryScheduler {
       const key = this.loopKey(agentKey, profile)
       const entry: ScheduledLoop = this.loops.get(key) ?? {
         agentKey, agent, profile, latestRevision: journalRevision, running: false,
-        phase: 'idle' as const, seenManualRequests: new Map<string, number>(),
+        phase: 'idle' as const,
       }
-      const seen = entry.seenManualRequests ?? new Map<string, number>()
+      const seen = entry.seenManualRequests ?? new Map<string, { readonly revision: number; readonly input: PreparedReviewInput; completed?: true }>()
       entry.seenManualRequests = seen
-      const priorRevision = seen.get(requestId)
-      if (priorRevision !== undefined) {
-        if (priorRevision !== journalRevision) throw new Error('design advisory: manual request id cannot change target')
-        continue
+      const prior = seen.get(requestId)
+      const pending = entry.ready?.kind === 'manual' ? entry.ready : undefined
+      if (prior !== undefined) {
+        if (prior.revision !== journalRevision) throw new Error('design advisory: manual request id cannot change target')
+        if (prior.completed || pending?.requestId === requestId || entry.runningAttemptId === requestId) continue
       }
+      const input = prior?.input ?? captureReviewInput(agent,
+        preparedPolicy ?? this.reviewPolicies.get(agentKey) ?? DEFAULT_DESIGN_REVIEW_POLICY)
       // An active same-target pass satisfies this call for now, but it may
       // fail or be cancelled. Do not consume this request id without a new
       // scheduled attempt and a corresponding durable completion.
-      if (entry.running && journalRevision <= entry.latestRevision) continue
-      if (entry.readyRevision !== undefined && journalRevision <= entry.readyRevision) continue
-      if (entry.running) entry.controller?.abort(new Error('design advisory: a newer Design revision replaced the running review'))
-      seen.set(requestId, journalRevision)
+      if (entry.running && journalRevision === entry.runningRevision && sameReviewInput(entry.runningInput, input)) continue
+      if (journalRevision === pending?.revision && sameReviewInput(pending.input, input)) continue
+      if (entry.running && journalRevision > (entry.runningRevision ?? entry.latestRevision)) {
+        entry.controller?.abort(new Error('design advisory: a newer Design revision replaced the running review'))
+      }
+      // An unstarted replaced ID keeps its captured input and remains retryable;
+      // only a real completion marks an ID completed in this bounded memory.
+      seen.set(requestId, { revision: journalRevision, input })
       if (seen.size > 128) {
-        const oldest = seen.keys().next().value
+        const oldest = [...seen.keys()].find(id => id !== pending?.requestId && id !== entry.runningAttemptId && id !== requestId)
         if (oldest !== undefined) seen.delete(oldest)
       }
       entry.latestRevision = Math.max(entry.latestRevision, journalRevision)
-      entry.readyRevision = journalRevision
-      entry.readyAttemptId = requestId
-      entry.readyImmediate = true
+      entry.ready = { kind: 'manual', revision: journalRevision, requestId, input }
       entry.lastError = undefined
       this.loops.set(key, entry)
       this.schedule(key, entry, 0)
@@ -385,7 +456,7 @@ export class DshAdvisoryScheduler {
     }
     if (scheduled.length > 0) {
       const otherProfileRunning = [...this.loops.values()].some((entry) => entry.agentKey === agentKey && entry.running)
-      this.startKnowledgeWarmup(agent, journalRevision, !otherProfileRunning)
+      void this.startKnowledgeWarmup(agent, journalRevision, !otherProfileRunning)
     }
     this.refreshStatus(agentKey)
     return Object.freeze(scheduled)
@@ -402,7 +473,7 @@ export class DshAdvisoryScheduler {
     for (const [key, entry] of this.loops) {
       if (entry.agentKey !== agentKey) continue
       if (entry.timer !== undefined) clearTimeout(entry.timer)
-      entry.readyRevision = undefined
+      entry.ready = undefined
       entry.controller?.abort(new Error('design advisory: Design Project selection changed'))
       this.loops.delete(key)
     }
@@ -423,7 +494,7 @@ export class DshAdvisoryScheduler {
     this.statuses.clear()
   }
 
-  private loopKey(agentKey: string, profile: OfficialAdvisoryProfileId): string {
+  private loopKey(agentKey: string, profile: string): string {
     return `${agentKey}\0${profile}`
   }
 
@@ -432,7 +503,7 @@ export class DshAdvisoryScheduler {
    * never awaits this work: Design Files at the pinned Git commit remain the
    * authority when Ladybug, projection, or local embedding is unavailable.
    */
-  private startKnowledgeWarmup(agent: Agent, revision: number, force = false): void {
+  private async startKnowledgeWarmup(agent: Agent, revision: number, force = false): Promise<void> {
     if (!this.ports.design.advisoryDesignKnowledge || this.closed) return
     const agentKey = String(agent.id)
     const previous = this.knowledgeWarmups.get(agentKey)
@@ -441,90 +512,159 @@ export class DshAdvisoryScheduler {
     const controller = new AbortController()
     const entry: KnowledgeWarmup = { revision, controller }
     this.knowledgeWarmups.set(agentKey, entry)
-    entry.promise = (async () => {
+    try {
       const kit = this.ports.design.kitForAgent(agent)
       if (kit === undefined) return
       const journal = await this.ports.design.readDesignJournal(agent)
       const change = journal.snapshot.latestDesignChange
-      if (change?.journalRevision !== revision || change.commit === undefined) return
-      if (!await this.isCurrent(agent, kit.name, kit.version, revision)) return
-      try {
-        const project = await this.ports.design.projectForAgent(agent, controller.signal)
-        const target = { project: String(project.projectId), checkpoint: change.commit }
-        const knowledge = await this.ports.design.advisoryDesignKnowledge?.(agent, target, controller.signal)
-        if (controller.signal.aborted || this.closed || this.knowledgeWarmups.get(agentKey) !== entry) return
-        if (knowledgeMatchesReview(knowledge, target)) {
-          entry.value = knowledge
-          return knowledge
-        }
-      } catch (error) {
-        if (!controller.signal.aborted && !this.closed) {
-          this.ports.warn(`Design Knowledge snapshot unavailable: ${error instanceof Error ? error.message : String(error)}`)
-        }
+      const current = () => {
+        const selected = this.ports.design.kitForAgent(agent)
+        return !controller.signal.aborted && this.knowledgeWarmups.get(agentKey) === entry
+          && selected?.name === kit.name && selected.version === kit.version
       }
-    })().catch(error => {
+      if (change?.journalRevision !== revision || change.commit === undefined
+        || change.kit !== kit.name || change.version !== kit.version || !current()) return
+      const project = await this.ports.design.projectForAgent(agent, controller.signal)
+      if (!current()) return
+      const target = { project: String(project.projectId), checkpoint: change.commit }
+      await this.readKnowledge(agent, revision, target, controller.signal)
+    } catch (error) {
       if (!controller.signal.aborted && !this.closed && this.knowledgeWarmups.get(agentKey) === entry) {
         this.ports.warn(`Design Knowledge refresh unavailable: ${error instanceof Error ? error.message : String(error)}`)
       }
-      return undefined
-    }).finally(() => {
-      // Share only a live read; a settled miss must not hide later Knowledge.
-      entry.promise = undefined
-    })
+    }
+  }
+
+  /** Warmup and admitted reviews own independent waits on the same provider
+   * read. A newer warmup can withdraw without cancelling an older FIFO review. */
+  private async readKnowledge(agent: Agent, revision: number, target: AdvisoryKnowledgeSelection,
+    signal: AbortSignal, timeoutMs?: number): Promise<AdvisoryDesignKnowledge | 'timeout' | undefined> {
+    signal.throwIfAborted()
+    const agentKey = String(agent.id)
+    const warmup = this.knowledgeWarmups.get(agentKey)
+    if (warmup?.revision === revision && knowledgeMatchesReview(warmup.value, target)) return warmup.value
+    const key = JSON.stringify(this.readIdentity(agent, revision, target))
+    return shareRead(this.knowledgeReads, key, signal,
+      shared => this.ports.design.advisoryDesignKnowledge!(agent, target, shared), {
+        ...(timeoutMs === undefined ? {} : { timeout: { ms: timeoutMs, value: 'timeout' as const } }),
+        ...(warmup?.revision === revision ? { publish: knowledge => {
+          if (this.knowledgeWarmups.get(agentKey) === warmup && knowledgeMatchesReview(knowledge, target)) {
+            warmup.value = knowledge
+          }
+        } } : {}),
+      })
+  }
+
+  private readIdentity(agent: Agent, revision: number, target: AdvisoryKnowledgeSelection) {
+    const agentKey = String(agent.id)
+    return [agentKey, this.selectionEpochs.get(agentKey) ?? 0, revision, target.project, target.checkpoint]
   }
 
   private async drain(key: string, entry: ScheduledLoop): Promise<void> {
     if (this.closed || entry.running || this.loops.get(key)!==entry) return
+    if (entry.waitingSibling && entry.ready?.kind !== 'manual' && entry.ready?.kind !== 'periodic') return
     entry.running = true
     // Explicit manual work has priority; otherwise consume immutable publication FIFO.
-    let publication: {checkpoint:string;journal:DesignJournalRead}|undefined
+    let publication: ReviewPublication | undefined
     try {
-      const explicitManual = () => entry.readyAttemptId !== undefined && !entry.readyAttemptId.startsWith('periodic-')
-      if (!explicitManual() && this.ports.design.automaticReviewFeedback) {
-        const now = Date.now()
-        const feedback = await this.ports.design.automaticReviewFeedback(entry.agent, {
-          policy: this.reviewPolicies.get(entry.agentKey) ?? DEFAULT_DESIGN_REVIEW_POLICY,
-          maxSuggestions: this.feedbackCapacity, now,
-        })
-        if (this.closed || this.loops.get(key) !== entry) { entry.running = false; return }
-        if (!explicitManual() && (feedback.waitForChange || (feedback.notBefore ?? now) > now)) {
-          entry.running = false
-          entry.phase = 'scheduled'
-          if (!feedback.waitForChange) this.schedule(key, entry,
-            Math.max(entry.publications?.delay(Date.now()) ?? 0, (feedback.notBefore ?? now) - Date.now(), 0))
-          this.refreshStatus(entry.agentKey)
-          return
+      const explicitManual = () => entry.ready?.kind === 'manual'
+      const current = () => !this.closed && this.loops.get(key) === entry
+      let deferred: AdvisoryReviewFeedback | undefined
+      const admit = (queue?: ScheduledLoop['publications'], readFeedback?: ReviewFeedbackReader) => {
+        if (!current() || explicitManual()) return
+        entry.publications = queue
+        const take = (feedback?: AdvisoryReviewFeedback) => {
+          if (!current() || explicitManual() || entry.feedbackInvalidated) return
+          const now = Date.now()
+          if (feedback && (feedback.waitForChange || (feedback.notBefore ?? now) > now)) {
+            deferred = feedback
+            return
+          }
+          if (entry.ready?.kind === 'periodic' || !queue) return
+          const target = queue.dueMergeableTarget(now)
+          entry.waitingSibling = target && livePublicationSibling(entry.agent, target.journal)
+          if (!entry.waitingSibling) return queue.takeEntry(now)
         }
+        if (!this.ports.design.automaticReviewFeedback) return take()
+        entry.feedbackInvalidated = false
+        const options = {
+          policy: this.reviewPolicies.get(entry.agentKey) ?? DEFAULT_DESIGN_REVIEW_POLICY,
+          maxSuggestions: this.feedbackCapacity, now: Date.now(),
+          lastReviewAt: entry.lastReviewAt === undefined ? queue?.feedbackAnchorAt
+            : Math.max(entry.lastReviewAt, queue?.feedbackAnchorAt ?? 0),
+        }
+        const feedback = readFeedback ? readFeedback(options) : this.ports.design.automaticReviewFeedback(entry.agent, options)
+        // Standalone ports can resolve feedback asynchronously. The project
+        // service evaluates it and takes the target in the same synchronous turn.
+        return feedback instanceof Promise ? feedback.then(take) : take(feedback)
       }
-      if(entry.readyAttemptId===undefined)publication=this.ports.design.reviewPublicationQueue
-        ? await this.ports.design.reviewPublicationQueue(entry.agent,entry.profile,queue=>queue.take(Date.now()))
-        : entry.publications?.take(Date.now())
-    } catch(error){entry.running=false;entry.phase='failed';entry.lastError=String(error).slice(0,1000);this.refreshStatus(entry.agentKey);return}
+      if (!explicitManual()) {
+        publication = this.ports.design.reviewPublicationQueue
+          ? await this.ports.design.reviewPublicationQueue(entry.agent, entry.profile, admit)
+          : await admit(entry.publications)
+      }
+      // An event racing an unsettled wait belongs to this same pending item.
+      // Once takeEntry has committed, never replay that publication.
+      if (!publication && current() && !explicitManual() && (entry.ready || entry.publications?.size)
+        && (deferred || entry.feedbackInvalidated)) {
+        entry.running = false
+        entry.phase = 'scheduled'
+        if (entry.feedbackInvalidated) this.schedule(key, entry, 0)
+        else if (deferred && !deferred.waitForChange) {
+          const now = Date.now()
+          this.schedule(key, entry, Math.max(entry.publications?.delay(now) ?? 0, (deferred.notBefore ?? now) - now, 0))
+        }
+        this.refreshStatus(entry.agentKey)
+        return
+      }
+    } catch (error) {
+      entry.running = false
+      entry.phase = 'failed'
+      entry.lastError = String(error).slice(0,1000)
+      this.refreshStatus(entry.agentKey)
+      return
+    } finally {
+      entry.feedbackInvalidated = undefined
+    }
     if(this.closed||this.loops.get(key)!==entry){entry.running=false;return}
-    if (entry.readyRevision === undefined && publication === undefined) {
+    if (entry.ready === undefined && publication === undefined) {
       entry.running=false
-      if (entry.publications?.size) this.schedule(key, entry, entry.publications.delay(Date.now()))
+      if (!entry.publications?.size) {
+        entry.phase = 'idle'
+        this.refreshStatus(entry.agentKey)
+      } else if (!entry.waitingSibling) this.schedule(key, entry, entry.publications.delay(Date.now()))
       return
     }
     // Stay `scheduled` through the pre-dispatch checks; only a genuinely
     // spawned reviewer subagent may present this profile as running.
     entry.lastError = undefined
     this.refreshStatus(entry.agentKey)
-    const targetRevision = publication?.journal.snapshot.latestDesignChange?.journalRevision ?? entry.readyRevision!
-    const attemptId = publication === undefined ? entry.readyAttemptId : undefined
-    if (publication === undefined) {
-      entry.readyRevision = undefined
-      entry.readyAttemptId = undefined
-      entry.readyImmediate = undefined
-    }
+    const request = publication === undefined ? entry.ready : undefined
+    const targetRevision = publication?.target.journal.snapshot.latestDesignChange?.journalRevision ?? request!.revision
+    const attemptId = request?.kind === 'manual' ? request.requestId : undefined
+    entry.runningRevision = targetRevision
+    entry.runningAttemptId = attemptId
+    entry.runningInput = request?.kind === 'manual' ? request.input : undefined
+    if (publication === undefined) entry.ready = undefined
     const controller = new AbortController()
     entry.controller = controller
+    const beforeStart = () => {
+      // An auto target still preparing input can yield to the newer queued
+      // publication. Original FIFO admissions and already-started reviewers
+      // keep their coverage even when the current policy has changed.
+      const latest = entry.publications?.latest()?.journal.snapshot.latestDesignChange
+      if (publication?.mergeable && entry.phase !== 'running' && latest && latest.journalRevision > targetRevision) {
+        controller.abort(new Error('design advisory: newer publication superseded automatic input preparation'))
+      }
+      controller.signal.throwIfAborted()
+    }
     let completionRecorded = false
     try {
       const published = await this.runProfile(entry.agent, entry.profile, targetRevision, controller.signal, () => {
         entry.phase = 'running'
         this.refreshStatus(entry.agentKey)
-      }, attemptId, () => { completionRecorded = true }, publication?.journal)
+      }, request, () => { completionRecorded = true }, publication, beforeStart,
+      input => { entry.runningInput = input })
       entry.phase = 'idle'
       entry.lastError = undefined
       if (published !== undefined) {
@@ -539,14 +679,31 @@ export class DshAdvisoryScheduler {
         this.ports.warn(`design advisory: ${entry.profile} analysis failed: ${message}`)
       }
     } finally {
-      // A request id is durable only after its completion fact. Failure,
-      // cancellation, stale discard, or an empty/no-op result must leave the
-      // same explicit user request retryable.
-      if (attemptId !== undefined && !completionRecorded) entry.seenManualRequests?.delete(attemptId)
+      if (completionRecorded && !this.closed && this.loops.get(key) === entry) {
+        const completedAt = Date.now()
+        entry.lastReviewAt = completedAt
+        entry.publications?.reviewed(completedAt)
+        try {
+          if (this.ports.design.reviewPublicationQueue) entry.publications = await this.ports.design.reviewPublicationQueue(
+            entry.agent, entry.profile, queue => { queue.reviewed(completedAt); return queue })
+        } catch (error) {
+          this.ports.warn(`design advisory: review cadence persistence failed: ${String(error).slice(0, 1000)}`)
+        }
+      }
+      // A completion fact owns consumption of the request ID. Failed,
+      // cancelled, stale, or unstarted attempts retain their captured input
+      // for an ordinary same-ID retry in this bounded Agent lifetime.
+      if (attemptId !== undefined && completionRecorded) {
+        const request = entry.seenManualRequests?.get(attemptId)
+        if (request?.revision === targetRevision) request.completed = true
+      }
       entry.running = false
       entry.controller = undefined
+      entry.runningRevision = undefined
+      entry.runningAttemptId = undefined
+      entry.runningInput = undefined
       if (this.closed||this.loops.get(key)!==entry) return
-      if (entry.readyRevision !== undefined) this.schedule(key, entry, entry.readyImmediate ? 0 : undefined)
+      if (entry.ready) this.schedule(key, entry, entry.ready.kind === 'notify' ? undefined : 0)
       else {
         if(this.ports.design.reviewPublicationQueue)entry.publications=await this.ports.design.reviewPublicationQueue(entry.agent,entry.profile,queue=>queue)
         if(this.closed||this.loops.get(key)!==entry)return
@@ -563,7 +720,7 @@ export class DshAdvisoryScheduler {
     entry.timer = setTimeout(() => {
       entry.timer = undefined
       void this.drain(key, entry).catch(error=>this.ports.warn(`design advisory: queue persistence failed: ${String(error).slice(0,1000)}`))
-    }, delayMs ?? this.reviewPolicies.get(entry.agentKey)?.autoMergeWindowMs ?? this.config.debounceMs)
+    }, Math.min(2_147_483_647, delayMs ?? this.reviewPolicies.get(entry.agentKey)?.autoMergeWindowMs ?? this.config.debounceMs))
   }
 
   private async runProfile(
@@ -572,252 +729,333 @@ export class DshAdvisoryScheduler {
     targetRevision: number,
     signal: AbortSignal,
     onStarted: () => void,
-    attemptId?: string,
+    request?: PendingReview,
     onCompleted?: () => void,
-    publication?: DesignJournalRead,
+    publication?: ReviewPublication,
+    beforeStart?: () => void,
+    onPrepared?: (input: PreparedReviewInput) => void,
   ): Promise<DesignAdvisoryRuntimeStatus['lastPublished'] | undefined> {
-    const kit = this.ports.design.kitForAgent(agent)
-    if (kit === undefined) return undefined
-    const reviewPolicy = this.ports.design.readReviewPolicy ? await this.ports.design.readReviewPolicy(agent, signal) : DEFAULT_DESIGN_REVIEW_POLICY
-    if (attemptId === undefined || attemptId.startsWith('periodic-')) {
+    const current = this.ports.design.captureReviewScope?.(agent, signal) ?? (() => !signal.aborted)
+    if (!current()) return undefined
+    const preparedInput = request?.kind === 'manual' ? request.input : undefined
+    const reviewPolicy = preparedInput?.policy
+      ?? (this.ports.design.readReviewPolicy ? await this.ports.design.readReviewPolicy(agent, signal) : DEFAULT_DESIGN_REVIEW_POLICY)
+    if (request?.kind !== 'manual') {
       const mode = reviewPolicy.mode
-      if (mode === 'off' || (attemptId?.startsWith('periodic-') && mode !== 'continuous')) return undefined
+      if (mode === 'off' || (request?.kind === 'periodic' && mode !== 'continuous')) return undefined
     }
-    const journal = publication ?? await this.ports.design.readDesignJournal(agent)
+    const journal = publication?.target.journal ?? await this.ports.design.readDesignJournal(agent)
     const change = journal.snapshot.latestDesignChange
     if (change?.journalRevision !== targetRevision || change.commit === undefined) return undefined
-    if (change.kit !== kit.name || change.version !== kit.version) return undefined
-    const project = await this.ports.design.projectForAgent(agent, signal)
+    const project = await this.ports.design.projectForAgent(agent, signal, { checkpoint: change.commit, phase: 'admission' })
+    if (!current()) return undefined
+    const kit = this.ports.design.kitForAgent(agent)
+    if (!kit || change.kit !== kit.name || change.version !== kit.version) return undefined
     const target = { project: String(project.projectId), checkpoint: change.commit }
-    const userContextSummary = recentHumanContext(agent)
-    const foregroundDesignWork = activeDesignWork(agent)
+    if (request?.kind === 'manual') {
+      const plan = manualReviewPlan(journal, { revision: targetRevision, checkpoint: change.commit },
+        target.project, kit, request.requestId, [profileId])
+      if ('error' in plan) throw new Error(`design advisory: ${plan.error}`)
+      if (!plan.pending.length) {
+        for (const receipt of plan.repairs) await this.ports.design.recordAdvisoryReviewCompletion(agent, receipt, current)
+        if (current()) onCompleted?.()
+        return undefined
+      }
+    }
+    const context = preparedInput?.context ?? { userContext: recentHumanContext(agent), activeWork: activeDesignWork(agent) }
+    const userContextSummary = context.userContext
+    const foregroundDesignWork = context.activeWork
+    const panelChange = panelChangeContext(journal)
     const reviewIdentity = dshAdvisoryReviewIdentity(agent, profileId, reviewPolicy.depth, change.skill, Object.keys(journal.snapshot.design),
-      { userContext: userContextSummary, activeWork: foregroundDesignWork })
-    if (publication !== undefined && attemptId === undefined && reviewPolicy.mode === 'auto' && reviewPolicy.autoMergeWindowMs > 0
-      && await this.ports.design.reviewPublicationUnchanged?.(agent, { profile: profileId, checkpoint: change.commit, reviewIdentity,
-        completion: journal.snapshot.reviewCompletions.find(entry => entry.profile === profileId) }, signal)) return undefined
-    // Preparation stays in this detached review. Reuse a revision-scoped read
-    // and allow its identity/retrieval/final-pin chain a bounded budget before
-    // falling back; the main conversation never awaits this preparation.
-    const warmed = this.knowledgeWarmups.get(String(agent.id))
-    let reviewedKnowledge = warmed?.revision === targetRevision
-      && knowledgeMatchesReview(warmed.value, target) ? warmed.value : undefined
-    // The actual read-path outcome, recorded for the durable completion fact.
-    // Never inferred from availability: only a snapshot this run really
-    // consumed counts as used; every miss names its concrete observed path —
-    // a race the bounded read lost is `timeout`, while a read that answered
-    // in time without a checkpoint-matched snapshot is `no-matching-snapshot`.
-    let knowledgeFallbackReason: 'unavailable' | 'timeout' | 'read-error' | 'checkpoint-mismatch' | 'no-matching-snapshot' | undefined
-    if (!reviewedKnowledge) {
+      { userContext: userContextSummary, activeWork: foregroundDesignWork }, panelChange)
+    const key = request?.kind === 'manual' ? undefined : JSON.stringify([
+      target.project, targetRevision, target.checkpoint, kit.name, kit.version, kit.relationVocabulary?.revision, reviewIdentity,
+    ])
+    const owner = key === undefined ? undefined : await this.claimAutomaticReview(key, signal)
+    if (key !== undefined && !owner) return undefined
+    let settled = false
+    try {
+      if (!current()) return undefined
+      // A peer can finish between admission and ownership. Sample handling
+      // memory once here for reusable passes. Only a receipt from the same
+      // Design revision can update the pinned publication's evidence.
+      const checkReuse = request ? request.kind === 'due' && request.reuseUnchanged : publication?.reuseUnchanged
+      let memory: DesignJournalRead | undefined
+      if (checkReuse && DesignReviewPublicationQueue.allowsEvidenceReuse(reviewPolicy) && this.ports.design.reviewPublicationUnchanged) {
+        memory = await this.ports.design.readDesignJournal(agent)
+        if (!current()) return undefined
+        const latest = memory.snapshot.latestDesignChange
+        const evidence = latest?.journalRevision === targetRevision && latest.commit === change.commit ? memory : journal
+        if (await this.ports.design.reviewPublicationUnchanged(agent, {
+          profile: profileId, checkpoint: change.commit, reviewIdentity, projectId: project.projectId,
+          completion: evidence.snapshot.reviewCompletions.find(entry => entry.profile === profileId),
+        }, signal) || !current()) return undefined
+      }
+      // A manual request cannot join a comparison which may skip dispatch.
+      onPrepared?.({ policy: reviewPolicy, context })
+      // Preparation stays in this detached review. Reuse a revision-scoped read
+      // and allow its identity/retrieval/final-pin chain a bounded budget before
+      // falling back; the main conversation never awaits this preparation.
+      const warmed = this.knowledgeWarmups.get(String(agent.id))
+      let reviewedKnowledge: AdvisoryDesignKnowledge | undefined
+      // The actual read-path outcome, recorded for the durable completion fact.
+      // Never inferred from availability: only a snapshot this run really
+      // consumed counts as used; every miss names its concrete observed path —
+      // a race the bounded read lost is `timeout`, while a read that answered
+      // in time without a checkpoint-matched snapshot is `no-matching-snapshot`.
+      let knowledgeFallbackReason: 'unavailable' | 'timeout' | 'read-error' | 'checkpoint-mismatch' | 'no-matching-snapshot' | undefined
       if (!this.ports.design.advisoryDesignKnowledge) knowledgeFallbackReason = 'unavailable'
       else {
         try {
-          let readError: unknown
-          let timedOut = false
-          // The revision warmup is already reading this same provider. Reuse
-          // its promise: a second query would wait behind the first in
-          // Ladybug's serialized queue and almost always lose this budget.
-          const read = Promise.resolve((warmed?.revision === targetRevision ? warmed.promise : undefined) ?? this.ports.design.advisoryDesignKnowledge(agent, target, signal))
-            .catch((error: unknown) => { readError = error; return undefined })
-          let timer: ReturnType<typeof setTimeout> | undefined
-          let onAbort: (() => void) | undefined
-          let current: AdvisoryDesignKnowledge | undefined
-          try {
-            const cancelled = new Promise<undefined>(resolve => {
-              onAbort = () => resolve(undefined)
-              if (signal.aborted) onAbort()
-              else signal.addEventListener('abort', onAbort, { once: true })
-            })
-            current = await Promise.race([read, cancelled, new Promise<undefined>(resolve => {
-              timer = setTimeout(() => { timedOut = true; resolve(undefined) }, this.config.knowledgeReadTimeoutMs)
-            })])
-          } finally {
-            if (timer !== undefined) clearTimeout(timer)
-            if (onAbort !== undefined) signal.removeEventListener('abort', onAbort)
-          }
+          const knowledge = await this.readKnowledge(agent, targetRevision, target, signal, this.config.knowledgeReadTimeoutMs)
           if (signal.aborted) return undefined
-          if (knowledgeMatchesReview(current, target)) reviewedKnowledge = current
-          else if (current === undefined) {
-            if (readError !== undefined) knowledgeFallbackReason = 'read-error'
-            else knowledgeFallbackReason = timedOut ? 'timeout' : 'no-matching-snapshot'
-          } else knowledgeFallbackReason = 'checkpoint-mismatch'
+          if (knowledge === 'timeout') knowledgeFallbackReason = knowledge
+          else if (knowledgeMatchesReview(knowledge, target)) reviewedKnowledge = knowledge
+          else knowledgeFallbackReason = knowledge === undefined ? 'no-matching-snapshot' : 'checkpoint-mismatch'
         } catch {
           // Current KAG is optional; pinned Design Files remain authoritative.
           knowledgeFallbackReason = 'read-error'
         }
       }
-    }
-    let knowledgeContext: string | undefined
-    if (reviewedKnowledge) {
-      try { knowledgeContext = advisoryKnowledgeModelContext(reviewedKnowledge) }
-      catch {
-        reviewedKnowledge = undefined
-        knowledgeFallbackReason = 'read-error'
+      let knowledgeContext: string | undefined
+      if (reviewedKnowledge) {
+        try { knowledgeContext = advisoryKnowledgeModelContext(reviewedKnowledge) }
+        catch {
+          reviewedKnowledge = undefined
+          knowledgeFallbackReason = 'read-error'
+        }
       }
-    }
-    const compatible = async (): Promise<boolean> => {
-      const currentKit = this.ports.design.kitForAgent(agent)
-      return currentKit?.name === kit.name && currentKit.version === kit.version
-        && (publication !== undefined || await this.isCurrent(agent, kit.name, kit.version, targetRevision))
-    }
-    if (signal.aborted || !await compatible()) return undefined
-    const relationVocabulary = kit.relationVocabulary
-    const relationVocabularyRevision = relationVocabulary?.revision ?? 'legacy-unavailable'
-    const suffix = profileId.split('/')[0]?.split('.').at(-1) ?? 'profile'
-    const identity = officialAdvisoryAttemptIds(profileId, targetRevision, attemptId)
-    const input: OfficialAdvisoryInput = {
-      schemaVersion: 1,
-      runId: identity.runId,
-      resultId: identity.resultId,
-      pins: [
-        { source: 'review-depth', revision: reviewPolicy.depth ?? 'standard' },
-        { source: `kit:${kit.name}`, revision: kit.version },
-        { source: 'relation-vocabulary', revision: relationVocabularyRevision },
-        { source: 'design-project', revision: String(project.projectId) },
-        { source: 'design-revision', revision: String(targetRevision) },
-        { source: 'design-commit', revision: change.commit },
-        ...(reviewedKnowledge === undefined
-          ? [{ source: 'knowledge-fallback', revision: knowledgeFallbackReason ?? 'unavailable' }]
-          : [{ source: 'design-knowledge-source', revision: reviewedKnowledge.sourceCheckpoint ?? change.commit }]),
-      ],
-      facetRefs: Object.keys(journal.snapshot.design),
-      ...(reviewedKnowledge === undefined ? {} : { knowledgeDocumentRef: reviewedKnowledge.documentRef }),
-      ...(userContextSummary === undefined ? {} : { userContextSummary }),
-    }
-    const startingPaths = [...new Set([change.skill, foregroundDesignWork?.skillName].filter((skill): skill is string => !!skill))]
-      .map(skill => `design_files/${skill}/${skill}.json`)
-    let relatedSources: AdvisoryRelatedSources | undefined
-    const relatedDepth = reviewPolicy.depth ?? 'standard'
-    if (relatedDepth !== 'thorough' && reviewedKnowledge && this.ports.design.queryStoredKnowledge) {
-      let changedText: readonly string[] = []
-      if (relatedDepth === 'standard' && reviewPolicy.mode === 'auto' && publication !== undefined && attemptId === undefined) {
+      const compatible = async (): Promise<boolean> => {
+        if (!current()) return false
+        if (!publication) return this.isCurrent(agent, kit.name, kit.version, targetRevision)
+        const currentKit = this.ports.design.kitForAgent(agent)
+        return currentKit?.name === kit.name && currentKit.version === kit.version
+      }
+      if (!await compatible()) return undefined
+      const relationVocabulary = kit.relationVocabulary
+      const relationVocabularyRevision = relationVocabulary?.revision ?? 'legacy-unavailable'
+      const suffix = profileId.split('/')[0]?.split('.').at(-1) ?? 'profile'
+      // Distinct inputs can start against the same journal tail. Only an
+      // explicit request or a clock tick already has an attempt identity.
+      const identity = officialAdvisoryAttemptIds(profileId, targetRevision,
+        request?.kind === 'manual' ? request.requestId : request?.kind === 'periodic' ? request : { automatic: randomUUID() })
+      const input: OfficialAdvisoryInput = {
+        schemaVersion: 1,
+        runId: identity.runId,
+        resultId: identity.resultId,
+        pins: [
+          { source: 'review-depth', revision: reviewPolicy.depth ?? 'standard' },
+          { source: `kit:${kit.name}`, revision: kit.version },
+          { source: 'relation-vocabulary', revision: relationVocabularyRevision },
+          { source: 'design-project', revision: String(project.projectId) },
+          { source: 'design-revision', revision: String(targetRevision) },
+          { source: 'design-commit', revision: change.commit },
+          ...(reviewedKnowledge === undefined
+            ? [{ source: 'knowledge-fallback', revision: knowledgeFallbackReason ?? 'unavailable' }]
+            : [{ source: 'design-knowledge-source', revision: reviewedKnowledge.sourceCheckpoint ?? change.commit }]),
+        ],
+        facetRefs: Object.keys(journal.snapshot.design),
+        ...(reviewedKnowledge === undefined ? {} : { knowledgeDocumentRef: reviewedKnowledge.documentRef }),
+        ...(userContextSummary === undefined ? {} : { userContextSummary }),
+      }
+      const startingPaths = [...new Set([change.skill, foregroundDesignWork?.skillName].filter((skill): skill is string => !!skill))]
+        .map(skill => `design_files/${skill}/${skill}.json`)
+      let relatedSources: AdvisoryRelatedSources | undefined
+      const relatedDepth = reviewPolicy.depth ?? 'standard'
+      if (relatedDepth !== 'thorough' && reviewedKnowledge && this.ports.design.queryStoredKnowledge) {
         try {
-          changedText = await this.ports.design.advisoryPublicationChangedText?.(agent, { ...target, skill: change.skill }, signal) ?? []
+          // The pinned commit and owner also identify the Git comparison.
+          // Share it with the graph traversal; each profile still owns its review.
+          const snapshot = reviewedKnowledge
+          const publicationSkill = relatedDepth === 'standard' && reviewPolicy.mode === 'auto' && publication !== undefined && !request
+            ? change.skill : undefined
+          const key = JSON.stringify([...this.readIdentity(agent, targetRevision, target), snapshot.sourceCheckpoint,
+            snapshot.knowledgeRevision, snapshot.graph.generation, startingPaths, relatedDepth, publicationSkill])
+          relatedSources = await shareRead(this.relatedReads, key, signal, async shared => {
+            let changedText: readonly string[] = []
+            if (publicationSkill !== undefined && this.ports.design.advisoryPublicationChangedText) {
+              try {
+                changedText = await this.ports.design.advisoryPublicationChangedText(agent, { ...target, skill: publicationSkill }, shared)
+              } catch (error) {
+                shared.throwIfAborted()
+                this.ports.warn(`design advisory: publication changed-text unavailable; existing related-source discovery retained: ${String(error)}`)
+              }
+              shared.throwIfAborted()
+            }
+            return findAdvisoryRelatedSources(snapshot, startingPaths,
+              args => this.ports.design.queryStoredKnowledge!(agent, args, shared), relatedDepth, changedText)
+          })
           signal.throwIfAborted()
         } catch (error) {
           signal.throwIfAborted()
-          this.ports.warn(`design advisory: publication changed-text unavailable; existing related-source discovery retained: ${String(error)}`)
+          this.ports.warn(`design advisory: related-source discovery unavailable; scoped original reads retained: ${String(error)}`)
         }
       }
-      try {
-        relatedSources = await findAdvisoryRelatedSources(reviewedKnowledge, startingPaths,
-          args => this.ports.design.queryStoredKnowledge!(agent, args, signal), relatedDepth, changedText)
-      } catch (error) {
+      const evidencePaths = [...startingPaths, ...(relatedSources?.sources.map(source => source.path) ?? [])]
+      let reusedEvidence: Awaited<ReturnType<DesignService['reusableAdvisoryEvidence']>> | undefined
+      try { if (advisoryEvidenceReuseEnabled()) reusedEvidence = await this.ports.design.reusableAdvisoryEvidence?.(agent, change.commit, signal, { profile: profileId, depth: reviewPolicy.depth ?? 'standard',
+        paths: evidencePaths,
+      }) }
+      catch (error) {
         signal.throwIfAborted()
-        this.ports.warn(`design advisory: related-source discovery unavailable; scoped original reads retained: ${String(error)}`)
+        this.ports.warn(`design advisory: original evidence reuse unavailable; ordinary reads retained: ${String(error)}`)
       }
-    }
-    let reusedEvidence: Awaited<ReturnType<DesignService['reusableAdvisoryEvidence']>> | undefined
-    try { if (advisoryEvidenceReuseEnabled()) reusedEvidence = await this.ports.design.reusableAdvisoryEvidence?.(agent, change.commit, signal, { profile: profileId, depth: reviewPolicy.depth ?? 'standard',
-      paths: [...startingPaths, ...(relatedSources?.sources.map(source => source.path) ?? [])],
-    }) }
-    catch (error) {
-      signal.throwIfAborted()
-      this.ports.warn(`design advisory: original evidence reuse unavailable; ordinary reads retained: ${String(error)}`)
-    }
-    const outcome = await analyzeDshDesignAdvisory({
-        reviewDepth: reviewPolicy.depth,
-        latestChangedSkill: change.skill,
-        design: this.ports.design,
-        parent: agent,
-        provider: this.config.provider,
-        profile: profileId,
-        input,
-        projectRoot: project.root,
-        designFilesRoot: project.designFilesRoot,
-        reviewCommit: change.commit,
-        knowledgeContext,
-        relatedSources,
-        reusedEvidence,
-        handlingMemory: renderAdvisoryReviewMemory((await this.ports.design.readDesignJournal(agent)).snapshot.advisories),
-        relationVocabulary,
-        foregroundDesignWork,
-        signal,
-        // The runner fires this only after the host subagent really started;
-        // a rejected start never presents this profile as running.
-        onStarted,
-        stillCurrent: async () => {
-          if (this.closed || signal.aborted) return false
-          const currentProject = await this.ports.design.projectForAgent(agent, signal)
-          const currentVocabulary = this.ports.design.kitForAgent(agent)?.relationVocabulary
-          return currentProject.projectId === project.projectId
-            && (currentVocabulary?.revision ?? 'legacy-unavailable') === relationVocabularyRevision
-            && await compatible()
-        },
-      }, this.ports.subagents)
-    if (outcome.status !== 'produced') return undefined
-    const knowledgeUsed = reviewedKnowledge !== undefined && outcome.knowledgeUsed
-    if (outcome.knowledgeError) this.ports.warn(`Design Knowledge observations discarded: ${outcome.knowledgeError}`)
-    let published: DesignAdvisoryRuntimeStatus['lastPublished'] | undefined
-    if (outcome.advisory.items.length === 0) {
-      await this.ports.design.refreshAdvisoryProjection(agent)
-    } else {
-      await this.ports.design.publishAdvisory(agent, outcome.advisory)
-      const current = await this.ports.design.readDesignJournal(agent)
-      if (current.snapshot.advisories.some(entry => entry.advisory.id === outcome.advisory.id)) {
-        published = { profile: outcome.advisory.profile, advisoryId: outcome.advisory.id }
-      }
-    }
-    // Durable completion evidence for due / latest-complete derivation, and
-    // the only record that a produced empty-findings pass examined this exact
-    // revision. Stale, failed, and aborted runs never reach this point. The
-    // append settles after the advice is durable: a journal failure keeps the
-    // published advisory authoritative and leaves the profile due again.
-    try {
-      await this.ports.design.recordAdvisoryReviewCompletion(agent, {
-        profile: profileId,
-        reviewIdentity,
-        ...(attemptId === undefined ? {} : { attemptId }),
-        designRevision: targetRevision,
-        commit: change.commit,
-        itemCount: outcome.advisory.items.length,
-        knowledgeUsed,
-        ...(knowledgeUsed ? { knowledgeSourceCheckpoint: reviewedKnowledge!.sourceCheckpoint ?? change.commit } : {}),
-        ...(knowledgeUsed ? {} : { fallbackReason: reviewedKnowledge === undefined
-          ? knowledgeFallbackReason ?? 'unavailable' : 'read-not-observed' }),
-        kit: kit.name,
-        kitVersion: kit.version,
-        vocabularyRevision: relationVocabularyRevision,
-      })
-      onCompleted?.()
-    } catch (error) {
-      this.ports.warn(`design advisory: ${profileId} review completion not recorded: ${error instanceof Error ? error.message : String(error)}`)
-    }
-    if (outcome.evidenceReads?.length && this.ports.design.recordAdvisoryEvidence) {
-      try { await this.ports.design.recordAdvisoryEvidence(agent, { projectId: String(project.projectId),
-        sourceCheckpoint: change.commit, profile: profileId, depth: reviewPolicy.depth ?? 'standard',
-        runId: identity.runId, reads: outcome.evidenceReads }) }
-      catch (error) { this.ports.warn(`design advisory: source-read observations not recorded: ${String(error)}`) }
-    }
-    // Persist graph observations only after the user-visible advisory has
-    // settled. This writeback is optional derived maintenance: a serialized
-    // or wedged Ladybug operation must not hold the profile in `running` or
-    // suppress its card. The revision warmup owns cancellation/fencing.
-    if (reviewedKnowledge && warmed
-      && await this.isCurrent(agent, kit.name, kit.version, targetRevision)
-      && (reviewedKnowledge.sourceCheckpoint ?? change.commit) === change.commit
-      && (outcome.knowledgeRelations?.length || outcome.knowledgeRetractions?.length)
-      && this.ports.design.publishReviewKnowledge) {
-      const publishReviewKnowledge = this.ports.design.publishReviewKnowledge.bind(this.ports.design)
-      void Promise.resolve().then(async () => {
-        if (this.closed || warmed.controller.signal.aborted
-          || this.knowledgeWarmups.get(String(agent.id)) !== warmed) return
-        await publishReviewKnowledge(
-          agent,
-          reviewedKnowledge,
-          suffix as 'grounding' | 'reflection' | 'alignment',
-          outcome.knowledgeRelations ?? [],
-          warmed.controller.signal,
-          outcome.knowledgeRetractions,
+      beforeStart?.()
+      // The graph can inform a review even when its source is read-only. Request
+      // observations only for the same target and publisher that can consume them.
+      const ownsWarmup = () => !!warmed && !this.closed && current() && !warmed.controller.signal.aborted
+        && this.knowledgeWarmups.get(String(agent.id)) === warmed
+      const publishReviewKnowledge = reviewedKnowledge && warmed?.revision === targetRevision
+        && (reviewedKnowledge.sourceCheckpoint ?? change.commit) === change.commit
+        ? this.ports.design.publishReviewKnowledge?.bind(this.ports.design) : undefined
+      const outcome = await analyzeDshDesignAdvisory({
+          beforeStart,
+          reviewDepth: reviewPolicy.depth,
+          latestChangedSkill: change.skill,
+          panelChange,
+          design: this.ports.design,
+          parent: agent,
+          provider: this.config.provider,
+          profile: profileId,
+          input,
+          projectRoot: project.root,
+          designFilesRoot: project.designFilesRoot,
+          reviewCommit: change.commit,
+          knowledgeContext,
+          canReturnKnowledgeObservations: () => !!publishReviewKnowledge && ownsWarmup(),
+          relatedSources,
+          reusedEvidence,
+          initialEvidencePaths: evidencePaths,
+          handlingMemory: renderAdvisoryReviewMemory(
+            (memory ?? await this.ports.design.readDesignJournal(agent)).snapshot.advisories,
+            request?.kind !== 'manual'
+              ? { profile: profileId, maxSuggestions: this.feedbackCapacity }
+              : undefined,
+          ),
           relationVocabulary,
-        )
-      }).catch(error => {
-        if (!this.closed && !warmed.controller.signal.aborted) {
-          this.ports.warn(`Design Knowledge observations not published: ${error instanceof Error ? error.message : String(error)}`)
+          foregroundDesignWork,
+          signal,
+          // The runner fires this only after the host subagent really started;
+          // a rejected start never presents this profile as running.
+          onStarted,
+          stillCurrent: async () => {
+            if (this.closed || !current()) return false
+            const currentProject = await this.ports.design.projectForAgent(agent, signal)
+            const currentVocabulary = this.ports.design.kitForAgent(agent)?.relationVocabulary
+            return currentProject.projectId === project.projectId
+              && (currentVocabulary?.revision ?? 'legacy-unavailable') === relationVocabularyRevision
+              && await compatible()
+          },
+        }, this.ports.subagents, current)
+      if (outcome.status !== 'produced' || !current()) return undefined
+      const knowledgeUsed = reviewedKnowledge !== undefined && outcome.knowledgeUsed
+      if (outcome.knowledgeError) this.ports.warn(`Design Knowledge observations discarded: ${outcome.knowledgeError}`)
+      let published: DesignAdvisoryRuntimeStatus['lastPublished'] | undefined
+      if (outcome.advisory.items.length === 0) {
+        await this.ports.design.refreshAdvisoryProjection(agent, current)
+      } else {
+        const included = await this.ports.design.publishAdvisory(agent, outcome.advisory, current)
+        // Only older ports that return void need to read back the advisory ID.
+        if (included ?? (current() && (await this.ports.design.readDesignJournal(agent)).snapshot.advisories
+          .some(entry => entry.advisory.id === outcome.advisory.id))) {
+          published = { profile: outcome.advisory.profile, advisoryId: outcome.advisory.id }
         }
-      })
+      }
+      if (!current()) return undefined
+      // Durable completion evidence for due / latest-complete derivation, and
+      // the only record that a produced empty-findings pass examined this exact
+      // revision. Stale, failed, and aborted runs never reach this point. The
+      // append settles after the advice is durable: a journal failure keeps the
+      // published advisory authoritative and leaves the profile due again.
+      try {
+        const receipt = await this.ports.design.recordAdvisoryReviewCompletion(agent, {
+          profile: profileId,
+          reviewIdentity,
+          ...(request?.kind === 'manual' ? { attemptId: request.requestId } : {}),
+          designRevision: targetRevision,
+          commit: change.commit,
+          itemCount: outcome.advisory.items.length,
+          knowledgeUsed,
+          ...(knowledgeUsed ? { knowledgeSourceCheckpoint: reviewedKnowledge!.sourceCheckpoint ?? change.commit } : {}),
+          ...(knowledgeUsed ? {} : { fallbackReason: reviewedKnowledge === undefined
+            ? knowledgeFallbackReason ?? 'unavailable' : 'read-not-observed' }),
+          kit: kit.name,
+          kitVersion: kit.version,
+          vocabularyRevision: relationVocabularyRevision,
+        }, current)
+        settled = receipt?.recorded || current()
+        if (current()) onCompleted?.()
+      } catch (error) {
+        // A failed append leaves the profile due for a later explicit pass.
+        settled = current()
+        this.ports.warn(`design advisory: ${profileId} review completion not recorded: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      if (!current()) return undefined
+      if (outcome.evidenceReads?.length && this.ports.design.recordAdvisoryEvidence) {
+        try { await this.ports.design.recordAdvisoryEvidence(agent, { projectId: String(project.projectId),
+          sourceCheckpoint: change.commit, profile: profileId, depth: reviewPolicy.depth ?? 'standard',
+          runId: identity.runId, reads: outcome.evidenceReads }, current) }
+        catch (error) { this.ports.warn(`design advisory: source-read observations not recorded: ${String(error)}`) }
+        if (!current()) return undefined
+      }
+      // Persist graph observations only after the user-visible advisory has
+      // settled. This writeback is optional derived maintenance: a serialized
+      // or wedged Ladybug operation must not hold the profile in `running` or
+      // suppress its card. The revision warmup owns cancellation/fencing.
+      if (publishReviewKnowledge && reviewedKnowledge && warmed
+        && (outcome.knowledgeRelations?.length || outcome.knowledgeRetractions?.length)) {
+        void Promise.resolve().then(async () => {
+          // The freshness read belongs to the optional write, not to review completion.
+          if (!ownsWarmup() || !await this.isCurrent(agent, kit.name, kit.version, targetRevision)) return
+          if (!ownsWarmup()) return
+          await publishReviewKnowledge(
+            agent,
+            reviewedKnowledge,
+            suffix as 'grounding' | 'reflection' | 'alignment',
+            outcome.knowledgeRelations ?? [],
+            warmed.controller.signal,
+            outcome.knowledgeRetractions,
+            relationVocabulary,
+          )
+        }).catch(error => {
+          if (ownsWarmup()) {
+            this.ports.warn(`Design Knowledge observations not published: ${error instanceof Error ? error.message : String(error)}`)
+          }
+        })
+      }
+      return published
+    } catch (error) {
+      // A provider failure must not turn every joined trigger into a retry.
+      settled ||= current()
+      throw error
+    } finally {
+      if (key !== undefined && owner) {
+        this.automaticReviews.delete(key)
+        owner.resolve(settled)
+      }
     }
-    return published
+  }
+
+  /** Claim a real pass after the optional evidence-only shortcut. A stale
+   * owner cannot cover a still-valid peer, e.g. a pinned publication. */
+  private async claimAutomaticReview(key: string, signal: AbortSignal) {
+    for (;;) {
+      signal.throwIfAborted()
+      const active = this.automaticReviews.get(key)
+      if (!active) {
+        const owner = Promise.withResolvers<boolean>()
+        this.automaticReviews.set(key, owner.promise)
+        return owner
+      }
+      const stop = Promise.withResolvers<boolean>()
+      const cancel = () => stop.resolve(true)
+      signal.addEventListener('abort', cancel, { once: true })
+      try {
+        if (await Promise.race([active, stop.promise])) return undefined
+      } finally {
+        signal.removeEventListener('abort', cancel)
+      }
+    }
   }
 
   private async isCurrent(agent: Agent, kitName: string, kitVersion: string, designRevision: number): Promise<boolean> {
@@ -914,9 +1152,16 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
   })
   ctx.on('agent/inbox/claimed', ({ agent, message }) => {
-    if (message.source.kind === 'user') scheduler.feedbackChanged(agent)
+    if (isDesignUserSource(message.source)) scheduler.feedbackChanged(agent)
   })
-  ctx.on('agent/turn-stopping', ({ agent }) => { scheduler.feedbackChanged(agent) })
+  ctx.on('session/event', (session, event) => {
+    if (event.type === 'tool/result') scheduler.siblingSettled(session, event.data.message.toolCallId, agent => admissions.get(agent))
+    if (event.type === 'turn/end') scheduler.siblingSettled(session, undefined, agent => admissions.get(agent))
+  })
+  ctx.on('agent/turn-stopping', ({ agent }) => {
+    host.design.finishForegroundReviewBatch(agent)
+    scheduler.feedbackChanged(agent)
+  })
   ctx.effect(() => () => {
     scheduler.dispose()
     unregisterWorkspaceChanges()

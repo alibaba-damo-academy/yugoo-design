@@ -12,11 +12,13 @@ import {
 export interface AdvisoryPublishPort {
   /**
    * Persist one advisory for the agent's conversation before any notice is
-   * delivered. Rejecting the publication must prevent the inbox notice.
+   * delivered. False means no current publication. Older ports resolve
+   * without a receipt and reject on failure.
    * @param agent - owning main Agent whose session scopes the publication.
    * @param advisory - trusted bounded advisory.
    */
-  publishAdvisory(agent: Agent, advisory: DesignAdvisory): Promise<void>
+  publishAdvisory(agent: Agent, advisory: DesignAdvisory, current?: () => boolean): Promise<void | boolean>
+  captureReviewScope?(agent: Agent, signal?: AbortSignal, pins?: DesignAdvisory['inputs']): () => boolean
 }
 
 /**
@@ -42,12 +44,25 @@ export const DSH_ADVISORY_DELIVERY: AdvisoryDeliveryPort<Agent> = Object.freeze(
  * @param advisory - trusted bounded advisory.
  */
 export async function publishDshDesignAdvisory(
-  port: Pick<AdvisoryPublishPort, 'publishAdvisory'>,
+  port: AdvisoryPublishPort,
   agent: Agent,
   advisory: DesignAdvisory,
 ): Promise<void> {
-  await port.publishAdvisory(agent, advisory)
+  await deliverCurrentAdvisory(port, agent, advisory, port.captureReviewScope?.(agent, undefined, advisory.inputs))
+}
+
+/** Keep the initiating review's scope through persistence and inbox delivery. */
+export async function deliverCurrentAdvisory(
+  port: AdvisoryPublishPort,
+  agent: Agent,
+  advisory: DesignAdvisory,
+  current?: () => boolean,
+): Promise<boolean> {
+  if (current && !current()) return false
+  const included = await port.publishAdvisory(agent, advisory, current)
+  if (included === false || (current && !current())) return false
   await DSH_ADVISORY_DELIVERY.injectNextBoundary(agent, advisory)
+  return true
 }
 
 function escapeReminderText(value: string): string {
@@ -61,18 +76,24 @@ function escapeReminderText(value: string): string {
  * Render the durable unresolved advisory projection for the main Agent.
  * @param advisories - current bounded advisories in review priority order.
  * @param statuses - dispositions from the same Journal snapshot; standalone notices default to pending.
+ * @param staleCount - unresolved inbox entries excluded from routing because their inputs changed.
  * @returns source-attributed model context for one natural Agent boundary.
  */
 export function renderDshDesignAdvisorySetReminder(
   advisories: readonly DesignAdvisory[],
   statuses: ReadonlyMap<string, DesignJournalAdvisoryEntry['status']> = new Map(),
+  staleCount = 0,
 ): string {
   const statusOf = (advisory: DesignAdvisory) => statuses.get(advisory.id) ?? 'pending'
   const actionable = advisories.filter(advisory => advisory.attention === 'human-review' && statusOf(advisory) === 'pending')
+  const stale = staleCount > 0 ? ` stale="${staleCount}"` : ''
   const lines = [
-    `<design-advisory-set count="${advisories.length}" actionable="${actionable.length}">`,
-    'This is the current durable Design advisory projection for recommendation routing. Each review loop publishes independently; this aggregate is a display projection, not an atomic G/R/A result.',
+    `<design-advisory-set count="${advisories.length + staleCount}" actionable="${actionable.length}"${stale}>`,
+    'Panel outstanding total = count, including stale items. Recommendation candidates = actionable only. G/R/A publish independently.',
   ]
+  if (staleCount > 0) {
+    lines.push('Stale items remain in the inbox pending revalidation. Their details are withheld.')
+  }
   for (const advisory of advisories) {
     lines.push(`- [${escapeReminderText(advisory.id)}] [${escapeReminderText(advisory.profile)}] [${statusOf(advisory)}] ${escapeReminderText(advisory.summary)}`)
   }

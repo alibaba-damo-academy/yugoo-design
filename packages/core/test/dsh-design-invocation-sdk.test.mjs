@@ -1,7 +1,7 @@
 /** Installed SDK tool scheduler/Agent loop with a scripted adapter; no live model or Host profile. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,16 +11,17 @@ assert.ok(process.env.DSH_TEST_WEB_ANCHOR, 'supply an exact installed SDK graph'
 const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR })
 const { Context } = await import('@deepseek-ai/cordis')
 const { apply } = await import('../src/dsh-run-design-skill-tool.ts')
+const { installDesignResumeRouting } = await import('../src/dsh-design-resume.ts')
 const [llm, sessions, prompt, tools, agents, loop, projections] = await Promise.all(
   ['dsh-llm', 'dsh-session', 'dsh-system-prompt', 'dsh-tools', 'dsh-agent', 'dsh-agent-loop', 'dsh-session-projection']
     .map(name => import('@deepseek-ai/' + name)))
 test.after(() => runtime.close())
 
-function response(calls, { text, reasoning } = {}) {
+function response(calls, { text, reasoning, name = 'run_design_skill' } = {}) {
   const blocks = [
     ...(reasoning === undefined ? [] : [{ type: 'reasoning', text: reasoning }]),
     ...(text === undefined ? [] : [{ type: 'text', text }]),
-    ...calls.map(args => ({ type: 'tool-call', id: llm.ToolCallId(randomUUID()), name: 'run_design_skill', arguments: JSON.stringify(args) })),
+    ...calls.map(args => ({ type: 'tool-call', id: llm.ToolCallId(randomUUID()), name, arguments: JSON.stringify(args) })),
   ]
   return blocks.flatMap((block, index) => [
     { type: 'block-start', index, blockType: block.type },
@@ -65,6 +66,7 @@ async function fixture(t, options = {}) {
     }
   }
   ctx.llm.registerAdapter(['design-fixture'], new Scripted())
+  const takeResume = options.resolveGate && installDesignResumeRouting(ctx, options.resolveGate)
   apply(ctx, {
     onMainSettlement() {},
     async run(request) {
@@ -72,7 +74,7 @@ async function fixture(t, options = {}) {
       if (options.run) return options.run(request)
       return handoff(request)
     },
-  })
+  }, takeResume)
   ctx.on('tools/result', (exec, result) => {
     if (exec.name === 'run_design_skill') results.push({ callId: exec.callId, ...result })
   })
@@ -129,6 +131,21 @@ test('native tool permission refusal still prevents controller execution', { tim
   assert.equal(f.results.length, 1)
   assert.equal(f.results[0].isError, true)
   assert.match(f.results[0].error.message, /fixture permission refusal/)
+})
+
+test('native name-only call receives the unique human selection once, before the next turn', { timeout: 15000 }, async t => {
+  const { gate } = handoff({ name: 'example', invocationId: 'saved' }, 'user_continue')
+  const f = await fixture(t, {
+    resolveGate: async (_, text) => text === gate.action.label.en ? gate : undefined,
+    step: () => response([{ name: 'example' }]),
+  })
+  await f.turn(gate.action.label.en)
+  assert.equal(f.runs.length, 1)
+  assert.equal(f.runs[0].action, undefined)
+  assert.deepEqual(f.runs[0].claimedResume, gate)
+  await f.turn('Discuss the plan.')
+  assert.equal(f.runs.length, 2)
+  assert.equal(f.runs[1].claimedResume, undefined)
 })
 
 test('a declared user_continue waits for a new human turn and preserves its exact action route', { timeout: 15000 }, async t => {
@@ -192,4 +209,63 @@ test('native same-turn direct acceptance retains the exact user_continue action'
   assert.deepEqual(f.runs[1].action, { routeId: 'execute_plan' })
   assert.deepEqual(f.events().filter(e => e.type === 'turn/start').map(e => e.data.turn), [1])
   assert.ok(f.results.every(result => !result.isError))
+})
+
+test('a Worker can replace independent literals in one native call with one bound receipt', async t => {
+  const { createDshDesignDelegation } = await import('../src/dsh-producer-delegation.ts')
+  const { createDesignArtifactAttemptRegistry } = await import('../src/artifact-attempt-registry.ts')
+  const { bindProducerWorkspace } = await import('../src/dsh-design-execution-plugin.ts')
+  const tools = new Map(), writes = []
+  let content = 'alpha kept beta', assignment_id
+  const name = 'design_worker_edit_artifact'
+  const edits = [{ old_text: 'alpha', new_text: 'first' }, { old_text: 'beta', new_text: 'last' }]
+  const f = await fixture(t, { step: n => {
+    if (n === 0) return response([
+      { assignment_id, edits: [] },
+      { assignment_id, edits: [edits[0], { old_text: 'absent', new_text: '' }] },
+      { assignment_id, edits, ...edits[0] },
+      { assignment_id, edits, replace_all: true },
+      { assignment_id, edits: [{ old_text: content, new_text: '' }] },
+      { assignment_id, old_text: content, new_text: '' },
+      { assignment_id, old_text: content, new_text: '', replace_all: true },
+      { assignment_id, old_text: 'kept' },
+    ], { name })
+    if (n === 1) return response([{ assignment_id, edits }], { name })
+    if (n === 2) return response([{ assignment_id, old_text: 'first', new_text: '\ufeffstart' }], { name })
+    return stop()
+  } })
+  const { port } = await bindProducerWorkspace({
+    async list() { return ['sample/file.html'] },
+    async openWorkingCopy() {
+      return {
+        async readText() { return content },
+        async readBytes() { return Buffer.from(content) },
+        async writeText(path, value) { writes.push([path, value]); content = value },
+      }
+    },
+  }, 'revision', { name: 'sample' })
+  const delegation = createDshDesignDelegation({
+    skillName: 'sample', provider: 'dsh-design-file-worker', maxDepth: 3,
+    attempts: createDesignArtifactAttemptRegistry(), recordAttempt() {}, workspace: port,
+    startFileWorker: async request => {
+      request.installWorkerTools(f.ctx, f.agent)
+      assignment_id = request.prompt[0].text.match(/assignment_id "([^"]+)"/)[1]
+      const result = f.turn(request.prompt[0].text).then(() => ({ stopReason: 'completed', output: [] }))
+      return { id: 'sample-worker', localAgent: f.agent, result, dispose: async () => {} }
+    },
+  })
+  delegation.install({ tools: { register: tool => tools.set(tool.name, tool) } })
+  const receipt = await tools.get('design_delegate_frontier').execute({ batch_id: 'one', items: [{
+    artifact_kind: 'html', artifact_id: 'file', artifact_file: 'sample/file.html', prompt: 'Update both labels.',
+  }] }, { agent: { session: { id: 'producer' } }, signal: new AbortController().signal })
+  assert.equal(receipt.items[0].status, 'completed', receipt.items[0].diagnostic)
+  assert.deepEqual(writes, [['sample/file.html', 'first kept last'], ['sample/file.html', '\ufeffstart kept last']])
+  assert.equal(receipt.items[0].artifact.bytes, Buffer.byteLength(content))
+  assert.equal(receipt.items[0].artifact.sha256, createHash('sha256').update(content).digest('hex'))
+  assert.equal(f.requests.length, 4)
+  const results = n => f.requests[n].messages.filter(m => m.role === 'tool')
+  assert.equal(results(1).filter(m => m.isError).length, 8)
+  const replies = results(2).filter(m => !m.isError)
+  assert.equal(replies.length, 1)
+  assert.match(JSON.stringify(replies[0].content), /replacements.{1,5}2/)
 })

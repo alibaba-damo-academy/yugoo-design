@@ -78,9 +78,9 @@ assert.equal(cancellations, 2, 'an unavailable lookup cannot cancel an unrelated
 const workspace = await readFile(new URL('./src/client/workspace.tsx', import.meta.url), 'utf8')
 const saveBlock = /for \(const skill of dirty\)(?<body>[\s\S]*?)await runtime\.sendPrompt\(sessionId, isZh/du.exec(workspace)?.groups?.body ?? ''
 assert.match(saveBlock, /await runtime\.savePanel/)
-assert.match(saveBlock, /await runtime\.cancelPendingNextStepQuestion\(sessionId\)/)
-assert.ok(saveBlock.indexOf('await runtime.savePanel') < saveBlock.indexOf('await runtime.cancelPendingNextStepQuestion(sessionId)'), 'durable save must happen before cancellation')
-assert.equal(workspace.match(/await runtime\.cancelPendingNextStepQuestion\(sessionId\)/g)?.length, 2, 'ordinary save and save-and-regenerate must both release the stale next-step recommendation')
+assert.match(saveBlock, /await runtime\.captureSaveQuestion\?\.\(sessionId\)/)
+assert.ok(saveBlock.indexOf('await runtime.savePanel') < saveBlock.indexOf('await runtime.captureSaveQuestion?.(sessionId)'), 'durable save must happen before capturing a recommendation')
+assert.equal(workspace.match(/await runtime\.captureSaveQuestion\?\.\(sessionId\)/g)?.length, 2, 'ordinary save and save-and-regenerate must both release the stale next-step recommendation')
 
 const corePrompt = await readFile(new URL('../core/src/design-core-prompt.ts', import.meta.url), 'utf8')
 assert.match(corePrompt, /one native ask_user_question with exactly one machine-id 'dsh-design-next-step' question/)

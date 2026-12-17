@@ -516,13 +516,26 @@ export class GitVersioning {
     signal?.throwIfAborted()
     const cached = this.evidenceRevisions.get(commit)
     if (cached !== undefined) return cached
+    return this.readDesignEvidence(commit, signal)
+  }
+
+  /** Hydrate a workspace from one tree walk. Paths are scoped, the evidence covers the entire project. */
+  async designSnapshotAt(commit: string, signal?: AbortSignal): Promise<{ paths: readonly string[]; evidenceRevision: string }> {
+    requireFullCommit(commit)
+    signal?.throwIfAborted()
+    const paths: string[] = []
+    const evidenceRevision = await this.readDesignEvidence(commit, signal, paths)
+    return { paths: this.scopedPaths(paths), evidenceRevision }
+  }
+
+  private async readDesignEvidence(commit: string, signal?: AbortSignal, paths?: string[]): Promise<string> {
     // Keep path, type, mode and blob identity, including binary artifacts and
     // project metadata. Both current and retained legacy Scenario namespaces
     // remain derived; opening an older project does not migrate its files.
     const derivedPrefixes = ['scenarios', 'design_files/_experiences']
     const stdout = this.nativeEnabled
       ? (await this.nativeTreeRecords(commit, signal, { fullRepository: true })).map(record => `${record}\0`).join('')
-      : (await this.requireSuccess(['git', 'ls-tree', '-r', '-z', commit], signal)).stdout
+      : (await this.requireSuccess(['git', 'ls-tree', '-r', '-z', `${commit}^{commit}`], signal)).stdout
     const records = stdout.split('\0')
     if (records.pop() !== '') throw new Error('design git: unterminated evidence tree')
     const evidence = records.filter(record => {
@@ -530,6 +543,7 @@ export class GitVersioning {
       if (tab < 0) throw new Error('design git: invalid evidence tree entry')
       const path = record.slice(tab + 1)
       requireListedPath(path)
+      paths?.push(path)
       return !derivedPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`)) && !isDesignProjectAuxiliaryPath(path)
     }).sort()
     const revision = createHash('sha256').update(JSON.stringify(evidence)).digest('hex')
@@ -553,6 +567,10 @@ export class GitVersioning {
     const encoded = result.stdout.split('\0')
     if (encoded.at(-1) !== '') throw new Error('design git: ls-tree returned a non-terminated path list')
     encoded.pop()
+    return this.scopedPaths(encoded)
+  }
+
+  private scopedPaths(encoded: readonly string[]): readonly string[] {
     const paths = new Set<string>()
     for (const path of encoded) {
       requireListedPath(path)

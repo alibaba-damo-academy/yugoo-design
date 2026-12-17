@@ -1,6 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Script } from "node:vm";
 /** Scan authored elements once; text in comments and raw-text/RCDATA bodies is not markup. */
 function scanHtmlDocument(content) {
 	const tags = [], styles = [];
@@ -16,6 +17,7 @@ function scanHtmlDocument(content) {
 		return -1;
 	}
 	let offset = 0;
+	let templateDepth = 0;
 	while (offset < content.length) {
 		const start = content.indexOf("<", offset);
 		if (start < 0) break;
@@ -47,6 +49,7 @@ function scanHtmlDocument(content) {
 		const selfClosing = !closing && /\/\s*>$/u.test(source);
 		const tag = { name, closing, selfClosing, attributes: attributesOf(source.slice(opening[0].length, -1)) };
 		tags.push(tag);
+		if (name === "template") templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
 		offset = end + 1;
 		// This bounded scanner does not resolve foreign-content text-element modes.
 		// A slash cannot safely end HTML raw-text/RCDATA; diagnose this syntax instead
@@ -61,11 +64,33 @@ function scanHtmlDocument(content) {
 			const closeEnd = tagEnd(match.index + match[0].length);
 			if (closeEnd < 0) return { tags, styles, error: `HTML structure error: unclosed </${name}> tag` };
 			if (name === "style") styles.push(content.slice(offset, match.index));
+			if (name === "script" && templateDepth === 0) tag.script = {
+				content: content.slice(offset, match.index), line: content.slice(0, start).split("\n").length,
+			};
 			tags.push({ name, closing: true, selfClosing: false, attributes: {} });
 			offset = closeEnd + 1;
 		}
 	}
 	return { tags, styles };
+}
+/** Parse executable classic blocks with V8; never execute artifact code. */
+function classicScriptDiagnostics(document) {
+	const types = new Set(["application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript"]);
+	const diagnostics = [];
+	let index = 0;
+	for (const tag of document.tags) {
+		if (!tag.script || Object.hasOwn(tag.attributes, "src")) continue;
+		const attrs = tag.attributes;
+		const type = (attrs.type ?? (attrs.language ? "text/" + attrs.language : "")).trim().toLowerCase();
+		if (type && !types.has(type)) continue; // Module and data blocks retain their existing checks.
+		index++;
+		try { new Script(tag.script.content); }
+		catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+			diagnostics.push(`HTML classic inline script ${index} at line ${tag.script.line} has invalid JavaScript syntax: ${error.message}`);
+		}
+	}
+	return diagnostics;
 }
 function validateHtmlStructure(document) {
 	if (document.error) return document.error;
@@ -438,7 +463,7 @@ try {
 		const styleAuthority = context.style_authority === void 0 ? void 0 : record(context.style_authority, "style_authority");
 		const document = scanHtmlDocument(html);
 		const rawGate = pageHtmlDocumentGate(html, document);
-		const diagnostics = rawGate === void 0 ? validatePageHtmlCandidate(pageId, { content: html }, state, tokens, styleAuthority, document) : [rawGate];
+		const diagnostics = rawGate === void 0 ? [...validatePageHtmlCandidate(pageId, { content: html }, state, tokens, styleAuthority, document), ...classicScriptDiagnostics(document)] : [rawGate];
 		const markup = parsePagePrototypeMarkup(document);
 		process.stdout.write(`${JSON.stringify({
 			valid: diagnostics.length === 0,

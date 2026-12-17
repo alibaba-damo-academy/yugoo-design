@@ -24,6 +24,27 @@ const load = name => loadDesignBundle(fs, {
 const { skill, resources } = await load('business_data')
 const issues = (state, scope) => validateSkillDesign(skill, state, { scopes: [scope] })
 
+test('Page methods keep explicit Worker and file-only revision guidance reachable from both entries', async () => {
+  const { skill, resources } = await load('page_design')
+  const contract = resources['reference/artifact-contract.md']
+  const prose = contract.replace(/\s+/g, ' ')
+  assert.match(skill.content, /\]\(reference\/artifact-contract\.md\)/)
+  assert.match(skill.content, /When the execution method is unspecified, the Producer may author Pages serially/)
+  assert.doesNotMatch(skill.content, /delegation is never required/)
+  assert.match(prose, /explicitly requests a Worker.*design_delegate.*before serial focus/)
+  assert.match(prose, /only the authorized files.*preserve existing content/)
+  assert.match(prose, /outside that scope, report them to the main conversation/)
+  assert.match(prose, /do not add demonstration records/)
+  assert.match(prose, /assign the existing HTML by path.*Worker reads the artifact/)
+  // The correction does not replace the single-file Worker's real validation inputs.
+  for (const input of ['page_id', 'page_design/page_design.json', 'design_style/design_style.json', 'design_style/tokens.css']) {
+    assert.ok(skill.content.includes(input), input)
+  }
+  assert.ok(resources['reference/task-to-page-method.md'])
+  assert.ok(resources['reference/canvas-guide.md'])
+  assert.ok(resources['scripts/page-design.mjs'])
+})
+
 for (const name of ['example', 'preview']) {
   test(`${name}: one paper has several notes, one note has exactly one paper`, async () => {
     const state = JSON.parse(resources[`reference/${name}.json`])

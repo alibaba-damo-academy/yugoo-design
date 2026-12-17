@@ -238,6 +238,31 @@ tokens and technical provenance out of ordinary user decisions. Apply this
 principle in the existing implementation and review process; it adds no new
 approval stage or separate checklist.
 
+### Diagnose repeated work and lost context
+
+Trace one user action through the [change and reuse principles](system-design-baseline.md#change-propagation-and-reuse).
+Find the first point where a known fact disappeared, an operation ran again
+or an unrelated dependency entered scope. Check what reached the model after
+context assembly. If the evidence was present, distinguish a contradictory
+instruction from a judgment error. Fix the shared cause and remove redundant
+work before adding instructions, limits or retries. For a recurring defect,
+explain why the previous check missed it and cover the shared cause in the
+existing regression tests.
+
+For example, when a review mistakes a saved answer for a prefilled draft,
+replay the original handoff and save. Check that the answer survives reopening,
+that continuing does not repeat the question, and that a genuine conflict still
+surfaces. For the last check, use a case where a dependent flow contradicts
+the saved rule. An empty list of findings alone proves neither case.
+
+For performance claims, compare the same task and initial state under comparable
+Host, model and review settings. Separate time until the user can continue from
+time until background work finishes. Break down cost by role, trigger count,
+model calls per trigger and input per call, including repeated tool results.
+Report cache reads and writes separately from generated tokens. Record scope
+differences, missing usage and sample size in the existing work record. Use the
+[Agentic E2E playbook](testing/agentic-e2e.md#开跑前填写一次) for measurement details.
+
 ## Work safely and in parallel
 
 Check `git status` first. Existing uncommitted changes are not yours to discard or

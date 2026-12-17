@@ -455,6 +455,14 @@ the latest Producer WorkingCopy; it never interprets Bundle task fields. The Hos
 resolves resources and scripts from the exact Kit and Bundle version selected by
 the parent invocation and never consults a child's active Kit.
 
+Serial authorship and optional Workers are defaults when the user leaves that
+choice open. An explicit Worker request follows the requested delegation before
+serial artifact focus. A file-scoped revision preserves other files and existing
+content; necessary alignment beyond that scope is reported to the main Agent.
+Unavailable delegation and failed Workers use the existing recovery contract
+within that requested scope, rather than silently replacing the user's choice.
+These are execution instructions, not another runtime permission gate.
+
 The registry merges the runtime skill name, `title`, `label`, and optional picker
 `description` automatically, so adding a Bundle never edits a central table.
 For a new file-backed catalog, keep Kit sources under `kits/` and independent

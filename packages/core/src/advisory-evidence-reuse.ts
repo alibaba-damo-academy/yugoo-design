@@ -130,6 +130,38 @@ export interface AdvisoryEvidenceReuseResult {
   readonly stats: Readonly<{ hits: number; invalid: number; unselected: number }>
 }
 
+function joinOriginals(a: ReusedAdvisoryEvidenceRead, b: ReusedAdvisoryEvidenceRead): ReusedAdvisoryEvidenceRead | undefined {
+  if (a.path !== b.path || a.oid !== b.oid || a.sourceCheckpoint !== b.sourceCheckpoint
+    || a.offsetUnit !== b.offsetUnit || a.totalCharacters !== b.totalCharacters) return
+  const [left, right] = a.offset <= b.offset ? [a, b] : [b, a]
+  const start = right.offset - left.offset
+  const overlap = Math.min(left.length - start, right.length)
+  if (overlap <= 0) return
+  const slice = (text: string, from: number, to?: number) => left.offsetUnit === 'unicode-code-points'
+    ? Array.from(text).slice(from, to).join('') : text.slice(from, to)
+  if (slice(left.content, start, start + overlap) !== slice(right.content, 0, overlap)) return
+  return overlap === right.length ? left
+    : { ...left, length: start + right.length, content: left.content + slice(right.content, overlap) }
+}
+
+/** Render selected ranges once, preserving their original ranking, budget and observation counts. */
+export function modelAdvisoryEvidence(reuse: AdvisoryEvidenceReuseResult): AdvisoryEvidenceReuseResult {
+  const spans: ReusedAdvisoryEvidenceRead[] = []
+  for (const read of reuse.reads) {
+    // One page can bridge several earlier, disjoint pages in any order.
+    let span = read, rank = spans.length
+    for (let i = spans.length - 1; i >= 0; i--) {
+      const joined = joinOriginals(spans[i]!, span)
+      if (!joined) continue
+      span = joined
+      rank = i
+      spans.splice(i, 1)
+    }
+    spans.splice(rank, 0, span)
+  }
+  return { ...reuse, reads: spans }
+}
+
 /**
  * Rebuild caller-ranked observed ranges at a new immutable checkpoint. Git
  * errors and cancellation propagate; unavailable/binary/changed sources do not

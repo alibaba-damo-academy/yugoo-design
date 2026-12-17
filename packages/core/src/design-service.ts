@@ -1,4 +1,4 @@
-import { dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
+import { activeDesignWork, dshAdvisoryReviewIdentity, panelChangeContext, recentHumanContext } from './dsh-advisory-context.ts'
 /**
  * The Design System capability seam, registered as `ctx.design`.
  *
@@ -9,11 +9,11 @@ import { dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
  */
 import { Service, type Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
+import type { Session, UserMessage } from '@deepseek-ai/dsh-session'
 import { DesignKnowledgeRevision, DesignKnowledgeEntityId, DesignKnowledgeRelationId } from './design-knowledge.ts'
 import type { KnowledgeReadArguments } from './dsh-knowledge-query-tool.ts'
 import { designGitReadArguments, readDesignGit } from './design-git-read.ts'
-import { computeAdvisoryReviewFeedback, changedAdvisoryItems } from './advisory-review-feedback.ts'
-import { createUserMessage } from '@deepseek-ai/dsh-llm'
+import { computeAdvisoryReviewFeedback, type AdvisoryReviewFeedback } from './advisory-review-feedback.ts'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
 import { emitDshGitScopeTiming, emitDshTimingDiagnostic } from './dsh-timing-diagnostics.ts'
 import type { PreToolDecision, ToolExecution } from '@deepseek-ai/dsh-tools'
@@ -34,20 +34,23 @@ import type { CompiledDesignRelationVocabulary } from './design-relation-vocabul
 import type { DesignAdvisory } from './design-advisory.ts'
 import { collectGitStdout, GitVersioning, gitBackendSetting, type SpawnFn } from './git.ts'
 import { DesignFilesStore, type DesignFilesAccess, type FsLike } from './design-files.ts'
-import { registerDesignStateContext, registerLiteralDesignContext } from './prompt.ts'
+import { literalContextText, registerDesignStateContext, registerLiteralDesignContext } from './prompt.ts'
 import { nodeFs, registerServiceTools } from './service-tools.ts'
 import { registerDesignClarityTool } from './dsh-design-clarity-tool.ts'
 import { registerDshClarityInputBinding, type DshClarityInputBinding } from './dsh-clarity-input-binding.ts'
 import { registerDshDesignRuntimeContextProjection } from './dsh-runtime-context-projection.ts'
 import { designClarityInputMatches, parseDesignClarityReported } from './design-clarity-report.ts'
 import type { DesignClarityRuntime, SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
-import { designSessionEvents, designDirectUserInputCount } from './dsh-session-events.ts'
+import { NamedKitSelection, kitSelectionInput, containsKitIdentity, namedKitUnavailable, type LibraryKitChoice } from './named-kit-selection.ts'
+import { designSessionEvents, designDirectUserInputCount, projectEntryTask } from './dsh-session-events.ts'
 import { openDshGitScope, runDshGitScope } from './dsh-git-scope.ts'
 import { activeMainBundleWork, interruptedMainBundleWork } from './dsh-main-bundle.ts'
 import {
   DESIGN_CLARITY_AUTHORITY_SCHEMA_VERSION,
   readDesignClarityAuthority,
   readCommittedDesignClarityAuthority,
+  readClarityAuthorityAt,
+  savedClarityStatus,
   writeDesignClarityAuthority,
   type DesignClarityAuthority,
 } from './design-clarity-authority.ts'
@@ -72,10 +75,12 @@ import { DesignProjectRegistry, type RegisteredDesignProject } from './design-pr
 import type { DesignProjectId } from './design-project.ts'
 import type { DesignProjectKitPin } from './design-project.ts'
 import { ensureProjectKit, loadProjectKit, type ProjectKitSource } from './project-kit-source.ts'
+import { shareRead, type PendingRead } from './shared-read.ts'
 import { composeProjectKit, projectBundleOverrides, sameProjectContentPin, latestInstalledKit, projectKitContentHash } from './project-content.ts'
 import { parseDesignProjectJson } from './design-project.ts'
 import { readProjectAdvisoryEvidence, selectAdvisoryEvidenceForReview } from './advisory-evidence-journals.ts'
-import { reuseAdvisoryEvidence, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
+import { ADVISORY_SOURCE_READ_LIMITS, reuseAdvisoryEvidence, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
+import { diagramLines, savedDiagramSource, type SavedRecordFocus } from './design-record-evidence.ts'
 import { createAdvisoryEvidence } from './advisory-evidence.ts'
 import { validateSkillDesign } from './validate-design.ts'
 import type { DesignJournalValue, DesignKitPin } from './design-journal-payloads.ts'
@@ -96,7 +101,7 @@ import {
   type SessionDesignAdvisory,
 } from './design-advisory-events.ts'
 import { DesignJournalRegistry } from './design-journal-registry.ts'
-import type { ResolvedDesignAdvisoryAction } from './design-advisory-journal.ts'
+import { manualReviewPlan, type ResolvedDesignAdvisoryAction } from './design-advisory-journal.ts'
 import type {
   DesignAdvisoryActionState,
   DesignAdvisoryExecutionState,
@@ -105,14 +110,16 @@ import type {
   DesignJournalExecutionHandoffConsumption,
 } from './design-journal.ts'
 import type { DesignJournalRead } from './design-journal-storage.ts'
-import { DesignExecutionInvocationId } from './design-execution-runtime.ts'
+import { DesignExecutionInvocationId, type DesignExecutionGate } from './design-execution-runtime.ts'
 import { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, renderActiveDesignMindset, renderDesignSkillCatalog } from './design-core-prompt.ts'
 import {
   UNAVAILABLE_ADVISORY_RUNTIME_STATUS,
   type DesignAdvisoryRuntimeStatus,
   type DesignAdvisoryRuntimeStatusProvider,
 } from './advisory-runtime-status.ts'
-import { designFileToolDenial, designFileMutationPaths, designFileMutationTargets } from './design-file-tool-policy.ts'
+import { designFileToolDenial, designFileMutationPaths, designFileMutationTargets,
+  renderDesignFileToolRouting,
+  type DesignFileToolRouting } from './design-file-tool-policy.ts'
 import { isDesignWorkspaceTool } from './dsh-producer-design-tools.ts'
 import { DesignKnowledgeLeaseId } from './design-knowledge-manager.ts'
 import {
@@ -156,15 +163,61 @@ import { renderDshDesignAdvisorySetReminder } from './dsh-advisory.ts'
 import { DesignSemanticCapabilityId, resolveSemanticCapability } from './semantic-capabilities.ts'
 import { reviewSupportOf } from './review-support.ts'
 import { currentAdvisoryEntries } from './advisory-inbox-policy.ts'
-import { officialAdvisoryAttemptIds } from './official-advisory-profiles.ts'
 
 /** Wire payload schema of the `designAdvisoryInbox` revision projection. */
 const designAdvisoryInboxProjectionSchema: ZodType<number> = zod.number().int().min(0)
+
+type ReviewFeedbackOptions = { policy: DesignReviewPolicy; maxSuggestions: number; now: number; lastReviewAt?: number }
+export type ReviewFeedbackReader = (options: ReviewFeedbackOptions) =>
+  AdvisoryReviewFeedback | Promise<AdvisoryReviewFeedback>
+
+type QueuedPublication = { readonly checkpoint: string; readonly journal: DesignJournalRead }
+type PublicationReference = { readonly checkpoint: string; readonly journalRevision: number }
+
+// The storage read has already validated every record and contiguous revision.
+// Check all references eagerly; replay a prefix only if a reviewer needs it.
+function matchesPublication(read: DesignJournalRead, { checkpoint, journalRevision }: PublicationReference): boolean {
+  const fact = read.records[journalRevision - 1]
+  return fact?.revision === journalRevision && fact.type === 'design/changed' && fact.data.commit === checkpoint
+}
+
+function historicalPublication(read: DesignJournalRead, {checkpoint, journalRevision: revision}: PublicationReference): QueuedPublication {
+  let historical: DesignJournalRead | undefined
+  return Object.freeze({
+    checkpoint,
+    get journal() {
+      if (revision === read.revision) return read
+      if (!historical) {
+        const records = read.records.slice(0, revision)
+        historical = { revision, records, snapshot: foldDesignJournal(records) }
+      }
+      return historical
+    },
+  })
+}
+
+interface ReviewKitRead {
+  readonly checkpoint: string
+  readonly phase: 'admission' | 'evidence'
+}
+
+interface ClaritySample {
+  snapshot?: {
+    readonly input: import('./panel-save.ts').PanelSaveClarityInput
+    readonly head: string
+    readonly assessment: Awaited<ReturnType<typeof savedClarityStatus>>
+  }
+}
 
 interface ActiveDesignWorkspace {
   readonly binding: ConversationDesignBinding
   readonly project: RegisteredDesignProject
   readonly checkpoint: string
+  /** Only the model's assessment input can retain a prior evidence-equivalent commit. */
+  readonly evidenceRevision?: string
+  readonly assessmentCheckpoint?: string
+  /** Display-independent locations from the accepted save, never evidence by themselves. */
+  readonly savedFields?: SavedRecordFocus & { readonly checkpoint: string }
   readonly values: Readonly<Record<string, DesignJournalValue>>
 }
 
@@ -173,6 +226,92 @@ export interface DesignProjectWorkspaceSnapshot {
   readonly checkpoint: string
   readonly design: Readonly<Record<string, DesignJournalValue>>
   readonly kit?: NonNullable<RegisteredDesignProject['kit']>
+}
+
+function sameSelection(current: DesignConversationSelection | undefined, expected: DesignConversationSelection): boolean {
+  return current?.projectId === expected.projectId && current.revision === expected.revision
+}
+
+/** DSH claims a batch before assembling the prompt, but logs it only after
+ * admission. Preview it only for this step's read-only review status. */
+export function registerReviewInputPreview(ctx: Context, selectionFor: (agent: Agent) => DesignConversationSelection | undefined) {
+  const batches = new WeakMap<Session, { turn: number; selection: DesignConversationSelection; messages: UserMessage[] }>()
+  ctx.on('agent/inbox/claimed', ({ agent, turn, message }) => {
+    const source = message.source
+    if (source.kind !== 'user' && !(source.kind === 'yugoo-design' && source.form === 'project-entry')) return
+    const selection = selectionFor(agent)
+    if (!selection) return
+    const batch = batches.get(agent.session)
+    if (batch?.turn === turn && sameSelection(selection, batch.selection)) {
+      if (!message.id || !batch.messages.some(m => m.id === message.id)) batch.messages.push(message)
+    } else {
+      batches.set(agent.session, { turn, selection, messages: [message] })
+    }
+  })
+  ctx.on('session/event', (session, event) => {
+    // Rejection and cancellation can end a turn without admitting a step.
+    if (event.type === 'step/start' || event.type === 'turn/end') batches.delete(session)
+  })
+  return (agent: Agent) => {
+    const batch = batches.get(agent.session)
+    return batch && sameSelection(selectionFor(agent), batch.selection) ? batch.messages : undefined
+  }
+}
+
+// Legacy inputs need not declare a project. An explicit project is binding
+// for both direct submissions and a result delivered after separate analysis.
+function reviewMatchesProject(pins: DesignAdvisory['inputs'], projectId: DesignProjectId): boolean {
+  return pins.every(pin => pin.source !== 'design-project' || pin.revision === String(projectId))
+}
+
+type ReviewCompletion = import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry
+
+/** One project and target per decision. Only Git equality is common to profiles. */
+function reviewEvidenceAt(
+  service: DesignService, agent: Agent, checkpoint: string, signal?: AbortSignal, projectId?: DesignProjectId,
+) {
+  let store: DesignFilesStore | undefined
+  const compared = new Map<string, boolean>()
+  return async (completion: ReviewCompletion, identity: string): Promise<boolean> => {
+    if (!completion.reviewIdentity || completion.reviewIdentity !== identity) return false
+    projectId ??= (await service.projectForAgent(agent, signal)).projectId
+    const kit = service.kitForAgent(agent)
+    if (!kit || completion.kit !== kit.name || completion.kitVersion !== kit.version
+      || completion.vocabularyRevision !== (kit.relationVocabulary?.revision ?? 'legacy-unavailable')) return false
+    const known = compared.get(completion.commit)
+    if (known !== undefined) return known
+    store ??= await service.designFilesForProject(agent, projectId, nodeFs, signal)
+    const same = await store.sameDesignEvidenceAt(completion.commit, checkpoint, signal)
+    compared.set(completion.commit, same)
+    return same
+  }
+}
+
+/** Status and admission must use the very publication whose revision they report. */
+async function statusesFromJournal(
+  service: DesignService, agent: Agent, journal: DesignJournalRead,
+  profiles: readonly string[], loops: DesignAdvisoryRuntimeStatus['profileStatus'],
+  prepared?: { policy: DesignReviewPolicy; projectId?: DesignProjectId; signal?: AbortSignal; claimed?: readonly UserMessage[] },
+): Promise<readonly DesignReviewProfileStatusSnapshot[]> {
+  const { snapshot } = journal
+  const change = snapshot.latestDesignChange
+  const currentInputs = new Map<string, boolean>()
+  if (change?.commit && snapshot.reviewCompletions.some(entry => entry.reviewIdentity && profiles.includes(entry.profile))) {
+    const policy = prepared?.policy ?? await service.readReviewPolicy(agent)
+    if (policy.mode === 'auto' && policy.autoMergeWindowMs > 0) {
+      const compare = reviewEvidenceAt(service, agent, change.commit, prepared?.signal, prepared?.projectId)
+      const panelChange = panelChangeContext(journal)
+      const context = { userContext: recentHumanContext(agent, prepared?.claimed), activeWork: activeDesignWork(agent) }
+      const facets = Object.keys(snapshot.design)
+      for (const profile of profiles) {
+        const completion = snapshot.reviewCompletions.find(entry => entry.profile === profile)
+        if (!completion?.reviewIdentity) continue
+        const identity = dshAdvisoryReviewIdentity(agent, profile, policy.depth, change.skill, facets, context, panelChange)
+        currentInputs.set(profile, await compare(completion, identity))
+      }
+    }
+  }
+  return deriveReviewStatuses(snapshot, profiles, loops, currentInputs)
 }
 
 function sameProjectKitPin(
@@ -205,8 +344,8 @@ const KNOWLEDGE_ORCHESTRATION_PRINCIPLES = [
   'Reading never requires freshness: design_query_knowledge serves the latest complete generation with its pins, and every conclusion still cites the Design Files commit, not the derived graph.',
   'Call design_refresh_knowledge when an explicit refresh is useful for upcoming queries, reviews, or cross-Bundle decisions. Publication already schedules maintenance, so reuse queued/running work rather than duplicating it. It runs in the background, never blocks the conversation, and never retries itself after a failure; a new generation or an explicit retry may proceed.',
   'Call design_request_reviews only for profiles that are due and only when newly settled content may carry cross-file inconsistencies (grounding), doubtful external knowledge worth research (reflection), or decisions only the user can clarify (alignment). Reviews are detached, publish through the ordinary advisory inbox, and are advice, never authoritative facts.',
-  'GRA follows the project user policy: auto combines your due-profile judgement with a publication-triggered configurable quiet window (default 30 seconds); continuous uses the online periodic scheduler even when Design Files are unchanged; every-publication reviews each published version; off forbids automatic and your autonomous reviews, not explicit human rechecks or Clarity. Do not change that policy yourself or mechanically launch another review after every publication. Use explicit tools for useful initiative in auto or the user\'s manual check. Reuse scheduled/running reviews and respect recorded suggestion dispositions. Independent reviews judge current saved evidence; publication handles exact duplicate findings. Neither KAG nor GRA is a foreground prerequisite; Clarity is independent.',
-  'If the user explicitly asks to check or recheck the current Design, use design_recheck_reviews with a fresh stable requestId for that user request, even when the same revision was reviewed before. Reuse the same requestId only when retrying the same request; never invoke this manual path on your own initiative. An active same-profile review is reported as already active instead of launching a duplicate; that no-op does not consume the requestId.',
+  'GRA follows the project user policy: auto combines your due-profile judgement with a publication-triggered configurable quiet window (default 30 seconds); continuous uses the online periodic scheduler even when Design Files are unchanged; every-publication reviews each published version; off forbids automatic and your autonomous reviews, not explicit human rechecks or Clarity. Do not change that policy yourself or mechanically launch another review after every publication. Use explicit tools for useful initiative in auto or the user\'s manual check. Reuse scheduled/running reviews. For the exact phase, check design_knowledge_status. Respect recorded suggestion dispositions. Independent reviews judge current saved evidence; publication handles exact duplicate findings. Neither KAG nor GRA is a foreground prerequisite; Clarity is independent.',
+  'If the user explicitly asks to check or recheck the current Design, use design_recheck_reviews with a fresh stable requestId for that user request, even when the same revision was reviewed before. Reuse the same requestId only when retrying the same request; never invoke this manual path on your own initiative. An active same-profile review at the same target and prepared investigation scope is reported as already active instead of launching a duplicate; that no-op does not consume the requestId. A newly requested scope keeps its captured policy and waits behind the healthy active pass.',
   'When you start either action, tell the user in one sentence what you started and why; present derived knowledge and review output as evidence-located assistance, not as a second source of design truth.',
 ].join(' ')
 
@@ -303,15 +442,35 @@ export default class DesignService extends Service {
   private readonly bindings: ConversationDesignBindingStore
   private readonly hostInstanceId: string
   private readonly activeWorkspaces = new WeakMap<Agent, ActiveDesignWorkspace>()
+  private readonly claritySnapshots = new WeakMap<Agent, ClaritySample>()
   private settledDesignChanges?: WeakMap<Agent, Set<string>>
   private readonly workspaceContentEpochs = new WeakMap<Agent, number>()
   private readonly projectContentEpochs = new Map<string, number>()
   private readonly projectKits = new Map<string, ProjectKitSource>()
-  private currentKitSource?: { load(name: string): Promise<DesignKit | undefined>; list?(): Promise<readonly { name: string; version: string; description?: string }[]> }
+  private readonly kitChecks = new Map<string, { issued: number; settled: number }>()
+  private readonly reviewKitReads = new WeakMap<ActiveDesignWorkspace, Map<string, PendingRead<DesignKit | undefined>>>()
+  private readonly namedKitSelection = new NamedKitSelection()
+  private currentKitSource?: { load(name: string): Promise<DesignKit | undefined>; list?(): Promise<readonly LibraryKitChoice[]> }
   private readonly selectedAgents = new Set<WeakRef<Agent>>()
   private readonly selectedAgentRefs = new WeakMap<Agent, WeakRef<Agent>>()
   private readonly workspaceChangeListeners = new Set<DesignWorkspaceChangeListener>()
-  private readonly foregroundObservations = new WeakMap<Agent, { projectId: DesignProjectId; inputs?: number; waiting: boolean }>()
+  private readonly foregroundObservations = new WeakMap<Agent, {
+    projectId: DesignProjectId
+    invocationId?: DesignExecutionInvocationId
+    inputs?: number
+    multipleBundles?: boolean
+    waiting: boolean
+    mustEdit?: Extract<DesignExecutionGate, { readonly kind: 'must_edit' }>
+  }>()
+  /** One parent turn joining related publications for automatic review only. */
+  private readonly foregroundReviewBatches = new WeakMap<Agent, {
+    // A lone unmarked invocation does not delay review. Two different
+    // admissions establish a batch even if the model omitted the scope.
+    readonly singleInvocation?: DesignExecutionInvocationId
+    readonly projectId: DesignProjectId
+    readonly after: number
+    turnStart?: number
+  }>()
   private readonly executionObservations = new WeakMap<Agent, {
     revision: number
     readonly attempts: DesignExecutionAttemptObservation[]
@@ -352,10 +511,10 @@ export default class DesignService extends Service {
       try {
         const selection = await this.currentSelection(agent)
         const result = await this.projects.withReadSnapshot(read, signal, true)
+        for (const check of scope.checks) await check()
         if (selection?.projectId !== this.selectionForAgent(agent)?.projectId) {
           throw new Error('design: project selection changed while reading workspace')
         }
-        for (const check of scope.checks) await check()
         signal.throwIfAborted()
         return result
       } finally {
@@ -477,6 +636,7 @@ export default class DesignService extends Service {
     })
     // Section providers are synchronous in the native SDK. Resolve saved local
     // sources in its existing async assembly phase, without a second catalog/cache.
+    const reviewInput = registerReviewInputPreview(ctx, agent => this.selectionForAgent(agent))
     ctx.on('system-prompt/assemble', async (assembly, context, next) => {
       const agent = context.agent
       const section = assembly.sections.find(section => section.name === 'design:mindset')
@@ -499,33 +659,53 @@ export default class DesignService extends Service {
       order: 575,
       text: (assembly) => {
         if (assembly.agent === undefined) return ''
-        const work = interruptedMainBundleWork(assembly.agent)
+        const selection = this.selectionForAgent(assembly.agent)
+        if (!selection) return ''
+        const work = interruptedMainBundleWork(assembly.agent, selection)
         if (work === undefined) return ''
-        return `The prior main-mode Design Bundle ${JSON.stringify(work.skillName)} ended before publication, so its scoped Design tools were revoked. Working files may remain. To continue that work, call run_design_skill again for the exact same Bundle${work.brief === undefined ? '' : ` with a brief that preserves the prior intent ${JSON.stringify(work.brief)}`}; do not use ordinary host write/edit/patch for Design Files, do not delegate canonical JSON to a Worker, and do not silently switch execution mode.`
+        const reconstruction = work.reconstructionSourceRoot === undefined ? ''
+          : ` This is a reconstruction. Keep reconstruct: true and reconstruction_source_root: ${JSON.stringify(work.reconstructionSourceRoot)} so the original read-only source is checked again.`
+        return `The prior main-mode Design Bundle ${JSON.stringify(work.skillName)} ended before publication, so its scoped Design tools were revoked. Working files may remain. If still authorized, check the saved state and re-engage that exact Bundle through run_design_skill.${reconstruction}${work.revisePending ? ' This was a revision. Keep revise_pending: true to resume that revision while the old handoff remains pending.' : ''} Preserve only missing prior requirements and answers from this conversation in supplement.earlier_decisions.${work.brief === undefined ? '' : ` Prior supplement: ${JSON.stringify(work.brief)}.`} Do not replay an action or treat this reminder as authorization. Do not use ordinary host write/edit/patch for Design Files, delegate canonical JSON to a Worker or silently switch execution mode.`
       },
     })
-    // Host-neutral orchestration judgement for derived Knowledge and GRA:
-    // principles, not schedules; the runtime below keeps only invariants.
+    // Scheduling belongs to the same main session as the status snapshot.
+    // A child may query pinned evidence, but cannot manage background work.
     host.systemPrompt.section({
       name: 'design:knowledge-orchestration',
       order: 585,
-      text: () => KNOWLEDGE_ORCHESTRATION_PRINCIPLES,
+      text: ({ agent }) => agent?.session.header.origin === 'subagent' ? '' : KNOWLEDGE_ORCHESTRATION_PRINCIPLES,
     })
     // Pure derived status belongs to the request already being assembled.
     // Agent.inject queues next-step input and can extend a running turn even
     // without waking an idle Agent; status must not create that extra step.
     host.systemPrompt.variable('design_knowledge_status', () => '')
     host.systemPrompt.context({ name: 'design:knowledge-status', order: 595, text: () => '{{design_knowledge_status}}' })
-    // Design-state runtime context: logged and re-emitted after compaction.
-    registerDesignStateContext(host.systemPrompt, (assembly) => this.renderDesignState(assembly.agent))
+    // Available destinations describe the current Kit, even in an empty
+    // project. Keep them separate from facts established by saved records.
+    registerLiteralDesignContext(host.systemPrompt, 'design:file-routing', 588, 'design_file_routing', ({ agent }) => {
+      const routing = this.designFileRoutingForAgent(agent)
+      return routing === undefined ? '' : renderDesignFileToolRouting(routing)
+    })
+    registerDesignStateContext(host.systemPrompt, ({ agent }) => this.renderDesignState(agent, true))
     // Journal reads are async: this is the accepted per-step snapshot, unlike
     // synchronous state/clarity providers which refresh at request admission.
     host.systemPrompt.variable('design_advisories', () => '')
     host.systemPrompt.context({name: 'design:advisories', order: 610, text: () => '{{design_advisories}}'})
     ctx.on('system-prompt/assemble', async (assembly, context, next) => {
-      if (assembly.contexts.some(item => item.name === 'design:knowledge-status')) {
-        assembly.variables.design_knowledge_status = await this.renderKnowledgeOrchestrationContext(context.agent, context.signal)
-      }
+      const { agent, signal } = context
+      const clarity = assembly.contexts.find(item => item.name === 'design:clarity-input')
+      const withKnowledge = assembly.contexts.some(item => item.name === 'design:knowledge-status')
+      // Both projections consume the same published HEAD. Knowledge remains optional.
+      const status = withKnowledge && agent && agent.session.header.origin !== 'subagent'
+        ? this.knowledgeStatusSnapshot(agent, signal).catch(() => { signal?.throwIfAborted(); return undefined })
+        : undefined
+      const [knowledge] = await Promise.all([
+        withKnowledge ? this.renderKnowledgeOrchestrationContext(agent, signal, status, agent && reviewInput(agent)) : undefined,
+        clarity ? this.sampleSavedClarity(agent, signal, status) : undefined,
+      ])
+      if (knowledge !== undefined) assembly.variables.design_knowledge_status = knowledge
+      // Older Hosts resolve providers before this hook and do not refresh at admission.
+      if (clarity) clarity.text = literalContextText(this.renderClarityInput(agent), 'design_clarity_input')
       const projection = assembly.contexts.find(item => item.name === 'design:advisories')
       if (projection && context.agent) {
         context.signal?.throwIfAborted()
@@ -610,9 +790,13 @@ export default class DesignService extends Service {
     const handler: CommandDefinition['handler'] = async (invocation) => {
       const result = await this.executeProjectCommand(invocation.agent, invocation.rawInput, invocation.signal)
       if (result.kind === 'success' && result.conversationPrompt !== undefined) {
-        invocation.agent.steer(createUserMessage({
-          content: [{ type: 'text', text: result.conversationPrompt }],
-          source: { kind: 'user' },
+        const content = [{ type: 'text' as const, text: result.conversationPrompt }]
+        const command = parseDesignCommand(invocation.rawInput)
+        // Opening a project provides context. A task-bearing command also
+        // contributes the user's actual request, never the generated method.
+        invocation.agent.steer(createYugooDesignMessage({ content,
+          projectEntrySelection: result.projectEntrySelection ?? 'unchanged',
+          ...projectEntryTask(command),
         }))
       }
       return result
@@ -626,11 +810,21 @@ export default class DesignService extends Service {
   }
 
   /** Shared user-command/tool entry. Tool results never synthesize user intent. */
-  async executeProjectCommand(agent: Agent, input: string, signal: AbortSignal) {
+  async executeProjectCommand(agent: Agent, input: string, signal: AbortSignal, callId?: string,
+    kit?: { readonly name: string; readonly fallbacks?: readonly string[] }) {
     if (agent.session.header.parentSession !== undefined) throw new Error('design: project commands require the main Agent; children cannot change project selection')
     signal.throwIfAborted()
     const command = parseDesignCommand(input)
     if (command === undefined) return { kind: 'error' as const, text: '未知 /yugoo 子命令；使用 /yugoo 查看帮助。' }
+    if (kit && (command.verb !== 'new' || !kit.name.trim())) return { kind: 'error' as const, text: 'Use a nonempty Kit name only with new.' }
+    // Creation and Kit selection can settle separately. Preserve the identity already
+    // allocated for this input even when the model forgets the active binding.
+    if (callId && command.argument && (command.verb === 'new' || command.verb === 'delete')) {
+      const partial = kitSelectionInput(agent.session, callId)?.partialProjects.find(project =>
+        project.projectName === command.argument || (command.verb === 'delete' && project.projectId === command.argument))
+      if (partial) return { kind: 'error' as const,
+        text: `Project ${JSON.stringify(partial.projectName)} was already created (${partial.projectId}). Keep its registration. Report the unavailable Kit ${JSON.stringify(partial.kitName)} and stop dependent work.` }
+    }
     const projects: DesignProjectPort = {
       create: async (name) => this.projects.create(name, {
         provider: this.requireKnowledgeRuntime().defaultProvider,
@@ -664,11 +858,15 @@ export default class DesignService extends Service {
       snapshot: async projectId => this.projects.snapshot(projectId, signal),
     }
     try {
-      return await runDesignProjectCommand(command, {
+      const result = await runDesignProjectCommand({ ...command, kit: kit?.name }, {
         projects,
-        conversation: this.conversationPort(agent, signal),
+        conversation: this.conversationPort(agent, signal, callId, kit?.fallbacks),
         advisoryStatus: () => this.advisoryRuntimeStatus(agent),
       })
+      if (command.verb === 'migrate' && result.kind === 'success') {
+        this.observeReviewBatch(agent, true)
+      }
+      return result
     } catch (error) {
       return { kind: 'error' as const, text: error instanceof Error ? error.message : 'design: project command failed' }
     }
@@ -709,21 +907,37 @@ export default class DesignService extends Service {
     ])))
   }
 
-  private async restoreWorkspace(agent: Agent): Promise<ActiveDesignWorkspace | undefined> {
-    const binding = await this.bindings.read(this.bindingKey(agent))
+  private async restoreWorkspace(agent: Agent): Promise<{ workspace: ActiveDesignWorkspace; snapshot: DesignProjectSnapshot } | undefined> {
+    const previous = this.activeWorkspaces.get(agent)
+    const key = this.bindingKey(agent)
+    const binding = await this.bindings.read(key)
     if (binding.projectId === null) {
-      this.activeWorkspaces.delete(agent)
+      if (this.activeWorkspaces.get(agent) === previous) this.activeWorkspaces.delete(agent)
       return undefined
     }
+    const epoch = this.projectContentEpochs.get(binding.projectId)
     const project = await this.projects.require(binding.projectId)
     // The saved binding and values exist independently of Kit availability.
     // Activation prepares the Kit after restoring the original provider lease;
     // authoritative reads and execution still require its exact source.
     const snapshot = await this.projects.snapshot(project.projectId)
+    // Restoration may overlap navigation. The stored revision distinguishes
+    // reopen and close even when both in-memory selections were absent.
+    const latest = await this.bindings.read(key)
+    if (latest.projectId !== binding.projectId || latest.revision !== binding.revision
+      || epoch !== this.projectContentEpochs.get(binding.projectId)) {
+      throw new Error('design: project selection or content changed while restoring the workspace')
+    }
+    const active = this.activeWorkspaces.get(agent)
+    if (active !== previous) {
+      this.assertProjectSelection(agent, binding.projectId, binding.revision)
+      return { workspace: active!, snapshot }
+    }
     const workspace = Object.freeze({
       binding,
       project,
       checkpoint: snapshot.checkpoint,
+      evidenceRevision: snapshot.evidenceRevision,
       values: this.snapshotValues(snapshot),
     })
     this.setActiveWorkspace(agent, workspace)
@@ -731,7 +945,7 @@ export default class DesignService extends Service {
     // persisted project id did not change. Derived UI observers need this
     // event after a DSH restart; it does not inject a new Agent prompt.
     this.notifyWorkspaceChange({ kind: 'workspace-restored', agent })
-    return workspace
+    return { workspace, snapshot }
   }
 
   private selectionForAgent(agent: Agent): DesignConversationSelection | undefined {
@@ -741,16 +955,16 @@ export default class DesignService extends Service {
       : Object.freeze({ projectId: workspace.project.projectId, revision: workspace.binding.revision })
   }
 
-  private async currentSelection(agent: Agent): Promise<DesignConversationSelection | undefined> {
+  /** Resolve the conversation binding without loading the Kit or project payload again. */
+  async currentSelection(agent: Agent): Promise<DesignConversationSelection | undefined> {
     const workspace = this.activeWorkspaces.get(agent)
-    if (workspace && this.workspaceContentEpochs.get(agent) !== (this.projectContentEpochs.get(workspace.project.projectId) ?? 0)) {
-      await this.restoreWorkspace(agent)
+    if (workspace && this.workspaceContentEpochs.get(agent) === (this.projectContentEpochs.get(workspace.project.projectId) ?? 0)) {
+      return this.selectionForAgent(agent)
     }
-    return this.selectionForAgent(agent) ?? this.restoreWorkspace(agent).then((workspace) => (
-      workspace === undefined
-        ? undefined
-        : Object.freeze({ projectId: workspace.project.projectId, revision: workspace.binding.revision })
-    ))
+    const restored = await this.restoreWorkspace(agent)
+    if (!restored) return undefined
+    const { project, binding } = restored.workspace
+    return Object.freeze({ projectId: project.projectId, revision: binding.revision })
   }
 
   private setActiveWorkspace(agent: Agent, workspace: ActiveDesignWorkspace): void {
@@ -780,6 +994,10 @@ export default class DesignService extends Service {
     for (const agent of this.agentsForProject(projectId)) {
       // Current workspaces follow the current source; already-issued stores
       // retain their captured epoch and cannot survive its replacement/loss.
+      const active = this.activeWorkspaces.get(agent)
+      if (active) this.activeWorkspaces.set(agent, Object.freeze({
+        ...active, assessmentCheckpoint: undefined, evidenceRevision: undefined, savedFields: undefined,
+      }))
       this.workspaceContentEpochs.set(agent, epoch)
       this.notifyWorkspaceChange({ kind: 'selection-changed', agent })
     }
@@ -820,7 +1038,7 @@ export default class DesignService extends Service {
     return mutation.read.revision
   }
 
-  private conversationPort(agent: Agent, signal?: AbortSignal): DesignProjectConversationPort {
+  private conversationPort(agent: Agent, signal?: AbortSignal, callId?: string, fallbacks: readonly string[] = []): DesignProjectConversationPort {
     const key = this.bindingKey(agent)
     const lifecycle = this.knowledgeLifecycleFor(agent)
     return {
@@ -838,6 +1056,7 @@ export default class DesignService extends Service {
             binding,
             project: registered,
             checkpoint: snapshot.checkpoint,
+            evidenceRevision: snapshot.evidenceRevision,
             values: this.snapshotValues(snapshot),
           }))
           const finalized = await preparation.finalize()
@@ -887,11 +1106,28 @@ export default class DesignService extends Service {
       }),
       changeMindset: (projectId, kitName) => this.serializeConversationMutation(agent, async () => {
         return this.serializeProjectMutation(agent, projectId, 'selection', async () => {
+          if ((await this.bindings.read(key)).projectId !== projectId) throw new Error('design: conversation binding changed before Kit selection')
           const previous = await this.projects.open(projectId, signal)
           if (previous.kit && previous.kit.name !== kitName) throw new Error('design: this project already owns another Kit; revise its source explicitly before changing its business model')
-          const kit = previous.kit ? await this.prepareProjectKit(previous)
-            : await this.currentKitSource?.load(kitName) ?? this.listKits().find(item => item.name === kitName)
-          if (kit === undefined) throw new Error(`design: unknown mindset ${JSON.stringify(kitName)}`)
+          const input = callId ? kitSelectionInput(agent.session, callId, projectId) : undefined
+          const catalog = async () => await this.currentKitSource?.list?.() ?? []
+          if (input && !previous.kit) await this.namedKitSelection.check(agent.session, projectId, input, kitName, catalog, fallbacks)
+          const load = async (name: string) => await this.currentKitSource?.load(name) ?? this.listKits().find(item => item.name === name)
+          let kit = previous.kit ? await this.prepareProjectKit(previous) : await load(kitName)
+          if (!kit && !previous.kit && input) {
+            for (const alternative of new Set(fallbacks)) {
+              if (alternative === kitName || !containsKitIdentity(input.text, alternative)) continue
+              signal?.throwIfAborted()
+              kit = await load(alternative)
+              if (kit) break
+            }
+          }
+          if (!kit) {
+            if (input && this.namedKitSelection.recordMissing(agent.session, projectId, input, kitName, fallbacks)) {
+              throw new Error(namedKitUnavailable(projectId, kitName, fallbacks))
+            }
+            throw new Error(`design: unknown mindset ${JSON.stringify(kitName)}`)
+          }
           const pin = previous.kit ?? { name: kit.name, version: kit.version }
           const effective = await this.prepareProjectKit({ ...previous, kit: pin } as RegisteredDesignProject, previous.kit ? undefined : kit)
           signal?.throwIfAborted()
@@ -905,6 +1141,7 @@ export default class DesignService extends Service {
             binding,
             project,
             checkpoint: snapshot.checkpoint,
+            evidenceRevision: snapshot.evidenceRevision,
             values: this.snapshotValues(snapshot),
           }))
           this.notifyWorkspaceChange({ kind: 'selection-changed', agent })
@@ -923,6 +1160,22 @@ export default class DesignService extends Service {
       return await execution
     } finally {
       if (this.conversationMutations.get(agent) === tail) this.conversationMutations.delete(agent)
+    }
+  }
+
+  /** Current bound routing facts only; no discovery, registry I/O or new authority. */
+  private designFileRoutingForAgent(agent: Agent | undefined): DesignFileToolRouting | undefined {
+    if (agent === undefined || agent.session.header.origin === 'subagent') return undefined
+    const workspace = this.activeWorkspaces.get(agent)
+    const kit = this.kitForAgent(agent)
+    if (workspace === undefined || kit === undefined) return undefined
+    const active = activeMainBundleWork(agent, workspace.project.projectId)
+    return {
+      projectRoot: workspace.project.root,
+      designFilesRoot: workspace.project.designFilesRoot,
+      workingDirectory: agent.session.header.cwd,
+      bundles: kit.skills,
+      ...(active === undefined ? {} : { activeBundle: active.skillName }),
     }
   }
 
@@ -989,12 +1242,11 @@ export default class DesignService extends Service {
       && this.knowledgeRuntime === registration && !registration?.disposing
     const task = this.serializeConversationMutation(agent, async () => {
       if (!current()) return
-      const workspace = await this.restoreWorkspace(agent)
-      if (!workspace || !current()) return
+      const restored = await this.restoreWorkspace(agent)
+      if (!restored || !current()) return
+      const { workspace, snapshot } = restored
       const failures: unknown[] = []
       if (registration) {
-        const snapshot = await this.projects.snapshot(workspace.project.projectId)
-        if (!current()) return
         try { await this.knowledgeLifecycleFor(agent).restore(workspace.project, snapshot) }
         catch (error) { failures.push(error) }
         if (!current()) return
@@ -1030,17 +1282,59 @@ export default class DesignService extends Service {
     return task
   }
 
-  /**
-   * Publish one validated advisory for a session's review UI.
-   * @param agent - owning Agent and workspace journal scope.
-   * @param advisory - trusted bounded advisory.
-   */
-  async publishAdvisory(agent: Agent, advisory: DesignAdvisory): Promise<void> {
-    await this.withJournal(agent, async (workspace, conversation) => {
-      await this.journals.publish(workspace, conversation, advisory)
-      const read = await this.journals.read(workspace, conversation)
+  /** History is bound to the selected project even when its Kit is unavailable. */
+  private journalBinding(agent: Agent, selection: DesignConversationSelection): () => boolean {
+    const epoch = this.projectContentEpochs.get(selection.projectId)
+    return () => sameSelection(this.selectionForAgent(agent), selection)
+      && epoch === this.projectContentEpochs.get(selection.projectId)
+  }
+
+  /** A review follows its original conversation binding and Kit, even while queued. */
+  captureReviewScope(agent: Agent, signal?: AbortSignal, pins?: DesignAdvisory['inputs']): () => boolean {
+    const selection = this.selectionForAgent(agent)
+    if (!selection || (pins && !reviewMatchesProject(pins, selection.projectId))) return () => false
+    const bound = this.journalBinding(agent, selection)
+    const kit = this.kitForAgent(agent)
+    if (!kit) return () => false
+    return () => {
+      if (signal?.aborted || !bound()) return false
+      const active = this.kitForAgent(agent)
+      return active?.name === kit.name && active.version === kit.version
+    }
+  }
+
+  /** Use the resolved workspace of a running review. Never redirect its result
+   * to a newly selected project or re-open its Kit for each individual fact. */
+  private async withReviewJournal<T>(
+    agent: Agent, current: (() => boolean) | undefined,
+    operation: (root: string, key: string, project: RegisteredDesignProject, bound: () => boolean) => Promise<T>,
+    read?: 'history',
+  ): Promise<T | undefined> {
+    if (!current) {
+      // A standalone caller has no prepared review. Restore a cold binding and
+      // use ordinary project resolution, retaining its identity across awaits.
+      const selection = this.selectionForAgent(agent) ?? await this.currentSelection(agent)
+      if (!selection) throw new Error('design: no Design Project is selected; use /yugoo new <name> or /yugoo open <id|name|path>')
+      const bound = this.journalBinding(agent, selection)
+      return this.withJournal(agent, async (root, key, project) =>
+        bound() ? operation(root, key, project, bound) : undefined, read)
+    }
+    const project = this.activeWorkspaces.get(agent)?.project
+    if (!project || !current()) return undefined
+    return this.withJournalForProject(project, String(agent.id), async (root, key) =>
+      current() ? operation(root, key, project, current) : undefined)
+  }
+
+  /** Report whether the exact advisory survived suppression in the committed fold. */
+  async publishAdvisory(agent: Agent, advisory: DesignAdvisory, current?: () => boolean): Promise<boolean> {
+    const published = await this.withReviewJournal(agent, current, async (root, key, project, bound) => {
+      if (!reviewMatchesProject(advisory.inputs, project.projectId)) return false
+      const read = await this.journals.publishReview(root, key, advisory, bound)
+      if (!bound()) return false
       this.notifyWorkspaceChange({ kind: 'advisory-changed', agent, journalRevision: read.revision })
+      return read.snapshot.advisories.some(entry => entry.advisory.id === advisory.id)
     })
+    return published ?? false
   }
 
   /**
@@ -1056,93 +1350,158 @@ export default class DesignService extends Service {
   async recordAdvisoryReviewCompletion(
     agent: Agent,
     completion: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletion,
+    scopeIsCurrent?: () => boolean,
   ): Promise<{ readonly recorded: boolean }> {
-    return this.withJournal(agent, async (workspace, conversation) => {
-      const result = await this.journals.recordAdvisoryReviewCompletion(workspace, conversation, completion)
-      return { recorded: result.recorded }
-    })
+    const result = await this.withReviewJournal(agent, scopeIsCurrent, (root, key, _project, bound) =>
+      this.journals.recordAdvisoryReviewCompletion(root, key, completion, bound))
+    return { recorded: result?.recorded ?? false }
   }
 
   /** Observe canonical Bundle results; a running Agent or message text is not a wait. */
-  observeForegroundExecution(agent: Agent, inputs: number | undefined): (result: { readonly kind: string }) => void {
+  observeForegroundExecution(agent: Agent, inputs: number | undefined, invocationId?: DesignExecutionInvocationId, multipleBundles = false): (result: { readonly kind: string; readonly gate?: DesignExecutionGate }) => void {
     const selection = this.selectionForAgent(agent)
     const previous = this.foregroundObservations.get(agent)
-    const observation = selection === undefined ? undefined : { projectId: selection.projectId, inputs, waiting: false }
+    const mustEdit = previous?.waiting && previous.projectId === selection?.projectId ? previous.mustEdit : undefined
+    const observation = selection === undefined ? undefined : { projectId: selection.projectId, invocationId, inputs, multipleBundles, waiting: mustEdit !== undefined, mustEdit }
     if (observation) this.foregroundObservations.set(agent, observation)
     else this.foregroundObservations.delete(agent)
-    if (previous?.waiting) this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
+    if (previous?.waiting && !observation?.waiting) this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
     return result => {
-      // Late settlement cannot re-block a newer invocation, selection or user turn.
+      // Late settlement cannot re-block a newer invocation or selection.
       if (!observation || this.foregroundObservations.get(agent) !== observation
         || this.selectionForAgent(agent)?.projectId !== observation.projectId) return
+      // Merely attempting an invalid/failed call is not a change of work. The
+      // controller releases the prior observation when real execution starts.
+      if (observation.mustEdit && (result.kind === 'invalid' || result.kind === 'failed' || result.kind === 'cancelled')) return
+      observation.mustEdit = result.kind === 'await_user' && result.gate?.kind === 'must_edit' ? result.gate : undefined
       const current = designDirectUserInputCount(agent.session)
-      const waiting = result.kind === 'await_user' && inputs !== undefined && current === inputs
+      const waiting = observation.mustEdit !== undefined || (result.kind === 'await_user' && inputs !== undefined && current === inputs)
       if (waiting === observation.waiting) return
       observation.waiting = waiting
       this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
     }
   }
 
+  /** New admitted business work can proceed while the old handoff stays unconsumed. */
+  foregroundExecutionStarted(agent: Agent, invocationId: DesignExecutionInvocationId): void {
+    const observation = this.foregroundObservations.get(agent)
+    if (!observation || observation.invocationId !== invocationId
+      || this.selectionForAgent(agent)?.projectId !== observation.projectId) return
+    this.observeReviewBatch(agent, false, observation.multipleBundles ? undefined : invocationId)
+    if (!observation.waiting) return
+    observation.mustEdit = undefined
+    observation.waiting = false
+    this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
+  }
+
   foregroundAwaitingInput(agent: Agent): boolean {
     const observation = this.foregroundObservations.get(agent)
     if (!observation?.waiting) return false
     if (this.selectionForAgent(agent)?.projectId !== observation.projectId
-      || designDirectUserInputCount(agent.session) !== observation.inputs) {
+      || (observation.mustEdit === undefined && designDirectUserInputCount(agent.session) !== observation.inputs)) {
       this.foregroundObservations.delete(agent)
       return false
     }
     return true
   }
 
-  async automaticReviewFeedback(agent: Agent, options: { policy: DesignReviewPolicy; maxSuggestions: number; now: number }) {
-    return this.withJournal(agent, async (workspace, conversation, project) => {
-      const read = await this.journals.read(workspace, conversation)
-      const input = { ...options, entries: read.snapshot.advisories, foregroundWaiting: this.foregroundAwaitingInput(agent) }
-      const feedback = computeAdvisoryReviewFeedback(input)
-      if (feedback.reason !== 'backlog') return feedback
-      const changedItemIds = await changedAdvisoryItems({ entries: read.snapshot.advisories,
-        currentCheckpoint: read.snapshot.latestDesignChange?.commit,
-        checkpoint: entry => entry.advisory.inputs.find(pin => pin.source === 'design-commit')?.revision,
-        git: new GitVersioning(this.spawnAdapter(), project.root) })
-      return computeAdvisoryReviewFeedback({ ...input, changedItemIds })
+  /** Only the migrate command can precede its parent turn. An admitted skill
+   * can group saves in the current turn, never reserve a future one. */
+  private observeReviewBatch(agent: Agent, allowUpcomingTurn: boolean, singleInvocation?: DesignExecutionInvocationId): void {
+    const selection = this.selectionForAgent(agent)
+    if (!selection || designDirectUserInputCount(agent.session) === undefined) return
+    const events = designSessionEvents(agent.session)
+    const start = events.findLastIndex(event => event.type === 'turn/start')
+    const attached = agent.status === 'running' && start >= 0
+      && !events.slice(start + 1).some(event => event.type === 'turn/end')
+    if (!attached && !allowUpcomingTurn) return
+    if (singleInvocation !== undefined) {
+      const previous = this.foregroundReviewBatches.get(agent)
+      if (previous?.projectId === selection.projectId &&
+        (previous.turnStart === start || (previous.turnStart === undefined && start >= previous.after))) {
+        if (previous.singleInvocation === undefined || previous.singleInvocation === singleInvocation) return
+        singleInvocation = undefined
+      }
+    }
+    this.foregroundReviewBatches.set(agent, { projectId: selection.projectId, after: events.length,
+      ...(singleInvocation !== undefined ? { singleInvocation } : {}),
+      ...(attached ? { turnStart: start } : {}) })
+  }
+
+  foregroundReviewBatchActive(agent: Agent): boolean {
+    const observation = this.foregroundReviewBatches.get(agent)
+    if (!observation) return false
+    if (this.selectionForAgent(agent)?.projectId !== observation.projectId) {
+      this.foregroundReviewBatches.delete(agent)
+      return false
+    }
+    const events = designSessionEvents(agent.session)
+    observation.turnStart ??= events.findIndex((event, index) => index >= observation.after && event.type === 'turn/start')
+    if (observation.turnStart < 0) { observation.turnStart = undefined; return false }
+    if (events[observation.turnStart]?.type !== 'turn/start'
+      || events.slice(observation.turnStart + 1).some(event => event.type === 'turn/end' || event.type === 'turn/start')) {
+      this.foregroundReviewBatches.delete(agent)
+      return false
+    }
+    return observation.singleInvocation === undefined && agent.status === 'running'
+  }
+
+  /** Native parent completion or cancellation releases the existing pending queue. */
+  finishForegroundReviewBatch(agent: Agent): void {
+    this.foregroundReviewBatches.delete(agent)
+  }
+
+  private reviewFeedback(agent: Agent, options: ReviewFeedbackOptions, read: DesignJournalRead) {
+    return computeAdvisoryReviewFeedback({
+      ...options, entries: read.snapshot.advisories, foregroundWaiting: this.foregroundAwaitingInput(agent)
+        || (options.policy.mode === 'auto' && this.foregroundReviewBatchActive(agent)),
     })
   }
 
+  automaticReviewFeedback(agent: Agent, options: ReviewFeedbackOptions) {
+    return this.withJournal(agent, async (workspace, conversation) =>
+      this.reviewFeedback(agent, options, await this.journals.read(workspace, conversation)), 'history')
+  }
+
   /** Read-only reuse proof; never rebases or appends a review completion. */
-  async reviewPublicationUnchanged(agent: Agent, target: { profile: string; checkpoint: string; reviewIdentity: string; completion?: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry }, signal?: AbortSignal): Promise<boolean> {
-    const completion = target.completion ?? (await this.readDesignJournal(agent)).snapshot.reviewCompletions.find(entry => entry.profile === target.profile)
-    if (completion?.profile !== target.profile || !completion.reviewIdentity || completion.reviewIdentity !== target.reviewIdentity) return false
-    const kit = this.kitForAgent(agent)
-    if (completion.kit !== kit?.name || completion.kitVersion !== kit.version
-      || completion.vocabularyRevision !== (kit.relationVocabulary?.revision ?? 'legacy-unavailable')) return false
-    const project = await this.projectForAgent(agent, signal)
-    const store = await this.designFilesForProject(agent, project.projectId, nodeFs, signal)
-    return store.sameDesignEvidenceAt(completion.commit, target.checkpoint, signal)
+  async reviewPublicationUnchanged(
+    agent: Agent,
+    target: { profile: string; checkpoint: string; reviewIdentity: string; completion?: ReviewCompletion; projectId?: DesignProjectId },
+    signal?: AbortSignal,
+  ): Promise<boolean> {
+    // An explicitly absent result belongs to the selected publication, too.
+    const completion = 'completion' in target ? target.completion
+      : (await this.readDesignJournal(agent)).snapshot.reviewCompletions.find(entry => entry.profile === target.profile)
+    if (completion?.profile !== target.profile) return false
+    return reviewEvidenceAt(this, agent, target.checkpoint, signal, target.projectId)(completion, target.reviewIdentity)
   }
 
   /** Optional source-read observations; no completion, due or design authority. */
-  async recordAdvisoryEvidence(agent: Agent, batch: AdvisoryEvidenceBatch): Promise<void> {
-    await this.withJournal(agent, async (workspace, conversation, project) => {
+  async recordAdvisoryEvidence(agent: Agent, batch: AdvisoryEvidenceBatch, current?: () => boolean): Promise<void> {
+    await this.withReviewJournal(agent, current, async (workspace, conversation, project, bound) => {
       if (batch.projectId !== String(project.projectId)) throw new Error('design advisory: evidence project mismatch')
-      await this.journals.recordEvidence(workspace, conversation, batch)
+      await this.journals.recordEvidence(workspace, conversation, batch, bound)
     })
   }
 
   async reusableAdvisoryEvidence(agent: Agent, checkpoint: string, signal: AbortSignal, options: { profile: string; depth: 'light' | 'standard' | 'thorough'; paths: readonly string[] }) {
-    const project = await this.projectForAgent(agent, signal)
+    const project = await this.projectIdentityForAgent(agent, signal)
+    const revision = this.selectionForAgent(agent)?.revision
     const projectId = String(project.projectId)
     const batches = await readProjectAdvisoryEvidence(project.root, projectId)
     signal.throwIfAborted()
-    return reuseAdvisoryEvidence({ projectId, checkpoint, batches: selectAdvisoryEvidenceForReview(batches, options),
+    const evidence = await reuseAdvisoryEvidence({ projectId, checkpoint, batches: selectAdvisoryEvidenceForReview(batches, options),
       git: new GitVersioning(this.spawnAdapter(), project.root), maxCharacters: 32768, signal })
+    this.assertProjectSelection(agent, project.projectId, revision)
+    return evidence
   }
 
   /** Re-project current non-stale advice after an independent empty review result. */
-  async refreshAdvisoryProjection(agent: Agent): Promise<void> {
-    await this.withJournal(agent, async (workspace, conversation) => {
-      const read = await this.journals.read(workspace, conversation)
-      this.notifyWorkspaceChange({ kind: 'advisory-changed', agent, journalRevision: read.revision })
-    })
+  async refreshAdvisoryProjection(agent: Agent, current?: () => boolean): Promise<void> {
+    await this.withReviewJournal(agent, current, async (root, key, _project, bound) => {
+      const read = await this.journals.read(root, key)
+      if (bound()) this.notifyWorkspaceChange({ kind: 'advisory-changed', agent, journalRevision: read.revision })
+    }, 'history')
   }
 
   /** Refresh derived storage using existing host serialization and model runtime. */
@@ -1540,26 +1899,14 @@ export default class DesignService extends Service {
    * @param agent - Agent whose conversation journal scopes the derivation.
    * @returns frozen per-profile statuses, empty without an advisory runtime.
    */
-  async reviewStatuses(agent: Agent): Promise<readonly DesignReviewProfileStatusSnapshot[]> {
+  async reviewStatuses(agent: Agent, policy?: DesignReviewPolicy, claimed?: readonly UserMessage[]): Promise<readonly DesignReviewProfileStatusSnapshot[]> {
     const runtime = this.advisoryRuntimeStatus(agent)
     if (!runtime.available || runtime.profiles.length === 0) return Object.freeze([])
-    if (this.selectionForAgent(agent) === undefined) return Object.freeze([])
+    const selection = this.selectionForAgent(agent)
+    if (!selection) return Object.freeze([])
     const journal = await this.readDesignJournal(agent)
-    if (!journal.snapshot.reviewCompletions.some(entry => entry.reviewIdentity)) {
-      return deriveReviewStatuses(journal.snapshot, runtime.profiles, runtime.profileStatus)
-    }
-    const policy = await this.readReviewPolicy(agent)
-    const change = journal.snapshot.latestDesignChange
-    const currentInputs = new Map<string, boolean>()
-    if (change?.commit && policy.mode === 'auto' && policy.autoMergeWindowMs > 0) {
-      for (const profile of runtime.profiles) {
-        const completed = journal.snapshot.reviewCompletions.find(entry => entry.profile === profile)
-        if (!completed?.reviewIdentity) continue
-        const reviewIdentity = dshAdvisoryReviewIdentity(agent, profile, policy.depth, change.skill, Object.keys(journal.snapshot.design))
-        currentInputs.set(profile, await this.reviewPublicationUnchanged(agent, { profile, checkpoint: change.commit, reviewIdentity, completion: completed }))
-      }
-    }
-    return deriveReviewStatuses(journal.snapshot, runtime.profiles, runtime.profileStatus, currentInputs)
+    const statuses = await statusesFromJournal(this, agent, journal, runtime.profiles, runtime.profileStatus, policy && { policy, claimed })
+    return sameSelection(this.selectionForAgent(agent), selection) ? statuses : Object.freeze([])
   }
 
   /**
@@ -1642,7 +1989,9 @@ export default class DesignService extends Service {
   }
 
   /** Persist only commit/revision references; historical facts remain in DesignJournal/Git. */
-  async reviewPublicationQueue<T>(agent: Agent, profile: string, operation: (queue: DesignReviewPublicationQueue<{ checkpoint: string; journal: DesignJournalRead }>) => T): Promise<T> {
+  async reviewPublicationQueue<T>(agent: Agent, profile: string,
+    operation: (queue: DesignReviewPublicationQueue<QueuedPublication>, feedback: ReviewFeedbackReader) => T | Promise<T>,
+  ): Promise<T> {
     // Review queue records refer to Journal facts, not Kit definitions. Reuse
     // the already-owned project inside a mutation, just as withJournal does.
     const active = this.activeWorkspaces.get(agent)
@@ -1653,38 +2002,59 @@ export default class DesignService extends Service {
       this.assertProjectSelection(agent,project.projectId,revision)
       const identity=createHash('sha256').update(`${conversation}\0${profile}`).digest('hex')
       const file=join(project.stateRoot, `gra-queue-${identity}.json`)
-      const journal=await this.journals.read(root,conversation)
-      let queue: DesignReviewPublicationQueue<{ checkpoint: string; journal: DesignJournalRead }>
+      let source: string | undefined
       try {
-        const state=JSON.parse(await readFile(file,'utf8'))
-        queue=DesignReviewPublicationQueue.restore(state,value=>{
-          const target=value as {checkpoint?: unknown; journalRevision?: unknown}
-          if(typeof target.checkpoint!=='string' || !Number.isSafeInteger(target.journalRevision)
-            || (target.journalRevision as number)<1)throw new Error('Invalid queued GRA publication')
-          const revision=target.journalRevision as number
-          const records=journal.records.filter(record=>record.revision<=revision)
-          const snapshot=foldDesignJournal(records)
-          if(snapshot.latestDesignChange?.journalRevision!==revision || snapshot.latestDesignChange.commit!==target.checkpoint)throw new Error('Queued GRA publication no longer matches its journal fact')
-          return {checkpoint:target.checkpoint,journal:{revision,records,snapshot}}
-        })
-      } catch(error) {
-        if((error as NodeJS.ErrnoException).code!=='ENOENT')throw error
-        queue=new DesignReviewPublicationQueue()
+        source = await readFile(file, 'utf8')
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
       }
-      const result=operation(queue)
-      const state=queue.snapshot() as {pending: {target: {checkpoint: string; journal: DesignJournalRead}; mergeable: boolean}[]}
-      for(const entry of state.pending) {
-        const revision=entry.target.journal.snapshot.latestDesignChange?.journalRevision
-        const fact=journal.records.find(record=>record.revision===revision)
-        if(fact?.type!=='design/changed'||fact.data.commit!==entry.target.checkpoint)throw new Error('GRA queue admission must match this project conversation publication')
-      }
-      const persisted={...state,pending:state.pending.map(entry=>({mergeable:entry.mergeable,target:{
-        checkpoint:entry.target.checkpoint,journalRevision:entry.target.journal.snapshot.latestDesignChange!.journalRevision,
-      }}))}
+      // Only pending references and feedback require a current fold. A missing
+      // Journal while restoring a reference is not a missing queue file.
+      const state = source === undefined ? undefined : JSON.parse(source)
+      const journal = Array.isArray(state?.pending) && state.pending.length > 0
+        ? await this.journals.read(root, conversation) : undefined
+      const restored = new Map<QueuedPublication, PublicationReference>()
+      const queue = source === undefined
+        ? new DesignReviewPublicationQueue<QueuedPublication>()
+        : DesignReviewPublicationQueue.restore(state, value => {
+            const target = value as Partial<PublicationReference>
+            if (!journal || typeof target?.checkpoint !== 'string' || typeof target.journalRevision !== 'number'
+              || !Number.isSafeInteger(target.journalRevision) || target.journalRevision < 1) throw new Error('Invalid queued GRA publication')
+            const ref = {checkpoint: target.checkpoint, journalRevision: target.journalRevision}
+            if (!matchesPublication(journal, ref)) throw new Error('Queued GRA publication no longer matches its journal fact')
+            const publication = historicalPublication(journal, ref)
+            restored.set(publication, ref)
+            return publication
+          })
+      source ??= JSON.stringify(queue.snapshot())
+      this.assertProjectSelection(agent, project.projectId, revision)
+      // Never re-enter this project's journal lock through a standalone Host
+      // reader. A periodic/initiative request can need feedback with no queue.
+      const feedback: ReviewFeedbackReader = options => journal
+        ? this.reviewFeedback(agent, options, journal)
+        : this.journals.read(root, conversation).then(read => this.reviewFeedback(agent, options, read))
+      const result = await operation(queue, feedback)
+      const snapshot = queue.snapshot()
+      const current = journal ?? (snapshot.pending.length ? await this.journals.read(root, conversation) : undefined)
+      const pending = snapshot.pending.map(({target, ...admission}) => {
+        let ref = restored.get(target)
+        if (!ref) {
+          const change = target.journal.snapshot.latestDesignChange
+          ref = change && { checkpoint: target.checkpoint, journalRevision: change.journalRevision }
+          if (!current || !ref || change?.commit !== target.checkpoint || !matchesPublication(current, ref)) {
+            throw new Error('GRA queue admission must match this project conversation publication')
+          }
+        }
+        return { ...admission, target: ref }
+      })
+      const persisted = { ...snapshot, pending }
+      const next = JSON.stringify(persisted)
+      this.assertProjectSelection(agent,project.projectId,revision)
+      if (next === source) return result
       const temporary=`${file}.${randomUUID()}.tmp`
       await mkdir(project.stateRoot,{recursive:true})
       this.assertProjectSelection(agent,project.projectId,revision)
-      try {await writeFile(temporary,JSON.stringify(persisted),'utf8');await rename(temporary,file)}
+      try {await writeFile(temporary,next,'utf8');await rename(temporary,file)}
       finally {await rm(temporary,{force:true})}
       this.assertProjectSelection(agent,project.projectId,revision)
       return result
@@ -1717,7 +2087,7 @@ export default class DesignService extends Service {
   async advisoryEvidence(agent: Agent, commit: string, signal: AbortSignal,
     options?: { readonly expectedProjectId: DesignProjectId }) {
     if (options) this.assertProjectSelection(agent, options.expectedProjectId)
-    const project = await this.projectForAgent(agent, signal)
+    const project = await this.projectForAgent(agent, signal, options ? undefined : { checkpoint: commit, phase: 'evidence' })
     if (options && project.projectId !== options.expectedProjectId) throw new Error('design clarity: selected project changed before evidence capture')
     const evidence = await createAdvisoryEvidence({
       git: new GitVersioning(this.spawnAdapter(), project.root), commit, projectId: String(project.projectId), signal,
@@ -1753,25 +2123,40 @@ export default class DesignService extends Service {
   async requestReviews(agent: Agent, profiles?: readonly string[], signal?: AbortSignal): Promise<DesignOrchestrationResult> {
     const runtime = this.advisoryRuntimeStatus(agent)
     if (!runtime.available) return { outcome: 'rejected', reason: 'advisory-runtime-unavailable' }
-    if (this.selectionForAgent(agent) === undefined) return { outcome: 'rejected', reason: 'no-project' }
-    if ((await this.readReviewPolicy(agent, signal)).mode === 'off') return { outcome: 'rejected', reason: 'gra-disabled-by-user' }
+    const selection = this.selectionForAgent(agent)
+    if (selection === undefined) return { outcome: 'rejected', reason: 'no-project' }
+    const policy = await this.readReviewPolicy(agent, signal)
+    if (policy.mode === 'off') return { outcome: 'rejected', reason: 'gra-disabled-by-user' }
     const configured = runtime.profiles
     if (profiles !== undefined) {
       const unknown = profiles.filter((profile) => !configured.includes(profile))
       if (unknown.length > 0) return { outcome: 'rejected', reason: `unknown-profiles:${unknown.join(',')}` }
     }
-    const requested = profiles ?? configured
+    const requested = [...new Set(profiles ?? configured)]
     if (requested.length === 0) return { outcome: 'noop', reason: 'no-configured-profiles' }
-    const journal = await this.readDesignJournal(agent)
+    // Refresh before admission. Discovering a changed Kit during reviewer
+    // startup would reset the scheduler and cancel the request just accepted.
+    const journal = await this.readDesignJournal(agent, 'kit')
     signal?.throwIfAborted()
+    if (!sameSelection(this.selectionForAgent(agent), selection)) return { outcome: 'rejected', reason: 'project-changed' }
+    const epoch = this.projectContentEpochs.get(selection.projectId)
     const change = journal.snapshot.latestDesignChange
     if (change === undefined) return { outcome: 'rejected', reason: 'no-design-change' }
     if (change.commit === undefined) return { outcome: 'rejected', reason: 'no-published-commit' }
-    const statuses = journal.snapshot.reviewCompletions.some(entry => entry.reviewIdentity)
-      ? (await this.reviewStatuses(agent)).filter(entry => requested.includes(entry.profile))
-      : deriveReviewStatuses(journal.snapshot, requested, runtime.profileStatus)
+    const statuses = await statusesFromJournal(this, agent, journal, requested, undefined,
+      { projectId: selection.projectId, policy, signal })
+    signal?.throwIfAborted()
+    if (!sameSelection(this.selectionForAgent(agent), selection)) {
+      return { outcome: 'rejected', reason: 'project-changed' }
+    }
+    if (epoch !== this.projectContentEpochs.get(selection.projectId)) {
+      return { outcome: 'rejected', reason: 'project-or-kit-changed' }
+    }
+    // Resolving the Kit can reset the loops. Other requests can also start
+    // while evidence is being compared. Sample live activity at dispatch.
+    const loops = this.advisoryRuntimeStatus(agent).profileStatus
     const coversCurrent = (profile: string): boolean => {
-      const loop = runtime.profileStatus?.find((entry) => entry.profile === profile)
+      const loop = loops?.find((entry) => entry.profile === profile)
       return loop !== undefined && (loop.phase === 'scheduled' || loop.phase === 'running')
         && (loop.latestRevision ?? 0) >= change.journalRevision
     }
@@ -1786,7 +2171,7 @@ export default class DesignService extends Service {
     }
     const provider = this.advisoryRuntime?.provider
     if (provider?.requestReviews === undefined) return { outcome: 'rejected', reason: 'host-adapter-missing-trigger' }
-    provider.requestReviews(agent, change.journalRevision, due)
+    provider.requestReviews(agent, change.journalRevision, due, policy)
     return { outcome: 'accepted', reason: 'reviews-triggered', target, profiles: Object.freeze([...due]) }
   }
 
@@ -1815,79 +2200,47 @@ export default class DesignService extends Service {
     if (unknown.length > 0) return { outcome: 'rejected', reason: `unknown-profiles:${unknown.join(',')}` }
     const requested = [...new Set(profiles ?? configured)]
     if (requested.length === 0) return { outcome: 'noop', reason: 'no-configured-profiles' }
-    const journal = await this.readDesignJournal(agent)
+    const journal = await this.readDesignJournal(agent, 'kit')
     signal?.throwIfAborted()
-    if (this.selectionForAgent(agent)?.projectId !== selection.projectId) {
+    if (!sameSelection(this.selectionForAgent(agent), selection)) {
       return { outcome: 'rejected', reason: 'project-changed' }
     }
     const kit = this.kitForAgent(agent)
     if (kit === undefined) return { outcome: 'rejected', reason: 'no-active-kit' }
+    const scopeIsCurrent = this.captureReviewScope(agent, signal)
     const change = journal.snapshot.latestDesignChange
     if (change === undefined) return { outcome: 'rejected', reason: 'no-design-change' }
     if (change.commit === undefined) return { outcome: 'rejected', reason: 'no-published-commit' }
     const target = { revision: change.journalRevision, checkpoint: change.commit }
-    const prior = journal.records.filter((record) => record.type === 'design/advisory-review-completed'
-      && record.data.attemptId === requestId)
-    if (prior.some((record) => record.type === 'design/advisory-review-completed'
-      && (record.data.designRevision !== target.revision || record.data.commit !== target.checkpoint))) {
-      return { outcome: 'rejected', reason: 'request-id-target-mismatch', target }
-    }
-    const completed = new Set(prior.map((record) => record.type === 'design/advisory-review-completed' ? record.data.profile : ''))
-    const repairs: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletion[] = []
-    // A crash or journal append failure can fall between advisory publication
-    // and its completion fact. Recover the exact already-published attempt;
-    // never ask the model to regenerate a different advisory under that ID.
-    for (const profile of requested) {
-      if (completed.has(profile)) continue
-      if (this.selectionForAgent(agent)?.projectId !== selection.projectId
-        || this.kitForAgent(agent)?.name !== kit.name || this.kitForAgent(agent)?.version !== kit.version) {
-        return { outcome: 'rejected', reason: 'project-or-kit-changed', target }
-      }
-      const identity = officialAdvisoryAttemptIds(profile, target.revision, requestId)
-      const existing = journal.snapshot.advisories?.find((entry) => entry.advisory.id === identity.advisoryId)?.advisory
-      if (existing === undefined) continue // Empty findings have no publication and remain retryable.
-      const pin = (source: string) => existing.inputs.find((entry) => entry.source === source)?.revision
-      const kitPin = existing.inputs.find((entry) => entry.source.startsWith('kit:'))
-      const sourceCheckpoint = pin('design-knowledge-source')
-      const fallbackReason = pin('knowledge-fallback')
-      if (existing.profile !== profile || pin('design-revision') !== String(target.revision)
-        || pin('design-commit') !== target.checkpoint
-        || pin('design-project') !== String(selection.projectId)
-        || kitPin?.source !== `kit:${kit.name}` || kitPin.revision !== kit.version
-        || (sourceCheckpoint === undefined && fallbackReason === undefined)) {
-        return { outcome: 'rejected', reason: 'published-attempt-pin-mismatch', target }
-      }
-      repairs.push({
-        profile,
-        attemptId: requestId,
-        designRevision: target.revision,
-        commit: target.checkpoint,
-        itemCount: existing.items.length,
-        // Source pins prove snapshot identity, not what the Native reviewer
-        // actually consumed. Recovery has no run-local consumption observation;
-        // preserve a known fallback and conservatively report unknown usage.
-        knowledgeUsed: false,
-        fallbackReason: fallbackReason ?? 'usage-not-observed',
-        kit: kitPin.source.slice(4),
-        kitVersion: kitPin.revision as DesignKitVersion,
-        vocabularyRevision: pin('relation-vocabulary') ?? 'legacy-unavailable',
-      })
-    }
-    // Validate every published attempt before appending any completion fact.
-    // A malformed later profile must not partially repair an earlier one.
-    for (const repair of repairs) {
-      await this.recordAdvisoryReviewCompletion(agent, repair)
-      completed.add(repair.profile)
-    }
-    const remaining = requested.filter((profile) => !completed.has(profile))
-    if (remaining.length === 0) return { outcome: 'noop', reason: 'request-already-completed', target }
-    if (this.selectionForAgent(agent)?.projectId !== selection.projectId
-      || this.kitForAgent(agent)?.name !== kit.name || this.kitForAgent(agent)?.version !== kit.version) {
-      return { outcome: 'rejected', reason: 'project-or-kit-changed', target }
-    }
     const provider = this.advisoryRuntime?.provider
+    // Request IDs belong to the project's journal. Consult the existing
+    // conversation loops for that project before repairing or scheduling.
+    const unclaimed = (profiles: readonly string[]) => {
+      if (!provider?.hasManualReview) return profiles
+      const owners = this.agentsForProject(selection.projectId)
+      return profiles.filter(profile => !owners.some(owner => provider.hasManualReview!(owner, profile, requestId)))
+    }
+    const idle = unclaimed(requested)
+    const plan = manualReviewPlan(journal, target, String(selection.projectId), kit, requestId, idle)
+    if ('error' in plan) return { outcome: 'rejected', reason: plan.error, target }
+    for (const repair of plan.repairs) {
+      await this.recordAdvisoryReviewCompletion(agent, repair, scopeIsCurrent)
+      if (!scopeIsCurrent()) return { outcome: 'rejected', reason: 'project-or-kit-changed', target }
+    }
+    const remaining = plan.pending
+    if (remaining.length === 0) {
+      const reason = idle.length < requested.length ? 'already-active-or-requested' : 'request-already-completed'
+      return { outcome: 'noop', reason, target }
+    }
+    if (!scopeIsCurrent()) return { outcome: 'rejected', reason: 'project-or-kit-changed', target }
     if (provider?.requestManualReviews === undefined) return { outcome: 'rejected', reason: 'host-adapter-missing-manual-trigger', target }
-    const scheduled = provider.requestManualReviews(agent, target.revision, remaining, requestId)
+    const preparedPolicy = await this.readReviewPolicy(agent, signal)
+    signal?.throwIfAborted()
+    if (!scopeIsCurrent()) return { outcome: 'rejected', reason: 'project-or-kit-changed', target }
+    // No await between checking the other conversations and taking the slot.
+    const available = unclaimed(remaining)
+    if (!available.length) return { outcome: 'noop', reason: 'already-active-or-requested', target }
+    const scheduled = provider.requestManualReviews(agent, target.revision, available, requestId, preparedPolicy)
     if (scheduled.length === 0) return { outcome: 'noop', reason: 'already-active-or-requested', target }
     return { outcome: 'accepted', reason: 'manual-reviews-triggered', target, profiles: Object.freeze([...scheduled]) }
   }
@@ -1898,21 +2251,22 @@ export default class DesignService extends Service {
    * and deduplicating the accepted runtime context. Sampling is best-effort;
    * cancellation still aborts the request and a project switch drops old facts.
    */
-  private async renderKnowledgeOrchestrationContext(agent: Agent | undefined, signal?: AbortSignal): Promise<string> {
+  private async renderKnowledgeOrchestrationContext(agent: Agent | undefined, signal?: AbortSignal,
+    status?: Promise<DesignKnowledgeStatusSnapshot | undefined>, claimed?: readonly UserMessage[]): Promise<string> {
     signal?.throwIfAborted()
     if (agent === undefined || agent.session.header.origin === 'subagent') return ''
     try {
-      const selectionAtSample = this.selectionForAgent(agent)?.projectId
+      const selectionAtSample = this.selectionForAgent(agent)
       if (selectionAtSample === undefined) return ''
-      const knowledge = await this.knowledgeStatusSnapshot(agent, signal)
+      const knowledge = await (status ?? this.knowledgeStatusSnapshot(agent, signal))
       signal?.throwIfAborted()
-      if (knowledge === undefined || knowledge.project !== selectionAtSample) return ''
-      const reviews = await this.reviewStatuses(agent)
+      if (knowledge === undefined || knowledge.project !== selectionAtSample.projectId) return ''
       const reviewPolicy = await this.readReviewPolicy(agent, signal)
+      const reviews = await this.reviewStatuses(agent, reviewPolicy, claimed)
       signal?.throwIfAborted()
       // Identity guard: a selection that changed while sampling makes this
       // snapshot belong to another project. The next request samples afresh.
-      if (this.selectionForAgent(agent)?.projectId !== selectionAtSample) return ''
+      if (!sameSelection(this.selectionForAgent(agent), selectionAtSample)) return ''
       // Stable rules live in design:knowledge-orchestration, also present when
       // a selected project's Kit is unavailable. This context carries facts.
       return `${renderDesignKnowledgeStatusReminder(knowledge, reviews)}\nProject GRA policy: ${JSON.stringify(reviewPolicy)}`
@@ -2496,11 +2850,12 @@ export default class DesignService extends Service {
     const read = await this.journals.read(project.root, String(project.projectId))
     if (this.selectionForAgent(agent)?.projectId !== project.projectId) return ''
     const currency = this.advisoryCurrency(agent, read.snapshot.latestDesignChange?.journalRevision)
-    const visible = this.currentAdvisoryEntries(read.snapshot.advisories)
-      .filter(entry => !deriveAdvisoryStaleness(entry.advisory, currency))
+    const inbox = this.currentAdvisoryEntries(read.snapshot.advisories)
+    const visible = inbox.filter(entry => !deriveAdvisoryStaleness(entry.advisory, currency))
     return renderDshDesignAdvisorySetReminder(
       visible.map(entry => entry.advisory),
       new Map(visible.map(entry => [entry.advisory.id, entry.status])),
+      inbox.length - visible.length,
     )
   }
 
@@ -2512,7 +2867,8 @@ export default class DesignService extends Service {
    * @param agent - Agent whose conversation and selected project own the event.
    * @param projectId - project identity pinned before the Design Files write.
    */
-  async recordDesignChange(agent: Agent, projectId: DesignProjectId, payload: import('./types.ts').DesignChangedPayload): Promise<number> {
+  async recordDesignChange(agent: Agent, projectId: DesignProjectId, payload: import('./types.ts').DesignChangedPayload,
+    changedFields?: readonly string[]): Promise<number> {
     const kit = await this.authorizeProjectWrite(agent, projectId)
     if (kit.name !== payload.kit || kit.version !== payload.version) {
       throw new Error(`design: rejected Design Files settlement for stale kit ${JSON.stringify(payload.kit)}@${JSON.stringify(payload.version)}`)
@@ -2541,12 +2897,17 @@ export default class DesignService extends Service {
     const notified = this.settledDesignChanges ??= new WeakMap<Agent, Set<string>>()
     const key = JSON.stringify([projectId, payload.origin, payload.skill, payload.commit, settlement.revision])
     if (settlement.replayed && notified.get(agent)?.has(key)) return settlement.revision
+    const focus = payload.commit && changedFields?.length
+      ? { checkpoint: payload.commit, skill: payload.skill, paths: Object.freeze([...changedFields]) } : undefined
     await this.authorizeProjectWrite(agent, projectId)
     const active = this.activeWorkspaces.get(agent)
     if (active !== undefined && active.project.projectId === projectId) {
       this.setActiveWorkspace(agent, Object.freeze({
         ...active,
         checkpoint: payload.commit ?? active.checkpoint,
+        savedFields: focus,
+        evidenceRevision: undefined,
+        assessmentCheckpoint: payload.commit,
         values: Object.freeze({
           ...active.values,
           [payload.skill]: Object.freeze({
@@ -2563,6 +2924,23 @@ export default class DesignService extends Service {
     completed.add(key)
     if (completed.size > 1024) completed.delete(completed.values().next().value!)
     notified.set(agent, completed)
+    // Publish before supplementing the model context. Reuse only the exact
+    // same save across a concurrent refresh, never reinstall an older state.
+    const owner = this.activeWorkspaces.get(agent)
+    if (focus && owner?.savedFields === focus) {
+      try {
+        const link = savedDiagramSource(kit.skills, focus, skill => owner.values[skill]?.state)
+        if (link) {
+          const git = new GitVersioning(this.spawnAdapter(), owner.project.root, 'design_files')
+          const bytes = await git.readBytesAt(focus.checkpoint, link.path, undefined, ADVISORY_SOURCE_READ_LIMITS.fileBytes)
+          const diagram = bytes && diagramLines(link, new TextDecoder('utf-8', { fatal: true }).decode(bytes))
+          const current = this.activeWorkspaces.get(agent)
+          if (diagram && current?.savedFields === focus) this.setActiveWorkspace(agent, Object.freeze({
+            ...current, savedFields: { ...focus, diagram },
+          }))
+        }
+      } catch { /* Optional context only. Keep the saved records and the ordinary reader available. */ }
+    }
     return settlement.revision
   }
 
@@ -2571,12 +2949,8 @@ export default class DesignService extends Service {
    * @param agent - Agent whose binding selects the project and conversation.
    * @returns records and folded snapshot at one exact revision.
    */
-  async readDesignJournal(agent: Agent): Promise<DesignJournalRead> {
-    return this.withJournal(agent, async (workspace, conversation, project) => {
-      const read = await this.journals.read(workspace, conversation)
-      this.assertProjectSelection(agent, project.projectId)
-      return read
-    })
+  async readDesignJournal(agent: Agent, input: 'history' | 'kit' = 'history'): Promise<DesignJournalRead> {
+    return this.withJournal(agent, (workspace, conversation) => this.journals.read(workspace, conversation), input)
   }
 
   /** Test whether an exact authoritative must-edit release is already durable. */
@@ -2584,9 +2958,8 @@ export default class DesignService extends Service {
     agent: Agent,
     consumption: DesignJournalExecutionHandoffConsumption,
   ): Promise<boolean> {
-    return this.withJournal(agent, async (workspace, conversation) => {
-      return this.journals.isExecutionHandoffConsumed(workspace, conversation, consumption)
-    })
+    return this.withJournal(agent, (workspace, conversation) =>
+      this.journals.isExecutionHandoffConsumed(workspace, conversation, consumption), 'history')
   }
 
   /** Persist one successful authoritative must-edit release exactly once. */
@@ -2596,6 +2969,13 @@ export default class DesignService extends Service {
   ): Promise<void> {
     await this.withJournal(agent, async (workspace, conversation) => {
       await this.journals.consumeExecutionHandoff(workspace, conversation, consumption)
+      const observation = this.foregroundObservations.get(agent)
+      if (observation?.waiting && observation.mustEdit?.invocationId === consumption.invocationId
+        && isDeepStrictEqual(observation.mustEdit.pin, consumption.pin)) {
+        observation.mustEdit = undefined
+        observation.waiting = false
+        this.notifyWorkspaceChange({ kind: 'foreground-input-changed', agent })
+      }
     })
   }
 
@@ -2867,7 +3247,7 @@ export default class DesignService extends Service {
   }
 
   /** Host supplies the existing S2 library reader; project content never enters this port. */
-  registerCurrentKitSource(source: { load(name: string): Promise<DesignKit | undefined>; list?(): Promise<readonly { name: string; version: string; description?: string }[]> }): () => void {
+  registerCurrentKitSource(source: { load(name: string): Promise<DesignKit | undefined>; list?(): Promise<readonly LibraryKitChoice[]> }): () => void {
     if (this.currentKitSource) throw new Error('design: current Kit source already registered')
     this.currentKitSource = source
     return () => { if (this.currentKitSource === source) this.currentKitSource = undefined }
@@ -2922,32 +3302,55 @@ export default class DesignService extends Service {
   }
 
   /** Read the project's one current source closure; only initialization consults the library. */
-  private async prepareProjectKit(project: RegisteredDesignProject, selected?: DesignKit): Promise<DesignKit | undefined> {
+  private async prepareProjectKit(project: RegisteredDesignProject, selected?: DesignKit, displayOnly = false, signal?: AbortSignal): Promise<DesignKit | undefined> {
     if (!project.kit) return undefined
     const loadSource = async () => {
       const source = selected ?? this.resolveProjectKit(project.kit!)
       if (!source) throw new Error(`design: original Kit source unavailable: ${project.kit!.name}`)
       return source
     }
-    const source = selected ?? this.projectKits.get(project.root)?.kit
+    const previous = this.projectKits.get(project.root)
+    const source = selected ?? previous?.kit
     // In-memory provider fixtures have no file-backed authoring source.
     const fallback = existsSync(join(project.root, 'design_kit')) ? undefined : source ?? this.resolveProjectKit(project.kit)
+    return this.observeProjectKit(project, async () => fallback && !fallback.sourceRoot
+      ? { kit: fallback, revision: projectKitContentHash(fallback) }
+      : ensureProjectKit(project.root, { loadSource, previous, displayOnly, signal }), signal)
+  }
+
+  /** Only a newer observation may replace or invalidate the current source.
+   * Rechecking identical bytes still supersedes older reads, without changing
+   * the content epoch or invalidating an editor. */
+  private async observeProjectKit(project: RegisteredDesignProject, read: () => Promise<ProjectKitSource>,
+    signal?: AbortSignal, beforeInstall?: () => void): Promise<DesignKit> {
+    const { root, projectId } = project
+    const checks = this.kitChecks.get(root) ?? { issued: 0, settled: 0 }
+    this.kitChecks.set(root, checks)
+    const ticket = ++checks.issued
     let current: ProjectKitSource
     try {
-      current = fallback && !fallback.sourceRoot
-        ? { kit: fallback, revision: projectKitContentHash(fallback) }
-        : await ensureProjectKit(project.root, { loadSource, previous: this.projectKits.get(project.root) })
+      current = await read()
+      signal?.throwIfAborted()
       this.assertKitInstallable(current.kit)
     } catch (error) {
       // A previously readable definition is not authority for unreadable current
       // project source. Keep the pin/data; do not render or execute the old Kit.
-      if (this.projectKits.delete(project.root)) this.invalidateProjectContent(project.projectId)
+      if (!signal?.aborted && ticket > checks.settled) {
+        checks.settled = ticket
+        if (this.projectKits.delete(root)) this.invalidateProjectContent(projectId)
+      }
       throw error
     }
-    const previous = this.projectKits.get(project.root)
-    this.projectKits.set(project.root, current)
+    beforeInstall?.()
+    const previous = this.projectKits.get(root)
+    if (ticket < checks.settled) {
+      if (previous?.revision === current.revision) return previous.kit
+      throw new Error('project Kit: source changed while loading; retry using the current files')
+    }
+    checks.settled = ticket
+    this.projectKits.set(root, current)
     if (previous && previous.revision !== current.revision) {
-      this.invalidateProjectContent(project.projectId)
+      this.invalidateProjectContent(projectId)
     }
     return current.kit
   }
@@ -3007,12 +3410,12 @@ export default class DesignService extends Service {
    * @param signal - optional cancellation.
    * @returns the activated kit.
    */
-  async selectProjectMindset(agent: Agent, name: string, signal?: AbortSignal): Promise<DesignKit> {
+  async selectProjectMindset(agent: Agent, name: string, signal?: AbortSignal, callId?: string, fallbacks: readonly string[] = []): Promise<DesignKit> {
     const project = await this.projectForAgent(agent, signal)
     if (project.kit !== undefined && this.resolveProjectKit(project.kit, project) === undefined) {
       throw new Error('design: restore the full exact pinned Kit before selecting or migrating saved design')
     }
-    const selected = await this.conversationPort(agent, signal).changeMindset(project.projectId, name)
+    const selected = await this.conversationPort(agent, signal, callId, fallbacks).changeMindset(project.projectId, name)
     return this.requireKitForAgent(agent)
   }
 
@@ -3039,13 +3442,20 @@ export default class DesignService extends Service {
       : journal.resolve(change), signal)
   }
 
-  /** Resolve registered project identity without consuming its Kit definitions. */
-  private async selectedProjectIdentityForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject | undefined> {
+  /** Bind work to the exact conversation selection without consuming its Kit definitions. */
+  async selectedProjectBindingForAgent(agent: Agent, signal?: AbortSignal): Promise<{
+    readonly project: RegisteredDesignProject
+    readonly revision: number
+  } | undefined> {
     const selection = await this.currentSelection(agent)
     if (selection === undefined) return undefined
     const project = await this.projects.require(selection.projectId, signal)
-    this.assertProjectSelection(agent, selection.projectId)
-    return project
+    this.assertProjectSelection(agent, selection.projectId, selection.revision)
+    return { project, revision: selection.revision }
+  }
+
+  private async selectedProjectIdentityForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject | undefined> {
+    return (await this.selectedProjectBindingForAgent(agent, signal))?.project
   }
 
   private async projectIdentityForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject> {
@@ -3057,16 +3467,34 @@ export default class DesignService extends Service {
   }
 
   /** Resolve the selected Design Project and its Kit, or undefined without a binding. */
-  async selectedProjectForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject | undefined> {
+  async selectedProjectForAgent(agent: Agent, signal?: AbortSignal, review?: ReviewKitRead): Promise<RegisteredDesignProject | undefined> {
     const project = await this.selectedProjectIdentityForAgent(agent, signal)
     if (project === undefined) return undefined
-    if (!this.workspaceReadScope.getStore()?.active) await this.prepareProjectKit(project)
+    if (review) {
+      await this.prepareReviewKit(agent, project, review, signal)
+    } else if (!this.workspaceReadScope.getStore()?.active) await this.prepareProjectKit(project)
     return project
   }
 
+  /** Overlapping roles at a single review boundary observe the same project
+   * source. Neither later evidence capture nor publication can reuse a past check. */
+  private async prepareReviewKit(agent: Agent, project: RegisteredDesignProject, review: ReviewKitRead, signal?: AbortSignal) {
+    const workspace = this.activeWorkspaces.get(agent)
+    if (!workspace || workspace.project.projectId !== project.projectId) throw new Error('design: selected Design Project changed')
+    let reads = this.reviewKitReads.get(workspace)
+    if (!reads) {
+      reads = new Map()
+      this.reviewKitReads.set(workspace, reads)
+    }
+    const key = JSON.stringify([review.phase, review.checkpoint, project.root, project.kit, this.projectContentEpochs.get(project.projectId)])
+    await shareRead(reads, key, signal, shared => this.prepareProjectKit(project, undefined, false, shared))
+    signal?.throwIfAborted()
+    this.assertProjectSelection(agent, project.projectId, workspace.binding.revision)
+  }
+
   /** Resolve the Design Project explicitly selected by an Agent session. */
-  async projectForAgent(agent: Agent, signal?: AbortSignal): Promise<RegisteredDesignProject> {
-    const project = await this.selectedProjectForAgent(agent, signal)
+  async projectForAgent(agent: Agent, signal?: AbortSignal, review?: ReviewKitRead): Promise<RegisteredDesignProject> {
+    const project = await this.selectedProjectForAgent(agent, signal, review)
     if (project === undefined) {
       throw new Error('design: no Design Project is selected; use /yugoo new <name> or /yugoo open <id|name|path>')
     }
@@ -3106,46 +3534,92 @@ export default class DesignService extends Service {
     signal?: AbortSignal,
   ): Promise<DesignProjectWorkspaceSnapshot> {
     this.assertProjectSelection(agent, projectId)
+    const selection = this.activeWorkspaces.get(agent)!.binding.revision
     const before = await this.projects.require(projectId, signal)
     this.assertProjectSelection(agent, projectId)
     // Prepare inside the caller's publication-error boundary, before Git reads.
     // This also clears any stale Kit cache when the project's source is missing.
-    const kit = await this.prepareProjectKit(before)
-    this.assertProjectSelection(agent, projectId)
-    const snapshot = await this.projects.snapshot(projectId, signal)
-    this.assertProjectSelection(agent, projectId)
+    const kit = await this.prepareProjectKit(before, undefined, this.workspaceReadScope.getStore()?.active)
+    this.assertProjectSelection(agent, projectId, selection)
+    // Kit preparation can itself invalidate the previous input.
+    const active = this.activeWorkspaces.get(agent)!
+    const contentEpoch = this.projectContentEpochs.get(projectId)
+    const candidate = await this.projects.snapshot(projectId, signal)
+    this.assertProjectSelection(agent, projectId, selection)
     const project = await this.projects.require(projectId, signal)
-    this.assertProjectSelection(agent, projectId)
-    if (!sameProjectKitPin(before.kit, project.kit)) {
-      throw new Error('design: project Kit pin changed while reading the workspace checkpoint')
-    }
-    const skills = new Map(kit?.skills.map(skill => [skill.name, skill]) ?? [])
-    const design = Object.freeze(Object.fromEntries(Object.entries(snapshot.bundleStates).map(([skillName, state]) => {
-      const skill = skills.get(skillName)
-      const panelYaml = skill?.metadata?.panelYaml
-      const skillManifest = skill?.metadata?.skillManifest
-      return [skillName, Object.freeze({
-        state,
-        origin: 'agent' as const,
-        ...(typeof panelYaml === 'string' ? { panelYaml } : {}),
-        ...(typeof skillManifest === 'object' && skillManifest !== null && !Array.isArray(skillManifest)
-          ? { skillManifest: skillManifest as Record<string, unknown> }
-          : {}),
-      })]
-    })))
-    const active = this.activeWorkspaces.get(agent)
-    if (active !== undefined && active.project.projectId === projectId) {
+    // Keep ordinary reads parallel. Only the final check and installation
+    // mutate this conversation. Neither call order nor completion order tells
+    // us which HEAD was sampled last, and display reads can reuse a stale hint.
+    return this.serializeConversationMutation(agent, async () => {
+      signal?.throwIfAborted()
+      this.assertProjectSelection(agent, projectId, selection)
+      const current = this.activeWorkspaces.get(agent)!
+      // A scoped display read may still carry the pre-selection registry row.
+      // Check conflicting identities before installing anything into the Agent.
+      // The scope's final validation cannot undo an already published workspace.
+      if (project.root !== current.project.root || !sameProjectKitPin(project.kit, current.project.kit)) {
+        await this.projects.assertCurrent(project, signal)
+      }
+      const disputed = current.checkpoint !== candidate.checkpoint
+        && (active !== current || this.workspaceReadScope.getStore()?.active)
+      const snapshot = disputed ? await this.projects.snapshot(projectId, signal, 'current') : candidate
+      // A settlement pins its commit before the workspace has observed that
+      // tree. If a record advances HEAD first, compare the two immutable
+      // evidence sets once. A missing prior object cannot prove equivalence.
+      const comparable = kit !== undefined && current.project.root === project.root
+        && sameProjectKitPin(current.project.kit, project.kit) && snapshot.evidenceRevision !== undefined
+      let previousEvidence = current.evidenceRevision
+      if (comparable && previousEvidence === undefined && current.assessmentCheckpoint
+        && current.assessmentCheckpoint !== snapshot.checkpoint) {
+        const git = new GitVersioning(this.spawnAdapter(), project.root)
+        previousEvidence = await git.designEvidenceRevisionAt(current.assessmentCheckpoint, signal)
+          .catch(() => undefined)
+      }
+      signal?.throwIfAborted()
+      this.assertProjectSelection(agent, projectId, selection)
+      if (before.root !== project.root || contentEpoch !== this.projectContentEpochs.get(projectId)
+        || !sameProjectKitPin(before.kit, project.kit)) {
+        throw new Error('design: project Kit pin changed while reading the workspace checkpoint')
+      }
+      // A real publication can advance independently of this read. Keep its
+      // checkpoint and values together for both the Panel and the model.
+      const published = this.activeWorkspaces.get(agent)!
+      if (published !== current) return Object.freeze({
+        checkpoint: published.checkpoint,
+        design: published.values,
+        ...(published.project.kit === undefined ? {} : { kit: published.project.kit }),
+      })
+      const skills = new Map(kit?.skills.map(skill => [skill.name, skill]) ?? [])
+      const design = Object.freeze(Object.fromEntries(Object.entries(snapshot.bundleStates).map(([skillName, state]) => {
+        const skill = skills.get(skillName)
+        const panelYaml = skill?.metadata?.panelYaml
+        const skillManifest = skill?.metadata?.skillManifest
+        return [skillName, Object.freeze({
+          state,
+          origin: 'agent' as const,
+          ...(typeof panelYaml === 'string' ? { panelYaml } : {}),
+          ...(typeof skillManifest === 'object' && skillManifest !== null && !Array.isArray(skillManifest)
+            ? { skillManifest: skillManifest as Record<string, unknown> }
+            : {}),
+        })]
+      })))
+      // Record-only commits advance HEAD without moving the assessment input
+      // in the Host transcript. The reporting tool still checks actual evidence.
+      const retain = comparable && (current.assessmentCheckpoint === snapshot.checkpoint || snapshot.evidenceRevision === previousEvidence)
       this.setActiveWorkspace(agent, Object.freeze({
-        ...active,
+        ...current,
         project,
         checkpoint: snapshot.checkpoint,
+        evidenceRevision: snapshot.evidenceRevision,
+        assessmentCheckpoint: retain ? current.assessmentCheckpoint ?? current.checkpoint : undefined,
+        savedFields: retain ? current.savedFields : undefined,
         values: design,
       }))
-    }
-    return Object.freeze({
-      checkpoint: snapshot.checkpoint,
-      design,
-      ...(project.kit === undefined ? {} : { kit: project.kit }),
+      return Object.freeze({
+        checkpoint: snapshot.checkpoint,
+        design,
+        ...(project.kit === undefined ? {} : { kit: project.kit }),
+      })
     })
   }
 
@@ -3354,14 +3828,10 @@ export default class DesignService extends Service {
     // A previous read may have failed. Resolve current project files on this
     // request so it can recover or report the filesystem error at its source.
     const epoch = this.projectContentEpochs.get(projectId) ?? 0
-    const source = await loadProjectKit(project.root)
-    this.assertProjectSelection(agent, projectId, active.binding.revision)
-    this.assertStoreContent(agent, project, epoch)
-    signal?.throwIfAborted()
-    if (!this.projectKits.has(project.root)) {
-      this.assertKitInstallable(source.kit)
-      this.projectKits.set(project.root, source)
-    }
+    await this.observeProjectKit(project, () => loadProjectKit(project.root, undefined, signal), signal, () => {
+      this.assertProjectSelection(agent, projectId, active.binding.revision)
+      this.assertStoreContent(agent, project, epoch)
+    })
     return this.requireKitForAgent(agent)
   }
 
@@ -3518,25 +3988,29 @@ export default class DesignService extends Service {
     }
   }
 
-  private async withJournal<T>(agent: Agent, operation: (projectStateRoot: string, conversation: string, project: RegisteredDesignProject) => Promise<T>): Promise<T> {
+  private async withJournal<T>(
+    agent: Agent,
+    operation: (projectStateRoot: string, conversation: string, project: RegisteredDesignProject) => Promise<T>,
+    read?: 'history' | 'kit',
+  ): Promise<T> {
     const active = this.activeWorkspaces.get(agent)
-    if (active !== undefined && this.projectMutationScope?.getStore() === active.project.projectId) {
-      // The enclosing mutation already owns this exact selected project and
-      // content epoch. Reopening the registry here repeats Git subprocesses
-      // after publication, without adding authority to this Journal write.
-      const project = active.project
-      const epoch = this.projectContentEpochs.get(project.projectId) ?? 0
-      return this.withJournalForProject(project, String(agent.id), async (stateRoot, conversation) => {
-        this.assertProjectSelection(agent, project.projectId)
-        this.assertStoreContent(agent, project, epoch)
-        const result = await operation(stateRoot, conversation, project)
-        this.assertProjectSelection(agent, project.projectId)
-        this.assertStoreContent(agent, project, epoch)
-        return result
-      })
+    // A mutation already owns its exact project and content epoch. Outside
+    // it, pure history needs the registered identity, while users of current
+    // definitions (including review admission) resolve the Kit as well.
+    const owned = active && this.projectMutationScope?.getStore() === active.project.projectId ? active.project : undefined
+    const project = owned ?? (read === 'history' ? await this.projectIdentityForAgent(agent) : await this.projectForAgent(agent))
+    const epoch = owned && (this.projectContentEpochs.get(project.projectId) ?? 0)
+    const revision = read ? this.selectionForAgent(agent)?.revision : undefined
+    const check = () => {
+      if (read || owned) this.assertProjectSelection(agent, project.projectId, revision)
+      if (epoch !== undefined) this.assertStoreContent(agent, project, epoch)
     }
-    const project = await this.projectForAgent(agent)
-    return this.withJournalForProject(project, String(agent.id), (stateRoot, conversation) => operation(stateRoot, conversation, project))
+    return this.withJournalForProject(project, String(agent.id), async (stateRoot, conversation) => {
+      check()
+      const result = await operation(stateRoot, conversation, project)
+      check()
+      return result
+    })
   }
 
   /** Render the requesting session's selected Mindset and Bundle catalog for the system prompt. */
@@ -3549,15 +4023,17 @@ export default class DesignService extends Service {
 This project's complete Kit source is unavailable. Preserve its existing Design Files and restore the actual project source; do not substitute library content or invent missing definitions.
 </design_kit_unavailable>`
     }
-    const interactiveScope = agent !== undefined && agent.session.header.origin !== 'subagent'
+    const main = agent !== undefined && agent.session.header.origin !== 'subagent'
+    const interactiveScope = main
       ? 'For interactive Yugoo design, carry out the requested work up to its next required human edit or choice in the current turn. A broad product brief alone is not a request to create or resume a persistent Host Goal. Use create_goal or resume a Goal for this design work only when the user requests autonomous continuation. A Goal round does not supply a Panel edit or a human choice.\n'
       : ''
     if (active === undefined) {
-      if (available.length === 0) return ''
+      const selection = main && workspace ? 'This project has no active Design Kit.' : ''
+      if (available.length === 0) return selection
       const lines = available
         .map((kit) => `- ${kit.name}${typeof kit.description === 'string' && kit.description !== '' ? `: ${kit.description}` : ''}`)
       return `${interactiveScope}<available_design_mindsets>
-Continue normal conversation without activating a Design Kit until the user's intent calls for design work. When the user asks to design a product, app, website, feature set, or other experience, choose the best matching Mindset and call select_design_mindset before using Design skills. Ask the user only when multiple plausible Mindsets remain ambiguous. The user may also select one explicitly with /yugoo kit <kit>.
+${selection ? selection + ' ' : ''}Continue normal conversation without activating a Design Kit until the user's intent calls for design work. When the user names a Kit, match its exact catalog name or displayed title and pass the matching catalog name to select_design_mindset. Pass any alternatives the user explicitly allows in the same call, in order. If none match, report the missing Kit and preserve the current selection. Choose the best matching Mindset for design work only when the user leaves the choice open. Ask only when multiple matches remain ambiguous, and activate the chosen Kit before using Design skills. The user may also select one explicitly with /yugoo kit <kit>.
 ${lines.join('\n')}
 </available_design_mindsets>`
     }
@@ -3582,11 +4058,48 @@ Discuss reactions in the main conversation; if a reaction requires durable clari
     return DESIGN_CORE_CLARITY_RUBRIC_PROMPT
   }
 
+  /** Records-only commits can publish a new assessment without changing the Design input.
+   * Reuse only the small projection for the exact published HEAD and selected input. */
+  private async sampleSavedClarity(agent: Agent | undefined, signal?: AbortSignal,
+    status?: Promise<DesignKnowledgeStatusSnapshot | undefined>): Promise<void> {
+    if (!agent || agent.session.header.origin === 'subagent') return
+    signal?.throwIfAborted()
+    const previous = this.claritySnapshots.get(agent)?.snapshot
+    // A late read can populate only its own slot, never overwrite a newer assembly.
+    const sample: ClaritySample = {}
+    this.claritySnapshots.set(agent, sample)
+    try {
+      const input = this.clarityInputForAgent(agent)
+      if (!input) return
+      const { project } = this.activeWorkspaces.get(agent)!
+      const kit = this.requireKitForAgent(agent)
+      const files = await this.displayFilesForProject(agent, project, nodeFs)
+      const knowledge = await status
+      const head = (knowledge?.project === project.projectId ? knowledge.head : undefined) ?? await files.head(signal)
+      if (!head) return
+      const assessment = previous?.head === head && isDeepStrictEqual(input, previous.input)
+        ? previous.assessment
+        : await savedClarityStatus(await readClarityAuthorityAt(project.projectId,
+          new GitVersioning(this.spawnAdapter(), project.root), head, signal), {
+          kit: kit.name, version: kit.version, kitContentHash: input.kitContentHash,
+        }, files, input.assessedCheckpoint, signal)
+      signal?.throwIfAborted()
+      if (isDeepStrictEqual(input, this.clarityInputForAgent(agent))) sample.snapshot = { input, head, assessment }
+    } catch {
+      // Unreadable evidence is unknown. Keep the native conversation available.
+      signal?.throwIfAborted()
+    }
+  }
+
   /** Mutable assessment identity belongs to the Host's current runtime context. */
   private renderClarityInput(agent: Agent | undefined): string {
     if (agent === undefined) return ''
     const input = this.clarityInputForAgent(agent)
-    return input === undefined ? '' : `<design_clarity_input>${JSON.stringify(input)}</design_clarity_input>`
+    if (!input) return ''
+    // The Host refreshes identity synchronously at admission, after async assembly.
+    const snapshot = this.claritySnapshots.get(agent)?.snapshot
+    const assessment = snapshot && isDeepStrictEqual(input, snapshot.input) ? snapshot.assessment : undefined
+    return `<design_clarity_input>${JSON.stringify({ ...input, assessment })}</design_clarity_input>`
   }
 
   /** Original evidence of this native execution, never the latest workspace. */
@@ -3600,16 +4113,17 @@ Discuss reactions in the main conversation; if a reaction requires durable clari
     const kit = this.kitForAgent(agent)
     return workspace?.checkpoint === undefined || kit === undefined ? undefined : {
       projectId: workspace.project.projectId, selectionRevision: workspace.binding.revision,
-      assessedCheckpoint: workspace.checkpoint, kitContentHash: projectKitContentHash(kit),
+      assessedCheckpoint: workspace.assessmentCheckpoint ?? workspace.checkpoint, kitContentHash: projectKitContentHash(kit),
     }
   }
 
   /**
    * Render Design File state from the selected project's checkpoint snapshot.
    * @param agent - Agent whose plugin-owned binding selects the project.
+   * @param includeSavedEvidence - Include the current main conversation's saved evidence when available.
    * @returns bounded model-facing Design state, or empty text without an active Kit.
    */
-  renderDesignState(agent: Agent | undefined): string {
+  renderDesignState(agent: Agent | undefined, includeSavedEvidence = false): string {
     if (agent === undefined) return ''
     const kit = this.kitForAgent(agent)
     if (kit === undefined) return ''
@@ -3621,10 +4135,12 @@ Discuss reactions in the main conversation; if a reaction requires durable clari
       return (typeof aOrder === 'number' ? aOrder : Number.MAX_SAFE_INTEGER)
         - (typeof bOrder === 'number' ? bOrder : Number.MAX_SAFE_INTEGER)
     })
+    const focus = includeSavedEvidence && workspace.savedFields?.checkpoint === (workspace.assessmentCheckpoint ?? workspace.checkpoint)
+      ? workspace.savedFields : undefined
     const designState = assembleDesignState(ordered, ordered.map((skill) => ({
       skill: skill.name,
       state: workspace.values[skill.name]?.state,
-    })), (skill, id) => this.contributions.requireRuntime(skill.authority, id))
+    })), (skill, id) => this.contributions.requireRuntime(skill.authority, id), focus)
     return designState
   }
 

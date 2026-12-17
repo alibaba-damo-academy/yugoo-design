@@ -277,8 +277,10 @@ If the problem cannot be resolved in this invocation, report an incomplete PRD
 with the exact diagnostic; do not set a new accepted reference or publish it as
 complete. Existing accepted publications remain available at their Git checkpoint.
 
-After exit 0, set the accepted `html_file`, then run normal `design_validate` and
-`design_publish({action:"complete"})`. Schema validity and a nonempty file alone
+After exit 0, set the accepted `html_file`, then call
+`design_publish({action:"complete"})` directly. It validates the integrated
+state before saving. On `invalid`, repair the same WorkingCopy, rerun the
+applicable document checks and retry. Schema validity and a nonempty file alone
 do not prove visual assembly succeeded. These duties use the existing save and
 publication boundary, not another receipt, workflow state or user approval.
 

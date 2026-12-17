@@ -4,6 +4,7 @@ const { register } = await import('tsx/esm/api')
 register()
 const { Context } = await import('@deepseek-ai/cordis')
 const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+const { activeDesignWork } = await import('../src/dsh-advisory-context.ts')
 const { installDesignResumeRouting } = await import('../src/dsh-design-resume.ts')
 const { createMainBundleBridge, activeMainBundleWork } = await import('../src/dsh-main-bundle.ts')
 const { matchesDesignResumeAction } = await import('../src/design-execution-runtime.ts')
@@ -31,8 +32,8 @@ function harness() {
     on(name, callback) { hooks.set(name, callback) },
     systemPrompt: { section(section) { sections.set(section.name, section) } },
   }
-  installDesignResumeRouting(ctx, async (_agent, text) => text.trim() === '开始调研' ? gate : undefined)
-  return { hooks, calls, agent, sections, get assembled() { return assembled },
+  const takeResume = installDesignResumeRouting(ctx, async (_agent, text) => text.trim() === '开始调研' ? gate : undefined)
+  return { hooks, calls, agent, sections, takeResume, get assembled() { return assembled },
     hint: () => sections.get('design:accepted-resume').text({ agent }),
     claim(text, source = 'user', turn = 4) {
       hooks.get('agent/inbox/claimed')({ agent, turn,
@@ -123,6 +124,29 @@ test('official snapshot-only Session preserves continuation claim and retirement
   events.push({ type: 'tool/call', data: { turn: 4, name: 'run_design_skill' } })
   assert.equal(h.hint(), '')
 })
+const projectEntry = selection => ({
+  type: 'user/message', data: { source: { kind: 'yugoo-design', form: 'project-entry', selection } },
+})
+
+test('a selection change, a new answer or a finished turn retires the visible-tool hint', async () => {
+  for (const newer of [[projectEntry('changed')], [{ type: 'turn/end' }], [
+    { type: 'tool/call', data: { name: 'ask_user_question', callId: 'q',
+      arguments: JSON.stringify({ questions: [{ id: 'next', question: 'How to proceed?' }] }) } },
+    { type: 'tool/result', data: { message: { toolCallId: 'q', content: [{ type: 'text',
+      text: JSON.stringify({ answers: [{ id: 'next', selected: ['Revise first'] }] }) }] } } },
+  ]]) {
+    const h = harness()
+    h.claim('开始调研')
+    await h.assemble()
+    h.agent.session.events.push(projectEntry('unchanged'))
+    assert.match(h.hint(), /NOT started yet/)
+    h.agent.session.events.push(...newer)
+    assert.equal(h.hint(), '')
+    await h.assemble()
+    assert.equal(h.hint(), '')
+  }
+})
+
 test('a real native tool attempt retires continuation guidance, regardless of its outcome', async () => {
   const h = harness()
   h.claim('开始调研')
@@ -132,6 +156,32 @@ test('a real native tool attempt retires continuation guidance, regardless of it
   await h.assemble()
   assert.equal(h.hint(), '', 'no repeated guidance after failure, cancellation or main in_progress')
 })
+test('only the first matching name-only native call can carry the resolved human choice', async () => {
+  const { apply } = await import('../src/dsh-run-design-skill-tool.ts')
+  for (const variant of ['bare', 'explicit', 'other', 'revision', 'supplement', 'prior', 'changed', 'next turn']) {
+    const h = harness()
+    h.claim('开始调研')
+    await h.assemble()
+    const call = (callId, turn = 4) => ({ type: 'tool/call', data: { turn, name: 'run_design_skill', callId } })
+    if (variant === 'prior') h.agent.session.events.push(call('earlier'))
+    if (variant === 'changed') h.claim('修改范围')
+    h.agent.session.events.push(call('root', variant === 'next turn' ? 5 : 4))
+    const args = { name: variant === 'other' ? 'other' : 'research' }
+    if (variant === 'explicit') args.action = { routeId: 'different' }
+    if (variant === 'revision') args.revise_pending = true
+    if (variant === 'supplement') args.brief = 'Change the plan'
+    let tool, request
+    apply({ on() {}, tools: { register(definition) { tool = definition } } }, {
+      onMainSettlement() {},
+      async run(input) { request = input; return { kind: 'in_progress', summary: 'started' } },
+    }, h.takeResume)
+    await tool.execute(args, { agent: h.agent, rootCallId: 'root', signal: new AbortController().signal })
+    assert.deepEqual(request.claimedResume, variant === 'bare' ? gate : undefined, variant)
+    assert.deepEqual(request.action, args.action, variant)
+    assert.equal(h.takeResume(h.agent, 'root'), undefined, variant)
+  }
+})
+
 test('background notices, mixed scope changes and child input never authorize resume', async () => {
   for (const kind of ['plugin', 'changed', 'mixed', 'child']) {
     const h = harness()
@@ -235,13 +285,21 @@ test('main handoff and resume reinstall the same scoped files and Worker delegat
     return receipt.kind === 'pause' ? { kind: 'await_user', summary: 'Plan ready' }
       : { kind: 'completed', summary: 'Published', projectRoot: '/design-project', stateRevision: receipt.stateRevision,
         clarity: { status: 'failed', summary: 'test omits evaluator' } }
-  } }, () => true, () => 'project-1')
+  } }, () => true, () => ({ projectId: 'project-1', revision: 3 }))
   const signal = new AbortController().signal
   const exec = { agent, signal, concludeTurn() {} }
   for (const action of ['handoff', 'complete']) {
     const ready = await port.run({ agent, name: 'research', signal, invocationId: `main-${action}`, rootCallId: `call-${action}` })
     assert.equal(ready.kind, 'in_progress')
-    assert.equal(activeMainBundleWork(agent).skillName, 'research')
+    const events = [{ type: 'turn/start' },
+      { type: 'tool/call', data: { name: 'run_design_skill', callId: 'call-' + action } },
+      { type: 'tool/result', data: { message: { toolCallId: 'call-' + action } } }]
+    const observer = Object.assign(agent, { status: 'running' })
+    observer.session.events = events
+    assert.equal(activeDesignWork(observer).skillName, 'research', 'main is still working after entry returned')
+    events.push(projectEntry('changed'))
+    assert.equal(activeDesignWork(observer), undefined, 'review must not inherit another binding’s work')
+    assert.equal(activeMainBundleWork(agent).skillName, 'research', 'the writer remains attached until settlement')
     assert.equal(activeMainBundleWork(agent, 'project-1').invocationId, `main-${action}`)
     assert.equal(activeMainBundleWork(agent, 'other-project'), undefined, 'another project cannot inherit the panel lock')
     assert.deepEqual(restrictions.at(-1), ['read', 'web_search'])
@@ -316,7 +374,7 @@ test('main assembly shares Core evidence rules while preserving methods, fallbac
   const { createScope } = await import('@deepseek-ai/dsh-scope')
   const { producerSystemPrompt } = await import('../src/dsh-design-execution-plugin.ts')
   const { DESIGN_SKILL_RESOURCE_GUIDANCE: resource, DESIGN_EXECUTOR_EVIDENCE_GUIDANCE: evidence } = await import('../src/design-generation-guidance.ts')
-  const { KNOWLEDGE_AGENTIC_GUIDANCE: knowledge } = await import('../src/design-knowledge-query.ts')
+  const { DSH_KNOWLEDGE_GUIDANCE: knowledge } = await import('../src/design-knowledge-query.ts')
   const shared = [resource, knowledge, evidence]
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
@@ -335,7 +393,7 @@ test('main assembly shares Core evidence rules while preserving methods, fallbac
     return { kind: 'complete', stateRevision: 'child' }
   } })
   const port = bridge.wrap({ async run(request) {
-    currentPrompt = producerSystemPrompt(skill, { allowed: [], unavailableOptional: [] }, '/application', reconstruct, {}, '/design')
+    currentPrompt = producerSystemPrompt(skill, { allowed: ['design_query_knowledge'], unavailableOptional: [] }, '/application', reconstruct, {}, '/design')
     const receipt = await bridge.runtime.run({ parent: agent, signal: request.signal,
       workspace: { async publish() { return { kind: 'published', stateRevision: 'saved', diff: '' } } },
       resources: {}, activity: { async observeTool() {} }, allowedInheritedTools: [], handoff: 'none',

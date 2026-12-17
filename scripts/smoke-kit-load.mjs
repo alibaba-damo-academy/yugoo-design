@@ -38,10 +38,12 @@ for (const deadReference of ['<design_decision_policy>', '<design_loop>']) {
   if (kit.mindset.includes(deadReference)) throw new Error(`mindset references absent host section ${deadReference}`)
 }
 for (const coreRule of [
-  'A completed run_design_skill result is saved.',
+  'A completed run_design_skill confirms only that Bundle’s save.',
   'intrinsic completion requirement of the requested output',
   'one to three useful alternatives',
-  'Use one native ask_user_question',
+  'When a next-step recommendation is due, use one native ask_user_question',
+  'Never offer a pending user-continue control as a next step.',
+  'Only the existing control or a direct user message can resume it.',
   'Describe each option through the concrete matter and action',
   'A Bundle action uses its exact pinned id',
   'Map the selected offered label back to its established action',

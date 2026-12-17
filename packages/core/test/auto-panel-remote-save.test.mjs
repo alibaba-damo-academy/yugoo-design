@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { questionSchemaYaml as schemaYaml, questionState as initial } from './fixtures/declarative-question.mjs'
 import { execFile } from 'node:child_process'
+import { Worker } from 'node:worker_threads'
 import { promisify } from 'node:util'
 
 const { register } = await import('tsx/esm/api')
@@ -12,6 +13,7 @@ register()
 const { DesignPanelRemote } = await import('../src/panel-remote.ts')
 const { DesignFilesStore } = await import('../src/design-files.ts')
 const { GitVersioning } = await import('../src/git.ts')
+const { NativeGitExecutor } = await import('../src/git-native-executor.ts')
 const { nodeDesignProjectSpawn } = await import('../src/design-project.ts')
 const { nodeFs } = await import('../src/service-tools.ts')
 const { publishAutoPanelCache } = await import('../src/auto-panel-cache.ts')
@@ -25,17 +27,21 @@ const messages = [
   { version: 'v0.9', updateComponents: { surfaceId: 'auto-panel', components: [{ id: 'root', component: 'DesignPanel', manifest: basicGenericManifest({ schema: parseSchemaYaml(schemaYaml), state: initial }) }] } },
 ]
 
-test('DSH Remote generated Panel save commits only authorized question answers', async () => {
+test('DSH Remote generated Panel save commits only authorized question answers', async t => {
   const root = await mkdtemp(join(tmpdir(), 'auto-panel-remote-save-'))
   try {
-    const git = new GitVersioning(async ({ argv, cwd, env, signal, binaryStdout }) => {
+    const spawn = async ({ argv, cwd, env, signal, binaryStdout }) => {
       if (binaryStdout !== undefined) return nodeDesignProjectSpawn({ argv, cwd, env, signal, binaryStdout })
       try {
         const result = await exec(argv[0], argv.slice(1), { cwd, signal, env: { ...process.env, ...env,
           GIT_AUTHOR_NAME: 'Test', GIT_AUTHOR_EMAIL: 'test@localhost', GIT_COMMITTER_NAME: 'Test', GIT_COMMITTER_EMAIL: 'test@localhost' } })
         return { exitCode: 0, ...result }
       } catch (error) { return { exitCode: error.code, stdout: error.stdout ?? '', stderr: error.stderr ?? '' } }
-    }, root)
+    }
+    const native = new NativeGitExecutor(() => new Worker(new URL('../lib/git-native-worker.js', import.meta.url), { execArgv: [] }))
+    t.after(() => native.close())
+    spawn.native = request => native.execute(request)
+    const git = new GitVersioning(spawn, root)
     await git.ensureRepo()
     const store = new DesignFilesStore(nodeFs, git, root)
     await store.write('questions_fixture', initial, { origin: 'agent', settleEvent: async () => {} })

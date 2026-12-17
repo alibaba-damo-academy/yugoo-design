@@ -98,6 +98,9 @@ test('requestKnowledgeMaintenance returns structured outcomes aligned with the s
 
 function reviewReceiver({ status, journal, provider } = {}) {
   const receiver = {
+    projectContentEpochs: new Map(),
+    journalBinding: DesignService.prototype.journalBinding,
+    captureReviewScope: DesignService.prototype.captureReviewScope,
     advisoryRuntimeStatus: () => status,
     selectionForAgent: () => ({ projectId }),
     kitForAgent: () => ({ name: 'web_app', version: '1.0' }),
@@ -118,6 +121,47 @@ test('off rejects Agent GRA before any scheduler trigger', async () => {
 const completion = (profile, designRevision = 5, commit = 'c1') => ({
   profile, designRevision, commit, itemCount: 0, knowledgeUsed: false, fallbackReason: 'timeout',
   kit: 'web_app', kitVersion: '1.0', vocabularyRevision: 'v1', journalRevision: designRevision + 1,
+})
+
+test('first due request resolves current definitions before admission and stays with its selection', async () => {
+  for (const switched of [false, true]) {
+    const events = []
+    const receiver = reviewReceiver({
+      status: { available: true, profiles: PROFILES, phase: 'idle', profileStatus: [] },
+      provider: { requestReviews: () => events.push('scheduled') },
+    })
+    let revision = 1
+    receiver.selectionForAgent = () => ({ projectId, revision })
+    receiver.readDesignJournal = async (_agent, input) => {
+      events.push(input)
+      if (switched) revision++
+      return { snapshot: { latestDesignChange: change(), reviewCompletions: [] } }
+    }
+    const result = await requestReviews(receiver)
+    assert.equal(result.outcome, switched ? 'rejected' : 'accepted')
+    assert.deepEqual(events, switched ? ['kit'] : ['kit', 'scheduled'])
+  }
+})
+
+test('review admission observes a loop reset during Kit resolution and a concurrent start', async () => {
+  const profile = PROFILES[0]
+  for (const initiallyRunning of [true, false]) {
+    let running = initiallyRunning, triggers = 0
+    const receiver = reviewReceiver({
+      provider: { requestReviews: () => triggers++ },
+    })
+    receiver.advisoryRuntimeStatus = () => ({
+      available: true, profiles: [profile],
+      profileStatus: running ? [{profile, phase:'scheduled', latestRevision:5}] : [],
+    })
+    receiver.readDesignJournal = async () => {
+      running = !running
+      return {snapshot: {latestDesignChange: change(), reviewCompletions: []}}
+    }
+    const result = await requestReviews(receiver)
+    assert.equal(result.reason, running ? 'already-active' : 'reviews-triggered')
+    assert.equal(triggers, running ? 0 : 1)
+  }
 })
 
 test('requestReviews triggers only due profiles through the idempotent scheduler entry', async () => {
@@ -190,6 +234,19 @@ test('requestReviews triggers only due profiles through the idempotent scheduler
   assert.deepEqual(await requestReviews(noTrigger), { outcome: 'rejected', reason: 'host-adapter-missing-trigger' })
 })
 
+test('manual review cannot dispatch for a replacement binding to the same project', async () => {
+  let revision = 1
+  const receiver = reviewReceiver({
+    status: { available: true, profiles: PROFILES, phase: 'idle' },
+    journal: { latestDesignChange: change(), reviewCompletions: [] },
+    provider: { requestManualReviews: () => assert.fail('selection changed during policy read') },
+  })
+  receiver.selectionForAgent = () => ({ projectId, revision })
+  receiver.readReviewPolicy = async () => { revision++; return { mode: 'auto', autoMergeWindowMs: 30000 } }
+  const result = await DesignService.prototype.requestManualReviews.call(receiver, {}, 'request-1', PROFILES)
+  assert.equal(result.reason, 'project-or-kit-changed')
+})
+
 test('explicit manual recheck can run a completed revision and replays by request id', async () => {
   const calls = []
   let newlyScheduled = [PROFILES[0]]
@@ -255,6 +312,40 @@ test('manual retry repairs a published advisory whose completion append failed w
   receiver.recordAdvisoryReviewCompletion = async () => { throw new Error('journal unavailable') }
   await assert.rejects(DesignService.prototype.requestManualReviews.call(receiver, {}, requestId, [profile]), /journal unavailable/)
   assert.equal(scheduling, 0, 'failed repair still does not rerun the model')
+})
+
+test('manual repair checks its original binding inside the serialized append', async () => {
+  const profile = PROFILES[0], requestId = 'repair-after-wait'
+  const id = officialAdvisoryAttemptIds(profile, 5, requestId).advisoryId
+  const advisory = { id, profile, items: [], inputs: [
+    { source: 'knowledge-fallback', revision: 'timeout' },
+    { source: 'kit:web_app', revision: '1.0' }, { source: 'design-project', revision: projectId },
+    { source: 'design-revision', revision: '5' }, { source: 'design-commit', revision: 'c1' },
+  ] }
+  for (const race of ['binding', 'content', 'none']) {
+    const agent = {id: 'conversation'}
+    let revision = 1, appends = 0
+    const receiver = Object.assign(Object.create(DesignService.prototype), reviewReceiver({
+      status: { available: true, profiles: PROFILES, phase: 'idle', profileStatus: [] },
+      journal: { latestDesignChange: change(), reviewCompletions: [], advisories: [{ advisory }] },
+      provider: { requestManualReviews: () => assert.fail('no duplicate review') },
+    }), {
+      selectionForAgent: () => ({ projectId, revision }), activeWorkspaces: new Map([[agent, { project:{projectId,root:'/project'} }]]),
+      projectForAgent: async () => ({projectId, root:'/project'}), journalMutations: new Map(),
+      journals: { recordAdvisoryReviewCompletion: async () => { appends++; return {recorded:true} } },
+    })
+    let release
+    const previous = new Promise(resolve => { release = resolve })
+    receiver.journalMutations.set(projectId, previous)
+    const result = receiver.requestManualReviews(agent, requestId, [profile])
+    await new Promise(resolve => setImmediate(resolve))
+    assert.notEqual(receiver.journalMutations.get(projectId), previous, 'repair is enqueued')
+    if (race === 'binding') revision++
+    if (race === 'content') receiver.projectContentEpochs.set(projectId, 1)
+    release()
+    assert.equal((await result).reason, race === 'none' ? 'request-already-completed' : 'project-or-kit-changed')
+    assert.equal(appends, race === 'none' ? 1 : 0)
+  }
 })
 
 test('completion repair cannot infer actual Knowledge consumption from its source pin', async () => {

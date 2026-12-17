@@ -1,3 +1,4 @@
+import { recentHumanContext } from '../src/dsh-advisory-context.ts'
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
@@ -25,7 +26,15 @@ test('scope identity ignores only the logged save controls, not actual new inten
   const human = text => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
   const scope = [human('A local prototype; no real customer data.')]
   const original = designClarityScopeDigest(scope)
+  for (const label of ['保存并继续', 'Save & continue']) {
+    const agent = { session: { events: [...scope, human(label)] } }
+    assert.equal(recentHumanContext(agent), 'A local prototype; no real customer data.')
+    agent.session.events.push(human(label + ' — send notifications to the submitter.'))
+    assert.equal(recentHumanContext(agent), label + ' — send notifications to the submitter.')
+  }
   assert.match(original, /^[0-9a-f]{64}$/)
+  assert.equal(designClarityScopeDigest([...scope, human('保存并继续')]), original)
+  assert.equal(designClarityScopeDigest([...scope, human('Save & continue')]), original)
   assert.equal(designClarityScopeDigest([...scope, human('保存并继续设计')]), original)
   assert.equal(designClarityScopeDigest([...scope, human('Save and continue designing')]), original)
   assert.notEqual(designClarityScopeDigest([...scope, human('Use production customer data instead.')]), original)
@@ -137,7 +146,32 @@ test('shared rubric and both runtime callers carry cross-Kit guidance', async ()
   const execution = await read('packages/core/src/dsh-design-execution-plugin.ts')
   assert.doesNotMatch(execution, /await clarity\.assess\(/, 'saved Bundle completion never waits for a second scoring Agent')
   assert.match(execution, /status: 'pending' as const/)
-  assert.match(execution, /no second assessment Agent is required for completion/)
+  assert.doesNotMatch(execution, /no second assessment Agent is required for completion/)
+  assert.match(execution, /Main Agent assessment pending/)
+  assert.doesNotMatch(execution, /optional main-Agent clarity/i)
+  assert.match(execution, /After completion, follow the saved result.*assessment/i)
+  assert.match(rubric, /report_design_clarity.*before summarizing changes/i)
   assert.match(rubric, /including within the same turn/)
-  assert.match(rubric, /no native log, turn identity or separate authorization ticket is required/)
+  const { DESIGN_CORE_CLARITY_RUBRIC_PROMPT } = await import('../src/design-core-prompt.ts')
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /do not search native logs or invent a turn identity or authorization ticket/)
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /Native request binding supplies the project, saved Design commit and Kit content/)
+})
+
+test('GRA keeps the current project brief across a standalone resume and a Panel save', () => {
+  const direct = text => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  const brief = 'Only collect the notification question. Wait for the resident’s answer.'
+  const entry = { type: 'user/message', data: { source: { kind: 'yugoo-design', form: 'project-entry', selection: 'changed' } } }
+  const read = (...events) => recentHumanContext({ session: { events } })
+  const notice = { type: 'user/message', data: { source: { kind: 'yugoo-design' }, content: [{ type: 'text', text: 'Saved diff' }] } }
+  assert.equal(read(direct(brief), { type: 'turn/end' }, direct('继续'), notice, { type: 'turn/end' }, direct('保存并继续')), brief)
+  const request = [direct('Another project'), { type: 'turn/start' }, direct(brief), entry, { type: 'turn/end' }]
+  for (const resume of ['继续', 'Continue']) {
+    const events = [...request, direct(resume), direct('保存并继续')]
+    assert.equal(read(...events), brief)
+    assert.deepEqual(JSON.parse(renderDesignClarityUserContext(events)).messages.slice(-2), [brief, resume])
+    assert.equal(read(direct('Old brief'), { type: 'turn/end' }, entry, direct(resume)), resume)
+  }
+  for (const change of ['继续，只通知提交人。', 'Continue with a new screen', '不要继续']) {
+    assert.equal(read(...request, direct(change), direct('继续'), direct('Save & continue')), change)
+  }
 })

@@ -89,7 +89,8 @@ export function deriveDesignExecutionGate(
   return Object.freeze({ kind: 'must_edit', invocationId, pin: exactPin })
 }
 
-function latestRelevantChange(
+/** Journal evidence only. Admission still requires the current published gate. */
+export function latestRelevantChange(
   records: readonly DesignJournalRecord[],
   kit: DesignKit,
   skill: DesignSkill,

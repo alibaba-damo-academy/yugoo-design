@@ -70,39 +70,70 @@ and report any unknowns.
 
 `page_design/page_design.json` is the only canonical state. The foreground
 Producer owns the complete Page map, every referenced HTML artifact, hotspot
-bindings, validation, and publication. It first uses project-scoped `list` and
-`read` to inspect the current state, owned artifacts, and relevant upstream
-evidence. It uses `write` or `edit` to maintain the complete state and Page HTML
+bindings, validation, and publication. Use the Page descriptor, requested behavior and relevant upstream evidence to
+select the artifact. For a delegated revision, give the Worker its path and
+read a targeted section only if needed to resolve the assignment. For serial
+authoring, inspect the existing artifact directly. It uses `write` or `edit` to maintain the complete state and Page HTML
 in its owned WorkingCopy. A delegated Worker's write/repair authority covers only
 the exact `artifact_file` bound in its task; it cannot write canonical JSON.
 Available read-only evidence tools may inspect a missing relevant source.
 
-The Producer may author every Page serially itself. When two or more confirmed
+When the execution method is unspecified, the Producer may author Pages serially.
+An explicit Worker request takes precedence; follow the shared contract's
+[file scope and execution choice](reference/artifact-contract.md#files-and-shared-inputs)
+before serial focus. When two or more confirmed
 Pages can be authored independently from the same `common_spec` and
 `design_delegate_frontier` is available, it should submit one call with a
 `batch_id` and the complete ordered `items` list (the exact shape is in the
 shared contract). Use `design_delegate` for a single page or as a fallback,
-dispatching independent sibling calls together. It may keep dependent Pages serial or take over any Page when
-delegation is unavailable or a Worker fails. There is no required Worker count
-or fixed work-item order. The Worker runs the Bundle's
-`scripts/page-design.mjs validate-html-file` directly against its own HTML file and repairs every
-diagnostic before it finishes. Immediately after writing, it invokes that
-validator with `input_file`; it never reads the whole HTML merely to decide
-whether the write was complete or performs a speculative full rewrite. After the Worker returns a successful file
-receipt, the Producer does not read or resend the complete HTML merely to
-acknowledge persistence. Quality review may inspect the relevant content or
-preview. It invokes the
-same file validator once by path to obtain its compact `bindings` result, then
-writes the stable artifact ref and bindings into canonical JSON. File polling
+dispatching independent sibling calls together. It may keep dependent Pages
+serial or take over a Page within the authorized scope when delegation is
+unavailable or a Worker fails; report any conflict with the requested execution
+to the main conversation. There is no required Worker count
+or fixed work-item order. The Worker checks the requested behavior, navigation,
+bindings and preserved content, writes the complete HTML, and repairs defects
+in its assigned file. The Producer owns `scripts/page-design.mjs validate-html-file`
+for both serial and delegated Pages. After a write or Worker receipt, the
+Producer calls `run_skill_script` on the final file with the assigned Page ID
+and HTML path, as in this example.
+
+```json
+{
+  "path": "page-design.mjs",
+  "args": ["validate-html-file"],
+  "input_file": "page_design/pages/PG-001.html",
+  "input_context": {"page_id": "PG-001"},
+  "input_files": [
+    "page_design/page_design.json",
+    "design_style/design_style.json",
+    "design_style/tokens.css"
+  ]
+}
+```
+
+Supply the assigned `page_id` and all three authority files. This is the
+[file-backed validation call](reference/artifact-contract.md#validate-and-integrate-each-file)
+used once per final set of inputs. Keep HTML in `input_file`. The Worker
+leaves this call to the Producer, who uses the returned `bindings` for
+integration. The Producer does not read or resend the complete HTML just to
+confirm persistence. Inspect relevant content or the preview for quality
+without a speculative rewrite. On failure repair every diagnostic in scope and rerun
+the check. Recheck affected files if the HTML, Page map or Style inputs change.
+Canonical integration follows the [existing-design scope](#maintaining-existing-design);
+the accepted reference and bindings may already be correct. File polling
 shows every write; the Producer publishes only at the configured handoff or
 terminal close through `design_publish`.
 
-Each delegated call passes `artifact_kind: "page_html"`, `artifact_id` equal
-to the stable Page ID, `artifact_file` equal to the exact HTML path, and a
-complete `prompt` containing the common specification, Page brief with local
-action/result conditions and incoming selection behavior, connections,
-relevant evidence, active Design Style projection, and validation loop. These
-explicit call arguments bind runtime status and panel logs; no task declaration
+Bind a Page Worker with `artifact_kind: "page_html"`, its stable Page ID as
+`artifact_id`, and its exact HTML path as `artifact_file`. For a revision of
+one existing Page, when the user's current assignment already specifies the
+target and requested behavior, pass those three identifiers to `design_delegate`.
+The Worker receives that assignment and locates the edits in the original. Use
+a separate `prompt` when the Host requires one or the Worker needs a narrower
+brief. For new Pages, reconstruction or split assignments, each brief carries the common
+specification, Page actions and results, incoming selection behavior,
+connections, relevant evidence, active Design Style projection and validation
+loop. The artifact identifiers bind runtime status and Panel logs; no task declaration
 or domain validator belongs in `skill.yaml`. Before serially authoring or taking
 over one Page, call `design_focus_artifact` with that same kind, ID, and file.
 
@@ -112,21 +143,26 @@ attempts and the Panel polls those native events.
 
 ## Maintaining existing design
 
-Read the saved `page_design` state before proposing or changing anything. It
-is the authority for page IDs, entry pages, hierarchy, page order, placement
+The saved `page_design` state is the authority for page IDs, entry pages,
+hierarchy, page order, placement
 of accepted functions on pages, page-level connections, and artifact
-references. Attempt detail remains in the existing session/tool
+references. Read the affected records when locating a Page or changing the map.
+An explicitly located HTML-only revision can use its existing ID/path and the
+file-backed validator's canonical inputs without first reading the whole map.
+Attempt detail remains in the existing session/tool
 log; the canonical Page record keeps only durable planned/accepted facts and
 never duplicates attempt state or error payloads.
 
 If a legacy project contains `page_design/page-map.svg`, delete that obsolete
-derived file on the next Page Design write. The canonical JSON and current
-panel already contain the complete map; do not regenerate the SVG.
+derived file on the next Page Design write whose authorized file scope includes
+it. The canonical JSON and current panel already contain the complete map; do
+not regenerate the SVG.
 
 - Preserve unaffected page and connection IDs. A rename does not justify a
   new ID.
-- Maintain the complete updated map state for the first material map and every
-  later revision. Validate and publish that canonical WorkingCopy through the
+- Maintain the complete updated map state for the first material map and later
+  authorized map revisions. An HTML-only revision leaves the map and other
+  files unchanged. Validate and publish that canonical WorkingCopy through the
   scoped Producer tools.
 - When adding, removing, or reordering pages or connections, carry the
   complete affected `page_order` or `connection_order`; order lists replace
@@ -182,8 +218,9 @@ panel already contain the complete map; do not regenerate the SVG.
   accepted `function_modules` capability is actually usable. Preserve
   established references unless the page task or function scope changes.
 
-When a requested revision makes a Page prototype obsolete but cannot yet be
-completed, clear only that Page's accepted artifact reference and preserve every
+Within an authorized map revision, when a requested change makes a Page
+prototype obsolete but cannot yet be completed, clear only that Page's accepted
+artifact reference and preserve every
 unaffected Page. During an active completion run, repair that same canonical
 artifact and restore its reference only after validation accepts the integrated
 WorkingCopy.
@@ -205,13 +242,19 @@ Page Producers must not run concurrently. Pure token changes flow into current
 previews through `tokens.css`; structural or asset changes require a focused
 Page revision, never automatic full-site regeneration.
 
-After changing the map or artifacts, review the affected files against current
-Page, Style and upstream evidence before closing. Repair source-proven issues
-owned by Page Design; report missing shared decisions to the main Agent and
-ask the user only for a real product choice. Script success does not replace
-this review. Preserve unrelated work, rerun mechanical checks after repairs,
-and report the checks actually performed plus remaining gaps. Ongoing G/R/A
-review does not retroactively establish the quality of this result.
+Review the changed behavior against the current request and relevant Page,
+Style and upstream evidence before closing. For a local HTML revision, inspect
+the affected markup, its handlers and result rendering; extend that inspection
+when a concrete discrepancy requires it. Reuse unchanged visual and structural
+evidence rather than restarting a whole-page review. Repair source-proven issues
+within the authorized files and content. Page ownership alone does not expand
+that scope: an HTML-only task preserves canonical descriptions, including
+`key_content` and `key_actions`, and reports needed alignment elsewhere.
+Report missing shared decisions to the main Agent and ask the user only for a
+real product choice. Script success does not replace this review. Preserve
+unrelated work, rerun mechanical checks after repairs, and report the checks
+actually performed plus remaining gaps. Ongoing G/R/A review does not
+retroactively establish the quality of this result.
 
 ## Evidence ownership and inputs
 
@@ -263,9 +306,10 @@ markers must refer to existing Style IDs; their presence is not proof of fidelit
 3. After confirmation, the Producer completes the Page artifacts in the same
    foreground engagement. It batches independent bounded Page candidates with
    `design_delegate_frontier` (or sibling single calls when unavailable);
-   delegation is never required. An explicit replacement request edits only
-   affected Pages and does not manufacture a semantic map change.
-4. Validate and integrate every new or changed Page by the shared artifact contract’s file-mode validation procedure. Then run `design_validate` and close through `design_publish({action:"complete"})` once.
+   delegation is optional unless the user explicitly requests it. An explicit
+   replacement request edits only affected Pages and does not manufacture a
+   semantic map change.
+4. Validate and integrate every new or changed Page by the shared artifact contract’s file-mode validation procedure. Then call `design_publish({action:"complete"})` to validate and save the integrated state. On `invalid`, repair the reported defects and retry.
 5. Partial failure is visible from the Host attempt plus its session tool log
    and is retryable. Preserve successful siblings and never write an error into the
    canonical Page map or regenerate all Pages merely because one failed.
@@ -362,7 +406,7 @@ After confirmation, the Producer reads the confirmed map, relevant upstream
 evidence, and active Design Style projection. It groups independent Pages into
 one complete `design_delegate_frontier` call when optional delegation would materially
 reduce latency; it does not await one independent Page before dispatching the
-next. For any delegated Page, supply the full `common_spec`, its current
+next. For each new Page in this generation phase, supply the full `common_spec`, its current
 Page brief (including the local actions and contextual results from the shared
 contract), a compact inventory of relevant neighboring Pages' IDs and purposes,
 incoming and outgoing connections, assigned functions, sliced upstream evidence, and
@@ -437,11 +481,13 @@ slots, or nested shells.
 - the result remains useful at a 1280px canvas and adapts to narrower
   previews.
 
-Each delegated Worker writes its validated HTML to the stable Page path, making
-the file visible while siblings continue. The Producer consumes that Page's
-file receipt, runs `validate-html-file` by path for compact diagnostics and
-bindings, updates that Page's canonical state, and validates the complete
-canonical result. It may inspect targeted HTML or the preview for a named
+Each delegated Worker writes the complete HTML to the stable Page path, making
+the file visible while siblings continue. For each file receipt the Producer
+uses the diagnostics and bindings from the integration check above,
+integrates new or changed references/bindings within an authorized map
+revision, and validates the complete result. An existing accepted reference and
+unchanged bindings need no canonical rewrite for an HTML-only revision.
+It may inspect targeted HTML or the preview for a named
 quality question or integration defect; it does not reread all HTML just to
 acknowledge receipts. Takeover repairs the affected file.
 When a

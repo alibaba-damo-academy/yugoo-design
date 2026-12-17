@@ -9,7 +9,8 @@ import { resolveConfinedFilePath } from './confined-fs.ts'
 const CHUNK_BYTES = 256 * 1024
 export interface WorktreeFileDigest { readonly bytes: number; readonly sha256: string }
 interface GitFileFingerprint extends WorktreeFileDigest { readonly gitBlobSha1?: string; readonly gitBlobSha256?: string }
-function identity(s: BigIntStats): string {
+/** Local filesystem version, never a content digest or publication identity. */
+export function fileVersion(s: BigIntStats): string {
   return [s.dev, s.ino, s.size, s.mtimeNs, s.ctimeNs].join(':')
 }
 
@@ -26,10 +27,10 @@ export async function openRegularFile(path: string, signal?: AbortSignal) {
     throw error
   }
   const changed = () => new Error('Artifact changed while reading; reopen its preview.')
-  const version = identity(before)
+  const version = fileVersion(before)
   const verify = async () => {
     signal?.throwIfAborted()
-    if (identity(await handle.stat({ bigint: true })) !== version || identity(await lstat(path, { bigint: true })) !== version) throw changed()
+    if (fileVersion(await handle.stat({ bigint: true })) !== version || fileVersion(await lstat(path, { bigint: true })) !== version) throw changed()
   }
   try {
     if (before.size > BigInt(Number.MAX_SAFE_INTEGER)) throw new Error('Artifact byte count is not representable.')

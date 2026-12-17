@@ -172,9 +172,10 @@ owns that assignment. Do not relabel every old card to reorder history
 or impose a new questionnaire lifecycle. A panel save already persists edits;
 do not rewrite unchanged answers merely to advance conversation.
 
-For a new topic or interview round, follow the [round introduction
-rules](reference/artifact-contract.md#independent-round-introductions) for its
-own topic and purpose. Keep each card's question independently answerable.
+For a new topic or interview round, write both `title` and `description` in
+`rounds["<round>"]`. Name the topic and explain the decision its questions
+support, following the [round introduction rules](reference/artifact-contract.md#independent-round-introductions).
+Keep each card's question independently answerable.
 A saved-answer revision preserves the existing introduction and historical
 prompts, including rounds that predate introduction metadata.
 
@@ -182,9 +183,9 @@ When presenting actual new questions awaiting input, validate with
 `design_validate({outcome:"pause"})`, repair diagnostics and publish with
 `design_publish({action:"handoff"})`. An unanswered panel awaits the user.
 When saved answers or explicit deferral leave no current necessary question,
-validate the final state and complete the engagement with
-`design_publish({action:"complete"})`; do not reopen a gate just because a detail
-remains unknown. Reconstruction validates and publishes with action complete
+call `design_publish({action:"complete"})` to validate and save the final state.
+On `invalid`, repair the diagnostics in the same WorkingCopy and retry.
+Do not reopen a gate just because a detail remains unknown. Reconstruction validates and publishes with action complete
 for unified user review, without an ordinary unanswered-panel pause. The main
 Agent may continue only work already authorized; no new receipt authority follows.
 

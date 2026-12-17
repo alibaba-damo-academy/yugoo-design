@@ -4,14 +4,19 @@ import assert from 'node:assert/strict'
 export function inspectPageToolbarTypography() {
   const header = [...document.querySelectorAll('.dsh-navigation-preview > header')].find(element => element.getClientRects().length)
   if (!header) throw new Error('Page preview header must be visible')
-  const controls = [...header.querySelectorAll('button, select')].filter(element => element.getClientRects().length)
-  if (controls.length < 5) throw new Error('Exercise connection choice, binding, entry, details, size and refresh controls')
+  const editor = header.parentElement.querySelector('.yg-page-editor')
+  if (!editor?.querySelector('.dsh-navigation-binding-controls select') || !editor.querySelector('button[aria-pressed]') ||
+      !editor.querySelector('.dsh-navigation-entry')) throw new Error('Exercise connection choice, binding and entry controls')
+  if (!header.querySelector('.yg-page-switch') || !header.querySelector('[data-preview-refresh]') ||
+      !header.querySelector('[role="combobox"]')) throw new Error('Missing Page switch, refresh or size')
+  const controls = [header, editor].flatMap(group => [...group.querySelectorAll('button, select')]).filter(element => element.getClientRects().length)
   const actions = controls.map(element => {
     const style = getComputedStyle(element)
     if (style.fontSize !== '12px' || style.fontWeight !== '400') throw new Error(`Page action ${element.textContent}: ${style.fontSize}/${style.fontWeight}`)
     const icons = [...element.querySelectorAll('svg')].map(icon => {
       const iconStyle = getComputedStyle(icon)
-      if (iconStyle.width !== '16px' || iconStyle.height !== '16px') throw new Error('Page action icon must retain its 16px size')
+      const size = element.hasAttribute('data-preview-refresh') ? 15 : element.matches('.yg-page-tools > button[aria-expanded]:not([role="combobox"])') ? 14 : 16
+      if (iconStyle.width !== size + 'px' || iconStyle.height !== size + 'px') throw new Error('Page action icon must retain its ' + size + 'px size')
       return { width: iconStyle.width, height: iconStyle.height, strokeWidth: iconStyle.strokeWidth }
     })
     return { text: element.textContent, fontSize: style.fontSize, fontWeight: style.fontWeight, height: style.height, disabled: element.disabled, icons }
@@ -42,7 +47,15 @@ export async function checkPageWorkspaceActions({ browser, evalJS, clickText, st
   await browser('wait', '--fn', 'document.querySelector(".dsh-navigation-inspector select") === null')
   await browser('dblclick', '[data-id="node:a"] .dsh-navigation-record-node strong')
   await browser('wait', '.dsh-navigation-preview iframe')
+  const editLinks = '.yg-page-tools > button[aria-expanded]:not([role="combobox"])'
+  assert.equal(JSON.parse(await evalJS('document.querySelector(".yg-page-editor") === null')), true)
+  await browser('click', editLinks)
+  await browser('wait', '.yg-page-editor select')
   metrics.push({ label: 'page-toolbar-typography', ...JSON.parse(await evalJS(`(${inspectPageToolbarTypography.toString()})()`)) })
+  await browser('click', editLinks)
+  await browser('click', '.dsh-navigation-preview .yg-page-switch')
+  await browser('click', '.dsh-navigation-workspace > .yg-page-bar .yg-page-switch')
+  await browser('wait', '.dsh-navigation-preview iframe')
   assert.equal(JSON.parse(await evalJS('document.querySelector(".dsh-navigation-map").getBoundingClientRect().height')), 0)
   const addGroup = () => evalJS(`(() => {
     const button = [...document.querySelectorAll('.dsh-panel-workspace-tree-add')].find(item => item.textContent.includes('画布分区'));
@@ -51,7 +64,7 @@ export async function checkPageWorkspaceActions({ browser, evalJS, clickText, st
   assert.deepEqual(JSON.parse(await addGroup()), { present: true, disabled: true }, 'hidden canvas must disable group creation')
   assert.deepEqual(JSON.parse(await evalJS('window.declarativeTestDraft')), initial)
   assert.equal(JSON.parse(await evalJS('window.declarativeTestEditCount')), initialEdits, 'view gestures must not edit design facts')
-  await browser('click', '.dsh-navigation-inspector button[aria-pressed="true"]')
+  await browser('click', '.dsh-navigation-map-toggle')
   await browser('wait', '--fn', 'document.querySelector(".dsh-navigation-map").getBoundingClientRect().height > 0')
   await browser('wait', '--fn', `(() => {
     const button = [...document.querySelectorAll('.dsh-panel-workspace-tree-add')].find(item => item.textContent.includes('画布分区'));

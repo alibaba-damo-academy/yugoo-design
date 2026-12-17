@@ -29,6 +29,20 @@ test('actual v4 admits Yugoo tasks/notices and real human input, rejects the ret
   }
 })
 
+test('v4 persists the project-entry boundary and selection alongside its original message', () => {
+  for (const selection of ['changed', 'unchanged']) {
+    const message = createYugooDesignMessage({ content: [{ type: 'text', text: 'Opened' }], projectEntrySelection: selection })
+    const persisted = JSON.parse(JSON.stringify(codec.encodeEvent(splice(message)))).data.inserted[0]
+    assert.deepEqual(persisted.source, { kind: 'yugoo-design', form: 'project-entry', selection })
+    assert.equal(persisted.id, message.id)
+  }
+  const command = 'migrate /archive/旧 设计'
+  const task = createYugooDesignMessage({ content: [{ type: 'text', text: 'Generated instructions' }],
+    projectEntrySelection: 'changed', command })
+  const restored = JSON.parse(JSON.stringify(codec.encodeEvent(splice(task)))).data.inserted[0]
+  assert.deepEqual(restored.source, { kind: 'yugoo-design', form: 'project-entry', selection: 'changed', command })
+})
+
 test('actual Session and JSONL handle retain a rejected batch; later human input cannot bypass it', async t => {
   const root = await mkdtemp(join(tmpdir(), 'yugoo-v4-writer-'))
   t.after(() => rm(root, { recursive: true, force: true }))

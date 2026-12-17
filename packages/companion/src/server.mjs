@@ -156,9 +156,20 @@ export async function startCompanion(options) {
   const hostCapabilities = () => ({ mainBundles: true, foregroundReviews: true, nativeSubagents: nativeAgentsAvailable, nativeWorkers: nativeWorkersAvailable, backgroundReviews: nativeReviewExecutionAvailable,
     ...(desktopExecutionAdapter ? { nativeExecutionProtocol: desktopExecutionAdapter.protocol } : {}),
     ...(backgroundAdapter ? { ...nativeCapabilityStatus(backgroundReviewReadiness), backgroundReviewProtocol: backgroundAdapter.protocol(backgroundReviewReadiness) } : {}) })
-  let project, media, knowledge, server, devFrontend, studioConversationRequests, trials, reviewRecovery
-  let connectionFileOwned = false
+  let project, media, knowledge, server, devFrontend, studioConversationRequests, trials
+  let connectionFileOwned = false, closing = false
+  // Recovery must not hold up startup or a foreground acknowledgement. Every
+  // outstanding recovery still owns registry access until its promise settles.
+  const recoveries = new Set()
+  const recoverReviews = start => {
+    if (closing || !reviewScheduler) return
+    const work = start(reviewScheduler).catch(error => {
+      console.error('Background review recovery:', String(error.message ?? error))
+    }).finally(() => recoveries.delete(work))
+    recoveries.add(work)
+  }
   const closeOpened = async () => {
+    closing = true
     const failures = []
     const close = async operation => { try { await operation() } catch (error) { failures.push(error) } }
     await close(() => media?.close())
@@ -166,7 +177,7 @@ export async function startCompanion(options) {
     await close(() => studioConversationRequests?.close())
     await close(async () => { if (trials) await (await trials).close() })
     await close(() => reviewScheduler?.close())
-    await close(() => reviewRecovery)
+    await close(() => Promise.all(recoveries))
     await close(() => knowledge?.close())
     await close(() => devFrontend?.close())
     server?.closeAllConnections()
@@ -287,14 +298,14 @@ export async function startCompanion(options) {
   }
   const reviewPolicyRoot=join(designProjectRecordsRoot(project.project.root),'reviews')
   const getReviewPolicy=()=>readDesignReviewPolicy(reviewPolicyRoot,project.project.root)
-  const getReviewFeedback=async({manual=false,policy}={})=>{
+  const getReviewFeedback=async({manual=false,policy,lastReviewAt}={})=>{
     let presentation
     if(!manual) {
       try {presentation=await readConversation()}
       catch(error){console.error('Review foreground observation:',String(error.message??error))}
     }
     return reviews.readAutomaticFeedback({policy:policy??await getReviewPolicy(),manual,
-      foregroundWaiting:automaticReviewForegroundWaiting(presentation)})
+      foregroundWaiting:automaticReviewForegroundWaiting(presentation),lastReviewAt})
   }
   const managed=executeReview ? createManagedReviewScheduler({reviews,project,knowledge,execute:executeReview,
     debounceMs:options.reviewDebounceMs ?? 30000,
@@ -360,9 +371,7 @@ export async function startCompanion(options) {
       ...(typeof (error.reasonCode ?? error.code) === 'string' ? { reasonCode: error.reasonCode ?? error.code } : {}) } }
   }
   let foregroundWasWaiting=false
-  const resumeAutomaticReviews=()=>{
-    void reviewScheduler?.resumeAutomatic().catch(error=>console.error('Background review recovery:',String(error.message??error)))
-  }
+  const resumeAutomaticReviews = () => recoverReviews(scheduler => scheduler.resumeAutomatic())
   const readConversation = async native => {
     const recorded = transcript ? await transcript.read()
       : { available:false, recordedStatus:'unknown', rows:[], omitted:0, error:host === 'workbuddy' ? '未提供当前 WorkBuddy 会话的 Hook transcriptPath，无法同步对话历史。请用更新后的 yugoo Skill 重开当前项目面板；已保存文件不受影响。' : '尚未绑定原生会话日志。' }
@@ -637,7 +646,11 @@ export async function startCompanion(options) {
           return send(response, 200, await project.sendPrompt({ text: params.text, requestId: params.requestId, saved: [], studio: target,
             verifyStudio: () => studioConversationRequests.read({ requestId: params.requestId, studio: params.studio }) }))
         }
-        if (method === 'updateSettings') return send(response, 200, await settings.write(params))
+        if (method === 'updateSettings') {
+          const updated=await settings.write(params)
+          if(Object.hasOwn(params,'maxSuggestions'))resumeAutomaticReviews()
+          return send(response,200,updated)
+        }
         if (method === 'readReview') return send(response, 200, reviewRequest)
         if (method === 'prepareReview' || method === 'prepareReviews') {
           const policy=await getReviewPolicy()
@@ -648,7 +661,7 @@ export async function startCompanion(options) {
           const workspace = await project.readWorkspace()
           const native = await nativeRuns.read(workspace)
           const activeWork = observedWork(native)
-          return send(response, 200, await reviews[method]({ ...params, activeWork }))
+          return send(response, 200, await reviews[method]({ ...params, activeWork, foregroundWaiting:automaticReviewForegroundWaiting(await readConversation(native)) }))
         }
         if (method === 'bindReviewRuns') {
           if (!Array.isArray(params.bindings) || !params.bindings.length || params.bindings.length > 4
@@ -674,13 +687,18 @@ export async function startCompanion(options) {
           return send(response, 200, { results })
         }
         if (method === 'submitReview' || method === 'bindReviewRun') {
-          if(method==='submitReview' && foregroundOperation)return send(response,200,await reviews.submitReview(params))
+          if(method==='submitReview' && foregroundOperation) {
+            const result=await reviews.submitReview(params)
+            if(result.status==='completed')resumeAutomaticReviews()
+            return send(response,200,result)
+          }
           if (params.nativeRun?.parentRunId && params.nativeRun.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
           const currentRequest = reviewRequest ?? await reviews.readReview({ reviewId: params.reviewId })
           params.nativeRun = await resolveRun(params.nativeRun, currentRequest.nativeRun)
           if (params.nativeRun?.parentRunId !== connection.threadId) throw new Error('Reviewer must be a native child of the bound main conversation.')
           await verifyReviewBinding(params.reviewId, params.nativeRun, method === 'submitReview', currentRequest)
           const result = await reviews[method](params)
+          if(method==='submitReview' && result.status==='completed')resumeAutomaticReviews()
           return send(response, 200, method === 'bindReviewRun' ? reviewBindingReceipt(result) : result)
         }
         if (method === 'listAdvisories') return send(response, 200, access.writable ? await reviews.listAdvisories() : [])
@@ -770,11 +788,7 @@ export async function startCompanion(options) {
   await mkdir(dirname(connectionPath), { recursive: true, mode: 0o700 })
   await writeFile(connectionPath, JSON.stringify({ origin, token, host, threadId: connection.threadId, projectRoot: project.project.root, nativeCwd, ...(codexDesktop ? { codexDesktop: true } : {}) }), { mode: 0o600, flag: 'wx' })
   connectionFileOwned = true
-  // Review recovery owns derived queue state, not the native conversation's
-  // readiness. Keep its diagnostics and join it during teardown.
-  reviewRecovery = reviewScheduler?.resumePending().catch(error => {
-    console.error('Background review recovery:', String(error.message ?? error))
-  })
+  recoverReviews(scheduler => scheduler.resumePending())
   return { origin, token, connectionPath, browserAccess, browserGeneration, inputMode: connection.inputMode,
     url: browserAccess === 'local' ? `${origin}${browserBase}` : `${origin}/#${token}`, project, knowledge,
     async readTrialEvidence({ id, projectId, source }) {

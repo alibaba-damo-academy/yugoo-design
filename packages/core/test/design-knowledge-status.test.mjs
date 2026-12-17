@@ -133,6 +133,64 @@ test('review statuses derive due/completed from durable journal facts with runti
   assert.equal(hasDueReview(superseded), true)
 })
 
+test('only decision-relevant changes refresh the knowledge reminder during a live index', () => {
+  const running = phase => deriveDesignKnowledgeStatus(base({ liveJob: 'running', phase }))
+  const render = (status, reviews = []) => renderDesignKnowledgeStatusReminder(status, reviews)
+  const text = render(running(undefined))
+  for (const phase of ['projection', 'semantic', 'publication']) {
+    assert.equal(running(phase).phase, phase, 'the detailed status still exposes the actual stage')
+    assert.equal(render(running(phase)), text)
+  }
+  assert.match(text, /KAG: running/)
+  for (const change of [
+    { liveJob: 'queued' }, { liveJob: 'running', head: 'c3' },
+    { liveJob: 'running', semanticEnabled: false },
+    { publication: publication('c2') },
+    { indexFailure: { target: 't1', message: 'failed to load' } },
+  ]) assert.notEqual(render(deriveDesignKnowledgeStatus(base(change))), text)
+})
+
+test('the reminder reuses in-flight reviews while status queries retain the exact phase', () => {
+  const knowledge = deriveDesignKnowledgeStatus(base())
+  const profiles = ['design.grounding', 'design.reflection', 'design.alignment']
+  const journal = { latestDesignChange: { journalRevision: 5, commit: 'c1' }, reviewCompletions: [] }
+  const statuses = phases => deriveReviewStatuses(journal, profiles,
+    phases.map((phase, i) => ({ profile: profiles[i], phase })))
+  const scheduled = statuses(['scheduled', 'scheduled', 'scheduled'])
+  const mixed = statuses(['scheduled', 'running', 'scheduled'])
+  const running = statuses(['running', 'running', 'running'])
+  assert.deepEqual(mixed.map(entry => entry.runtime), ['scheduled', 'running', 'scheduled'])
+  const render = reviews => renderDesignKnowledgeStatusReminder(knowledge, reviews)
+  const text = render(scheduled)
+  assert.match(text, /runtime: scheduled or running/)
+  assert.equal(render(mixed), text)
+  assert.equal(render(running), text)
+  assert.notEqual(render(statuses(['idle', 'running', 'running'])), text)
+  const failed = render([{ ...mixed[0], runtime: 'failed', runtimeError: 'review failed' }, ...mixed.slice(1)])
+  assert.match(failed, /runtime: failed — review failed/)
+  const completed = { designRevision: 5, commit: 'c1', itemCount: 1, knowledgeUsed: true, journalRevision: 6 }
+  const withResult = (change = {}) => render([{ ...mixed[0], review: 'completed', completedAt: { ...completed, ...change } }, ...mixed.slice(1)])
+  assert.notEqual(withResult(), text)
+  assert.notEqual(withResult({ designRevision: 6 }), withResult())
+  assert.notEqual(withResult({ itemCount: 0 }), withResult())
+})
+
+test('only a verified matching publication can stand for the current Design source in a reminder', () => {
+  const status = (head, publicationMatchesHead) => deriveDesignKnowledgeStatus(base({
+    head, publication: publication('c1'), publicationMatchesHead,
+  }))
+  const render = snapshot => renderDesignKnowledgeStatusReminder(snapshot, [])
+  const current = render(status('c1', false))
+  assert.match(current, /latest-complete: checkpoint c1, revision rev:9/)
+  for (const head of ['c2', 'c3']) {
+    const confirmed = status(head, true)
+    assert.equal(confirmed.head, head)
+    assert.equal(render(confirmed), current)
+    assert.notEqual(render(status(head, false)), current)
+    assert.ok(render(status(head, false)).includes('design head: ' + head))
+  }
+})
+
 test('the reminder renderer stays bounded and carries the decision-grade facts', () => {
   const status = deriveDesignKnowledgeStatus(base({
     publication: publication('c1'),

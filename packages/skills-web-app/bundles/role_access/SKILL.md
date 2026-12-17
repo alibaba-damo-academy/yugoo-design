@@ -27,11 +27,10 @@ and the smallest relevant Design evidence. It uses `write` or `edit` to maintain
 the complete authorization design in its owned WorkingCopy. This lightweight
 skill is completed directly by the Producer.
 
-The Producer calls
-`design_validate({outcome:"complete"})`, repairs every schema or declarative validation diagnostic in
-the same WorkingCopy, and repeats
-until valid. It then calls `design_publish({action:"complete"})` to publish the
-reviewable proposal. A panel save already persists the
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
+A panel save already persists the
 user's edits; later runs read and preserve them.
 
 ## Maintaining existing design

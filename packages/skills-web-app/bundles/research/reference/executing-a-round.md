@@ -21,8 +21,7 @@ direction itself.
    queued/working state and execution IDs out of Design JSON. The Host records
    executor and Worker attempts at their real lifecycle boundaries; the panel
    polls those events and their native session logs for status and rolling
-   trace. For serial work, search with `web_search` (and `web_fetch` when
-   available) as specified in the per-direction findings brief below.
+   trace. Serial authors follow the same evidence method as delegated authors.
 2. Assemble each complete delegated `prompt` before calling the tool. Read the
    [output contract](artifact-contract.md). Copy its **User bounds and evidence
    acceptance** text preceding **Landed Worker candidates**, and **Findings
@@ -36,7 +35,8 @@ direction itself.
    > No usable source passage: return the failure reason without writing a
    > findings file or diagnostic-only report. The report outline applies only to
    > evidence-backed results.
-   > Owned findings file for evidence-backed results: {exact artifact_file}.
+   > Check claims, source bounds and links in {exact artifact_file}. Return the
+   > candidate to the executor, who links accepted files and runs the round check.
 
    Carry the method’s interpretation and applicability guidance into the relevant
    research points; this assignment does not replace those domain judgments.
@@ -51,7 +51,9 @@ direction itself.
    identical ordered items.
    A frontier call is all-settled:
    review every `completed` candidate before integration, then take over each `failed`,
-   `cancelled`, or `not_started` item serially. Do not ask the Host to retry it.
+   `cancelled`, or `not_started` item serially. Use its diagnostic to identify
+   any remaining evidence route. If none is available, preserve the gap.
+   Do not ask the Host to retry it.
    The Worker writes and repairs only its exact pre-bound artifact path, then
    returns a receipt containing the path, digest, byte count, and attempt.
    Before updating `findings_file` or source URLs, apply the contract's
@@ -68,9 +70,10 @@ direction itself.
    in [the output contract](artifact-contract.md#check-the-current-rounds-source-sets)
    against those exact files. Repair its source-set diagnostics and compare
    its distinct citation counts with the user's applicable bounds; the check
-   does not verify source truth or pages opened. Call `design_validate({outcome:"complete"})`, repair
-   every diagnostic in that same WorkingCopy, and then call
-   `design_publish({action:"complete"})`.
+   does not verify source truth or pages opened. Once the evidence and files
+   are ready, call `design_publish({action:"complete"})` directly. It validates
+   the integrated round before saving. On `invalid`, repair every diagnostic
+   in the same WorkingCopy, recheck affected evidence and files, and retry.
 
 The executor owns canonical JSON, integrates the receipts and preserves
 settled directions. Workers use read-only evidence access to fill material
@@ -87,18 +90,12 @@ exact conclusion path. When taking over a failed direction, focus it with the
 same kind, round-scoped ID, and file that would have been passed to
 `design_delegate`.
 
-- **Tool adaptation.** Use the search/fetch capabilities exposed by the current
-Host; do not assume a particular tool configuration. Findings carry ordinary
-Markdown links copied exactly from actual retrieval results. Distinguish retrieval failure from a Host-truncated result:
-navigation-only excerpts may omit the article body. Recover the relevant
-sections through available native tools or retained original results before
-declaring the evidence unavailable; avoid repeatedly fetching the same whole page.
-Findings use portable Markdown headings, lists, tables and links; do not use
+- **Report format.** Findings use portable Markdown headings, lists, tables and links; do not use
 HTML badges or CSS classes, which their view displays as text. Self-contained
 HTML belongs only in the conclusion artifact.
 When live evidence cannot be retrieved, leave the direction
 unaccepted and keep the evidence gap open. Do not turn model knowledge or an
-authentication-error report into findings, and never invent a URL.
+authentication-error report into findings.
 
 ## Partial evidence and recovery
 

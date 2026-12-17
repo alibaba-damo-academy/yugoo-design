@@ -113,6 +113,11 @@ export class DesignJournalRegistry {
     return this.entryOf(scope).advisories.publish(conversation, advisory)
   }
 
+  /** Publish against the originating binding and retain the exact journal revision. */
+  async publishReview(scope: string, conversation: string, advisory: unknown, current?: () => boolean): Promise<DesignJournalRead> {
+    return this.entryOf(scope).advisories.publishReview(conversation, advisory, current)
+  }
+
   /**
    * Atomically record one human disposition for a conversation advisory.
    * @param scope - trusted adapter-provided workspace key.
@@ -144,15 +149,16 @@ export class DesignJournalRegistry {
     scope: string,
     conversation: string,
     completion: unknown,
+    current?: () => boolean,
   ): Promise<{ readonly recorded: boolean; readonly entry: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry | undefined }> {
-    return this.entryOf(scope).advisories.recordReviewCompletion(conversation, completion)
+    return this.entryOf(scope).advisories.recordReviewCompletion(conversation, completion, current)
   }
 
   /** Record observed original-source ranges in the existing scoped journal. */
-  async recordEvidence(scope: string, conversation: string, evidence: unknown): Promise<{
+  async recordEvidence(scope: string, conversation: string, evidence: unknown, current?: () => boolean): Promise<{
     readonly recorded: boolean; readonly batch: AdvisoryEvidenceBatch
   }> {
-    return this.entryOf(scope).advisories.recordEvidence(conversation, evidence)
+    return this.entryOf(scope).advisories.recordEvidence(conversation, evidence, current)
   }
 
   /** Read observed ranges without changing completion or review scheduling. */

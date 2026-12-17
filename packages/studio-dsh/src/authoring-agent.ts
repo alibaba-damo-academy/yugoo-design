@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { isAbsolute } from 'node:path'
+import type { StudioAuthoring } from 'dsh-design-studio/node'
 import type { Context } from '@deepseek-ai/cordis'
 import { foldConsumedWork, type Agent, type AgentHandle } from '@deepseek-ai/dsh-agent'
 import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
@@ -29,6 +30,26 @@ const MAX_EVENTS = 8192
 const PREPARE_REPLACEMENT_GUIDANCE = 'Each prepare starts from the bound saved revision and replaces the entire previous unsaved proposal; calls do not accumulate. When correcting diagnostics, resend the full set of all still-intended unsaved file replacements, including unchanged files from the previous proposal.'
 const clone = <T>(value: T): T => structuredClone(value)
 const encode = (value: unknown) => JSON.stringify(value)
+
+// The UI owns the complete S3 receipt. The model can request the component catalog
+// explicitly and needs just one lossless copy of each proposed replacement.
+export function studioModelSourceReceipt(value: unknown): unknown {
+  type BoundReceipt = Partial<Awaited<ReturnType<StudioAuthoring['read']>> & Awaited<ReturnType<StudioAuthoring['prepare']>>>
+  const receipt = value as BoundReceipt | null
+  if (!receipt?.scope || !(Array.isArray(receipt.files) || receipt.candidate)) return value
+  const { components: _catalog, ...bound } = receipt
+  const nestedSectionError = bound.candidate?.diagnostics?.some(diagnostic =>
+    diagnostic.code === 'preview.definition'
+    && diagnostic.message.includes('board detail sections must share the owner records and bind nested fields without creation'))
+  const source = nestedSectionError ? { ...bound, repairHint:
+    'Check board.detail_sections in the proposed panel diff. For fields on the card record itself, use board.detail_fields and omit the board source from detail_sections. A nested section needs fields_path, the same records_path as the source, and add_mode: none.' } : bound
+  const changes = source.request?.changes, diff = source.candidate?.diff
+  if (!changes?.length || !Array.isArray(diff)) return source
+  const after = new Map(diff.map(file => [file.path, file.after]))
+  if (!changes.every(change => typeof change.content === 'string' && after.get(change.path) === change.content)) return source
+  const { changes: _changes, ...request } = source.request!
+  return { ...source, request: { ...request, changedPaths: changes.map(change => change.path) } }
+}
 
 function snapshotScope(value: StudioAuthoringScope): StudioAuthoringScope {
   const scope = clone(value)
@@ -213,10 +234,10 @@ export function createStudioAuthoringAgent(ctx: Context) {
       }
       const output = { schema: { type: 'object' as const, properties: { content: { type: 'string' as const, required: true as const } }, additionalProperties: false as const },
         render: (_args: unknown, value: { content: string }) => [{ type: 'text' as const, text: value.content }] }
-      const returned = (value: unknown) => {
+      const returned = (value: unknown, boundSource = false) => {
         const content = encode(value)
         assert.ok(content !== undefined && Buffer.byteLength(content) <= 5 * 1024 * 1024, 'Studio tool receipt exceeds its bounded budget')
-        return { content }
+        return { content: boundSource ? encode(studioModelSourceReceipt(value)) : content }
       }
       register(defineTool({ name: 'studio_authoring_read', description: 'Read the exact bound Studio source with paths. The source receipt lists availableFiles and Kit mounts. For a listed mount, use mount:{bindingKey} to discover its current saved files, then mount:{bindingKey,paths:[...]} to read them. Mounted Bundle content is read-only; it grants no writes outside the bound Kit. Packaged creator methods use authoring:{resource?,offset?}; these are guidance, not the mounted current source. Read authoring:{} for the index first and follow nextOffset. Discover actual components:{}, then an exact component name with reference contract/docs/examples; a Bundle bindingKey is not a component. type selects a referenced contract declaration only. Large references are JSON text pages; follow nextOffset with the same selectors and components.offset. Scope is fixed by the Host; no project or arbitrary filesystem access.',
         parameters: { paths: { type: 'array', items: { type: 'string' } },
@@ -229,7 +250,7 @@ export function createStudioAuthoringAgent(ctx: Context) {
           if (args.components !== undefined && Object.keys(args).some(key => key !== 'components')) throw new Error('Read component references separately from bound source paths')
           const value = args.authoring !== undefined ? await readStudioAuthoringMaterial(args.authoring)
             : args.components !== undefined ? await readStudioPanelComponents(args.components) : await read(args)
-          exec.signal.throwIfAborted(); return returned(value)
+          exec.signal.throwIfAborted(); return returned(value, args.components === undefined && args.authoring === undefined)
         } }))
       register(defineTool({ name: 'studio_authoring_prepare', description: `Prepare full-file additions and replacements through S1 for human diff/real-preview review. Read, replace or add source files within this working copy. The initial allowedPaths list is a reading focus, not a file-edit restriction. ${PREPARE_REPLACEMENT_GUIDANCE} Never saves or publishes. Finish after a valid candidate.`,
         parameters: { changes: { type: 'array', required: true, items: { type: 'object', properties: { path: { type: 'string', required: true }, content: { type: 'string', required: true } }, additionalProperties: false } } }, output,
@@ -241,7 +262,7 @@ export function createStudioAuthoringAgent(ctx: Context) {
           })
           const value = await prepare({ changes })
           exec.signal.throwIfAborted()
-          const response = returned(value); staged.set(exec.token, clone(value)); return response
+          const response = returned(value, true); staged.set(exec.token, clone(value)); return response
         } }))
       childCtx.tools.guard(exec => signal.aborted || exec.agent !== agent || exec.parent !== undefined || finished || ctx.agents.get(parent.id) !== parent
         || !definitions.has(exec.name) || childCtx.tools.get(exec.name, agent) !== definitions.get(exec.name)
@@ -258,7 +279,7 @@ export function createStudioAuthoringAgent(ctx: Context) {
         ? `For the selected Bundle manifest: Set skill.yaml identity to ${encode(scope.bundle.name)} and version to ${encode(scope.bundle.version)}. Keep skill.yaml name and SKILL.md frontmatter name as the runtime name read from SKILL.md; the catalog identity is separate and must not replace that runtime name.`
         : ''
       childCtx.systemPrompt.section({ name: 'studio:customization-methods', order: 550,
-        text: `Work only on this Host-bound Studio source scope: ${encode(scope)}. ${manifestIdentity} ${STUDIO_AUTHORING_METHOD_GUIDANCE} Use studio_authoring_read with {authoring:{}} for the creator index, then {authoring:{resource,offset}} for its exact resources. Read bound source with {paths:[...]}; its receipt discovers availableFiles and Kit mounts. Read a listed Bundle's current saved source separately with {mount:{bindingKey}} for its file list, then {mount:{bindingKey,paths:[...]}}. These read-only dependencies do not expand the Kit write scope; do not substitute packaged examples, mindset projections or component references for their current methods. Discover actual components separately with {components:{}}. Use studio_authoring_prepare for full-file candidates, including new source files in this working copy; allowedPaths names the initial read only, and validation/preview diagnostics come from S1. ${PREPARE_REPLACEMENT_GUIDANCE} No filesystem, shell, project/GRA, save, publication, or delegation is granted. A prepared candidate is for human review, not saved content. Finish your native turn after preparing the requested candidate.` })
+        text: `Work only on this Host-bound Studio source scope: ${encode(scope)}. ${manifestIdentity} ${STUDIO_AUTHORING_METHOD_GUIDANCE} Use studio_authoring_read with {authoring:{}} for the creator index, then {authoring:{resource,offset}} for its exact resources. Read missing bound source with {paths:[...]}; reuse complete files already visible at this revision when preparing changes. Its receipt lists availableFiles and Kit mounts. Read a listed Bundle's current saved source separately with {mount:{bindingKey}} for its file list, then {mount:{bindingKey,paths:[...]}}. These read-only dependencies do not expand the Kit write scope; do not substitute packaged examples, mindset projections or component references for their current methods. Discover actual components separately with {components:{}}. Use studio_authoring_prepare for full-file candidates, including new source files in this working copy; allowedPaths names the initial read only, and validation/preview diagnostics come from S1. ${PREPARE_REPLACEMENT_GUIDANCE} No filesystem, shell, project/GRA, save, publication, or delegation is granted. A prepared candidate is for human review, not saved content. Finish your native turn after preparing the requested candidate.` })
     }
     try {
       const common = { parentAgent: parent, agentOptions: resolveChildAgentOptions(parent, undefined, depth), signal: signal, setup }

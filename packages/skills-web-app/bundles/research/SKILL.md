@@ -41,13 +41,17 @@ provide their own mapped operations for the same authorized files.
   `design_publish({action:"handoff"})` to enter the independently configured gate,
   and the runtime presents `开始调研` / `Start Research`; the user may revise
   the plan before starting it.
-- **Execute.** When the user starts the saved plan or asks to resume its
-  execution, read [Executing a confirmed round](reference/executing-a-round.md)
-  before dispatch or serial research. It specifies direction assignments,
-  evidence acceptance, serial takeover, partial failure, conclusion synthesis
-  and the required current-round file check. For a requested revision to an
-  accepted report, consult the affected findings or conclusion section. A
-  plan-only revision returns to the existing review boundary.
+- **Execute.** To start or resume a saved plan, read [Executing a confirmed round](reference/executing-a-round.md)
+  before dispatch or serial research. It covers assignments, evidence acceptance,
+  takeover, partial failure and synthesis.
+- **Revise.** For an accepted report, consult the affected findings or
+  conclusion section. Plan-only changes return to plan review.
+- **Deliver.** Before publishing new or revised current-round reports, even
+  with unchanged references, the executor checks the final working copy using
+  [`run_skill_script` with `research.mjs` and `validate-round-file`](reference/artifact-contract.md#host-call-for-the-source-set-check).
+  Pass `research/research.json` as `input_file` and all populated findings and
+  conclusion paths as `input_files`. Repair diagnostics and recheck changed
+  inputs. Publication does not run this check.
 
 Revising a plan (e.g. "focus on X", add/remove/reorder directions) is the same
 verb: run this skill again and persist the **full** updated plan. First compare
@@ -95,8 +99,9 @@ When revising research, cover the current user's requested reports and conclusio
 not just the caller's provisional diagnosis. Treat an assertion that another
 report needs no changes as a hypothesis to verify, not prior acceptance. Preserve
 supported observations; correct unsupported claims everywhere they occur,
-including the overview, comparison cells and conclusion. A local citation fix
-cannot establish the unchanged text's accuracy.
+including the overview, comparison cells and conclusion. If support is removed,
+narrow or qualify the claim wherever it remains. Matching URLs alone cannot
+establish accuracy.
 
 Reconcile the report's distinct cited document URLs, including inline citations,
 with its bibliography and canonical `source_urls`, within the user's stated

@@ -1,6 +1,7 @@
 import { preferredNavigationIds } from './navigation-order.ts'
 import { useColorScheme } from './use-color-scheme.ts'
 import { sectionNavigationReorder } from './navigation-reorder.tsx'
+import { PageReturnToolbar } from './page-preview-toolbar.tsx'
 import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2 } from 'lucide-react'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
@@ -381,7 +382,9 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
         artifactId={selection!.id} artifactKind={binding.nodes.artifact_kind}
         recordId={recordIdentityOf(manifest, manifest.sections.find(section => (section.records_path ?? section.id) === binding.nodes.path)?.id ?? binding.nodes.path, selectedRecord)?.value}
         titleBadge={artifactMode && entryIds.includes(selection!.id) ? <span className="dsh-navigation-entry-badge">{t('navigationEntry')}</span> : undefined}
-        actions={artifactMode ? <>{previewActions}<button type="button" onClick={() => setPreview(false)}>{t('details')}</button></> : undefined}
+        actions={artifactMode && ((binding.edges.hotspot && activeEdge) || entryAction) ? previewActions : undefined}
+        onDetails={artifactMode ? () => setPreview(false) : undefined}
+        editing={!!activePick} onCancelPick={() => setBindingPick(undefined)}
         stylesheet={binding.stylesheet} sharedStylesheet={sharedStylesheet}
         path={selectedRecord[binding.nodes.artifact]} title={String(selectedRecord[binding.nodes.label] ?? selection!.id)} options={options}
         links={navigationPreviewLinks(data, binding, selection!.id)}
@@ -411,9 +414,11 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
       {!artifactMode ? mapCanvas : null}
       {artifactMode && previewAvailable && preview ? <>{error ? <p role="alert">{error}</p> : null}{activePick ? <div className="dsh-navigation-binding-hint" role="status">{t('pickHotspot')}</div> : null}</> : null}
       {artifactMode && !selectedRecord ? <div className="dsh-navigation-detail-header"><p role="status">{node.description ?? t('emptyFilter')}</p></div> : null}
+      {artifactMode && selectedRecord && previewAvailable && !preview
+        ? <PageReturnToolbar onReturn={() => setPreview(true)} /> : null}
       {!artifactMode || selectedRecord ? <aside hidden={artifactMode && previewAvailable && preview} className="dsh-navigation-inspector">{error ? <p role="alert">{error}</p> : null}
         <div className="dsh-navigation-actions">
-        {selectedRecord && selection && binding.entry_ids ? <label className="dsh-navigation-entry">
+        {(!artifactMode || !previewAvailable) && selectedRecord && selection && binding.entry_ids ? <label className="dsh-navigation-entry">
           <input type="checkbox" checked={entryIds.includes(selection.id)}
             disabled={!editable || (entryIds.includes(selection.id) && entryIds.length === 1)}
             onChange={event => commit({ [binding.entry_ids!]: event.target.checked
@@ -434,7 +439,7 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
             try { commit(unbindNavigationHotspot(latest.current.data, binding, selection.id)); setBindingPick(undefined) }
             catch (failure) { setError(String(failure)) }
           }}>{t('unbindHotspot')}</button> : null}
-        {previewAvailable ? <button type="button" aria-pressed={preview} onClick={() => setPreview(value => !value)}>{t('preview')}</button> : null}
+        {!artifactMode && previewAvailable ? <button type="button" aria-pressed={preview} onClick={() => setPreview(value => !value)}>{t('preview')}</button> : null}
         </div>
         {map.invalidEdges.length ? <p role="alert">{t('navigationInvalidEdges', { ids: map.invalidEdges.join(', ') })}</p> : null}
         {selection ? render(selection.section, selection.id, { ...options, onPanelUpdate: commit }, displayData) : node.description}</aside> : null}

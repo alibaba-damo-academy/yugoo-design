@@ -27,9 +27,10 @@ ownership, the schema, or optional Worker artifact boundaries.
 Before authoring, read [the output contract](reference/artifact-contract.md).
 It covers the optional structured local details and pinned source references.
 
-Before publication, the executor calls `design_validate`. It repairs every
-schema or declarative validation diagnostic in the same WorkingCopy, repeats until valid, then
-calls `design_publish({action:"complete"})`. A panel save already persists the
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
+A panel save already persists the
 user's card edits; later runs read and preserve those edits.
 
 ## Maintaining existing design

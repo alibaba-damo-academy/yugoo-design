@@ -175,7 +175,9 @@ it is not a planning queue, answer store or another lifecycle authority.
 
 The complete payload is an object whose `questions` value is a map from
 question ID to its question object, with optional `rounds` keyed by the saved
-round's decimal string. This synthetic example is not a user requirement or
+round's decimal string. Each present round entry requires both `title` and
+`description` as described in [independent round introductions](#independent-round-introductions).
+This synthetic example is not a user requirement or
 confirmation; it shows only the empty App basics definitions for an initial
 background overview. Add dynamic questions only for actual consequential gaps,
 not merely to accompany these definitions. For the complete shape of a choice

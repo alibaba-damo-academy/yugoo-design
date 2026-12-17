@@ -10,19 +10,24 @@ const { OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_ALIGNM
 const profiles = [OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_ALIGNMENT_PROFILE]
 const checkpoint = 'a'.repeat(40)
 function fixture() {
-  const agent = { id: 'bound-session', status: 'idle',
+  const agent = { id: 'bound-session', status: 'idle', session: { events: [] },
     followup() { assert.fail('manual admission must not send a foreground prompt') },
     steer() { assert.fail('manual admission must not steer the foreground') },
   }
   const state = { projectId: 'project-a', revision: 5, records: [], scheduled: [], calls: [] }
   const scheduler = new DshAdvisoryScheduler({ design: {}, subagents: {}, warn: assert.fail }, { profiles })
   // Exercise real scheduler admission/coalescing without launching a reviewer.
-  scheduler.schedule = (key, entry) => { state.scheduled.push({ key, agent: entry.agent, requestId: entry.readyAttemptId }) }
+  scheduler.schedule = (key, entry) => { state.scheduled.push({ key, agent: entry.agent, requestId: entry.ready.requestId }) }
   scheduler.startKnowledgeWarmup = () => {}
   const design = {
+    projectContentEpochs: new Map(),
+    journalBinding: DesignService.prototype.journalBinding,
+    captureReviewScope: DesignService.prototype.captureReviewScope,
     advisoryRuntimeStatus: () => ({ available: true, profiles, phase: 'idle' }),
     selectionForAgent: candidate => candidate === agent ? { projectId: state.projectId } : undefined,
+    agentsForProject: projectId => projectId === state.projectId ? [agent] : [],
     kitForAgent: () => ({ name: 'web_app', version: '1.0' }),
+    readReviewPolicy: async () => ({ mode: 'auto', autoMergeWindowMs: 30000 }),
     readDesignJournal: async () => ({
       snapshot: { latestDesignChange: { journalRevision: state.revision, commit: checkpoint } },
       records: state.records,
@@ -35,7 +40,7 @@ function fixture() {
   }
   const remote = Object.create(DesignPanelRemote.prototype)
   remote.design = design
-  return { remote, agent, state, scheduler }
+  return { remote, agent, state, scheduler, design }
 }
 
 test('manual Panel command uses the resolved Agent and existing active/journal replay after a lost response', async () => {
@@ -106,4 +111,32 @@ test('manual command wire requires an Agent lookup and preserves strict structur
     { outcome: 'noop', reason: 'extra authority', startAgent: true },
     { outcome: 'noop', reason: 'extra target field', target: { agent: 'forged' } },
   ]) assert.equal(result.safeParse(invalid).success, false)
+})
+
+test('manual Service captures the actual saved policy for scheduler admission without relying on its cached settings', async () => {
+  const { remote, agent, scheduler, design } = fixture(), signal = new AbortController().signal
+  const saved = { mode: 'off', depth: 'thorough', autoMergeWindowMs: 45000 }
+  let received
+  design.readReviewPolicy = async (caller, cancellation) => { assert.equal(caller, agent); assert.equal(cancellation, signal); return saved }
+  const admit = scheduler.requestManualReviews.bind(scheduler)
+  scheduler.requestManualReviews = (...args) => { received = args[4]; return admit(...args) }
+  try {
+    assert.equal((await remote.requestManualReview(agent, 'saved-policy', signal)).outcome, 'accepted')
+    assert.equal(received, saved)
+    saved.depth = 'light'
+    assert.ok([...scheduler.loops.values()].every(entry => entry.ready.input.policy.depth === 'thorough'), 'scheduler keeps its parsed policy rather than a mutable caller object')
+  } finally { scheduler.dispose() }
+})
+
+test('manual Service rechecks project and Kit after awaiting the saved policy before admission', async () => {
+  const { remote, agent, scheduler, design, state } = fixture()
+  let entered, release
+  const reading = new Promise(resolve => { entered = resolve }), held = new Promise(resolve => { release = resolve })
+  design.readReviewPolicy = async () => { entered(); await held; return { mode: 'off', depth: 'light', autoMergeWindowMs: 30000 } }
+  try {
+    const result = remote.requestManualReview(agent, 'policy-project-change', new AbortController().signal)
+    await reading; state.projectId = 'different-project'; release()
+    assert.deepEqual(await result, { outcome: 'rejected', reason: 'project-or-kit-changed', target: { revision: 5, checkpoint } })
+    assert.deepEqual(state.scheduled, [])
+  } finally { release(); scheduler.dispose() }
 })

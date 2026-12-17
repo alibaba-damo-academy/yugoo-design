@@ -4,12 +4,14 @@ import {mkdtemp,mkdir,writeFile,rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {spawnSync} from 'node:child_process'
-import {DesignReviewPublicationQueue,DesignJournalStorage,DesignAdvisoryJournal,computeAdvisoryReviewFeedback} from '../../core/lib/index.js'
+import {DesignReviewPublicationQueue,DesignJournalStorage,DesignAdvisoryJournal,computeAdvisoryReviewFeedback,OFFICIAL_GROUNDING_PROFILE} from '../../core/lib/index.js'
 import {createNativeReviewScheduler} from '../src/native-review-scheduler.mjs'
 import {createManagedReviewScheduler} from '../src/managed-reviews.mjs'
 import {createCompanionReviews} from '../src/reviews.mjs'
 import {automaticReviewForegroundWaiting} from '../src/server.mjs'
 import {partitionReviewConversation} from '../src/background-reviews.mjs'
+import {fixture,threadId} from './fixture.mjs'
+import {callCompanion} from '../src/connection-file.mjs'
 
 const flush=async()=>{for(let i=0;i<150;i++)await Promise.resolve()}
 async function until(check){const end=performance.now()+10000;while(performance.now()<end){if(await check())return;await new Promise(setImmediate)}throw Error('Focused review did not settle')}
@@ -76,7 +78,7 @@ test('native actual pressure holds continued saves beyond cooldown and dispatche
  await f.scheduler.resumeAutomatic();await f.time.tick(600000);assert.equal(f.messages.length,1)
 })
 
-test('native acceptance keeps the target held until a real execution settlement event',async t=>{
+test('native acceptance removes the item from the current unhandled count while retaining its stable cooldown',async t=>{
  const entries=backlogEntries()
  const f=native(t,{policy:{mode:'auto',autoMergeWindowMs:1000},
   getFeedback:async input=>computeAdvisoryReviewFeedback({...input,entries,now:Date.now()})})
@@ -84,10 +86,10 @@ test('native acceptance keeps the target held until a real execution settlement 
  Object.assign(entries[0],{status:'accepted',acceptanceReceiptId:'acceptance',executionStatus:'ready',
    actionReceipts:[{receiptId:'action',state:'ready'}]})
  Object.assign(entries[0].advisory,{schemaVersion:2,actionSpec:{kind:'bundle-revisions'}})
- await f.scheduler.resumeAutomatic();await f.time.tick(600000)
- assert.equal(f.prepared.length,0);assert.equal(f.queue.size,1)
- entries[0].executionStatus='completed'
  await f.scheduler.resumeAutomatic();await f.time.tick()
+ assert.equal(f.prepared.length,0);assert.equal(f.queue.size,1)
+ await f.time.tick(23999);assert.equal(f.prepared.length,0)
+ await f.time.tick(1)
  assert.deepEqual(f.prepared.map(x=>x.checkpoint),['pre-repair']);assert.equal(f.messages.length,1)
 })
 
@@ -160,6 +162,9 @@ test('managed actual pressure retains all three profiles until a disposition eve
  f.queue.publish(f.target,f.time.now());await f.scheduler.configure();await f.time.tick(1000)
  await f.time.tick(600000);assert.equal(f.calls.length,0);assert.equal(f.queue.size,1)
  entries[0].status='deferred'
+ await f.scheduler.resumeAutomatic();await f.time.tick(600000)
+ assert.equal(f.calls.length,0,'Later is still unhandled workload')
+ entries[0].status='rejected'
  await f.scheduler.resumeAutomatic();await f.time.tick()
  await until(()=>f.settled.length===3&&!f.state.activePublication)
  assert.deepEqual(f.calls.map(x=>x.profile),['grounding','reflection','alignment'])
@@ -293,15 +298,28 @@ test('server only treats the latest unresolved definite user non-submission as b
  assert.equal(automaticReviewForegroundWaiting({conversation:{...value,messageDeliveries:[accepted,failed]}}),false,'updated native IDs need not retain insertion order')
 })
 
-test('empty Journal feedback requires no unrelated workspace or settings read, but still respects actual foreground waiting',async t=>{
+test('no-work and paused feedback require no review-registry scan or unrelated workspace/settings reads',async t=>{
  const root=await mkdtemp(join(tmpdir(),'review-feedback-empty-'));t.after(()=>rm(root,{recursive:true,force:true}))
  const unnecessary=async()=>{throw Error('Unrelated read')}
  const project={project:{root,metadata:{id:'empty-project'}},kit:{name:'fixture',version:'1.0',skills:[]},readWorkspace:unnecessary}
- const reviews=createCompanionReviews({project,stateRoot:join(root,'local'),threadId:'00000000-0000-4000-8000-000000000001',getSettings:unnecessary})
+ let settingsNeeded=false
+ const reviews=createCompanionReviews({project,stateRoot:join(root,'local'),threadId:'00000000-0000-4000-8000-000000000001',
+  getSettings:()=>settingsNeeded?{maxSuggestions:1}:unnecessary()})
+ const registryRoot=join(root,'local','empty-project');await mkdir(registryRoot,{recursive:true})
+ await writeFile(join(registryRoot,'reviews-00000000-0000-4000-8000-000000000001.json'),'deliberately invalid registry; feedback does not need it')
  const policy={mode:'auto',autoMergeWindowMs:30000}
  assert.equal((await reviews.readAutomaticFeedback({policy})).reason,'ready')
  assert.equal((await reviews.readAutomaticFeedback({policy,foregroundWaiting:true})).waitForChange,true)
  assert.equal((await reviews.readAutomaticFeedback({policy:{...policy,mode:'off'},manual:true})).reason,'manual')
+ const journal=new DesignAdvisoryJournal(new DesignJournalStorage(join(root,'design_records','reviews')))
+ await journal.publish('project:empty-project',{schemaVersion:1,id:'held',profile:OFFICIAL_GROUNDING_PROFILE,resultRef:'result',inputs:[{source:'fixture',revision:'saved'}],
+  kind:'reminder',attention:'human-review',summary:'Check fact',items:[{id:'one',title:'Finding',detail:'Fact',references:['design_files/facts.json']}],
+  acceptanceInstruction:'Read',blocksConversation:false,authorizesDesignWrite:false})
+ assert.equal((await reviews.readAutomaticFeedback({policy,manual:true})).reason,'manual')
+ assert.equal((await reviews.readAutomaticFeedback({policy:{...policy,mode:'off'}})).reason,'policy-off')
+ assert.equal((await reviews.readAutomaticFeedback({policy,foregroundWaiting:true})).reason,'foreground-waiting')
+ settingsNeeded=true
+ assert.equal((await reviews.readAutomaticFeedback({policy})).reason,'backlog','count ceiling needs settings but no review-registry scan')
 })
 
 test('reviews feedback reads uncapped current Journal, keeps stale pending workload without reviving old advice, and does not write',async t=>{
@@ -325,7 +343,7 @@ test('reviews feedback reads uncapped current Journal, keeps stale pending workl
  assert.equal((await storage.read(conversation)).revision,before.revision)
 })
 
-test('Companion maps persisted native request pins and rechecks only changed pending items',async t=>{
+test('Companion keeps unhandled count stable across unrelated and relevant source saves',async t=>{
  const root=await mkdtemp(join(tmpdir(),'feedback-native-pins-'));t.after(()=>rm(root,{recursive:true,force:true}))
  await mkdir(join(root,'design_files'))
  const git=(...args)=>{const r=spawnSync('git',args,{cwd:root,encoding:'utf8'});assert.equal(r.status,0,r.stderr);return r.stdout.trim()}
@@ -343,16 +361,172 @@ test('Companion maps persisted native request pins and rechecks only changed pen
    acceptanceInstruction:'Check',blocksConversation:false,authorizesDesignWrite:false})
  }
  const local=join(root,'local');await mkdir(join(local,projectId),{recursive:true})
- await writeFile(join(local,projectId,`reviews-${threadId}.json`),JSON.stringify({schemaVersion:1,projectId,requests}))
+ await writeFile(join(local,projectId,`reviews-${threadId}.json`),JSON.stringify({schemaVersion:1,projectId,threadId,sequence:0,notifications:{},requests}))
  const project={project:{root,metadata:{id:projectId}},kit:{name:'test',version:'1',skills:[]},readWorkspace:async()=>({checkpoint,worktreeRevision:'live'})}
  const reviews=createCompanionReviews({project,stateRoot:local,threadId}),policy={mode:'auto',autoMergeWindowMs:30000}
  const read=()=>reviews.readAutomaticFeedback({policy,now:Date.now()+600000})
  const journalBefore=await storage.read(`project:${projectId}`)
  await save();assert.equal((await read()).reason,'backlog','audit commit cannot erase workload')
  facts.unrelated=true;await save();assert.equal((await read()).counts.pendingItems,6)
- facts.groundingOne=true;await save();assert.equal((await read()).counts.pendingItems,5,'other item in the same advisory stays pending')
+ facts.groundingOne=true;await save();assert.equal((await read()).counts.pendingItems,6,'source changes do not handle user suggestions')
  assert.equal((await read()).waitForChange,true)
- facts.groundingTwo=true;await save();assert.equal((await read()).reason,'ready')
- assert.equal((await read()).counts.pendingItems,4)
+ facts.groundingTwo=true;await save();assert.equal((await read()).reason,'backlog')
+ assert.equal((await read()).counts.pendingItems,6)
  assert.equal((await storage.read(`project:${projectId}`)).revision,journalBefore.revision,'relevance does not resolve journal advice')
+})
+
+test('native convex cooldown keeps its first anchor when later saves only replace the queued target',async t=>{
+ const entries=[{status:'pending',advisory:{id:'pending',profile:'design.grounding/v1',attention:'human-review',items:[{id:'a'},{id:'b'}]}}]
+ const f=native(t,{policy:{mode:'auto',autoMergeWindowMs:1000},getFeedback:async input=>
+  computeAdvisoryReviewFeedback({...input,entries,maxSuggestions:4,now:Date.now()})})
+ const anchor=f.time.now()
+ await f.scheduler.notify('',{checkpoint:'first'})
+ await f.time.tick(500)
+ await f.scheduler.notify('',{checkpoint:'latest'})
+ assert.equal(f.queue.feedbackAnchorAt,anchor)
+ await f.time.tick(3499);assert.equal(f.messages.length,0)
+ await f.time.tick(1)
+ assert.deepEqual(f.prepared.map(item=>item.checkpoint),['latest'])
+})
+
+test('native count ceiling keeps Later unhandled and a dynamic M change re-evaluates the held target',async t=>{
+ let maximum=2
+ const entries=[{status:'deferred',advisory:{id:'later',profile:'design.grounding/v1',attention:'human-review',items:[{id:'a'},{id:'b'}]}}]
+ let feedbackCalls=0
+ const f=native(t,{policy:{mode:'auto',autoMergeWindowMs:1000},getFeedback:async input=>{
+  feedbackCalls++;return computeAdvisoryReviewFeedback({...input,entries,maxSuggestions:maximum,now:Date.now()})
+ }})
+ await f.scheduler.notify('',{checkpoint:'saved'})
+ assert.equal(f.prepared.length,0)
+ const heldCalls=feedbackCalls
+ await f.time.tick(600000)
+ assert.equal(feedbackCalls,heldCalls,'ceiling arms no retry timer')
+ maximum=4
+ await f.scheduler.resumeAutomatic();await f.time.tick()
+ assert.deepEqual(f.prepared.map(item=>item.checkpoint),['saved'])
+})
+
+test('native waits longer than the Node timer range in bounded chunks without a one-millisecond retry loop',async t=>{
+ const chunk=2_147_483_647,deadline=1000000+chunk*2+1000
+ let feedbackCalls=0
+ const f=native(t,{policy:{mode:'auto',autoMergeWindowMs:0},getFeedback:async()=>{feedbackCalls++;return {notBefore:deadline}}})
+ await f.scheduler.notify('',{checkpoint:'long-cooldown'})
+ await f.time.tick(1)
+ assert.equal(feedbackCalls,1);assert.equal(f.messages.length,0)
+ await f.time.tick(chunk-1)
+ assert.equal(feedbackCalls,2);assert.equal(f.messages.length,0)
+ await f.time.tick(chunk)
+ assert.equal(feedbackCalls,3);assert.equal(f.messages.length,0)
+ await f.time.tick(999);assert.equal(f.messages.length,0)
+ await f.time.tick(1)
+ assert.equal(f.messages.length,1);assert.equal(feedbackCalls,4)
+})
+
+test('successful zero-finding native completion persists a stable anchor across reads and later saves',async t=>{
+ const f=await fixture(),call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
+ t.after(()=>f.close())
+ await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'zero-review-anchor'})
+ const reviews=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId})
+ const manual=await reviews.prepareManualReviews({requestId:'zero-findings-anchor',profiles:['alignment'],executionMode:'foreground'})
+ let now=Date.now();t.mock.method(Date,'now',()=>now)
+ assert.equal((await reviews.submitReview({reviewId:manual.requests[0].reviewId,result:{schemaVersion:1,questions:[]}})).status,'completed')
+ const completedAt=now,policy={mode:'auto',autoMergeWindowMs:1000}
+ const feedback=()=>reviews.readAutomaticFeedback({policy})
+ assert.equal(await reviews.publicationQueue(queue=>queue.feedbackAnchorAt),completedAt)
+ assert.equal((await feedback()).intervalMs,1000,'n=0 preserves the configured normal cadence')
+ const storage=new DesignJournalStorage(join(f.options.projectRoot,'design_records','reviews'))
+ const journal=new DesignAdvisoryJournal(storage),projectId=f.server.project.project.metadata.id
+ await journal.publish(`project:${projectId}`,{schemaVersion:1,id:'older-pending',profile:'design.grounding/v1',resultRef:'result',inputs:[{source:'fixture',revision:'saved'}],
+  kind:'reminder',attention:'human-review',summary:'Check fact',items:[{id:'one',title:'Finding',detail:'Fact',references:['design_files/smart_questions/smart_questions.json']}],
+  acceptanceInstruction:'Read',blocksConversation:false,authorizesDesignWrite:false})
+ assert.equal((await feedback()).notBefore,completedAt+1563)
+ now+=300
+ assert.equal((await feedback()).notBefore,completedAt+1563,'reading never postpones the deadline')
+ const saved=await f.server.project.savePanel({skill:'smart_questions',state:{questions:{goal:{prompt:'Goal',kind:'text',answer:'updated'}}},eventId:'after-zero-review'})
+ const revision=await reviews.publishedRevision(saved.commit)
+ await reviews.publicationQueue(queue=>queue.publish({checkpoint:saved.commit,revision,context:'',exactPublication:true},now))
+ assert.equal((await feedback()).notBefore,completedAt+1563,'new saves only replace the pending target')
+})
+
+test('native automatic prepare cannot bypass the count ceiling and max-setting change wakes the existing target',async t=>{
+ const f=await fixture(),call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
+ t.after(()=>f.close())
+ let now=Date.now();t.mock.method(Date,'now',()=>now)
+ await call('updateSettings',{maxSuggestions:1})
+ await call('updateReviewPolicy',{policy:{mode:'auto',autoMergeWindowMs:0}})
+ const storage=new DesignJournalStorage(join(f.options.projectRoot,'design_records','reviews'))
+ const journal=new DesignAdvisoryJournal(storage),projectId=f.server.project.project.metadata.id
+ await journal.publish(`project:${projectId}`,{schemaVersion:1,id:'still-unhandled',profile:'design.grounding/v1',resultRef:'result',inputs:[{source:'fixture',revision:'original'}],
+  kind:'reminder',attention:'human-review',summary:'Check current fact',items:[{id:'one',title:'Finding',detail:'Saved fact',references:['design_files/smart_questions/smart_questions.json']}],
+  acceptanceInstruction:'Read before action',blocksConversation:false,authorizesDesignWrite:false})
+ await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'held-native-prepare'})
+ const single=await call('prepareReview',{profile:'alignment'})
+ assert.equal(single.outcome,'deferred');assert.equal(single.feedback.reason,'backlog');assert.deepEqual(single.requests,[])
+ const batch=await call('prepareReviews',{profiles:['grounding','reflection','alignment']})
+ assert.equal(batch.outcome,'deferred');assert.deepEqual(batch.requests,[])
+ const manual=await call('recheckReviews',{requestId:'human-ceiling-bypass',profiles:['alignment']})
+ assert.equal(manual.requests.length,1,'explicit human recheck remains available')
+ const reused=await call('prepareReviews')
+ assert.equal(reused.outcome,'deferred');assert.deepEqual(reused.requests,[],'existing prepared batch requests cannot bypass the count ceiling')
+ assert.equal(f.messages.length,0)
+ now+=120000
+ await call('updateSettings',{maxSuggestions:2})
+ await until(()=>f.messages.length===1)
+ assert.equal(f.messages.length,1,'M update wakes the existing saved target without another save')
+})
+
+test('managed zero-finding success records actual completion rather than an admission or status-read time',async t=>{
+ const f=await fixture();t.after(()=>f.close())
+ await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'managed-zero-anchor'})
+ const reviews=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId,managedExecution:true})
+ const request=await reviews.claimManagedReview({profile:'alignment',ownerId:'zero-anchor-owner',manualRequestId:'managed-zero-anchor'})
+ assert.equal(await reviews.publicationQueue(queue=>queue.feedbackAnchorAt),undefined,'preparation and admission are not a completed review')
+ let now=Date.now();t.mock.method(Date,'now',()=>now)
+ assert.equal((await reviews.finishManagedReview({reviewId:request.reviewId,ownerId:request.execution.ownerId,attemptId:request.execution.attemptId,
+  result:{schemaVersion:1,questions:[]}})).status,'completed')
+ const completedAt=now
+ assert.equal(await reviews.publicationQueue(queue=>queue.feedbackAnchorAt),completedAt)
+ now+=10000
+ await reviews.readReview({reviewId:request.reviewId,view:'status'})
+ await reviews.readAutomaticFeedback({policy:{mode:'auto',autoMergeWindowMs:1000}})
+ assert.equal(await reviews.publicationQueue(queue=>queue.feedbackAnchorAt),completedAt)
+})
+
+test('successful human review completion wakes an automatic target when a smaller replacement report lowers the count',async t=>{
+ const f=await fixture(),call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
+ t.after(()=>f.close())
+ await call('updateSettings',{maxSuggestions:2})
+ await call('updateReviewPolicy',{policy:{mode:'auto',autoMergeWindowMs:1}})
+ const storage=new DesignJournalStorage(join(f.options.projectRoot,'design_records','reviews'))
+ const journal=new DesignAdvisoryJournal(storage),projectId=f.server.project.project.metadata.id
+ await journal.publish(`project:${projectId}`,{schemaVersion:1,id:'pending-before-human-review',profile:OFFICIAL_GROUNDING_PROFILE,resultRef:'result',inputs:[{source:'fixture',revision:'saved'}],
+  kind:'reminder',attention:'human-review',summary:'Check fact',items:['one','two'].map(id=>({id,title:'Finding',detail:'Fact',references:['design_files/smart_questions/smart_questions.json']})),
+  acceptanceInstruction:'Read',blocksConversation:false,authorizesDesignWrite:false})
+ await call('savePanel',{skill:'smart_questions',state:{questions:{}},eventId:'completion-wakes-held'})
+ const held=await call('prepareReview',{profile:'alignment'})
+ assert.equal(held.feedback.reason,'backlog');assert.equal(f.messages.length,0)
+ const manual=await call('recheckReviews',{requestId:'human-clears-count',profiles:['grounding'],executionMode:'foreground'})
+ assert.equal((await call('submitReview',{reviewId:manual.requests[0].reviewId,result:{schemaVersion:1,inconsistencies:[{id:'one',facets:['smart_questions','research'],
+  summary:'One remaining fact needs alignment',authoritativeReference:'smart_questions/smart_questions.json',correction:'Verify the saved goal',affectedFacets:['smart_questions']}]}})).status,'completed')
+ const reviews=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId})
+ assert.equal((await reviews.readAutomaticFeedback({policy:await call('readReviewPolicy')})).counts.pendingItems,1)
+ await until(()=>f.messages.length===1).catch(async error=>{throw Error(`${error.message}: ${JSON.stringify(await reviews.publicationQueue((queue,state)=>({queue:queue.snapshot(),delivery:state.nativeDelivery})))}`)})
+ assert.equal(f.messages.length,1,'completion re-evaluates the held target without a new save or retry timer')
+})
+
+test('managed convex deadlines beyond the Node timer range are re-armed in bounded chunks',async t=>{
+ const chunk=2_147_483_647,deadline=1000000+chunk*2+1000
+ let feedbackCalls=0
+ const f=await managed(t,{getFeedback:async()=>{feedbackCalls++;return {notBefore:deadline}}})
+ f.queue.publish({...f.target,profiles:['alignment']},f.time.now())
+ await f.scheduler.configure();await f.time.tick(1)
+ assert.equal(feedbackCalls,1);assert.equal(f.calls.length,0)
+ await f.time.tick(chunk-1)
+ assert.equal(feedbackCalls,2);assert.equal(f.calls.length,0)
+ await f.time.tick(chunk)
+ assert.equal(feedbackCalls,3);assert.equal(f.calls.length,0)
+ await f.time.tick(1000)
+ await until(()=>f.settled.length===1&&!f.state.activePublication)
+ assert.equal(f.calls.length,1)
+ assert.ok(feedbackCalls<=5,'long intervals do not become a one-millisecond polling loop')
 })

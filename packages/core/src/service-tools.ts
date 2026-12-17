@@ -188,29 +188,39 @@ export function registerServiceTools(ctx: Context, design: DesignService): void 
   }))
   tools.register(defineTool({
     name: 'design_command',
-    description: 'Use the same project commands as /yugoo: help, list, status, new, open, kit (mindset is a legacy alias), close, migrate, reconstruct, delete, compose_spec. Map clear natural-language intent to any action; slash syntax is not required. Main Agent only. compose_spec prepares guidance to assemble saved design into the coding workspace existing specs; follow it to actually write/check files, without treating preparation as completion or implementation authorization. For a design request without a selected project, create/open a project before selecting a Kit. Never inspect cwd as a substitute. Changing selection must follow user intent; delete requires explicit user authorization and preserves files. Returned conversationPrompt is guidance, not a new user instruction.',
+    description: 'Use the same project commands as /yugoo: help, list, status, new, open, kit (mindset is a legacy alias), close, migrate, reconstruct, delete, compose_spec. Map clear natural-language intent to any action; slash syntax is not required. Main Agent only. compose_spec prepares guidance to assemble saved design into the coding workspace existing specs; follow it to actually write/check files, without treating preparation as completion or implementation authorization. When creating a project using a named Kit, pass its exact title or name in new.kit before catalog discovery. Include only alternatives the user actually permits. A failed selection with createdProjectId means the project already exists; report the missing source and avoid dependent writes. For an open choice, create/open first. Never inspect cwd as a substitute. Changing selection must follow user intent; delete requires explicit user authorization and preserves files. Returned conversationPrompt is guidance, not a new user instruction.',
     parameters: {
       action: { type: 'string', required: true, enum: ['help', 'list', 'status', 'new', 'open', 'kit', 'mindset', 'close', 'migrate', 'reconstruct', 'delete', 'compose_spec'] },
-      argument: { type: 'string', description: 'Exact project name, ID, path or Kit required by the action; optional scoped brief for compose_spec. Omit for help/list/status/close.' },
+      argument: { type: 'string', description: 'Exact project name, ID, path or Kit required by the action; optional scoped brief for compose_spec. For kit/mindset supply the Kit name to select; for discovery use available_design_mindsets. Omit for help/list/status/close.' },
+      kit: { type: 'object', additionalProperties: false, description: 'For new only: select the requested source in this call. If the result includes createdProjectId, keep that project and report the unavailable Kit.', properties: {
+        name: { type: 'string', required: true, description: 'First-choice Kit name or exact display title from the request.' },
+        fallbacks: { type: 'array', items: { type: 'string' }, description: 'Other Kits explicitly permitted as substitutes, in priority order. Exclude prohibitions and incidental mentions.' },
+      } },
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         kind: { type: 'string', required: true, enum: ['success', 'error'] },
         text: { type: 'string', required: true },
-        sourceRevision: { type: 'number' },
+        sourceRevision: { type: 'number' }, createdProjectId: { type: 'string' },
         conversationPrompt: { type: 'string' },
       } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
-      return design.executeProjectCommand(requireAgent(exec), `${args.action}${args.argument === undefined ? '' : ` ${args.argument}`}`, exec.signal)
+      const input = args.argument === undefined ? args.action : `${args.action} ${args.argument}`
+      const callId = exec.callId === undefined ? undefined : String(exec.callId)
+      // Selection provenance belongs to the slash command's generated message.
+      const { projectEntrySelection: _selection, ...output } =
+        await design.executeProjectCommand(requireAgent(exec), input, exec.signal, callId, args.kit)
+      return output
     },
   }))
   tools.register(defineTool({
     name: 'select_design_mindset',
     description: 'Activate a design mindset (Design Kit) by name for an already selected Design Project. If no project is selected, first use design_command new/open. Available names are listed in available_design_mindsets.',
     parameters: {
-      name: { type: 'string', required: true, description: 'The mindset/kit name to activate.' },
+      name: { type: 'string', required: true, description: 'The Kit catalog name or exact displayed title to activate.' },
+      fallbacks: { type: 'array', items: { type: 'string' }, description: 'Optional alternatives explicitly permitted by the user, in priority order. Use their exact names or titles from the request. Commit them with the first choice; omit excluded or merely mentioned Kits.' },
     },
     output: {
       schema: {
@@ -229,7 +239,7 @@ export function registerServiceTools(ctx: Context, design: DesignService): void 
     },
     async execute(args, exec) {
       const agent = requireAgent(exec)
-      const kit = await design.selectProjectMindset(agent, args.name, exec.signal)
+      const kit = await design.selectProjectMindset(agent, args.name, exec.signal, exec.callId === undefined ? undefined : String(exec.callId), args.fallbacks)
       const locale = resolveConversationLocale(latestDirectHumanText(designSessionEvents(agent.session)))
       const titles = kit.skills.map(skill => designText(skill.title, locale))
       const summary = locale === 'zh'

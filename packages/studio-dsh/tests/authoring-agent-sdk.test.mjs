@@ -7,6 +7,42 @@ import { fixture, call, stop, deferred, llm, tools, createStudioAuthoringAgent }
 
 const sequence = n => [call('studio_authoring_read', {}), call('studio_authoring_prepare', { changes: [{ path: 'panel.yaml', content: 'candidate source' }] }), stop()][n % 3]
 
+test('Studio customization guidance follows its actual tool in assembled parent and child requests', async t => {
+  const { registerStudioCustomizationTool } = await import('../src/authoring-tools.ts')
+  const captured = []
+  const f = await fixture(t, { step(_n, request) {
+    captured.push({
+      tool: request.tools.some(tool => tool.name === 'studio_customize'),
+      guidance: request.messages.filter(message => message.role === 'system')
+        .some(message => message.content.some(block => block.type === 'text' && block.text.includes('Use studio_customize action read with request'))),
+    })
+    return stop()
+  } })
+  if (typeof f.ctx.tools.setExecutor === 'function') await f.ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  registerStudioCustomizationTool(f.ctx, {})
+  const unscoped = await f.ctx.systemPrompt.assemble({})
+  assert.equal(unscoped.sections.find(section => section.name === 'studio:customization-methods').text, '',
+    'an assembly without an Agent has no authoring tool scope')
+  f.parent.agent.followup(llm.createUserMessage({ content: [{ type: 'text', text: 'Inspect available authoring methods.' }], source: { kind: 'user' } }))
+  await f.parent.agent.whenIdle()
+  const { SessionId } = await import('@deepseek-ai/dsh-session')
+  const { applyChildComposition } = await import('@deepseek-ai/dsh-subagent')
+  const child = await f.ctx.agents.create({
+    sessionId: SessionId(randomUUID()), parentAgent: f.parent.agent, meta: { cwd: f.root },
+    agentOptions: { provider: 'studio-sdk-fixture', model: 'inherited-parent-route' },
+    setup(ctx) {
+      applyChildComposition(ctx, f.parent.agent, { toolFilter: { allow: [] } })
+      ctx.tools.register(tools.defineTool({ name: 'read_fixture', description: 'Read the fixture.', parameters: {},
+        output: { schema: { type: 'string' }, render: (_args, value) => [{ type: 'text', text: value }] },
+        async execute() { return 'fixture' } }))
+    },
+  })
+  t.after(() => child.dispose())
+  child.agent.followup(llm.createUserMessage({ content: [{ type: 'text', text: 'Check the pinned design.' }], source: { kind: 'user' } }))
+  await child.agent.whenIdle()
+  assert.deepEqual(captured, [{ tool: true, guidance: true }, { tool: false, guidance: false }])
+})
+
 test('native read tool follows PanelManifest to the packaged i18n contract', { timeout: 15000 }, async t => {
   const receipts = []
   const f = await fixture(t, { step(n) {

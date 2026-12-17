@@ -15,7 +15,8 @@ import { randomUUID } from 'node:crypto'
 import { renameSync } from 'node:fs'
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { parseDesignClarityReported } from './design-clarity-report.ts'
+import { designClarityInputMatches, parseDesignClarityReported, type DesignClarityInputIdentity } from './design-clarity-report.ts'
+import type { DesignFilesStore } from './design-files.ts'
 import { DesignProjectId, nodeDesignProjectSpawn } from './design-project.ts'
 import type { DesignClarityReportedPayload } from './types.ts'
 import { resolveConfinedFilePath } from './confined-fs.ts'
@@ -41,6 +42,22 @@ export interface DesignClarityAuthority {
   readonly assessedCheckpoint: string
   /** The complete validated report exactly as promoted. */
   readonly report: DesignClarityReportedPayload
+}
+
+/** The Panel and main conversation judge published scores against the same saved evidence.
+ * A change of user intent still requires the Agent's judgment. */
+export async function savedClarityStatus(
+  authority: DesignClarityAuthority | undefined,
+  kit: DesignClarityInputIdentity | undefined,
+  files: Pick<DesignFilesStore, 'sameDesignEvidenceAt'>,
+  checkpoint: string,
+  signal?: AbortSignal,
+) {
+  if (!authority) return 'unassessed' as const
+  if (!kit || !designClarityInputMatches(authority.report, kit)
+    || !await files.sameDesignEvidenceAt(authority.assessedCheckpoint, checkpoint, signal)) return 'needs_reassessment' as const
+  const { u, s, t } = authority.report
+  return { u: u.score, s: s.score, t: t.score }
 }
 
 function plainObject(value: unknown, path: string): Record<string, unknown> {
@@ -145,12 +162,18 @@ export async function readCommittedDesignClarityAuthority(
   options?: { readonly spawn?: SpawnFn; readonly signal?: AbortSignal },
 ): Promise<DesignClarityAuthority | undefined> {
   options?.signal?.throwIfAborted()
-  const root = designProjectRecordsRoot(projectRoot)
-  await resolveConfinedFilePath(root, DESIGN_CLARITY_AUTHORITY_FILE)
   const git = new GitVersioning(options?.spawn ?? nodeDesignProjectSpawn, projectRoot)
   const head = await git.head(options?.signal)
+  return readClarityAuthorityAt(projectId, git, head, options?.signal)
+}
+
+/** Read exactly the commit sampled by the caller, including a records-only publication. */
+export async function readClarityAuthorityAt(
+  projectId: DesignProjectId, git: GitVersioning, head: string | undefined, signal?: AbortSignal,
+): Promise<DesignClarityAuthority | undefined> {
+  await resolveConfinedFilePath(designProjectRecordsRoot(git.projectRoot), DESIGN_CLARITY_AUTHORITY_FILE)
   const bytes = head === undefined ? undefined : await git.readBytesAt(head,
-    `${DESIGN_PROJECT_RECORDS_DIRECTORY}/${DESIGN_CLARITY_AUTHORITY_FILE}`, options?.signal, MAX_AUTHORITY_BYTES)
+    `${DESIGN_PROJECT_RECORDS_DIRECTORY}/${DESIGN_CLARITY_AUTHORITY_FILE}`, signal, MAX_AUTHORITY_BYTES)
   return bytes === undefined ? undefined : decodeDesignClarityAuthority(bytes, projectId)
 }
 

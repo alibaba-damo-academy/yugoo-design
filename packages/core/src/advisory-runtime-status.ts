@@ -26,9 +26,12 @@ export interface DesignAdvisoryRuntimeStatusProvider<AgentLike = unknown> {
    * latest-wins, single-flight loop machinery. Hosts without an advisory
    * scheduler omit it; callers report the absence honestly.
    */
-  requestReviews?(agent: AgentLike, journalRevision: number, profiles: readonly string[]): void
+  requestReviews?(agent: AgentLike, journalRevision: number, profiles: readonly string[], admittedPolicy?: DesignReviewPolicy): void
   /** Explicit same-revision recheck; returns only profiles newly scheduled by this call. */
-  requestManualReviews?(agent: AgentLike, journalRevision: number, profiles: readonly string[], requestId: string): readonly string[]
+  requestManualReviews?(agent: AgentLike, journalRevision: number, profiles: readonly string[], requestId: string,
+    preparedPolicy?: DesignReviewPolicy): readonly string[]
+  /** True while this conversation owns a queued or running manual review. */
+  hasManualReview?(agent: AgentLike, profile: string, requestId: string): boolean
   /** Drop not-started automatic work when the project policy changes. */
   configureReviews?(agent: AgentLike, policy: DesignReviewPolicy): void | Promise<void>
 }

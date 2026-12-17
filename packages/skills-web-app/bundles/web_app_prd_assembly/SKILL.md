@@ -28,8 +28,8 @@ The foreground Producer owns the complete logical job:
 4. inspect its exit status and diagnostics with the exact source files, state and Bundle-owned template;
 5. use every returned diagnostic to make the smallest targeted repair;
 6. keep the accepted state and artifact bytes in the WorkingCopy;
-7. call `design_publish({action:"complete"})` only after the script and normal
-   schema/declarative validation pass.
+7. after the script passes, call `design_publish({action:"complete"})` to
+   validate the schema and declarative rules before saving atomically.
 
 After successful finalization, a prose-only correction or a presentation-only
 stylesheet update can reuse the existing figures if their bytes, directives,

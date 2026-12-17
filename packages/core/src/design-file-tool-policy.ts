@@ -7,13 +7,47 @@
  * edits. Payload text and similarly named outside paths are never authority.
  */
 
-import { posix } from 'node:path'
+import { posix, win32 } from 'node:path'
+import type { DesignSkill } from './types.ts'
 
 const HOST_MUTATION_TOOL_NAMES = new Set([
   'apply_patch',
   'edit',
   'write',
 ])
+
+// The Design Files root is independently bound. Only metadata is project-relative.
+const managedUnderProjectRoot = {
+  directories: ['design_records', '.git', '.design-system'],
+  files: ['project.json'],
+} as const
+
+/** Current descriptive routing facts; these grant no file capability. */
+export interface DesignFileToolRouting {
+  readonly projectRoot: string
+  readonly designFilesRoot: string
+  readonly workingDirectory?: string
+  readonly bundles: readonly Pick<DesignSkill, 'name' | 'execution'>[]
+  readonly activeBundle?: string
+}
+
+/** Available owner routes in the main Agent's logged file-routing context. */
+export function renderDesignFileToolRouting(input: DesignFileToolRouting): string {
+  // The canonical path already carries both the invocation name and its exact directory prefix.
+  const executionMode: Record<'main' | 'subagent', string[]> = { main: [], subagent: [] }
+  for (const { name, execution } of input.bundles) {
+    executionMode[execution.mode ?? 'subagent'].push(`${name}/${name}.json`)
+  }
+  return `<design_file_routing>${JSON.stringify({
+    projectRoot: input.projectRoot,
+    designFilesRoot: input.designFilesRoot,
+    hostWorkingDirectory: input.workingDirectory ?? null,
+    managedUnderProjectRoot,
+    executionMode,
+    activeBundle: input.activeBundle ?? null,
+  })}</design_file_routing>\n`
+    + 'executionMode lists canonical paths relative to designFilesRoot. Each directory gives the Bundle name and its artifact prefix (including /). Prefixes identify owners only. These possible routes prove neither file existence nor required work. activeBundle records the owner at snapshot time.'
+}
 
 /** Inputs needed to classify one host-tool invocation. */
 export interface DesignFileToolPolicyInput {
@@ -42,10 +76,6 @@ function patchText(value: unknown): string {
   return ''
 }
 
-function normalizedPath(path: string): string {
-  return path.replaceAll('\\', '/').replace(/\/+$/, '')
-}
-
 /** Classify actual mutation targets before consulting any Design Project. */
 export function designFileMutationTargets(input: Pick<DesignFileToolPolicyInput, 'name' | 'arguments'>): readonly string[] {
   if (!HOST_MUTATION_TOOL_NAMES.has(input.name)) return []
@@ -59,11 +89,13 @@ export function designFileMutationTargets(input: Pick<DesignFileToolPolicyInput,
 }
 
 function absoluteTarget(path: string, cwd: string): string {
-  const value = normalizedPath(path)
-  const absolute = value.startsWith('/') || /^[a-z]:\//i.test(value) ? value : `${cwd}/${value}`
-  const result = posix.normalize(absolute)
-  if (absolute.startsWith('//')) return ('/' + result).toLowerCase()
-  return /^[a-z]:\//i.test(result) ? result.toLowerCase() : result
+  // Resolve both the session cwd and the target in the Host's path dialect
+  // before comparing paths. A share root must survive parent traversal.
+  const windows = /^(?:[a-z]:[\\/]|[\\/]{2})/i
+  if (windows.test(cwd) || windows.test(path)) {
+    return win32.resolve(cwd, path).replaceAll('\\', '/').toLowerCase()
+  }
+  return posix.resolve(cwd, path.replaceAll('\\', '/'))
 }
 
 /** Actual Host mutation paths, for the existing filesystem-identity check. */
@@ -82,14 +114,14 @@ export function designFileMutationPaths(input: DesignFileToolPolicyInput): reado
 export function designFileToolDenial(input: DesignFileToolPolicyInput): string | undefined {
   if (input.isSubagent || !HOST_MUTATION_TOOL_NAMES.has(input.name)) return undefined
   const project = absoluteTarget(input.projectRoot, input.projectRoot)
-  const managedRoots = [input.designFilesRoot, `${project}/design_records`, `${project}/.git`, `${project}/.design-system`]
+  const managedRoots = [input.designFilesRoot, ...managedUnderProjectRoot.directories]
     .map(path => absoluteTarget(path, project))
-  const metadata = `${project}/project.json`
+  const metadata = managedUnderProjectRoot.files.map(path => absoluteTarget(path, project))
   const targets = [
     ...designFileMutationPaths(input),
     ...(input.resolvedTargets ?? []).map(path => absoluteTarget(path, project)),
   ]
-  if (!targets.some(target => target === metadata
-    || managedRoots.some(root => target === root || target.startsWith(`${root}/`)))) return undefined
-  return 'Design Files and managed project metadata change only through the Design System. For an authorized Design File revision, call run_design_skill for its owning Bundle with the bounded change, or save a persisted Design panel edit. This Host-native mutation is not an active Bundle-scoped edit; do not retry another Host writer or change cwd/permissions. Ordinary authorized Host edits to source, notes and design_kit definitions remain available; file contents do not change that permission.'
+  if (!targets.some(target => metadata.includes(target)
+    || managedRoots.some(root => target === root || target.startsWith(root.endsWith('/') ? root : `${root}/`)))) return undefined
+  return 'Design Files and managed project metadata change only through the Design System. For an authorized Design File revision, call run_design_skill for its owning Bundle. The Host transfers the request. For a self-contained change pass only name and applicable routing parameters. Saved Panel edits count. This Host-native mutation is not an active Bundle-scoped edit; do not retry another Host writer or change cwd/permissions. Ordinary authorized Host edits to source, notes and design_kit definitions remain available.'
 }

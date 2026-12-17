@@ -189,7 +189,7 @@ test('canonical pre-admission rejection remains a real error and never becomes a
       summary: 'Worker-delegation step added and Worker succeeded.',
       u: { score: 1, evidence: 'user intent' }, s: { score: 1, evidence: 'structure' }, t: { score: 1, evidence: 'testability' } } })
   assert.match(text, /Derived design assessment \(not execution evidence\)/)
-  assert.match(text, /Assessment text: "Worker-delegation step added/)
+  assert.match(text, /Assessment observation: "Worker-delegation step added and Worker succeeded\."/)
   assert.match(text, /Delegated Worker completion is unverified/)
   assert.match(text, /whether Producer scripts or validation succeeded or failed/)
   assert.match(text, /Worker execution claims use these Host observations, not the design assessment/)

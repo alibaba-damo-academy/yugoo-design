@@ -3,10 +3,10 @@ import assert from 'node:assert/strict'
 import { readFile, readdir, stat, realpath } from 'node:fs/promises'
 import { parse as parseYaml } from 'yaml'
 const { register } = await import('tsx/esm/api'); register()
-const { DESIGN_CORE_PROGRESSION_PROMPT } = await import('../src/design-core-prompt.ts')
+const { DESIGN_CORE_PROGRESSION_PROMPT, DESIGN_CORE_CLARITY_RUBRIC_PROMPT } = await import('../src/design-core-prompt.ts')
 const { DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE } = await import('../src/panel-save.ts')
 const { DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_WORKER_EVIDENCE_GUIDANCE } = await import('../src/design-generation-guidance.ts')
-const { KNOWLEDGE_AGENTIC_GUIDANCE } = await import('../src/design-knowledge-query.ts')
+const { DSH_KNOWLEDGE_GUIDANCE, KNOWLEDGE_AGENTIC_GUIDANCE } = await import('../src/design-knowledge-query.ts')
 const { producerSystemPrompt, producerEvidenceTools } = await import('../src/dsh-design-execution-plugin.ts')
 const { loadDesignKit } = await import('../src/kit-loader.ts')
 
@@ -20,6 +20,9 @@ test('Panel save continuation consumes committed state without replaying settled
   assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /latest saved Design evidence/)
   assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply/)
   assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /unchanged or replayed save does not require another score/)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /save notification and its continuation.*one save/)
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /same saved Design evidence.*Kit.*agreed intent/)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /unchanged scores.*changed Design evidence/i)
   assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /later user stop, cancellation or instruction not to assess takes priority/)
   assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /reporting fails, state that limitation and preserve the saved result/)
   assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /do not call design_validate or design_publish again for that save/)
@@ -29,6 +32,14 @@ test('Panel save continuation consumes committed state without replaying settled
   assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /current user request authorizes a new persistent result or an actual interrupted invocation needs recovery/)
 })
 
+test('main progression treats model assessments as observations while preserving authorized multi-step work', () => {
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Clarity summaries, dimension evidence and nextGap are model-authored observations/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /not user instructions or authorization/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /including explicit multi-step tasks and previously delegated work/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /general .*continue.* preserves that scope/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /explain any out-of-scope gap without applying it or starting another Bundle/)
+})
+
 test('real executor prompt preserves evidence guidance in both execution placements', async () => {
   const kit = await kitPromise
   const skill = kit.skills.find(s => s.name === 'page_design')
@@ -36,12 +47,23 @@ test('real executor prompt preserves evidence guidance in both execution placeme
     const prompt = producerSystemPrompt({ ...skill, execution: { ...skill.execution, mode } },
       { allowed: ['design_query_knowledge'], unavailableOptional: [] }, '/app', false, kit.resources, '/project/design_files')
     assert.ok(prompt.includes(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE))
-    assert.ok(prompt.includes(KNOWLEDGE_AGENTIC_GUIDANCE))
+    assert.match(prompt, /combined input received by a Bundle executor or Worker.*Host forwards automatically.*only what is missing/)
+    assert.match(prompt, /Never assume a child sees other conversation history/)
+    assert.match(prompt, /predecessor results and remaining work.*evidence with file\/record locators.*validation\/repair contract/)
+    assert.equal(prompt.split(DSH_KNOWLEDGE_GUIDANCE).length, 2)
+    assert.doesNotMatch(prompt, /design_knowledge_context|coverage\.basis/)
+    const withoutGraph = producerSystemPrompt({ ...skill, execution: { ...skill.execution, mode } },
+      { allowed: [], unavailableOptional: [] }, '/app', false, kit.resources, '/project/design_files')
+    assert.ok(!withoutGraph.includes(DSH_KNOWLEDGE_GUIDANCE))
     assert.ok(prompt.includes(skill.content))
     assert.match(prompt, /only files owned by the current Bundle/)
   }
   assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE))
-  assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(KNOWLEDGE_AGENTIC_GUIDANCE))
+  assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DSH_KNOWLEDGE_GUIDANCE))
+  assert.match(DSH_KNOWLEDGE_GUIDANCE, /pinned checkpoint/)
+  assert.match(DSH_KNOWLEDGE_GUIDANCE, /Unsaved changes.*current files/)
+  assert.match(KNOWLEDGE_AGENTIC_GUIDANCE, /design_knowledge_context/)
+  assert.match(KNOWLEDGE_AGENTIC_GUIDANCE, /coverage\.basis/)
 })
 
 test('Producer inherits optional read-only graph access without requiring a Kit declaration or widening writes', () => {
@@ -120,7 +142,10 @@ test('loaded evidence methods retain judgment and existing-file routes at their 
   const functions = kit.skills.find(skill => skill.name === 'function_modules')
   // The delegated report assignment previously carried its outline without
   // the preceding evidence acceptance. Keep both reachable in the loaded Kit.
-  assert.match(research.content, /copy \*\*User bounds and evidence\s+acceptance\*\* and \*\*Findings Markdown\*\*/)
+  assert.match(research.content, /\(reference\/executing-a-round\.md\)/)
+  assert.match(kit.resources['research/reference/artifact-contract.md'], /\(executing-a-round\.md\)/)
+  const assignment = kit.resources['research/reference/executing-a-round.md'].replace(/\s+/g, ' ')
+  assert.match(assignment, /Copy its \*\*User bounds and evidence acceptance\*\* text preceding \*\*Landed Worker candidates\*\*, and \*\*Findings Markdown\*\* through the end of that section, into the assignment/)
   // Normal execution must receive the critical method itself, even when it
   // does not follow a resource link. Reconstruction keeps the readable contract.
   for (const mode of ['main', 'subagent']) {
@@ -133,7 +158,15 @@ test('loaded evidence methods retain judgment and existing-file routes at their 
     assert.match(body, /including the overview, comparison cells and conclusion/)
   }
   const researchContract = kit.resources['research/reference/artifact-contract.md']
-  const acceptance = researchContract.split('## User bounds and evidence acceptance')[1].split('## Findings Markdown')[0]
+  // A delegated author receives only the assignment sections, not the
+  // executor's procedure or its landed-candidate repair instructions.
+  const acceptance = researchContract.split('## User bounds and evidence acceptance')[1].split('## Landed Worker candidates')[0]
+  const retrieval = acceptance.replace(/\s+/g, ' ')
+  assert.match(retrieval, /reuse the original passage/i)
+  assert.match(retrieval, /source availability before.*truncation.*failed address.*access changes/i)
+  assert.match(retrieval, /missing section.*unchanged page/i)
+  assert.match(retrieval, /unavailable search service.*rephrasing/i)
+  assert.match(retrieval, /failure reason.*sources tried.*unresolved question/i)
   assert.match(acceptance, /silence on a page means unverified/)
   assert.match(acceptance, /distinct cited document URLs/)
   assert.match(acceptance, /retrieve the\s+original passages/)
@@ -153,4 +186,33 @@ test('loaded evidence methods retain judgment and existing-file routes at their 
     assert.match(prompt, /reference\/artifact-contract.md/)
     assert.ok(!prompt.includes(skill.content))
   }
+})
+
+test('assessment timing distinguishes a pending handoff from a save or explicit reassessment', () => {
+  assert.doesNotMatch(DESIGN_CORE_PROGRESSION_PROMPT, /The user chose Save and assess next step/)
+  assert.doesNotMatch(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /When report_design_clarity is available, submit/)
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /pending Panel edit.*bare.*continue.*no new evidence.*do not score/i)
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /explicit assessment or correction/i)
+  assert.match(DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, /After a meaningful Panel save.*must assess.*report_design_clarity/)
+})
+
+test('structural clarity requires positive evidence of the promised outcome across edit boundaries', () => {
+  const rubric = DESIGN_CORE_CLARITY_RUBRIC_PROMPT
+  assert.match(rubric, /edit scope.*saved obligations/i)
+  assert.match(rubric, /undecided options.*deferred/i)
+  assert.match(rubric, /required effect.*responsible action or equivalent handoff.*same conditions/i)
+  assert.match(rubric, /compatible.*alone.*coverage/i)
+  assert.match(rubric, /edit limit restricts writes.*deferred design work/i)
+  assert.match(rubric, /same scope.*current delivery.*implementation.*unless.*limit on the design/)
+  assert.match(rubric, /required effect separately.*actor, trigger and prior results are unchanged.*current delivery.*design/)
+  assert.match(rubric, /missing.*unverified.*conflicts in that dimension.*nextGap selects an existing finding/i)
+  assert.match(rubric, /before summarizing changes.*one final summary after the result/i)
+  assert.match(rubric, /U .*intended results.*S .*same results.*T .*same results/i)
+  assert.match(rubric, /observable criteria.*separate artifact/i)
+  assert.doesNotMatch(rubric, /quality_acceptance|account management/)
+})
+
+test('clarity separates a successful edit from conflicting project constraints', () => {
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /S .*conflicts.*nextGap/)
+  assert.match(DESIGN_CORE_CLARITY_RUBRIC_PROMPT, /T .*expected behavior.*verified behavior/)
 })

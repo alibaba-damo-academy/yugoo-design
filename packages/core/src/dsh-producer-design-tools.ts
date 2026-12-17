@@ -30,9 +30,47 @@ export type ProducerProjectFile =
   | { readonly encoding: 'utf8'; readonly content: string }
   | { readonly encoding: 'base64'; readonly content: string }
 
-/** Result of one exact text replacement. */
+export const designFileRangeParameters = {
+  offset: { type: 'integer', description: 'First text line, counting from 1. Defaults to 1.' },
+  limit: { type: 'integer', description: 'Maximum text lines. Omit to read through the end.' },
+} as const
+
+/** Callers supply the authorized path, including for a pre-bound Worker. */
+export async function readDesignFileRange(
+  workspace: Pick<ProducerProjectWorkspacePort, 'read'>,
+  path: string,
+  range: { readonly offset?: number; readonly limit?: number },
+  signal: AbortSignal,
+): Promise<ProducerProjectFile | undefined> {
+  const { offset, limit } = range
+  for (const n of [offset, limit]) {
+    if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) {
+      throw new Error('offset and limit must be positive whole numbers.')
+    }
+  }
+  const file = await workspace.read(path, signal)
+  if (!file || (offset === undefined && limit === undefined)) return file
+  if (file.encoding !== 'utf8') throw new Error('Line ranges require a text file.')
+  const start = advanceLines(file.content, 0, (offset ?? 1) - 1)
+  const end = limit === undefined ? file.content.length : advanceLines(file.content, start, limit)
+  return { encoding: file.encoding, content: file.content.slice(start, end) }
+}
+
+/** Result of exact text replacement in a single file. */
 export interface ProducerProjectEditReceipt {
   readonly replacements: number
+  /** Distinct 1-based edit start lines in saved text. Omitted for replace_all. */
+  readonly changedLines?: readonly number[]
+}
+
+export const editReceiptProperties = {
+  path: { type: 'string', required: true },
+  replacements: { type: 'integer', required: true },
+  changedLines: { type: 'array', items: { type: 'integer' } },
+} as const
+
+export function designEditResult(path: string, { replacements, changedLines }: ProducerProjectEditReceipt) {
+  return { path, replacements, ...(changedLines && { changedLines: [...changedLines] }) }
 }
 
 /** Atomic publication receipt returned by the bound Project Workspace. */
@@ -82,12 +120,20 @@ export type ProducerProjectPublicationMode = 'in_progress' | 'complete'
  * authorization token.
  */
 export interface ProducerProjectWorkspacePort {
+  /** Descriptive bound context only; workspace operations enforce actual ownership. */
+  readonly writeScope?: Readonly<{
+    readonly bundle: string
+    readonly canonicalFile: string
+    readonly artifactPrefix: string
+  }>
   /** Consume only pending facts of this invocation's already committed publication. */
   recoverPublication?(mode: ProducerProjectPublicationMode, signal: AbortSignal): Promise<ProducerProjectPublicationReceipt>
   /** List working-copy-visible paths, optionally filtered by a workspace-owned glob. */
   list(pattern: string | undefined, signal: AbortSignal): Promise<readonly string[]>
   /** Read one working-copy-visible file, or return undefined when it does not exist. */
   read(path: string, signal: AbortSignal): Promise<ProducerProjectFile | undefined>
+  /** Exact bytes for attestation, independent of the text reader's decoding. */
+  readBytes?(path: string, signal: AbortSignal): Promise<Uint8Array | undefined>
   /** Create or replace one file in the invocation Bundle's owned working copy. */
   write(path: string, file: ProducerProjectFile, signal: AbortSignal): Promise<void>
   /** Replace exact text in one owned invocation-Bundle workspace file. */
@@ -97,6 +143,14 @@ export interface ProducerProjectWorkspacePort {
     newText: string,
     replaceAll: boolean,
     signal: AbortSignal,
+  ): Promise<ProducerProjectEditReceipt>
+  /** Resolve independent literals against one original and write once, while the assignment is live. */
+  editArtifact?(
+    path: string,
+    edits: readonly { old_text: string; new_text: string }[],
+    signal: AbortSignal,
+    beforeWrite: (content: string) => void,
+    replaceAll: boolean,
   ): Promise<ProducerProjectEditReceipt>
   /** Remove one file from the invocation Bundle's owned working copy. */
   remove(path: string, signal: AbortSignal): Promise<void>
@@ -140,8 +194,10 @@ export interface DesignProducerSkillScriptPort {
   ): Promise<Readonly<{ stdout: string; stderr: string; exitCode: number }>>
 }
 
-/** Maximum Unicode characters returned by one model-visible Bundle resource page. */
+/** Discovery and review use short evidence pages, including preattached resources. */
 export const DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS = 12_000
+/** Executors read full methods and output contracts. Preserve optional smaller ranges. */
+export const EXECUTION_RESOURCE_PAGE_CHARACTERS = 32_768
 
 /** One bounded page from an immutable Bundle resource. */
 export interface DesignSkillResourcePage {
@@ -362,10 +418,14 @@ export function pageDesignSkillResource(
   offset = 0,
   maxCharacters = DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS,
 ): DesignSkillResourcePage {
+  return resourcePage(content, DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS, offset, maxCharacters)
+}
+
+function resourcePage(content: string, ceiling: number, offset = 0, maxCharacters = ceiling): DesignSkillResourcePage {
   const start = requireResourcePageInteger(offset, 'offset', 0)
   const limit = requireResourcePageInteger(maxCharacters, 'max_chars', 1)
-  if (limit > DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS) {
-    throw new Error(`max_chars must be less than or equal to ${DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS}`)
+  if (limit > ceiling) {
+    throw new Error(`max_chars must be less than or equal to ${ceiling}`)
   }
   const characters = Array.from(content)
   if (start > characters.length) {
@@ -391,7 +451,7 @@ export function createDesignSkillScriptTool(
   return defineTool({
     name: 'run_skill_script',
     description: 'Run one ordinary script bundled under the active Skill scripts/ directory. '
-      + 'Call this executable directly; do not read its source before use. The Host binds the installed Skill and executes it outside the Design Project. '
+      + 'For scripts assigned to your role, call the executable directly without reading its source first. The Host binds the installed Skill and executes it outside the Design Project. '
       + 'Use input_json for a small structured request, or input_file when the script processes a Design Project file. '
       + 'input_file alone sends raw file bytes on stdin. For a script requiring a context header, supply its declared selectors in non-empty input_context and/or its authority files in input_files; the Host sends one JSON context line followed by the original file bytes. '
       + 'Use output_file only when stdout is an artifact, never for validation or diagnostic JSON.',
@@ -512,6 +572,9 @@ export function registerDshProducerDesignTools(
   onSettled?: (receipt: DesignProducerFinishReceipt) => Promise<string>,
   hasNewerDirectUserInput?: () => boolean,
 ): DesignProducerToolController {
+  const writeScope = workspace.writeScope
+  const describeMutation = (description: string): string => writeScope === undefined ? description
+    : `${description} Bound Bundle ${JSON.stringify(writeScope.bundle)}: canonical state ${JSON.stringify(writeScope.canonicalFile)}; only its declared owned artifacts in ${JSON.stringify(writeScope.artifactPrefix)} may also be mutated.`
   const register = (definition: ToolDefinition) => {
     workspaceTools.add(definition)
     return ctx.tools.register(definition)
@@ -630,7 +693,7 @@ export function registerDshProducerDesignTools(
     name: 'design_restore_snapshot',
     description: 'Safely restore only this invocation Bundle from one exact Published ancestor. '
       + 'Call action preview first and inspect the affected paths. Apply with its preview_token under the user\'s existing restoration authorization. Ask only when overwriting unpublished changes requires a user choice that their request did not resolve. '
-      + 'Apply changes only the WorkingCopy: inspect diff, run design_validate, and use design_publish to create a new audited commit. This never moves HEAD backward or runs checkout/reset.',
+      + 'The apply action stages changes only in the WorkingCopy. Inspect the diff, then use design_publish to validate and create a new audited commit. This never moves HEAD backward or runs checkout/reset.',
     parameters: {
       action: { type: 'string', required: true, enum: ['preview', 'apply'] },
       revision: { type: 'string', required: true, description: 'Exact full lowercase Published commit object id.' },
@@ -738,7 +801,7 @@ export function registerDshProducerDesignTools(
       offset: { type: 'integer', description: 'Zero-based Unicode-character offset. Defaults to 0.' },
       max_chars: {
         type: 'integer',
-        description: `Maximum Unicode characters to return, from 1 through ${DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS}.`,
+        description: `Omit for a full page. For a smaller range request 1 to ${EXECUTION_RESOURCE_PAGE_CHARACTERS} Unicode characters.`,
       },
     },
     output: {
@@ -763,7 +826,7 @@ export function registerDshProducerDesignTools(
       const path = requireSkillResourcePath(args.path)
       const content = await resources.read(path, exec.signal)
       if (content === undefined) throw missingDesignSkillResource(path)
-      const page = pageDesignSkillResource(content, args.offset, args.max_chars)
+      const page = resourcePage(content, EXECUTION_RESOURCE_PAGE_CHARACTERS, args.offset, args.max_chars)
       return {
         content: page.content,
         offset: page.offset,
@@ -784,8 +847,7 @@ export function registerDshProducerDesignTools(
       + 'For a text excerpt use offset (first line, starting at 1) and limit (line count). An inherited Host-native reader retains its own parameter schema and uses an absolute path under the disclosed Design Files root, with its available range or pagination options.',
     parameters: {
       path: { type: 'string', required: true, description: 'Path relative to design_files/, without that prefix.' },
-      offset: { type: 'integer', description: 'First text line, counting from 1. Defaults to 1.' },
-      limit: { type: 'integer', description: 'Maximum text lines. Omit to read through the end.' },
+      ...designFileRangeParameters,
     },
     output: {
       schema: {
@@ -813,18 +875,7 @@ export function registerDshProducerDesignTools(
       render: (_args, value) => text(value.kind === 'missing' ? `${value.path}: not found` : value.content),
     },
     async execute(args, exec) {
-      for (const n of [args.offset, args.limit]) {
-        if (n !== undefined && (!Number.isSafeInteger(n) || n < 1)) {
-          throw new Error('offset and limit must be positive whole numbers.')
-        }
-      }
-      const file = await workspace.read(args.path, exec.signal)
-      if (file && (args.offset !== undefined || args.limit !== undefined)) {
-        if (file.encoding !== 'utf8') throw new Error('Line ranges require a text file.')
-        const start = advanceLines(file.content, 0, (args.offset ?? 1) - 1)
-        const end = args.limit === undefined ? file.content.length : advanceLines(file.content, start, args.limit)
-        return { kind: 'file' as const, path: args.path, encoding: file.encoding, content: file.content.slice(start, end) }
-      }
+      const file = await readDesignFileRange(workspace, args.path, args, exec.signal)
       return file === undefined
         ? { kind: 'missing' as const, path: args.path }
         : { kind: 'file' as const, path: args.path, ...file }
@@ -899,8 +950,8 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'write',
-    description: 'Create or replace one Design-Files-relative file in the current invocation Bundle '
-      + 'owned state/artifact working copy. The writable Bundle is already bound.',
+    description: describeMutation('Create or replace one Design-Files-relative file in the current invocation Bundle '
+      + 'owned state/artifact working copy. The writable Bundle is already bound.'),
     parameters: {
       path: { type: 'string', required: true, description: 'Destination relative to design_files/, without that prefix.' },
       content: { type: 'string', required: true, description: 'UTF-8 text or base64 bytes according to encoding.' },
@@ -918,23 +969,20 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'edit',
-    description: 'Replace exact text in one Design-Files-relative UTF-8 file owned by the current invocation Bundle workspace.',
+    description: describeMutation('Replace exact text in one Design-Files-relative UTF-8 file owned by the current invocation Bundle workspace. Reuse the saved replacement count for that exact edit. Check unresolved matches and run required validation.'),
     parameters: {
       path: { type: 'string', required: true, description: 'Path relative to design_files/, without that prefix.' },
-      old_text: { type: 'string', required: true, description: 'Exact text to replace.' },
+      old_text: { type: 'string', required: true, description: 'Copy the shortest exact text that identifies the target. Omit unchanged surrounding punctuation when possible.' },
       new_text: { type: 'string', required: true, description: 'Replacement text.' },
-      replace_all: { type: 'boolean', description: 'Replace every occurrence instead of requiring one.' },
+      replace_all: { type: 'boolean', description: 'Use true only after verifying every match in this file is requested. Otherwise supply one unique match.' },
     },
     output: {
       schema: {
         type: 'object',
         additionalProperties: false,
-        properties: {
-          path: { type: 'string', required: true },
-          replacements: { type: 'number', required: true },
-        },
+        properties: editReceiptProperties,
       },
-      render: (_args, value) => text(`saved edit in the filesystem worktree at ${value.path}: ${value.replacements} replacement(s); the panel can observe it now and Git records the invocation once at its terminal boundary`),
+      render: (_args, value) => text(`saved edit in the filesystem worktree at ${value.path}: ${value.replacements} replacement(s)${value.changedLines ? ' starting on lines ' + value.changedLines.join(', ') : ''}; the panel can observe it now and Git records the invocation once at its terminal boundary`),
     },
     async execute(args, exec) {
       const result = await workspace.edit(
@@ -944,13 +992,13 @@ export function registerDshProducerDesignTools(
         args.replace_all ?? false,
         exec.signal,
       )
-      return { path: args.path, replacements: result.replacements }
+      return designEditResult(args.path, result)
     },
   }))
 
   register(defineTool({
     name: 'delete',
-    description: 'Delete one Design-Files-relative file from the current invocation Bundle owned working copy.',
+    description: describeMutation('Delete one Design-Files-relative file from the current invocation Bundle owned working copy.'),
     parameters: {
       path: { type: 'string', required: true, description: 'Path relative to design_files/, without that prefix.' },
     },
@@ -963,7 +1011,7 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'move',
-    description: 'Move one file inside the current invocation Bundle owned working copy.',
+    description: describeMutation('Move one file inside the current invocation Bundle owned working copy.'),
     parameters: {
       from: { type: 'string', required: true, description: 'Source relative to design_files/, without that prefix.' },
       to: { type: 'string', required: true, description: 'Destination relative to design_files/, without that prefix.' },
@@ -987,7 +1035,7 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'copy',
-    description: 'Copy one existing file byte-for-byte into the current Bundle without moving bytes through model arguments. Use Design-Files-relative paths, or an absolute source inside the authorized reconstruction input. No directories; at most 10 MiB. An existing different destination is not overwritten.',
+    description: describeMutation('Copy one existing file byte-for-byte into the current Bundle without moving bytes through model arguments. Use Design-Files-relative paths, or an absolute source inside the authorized reconstruction input. No directories; at most 10 MiB. An existing different destination is not overwritten.'),
     parameters: {
       from: { type: 'string', required: true, description: 'Source relative to design_files/, or absolute file in the authorized reconstruction input.' },
       to: { type: 'string', required: true, description: 'Destination relative to design_files/, without that prefix; owned by this Bundle.' },
@@ -1018,10 +1066,8 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'design_validate',
-    description: handoff === 'none'
-      ? 'Validate the current Design Project working copy for complete publication without publishing it.'
-      : 'Validate the current Design Project working copy without publishing it. '
-        + `Choose pause only when returning the manifest-owned ${handoff} handoff.`,
+    description: 'Check the working copy without publishing. A complete design_publish already validates before committing.'
+      + (handoff === 'none' ? '' : ` Choose pause only when returning the manifest-owned ${handoff} handoff.`),
     parameters: {
       outcome: {
         type: 'string',
@@ -1039,7 +1085,9 @@ export function registerDshProducerDesignTools(
           diagnostics: { type: 'array', required: true, items: { type: 'string' } },
         },
       },
-      render: (_args, value) => text(value.valid ? 'Design working copy is valid.' : value.diagnostics.join('\n')),
+      render: (_args, value) => text(value.valid
+        ? 'Shared validation passed. User constraints and required Bundle script checks remain your responsibility.'
+        : value.diagnostics.join('\n')),
     },
     async execute(args, exec) {
       const mode = args.outcome === 'pause' ? 'in_progress' : 'complete'
@@ -1050,9 +1098,11 @@ export function registerDshProducerDesignTools(
 
   register(defineTool({
     name: 'design_publish',
-    description: handoff === 'none'
-      ? 'Settle this invocation: validate and publish complete, or report failed while preserving working files and the earlier publication.'
-      : 'Settle once: handoff for the manifest-owned user gate, complete for publication, or failed without completion publication. Include concrete diagnostics when known.',
+    description: (onSettled && writeScope
+      ? `Active main Bundle ${JSON.stringify(writeScope.bundle)}. Reuse current reads or use read_design_file before editing its canonical file and declared owned artifacts only. `
+      : '') + (handoff === 'none'
+        ? 'Settle this invocation: validate and publish complete, or report failed while preserving working files and the earlier publication.'
+        : 'Settle once: handoff for the manifest-owned user gate, complete to validate and publish, or failed without completion publication. Include concrete diagnostics when known.'),
     parameters: {
       action: {
         type: 'string',

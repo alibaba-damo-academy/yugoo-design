@@ -7,6 +7,7 @@ import { contentNodeFs, copyTree } from './content-store.ts'
 import { loadDesignBundle, loadDesignKit, type DesignKitLocation, type KitFsLike } from './kit-loader.ts'
 import type { DesignKit } from './types.ts'
 import { bundleDefinitionHash, captureProjectKitContentHash, compareContentVersions, projectKitContentHash } from './project-content.ts'
+import { fileVersion } from './worktree-file-digest.ts'
 
 export const DESIGN_PROJECT_KIT_DIRECTORY = 'design_kit'
 export interface ProjectKitSource { readonly kit: DesignKit; readonly revision: string }
@@ -95,11 +96,12 @@ async function copySource(fs: KitFsLike, source: string, target: string, checks:
   await walk(source, target, 0)
 }
 
-/** Hash the current bytes, including binary assets and empty directories. Not a release pin. */
-async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set()): Promise<string> {
+/** Walk the entire current tree. Only display refreshes can compare file versions instead of contents. */
+async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set(), display = false, signal?: AbortSignal): Promise<string> {
   const hash = createHash('sha256'), budget = { bytes: 0, nodes: 0 }
   const walk = async (path: string, rel: string): Promise<void> => {
-    const stat = await lstat(path)
+    signal?.throwIfAborted()
+    const stat = await lstat(path, { bigint: true })
     if (stat.isSymbolicLink()) throw new Error(`project Kit: symlink source is unsupported: ${rel}`)
     if (++budget.nodes > 20000 || rel.split('/').length > 32) throw new Error('project Kit: source tree exceeds limits')
     if (stat.isDirectory()) {
@@ -107,8 +109,12 @@ async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set
       for (const name of (await readdir(path)).sort()) await walk(join(path, name), rel ? `${rel}/${name}` : name)
     } else if (stat.isFile()) {
       if (skipFiles.has(rel)) return
-      budget.bytes += stat.size
+      budget.bytes += Number(stat.size)
       if (budget.bytes > 128 * 1024 * 1024) throw new Error('project Kit: source bytes exceed limits')
+      if (display && stat.ino && stat.ctimeNs) {
+        hash.update(`version\0${rel}\0${fileVersion(stat)}\0`)
+        return
+      }
       const bytes = await readFile(path)
       hash.update(`file\0${rel}\0${bytes.length}\0`).update(bytes)
     } else throw new Error(`project Kit: unsupported source resource ${rel}`)
@@ -118,16 +124,17 @@ async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set
 }
 
 /** Same copied content must fingerprint equally across projects; capture time is observation, not content. */
-async function revisionOfProject(root: string): Promise<string> {
+async function revisionOfProject(root: string, display = false, signal?: AbortSignal): Promise<string> {
   const layout = JSON.parse(await readFile(join(root, 'source.json'), 'utf8')) as SourceLayout & { baseline?: { capturedAt?: unknown } }
   if (layout.baseline) delete layout.baseline.capturedAt
   return createHash('sha256').update(`layout\0${JSON.stringify(layout)}\0`)
-    .update(`tree\0${await revisionOf(root, new Set(['source.json']))}`).digest('hex')
+    .update(`tree\0${await revisionOf(root, new Set(['source.json']), display, signal)}`).digest('hex')
 }
 
 /** Existing but invalid source is diagnosed; a library fallback never hides edits. */
-export async function loadProjectKit(projectRoot: string, previous?: ProjectKitSource): Promise<ProjectKitSource> {
-  const root = rootOf(projectRoot), revision = await revisionOfProject(root)
+export async function loadProjectKit(projectRoot: string, previous?: ProjectKitSource, signal?: AbortSignal): Promise<ProjectKitSource> {
+  const root = rootOf(projectRoot), revision = await revisionOfProject(root, false, signal)
+  signal?.throwIfAborted()
   if (previous?.revision === revision && previous.kit.sourceRoot === join(root, 'kit')) return previous
   const layout = await readLayout(root)
   const kitRoot = join(root, 'kit')
@@ -141,7 +148,7 @@ export async function loadProjectKit(projectRoot: string, previous?: ProjectKitS
     if (!source) throw new Error(`project Kit: missing mounted Bundle ${pin.name}`)
     return loadDesignBundle(contentNodeFs, { rootDir: join(root, 'bundles', identity(source.name)), sourceId: source.sourceId, current: true }, { name: source.name })
   } })
-  if (revision !== await revisionOfProject(root)) throw new Error('project Kit: source changed while loading; retry using the current files')
+  if (revision !== await revisionOfProject(root, false, signal)) throw new Error('project Kit: source changed while loading; retry using the current files')
   captureProjectKitContentHash(kit)
   return { kit, revision }
 }
@@ -165,13 +172,27 @@ export async function projectKitStatus(projectRoot: string, available?: DesignKi
     ...(availableHash !== undefined && available ? { available: { name: available.name, version: String(available.version), definitionHash: availableHash } } : {}) }
 }
 
+// Display hints live exactly as long as the parsed source. A changed inventory,
+// any non-display consumer and all writes still go through byte verification.
+const displayInventories = new WeakMap<ProjectKitSource, string>()
+
 /** Initialize once from the actual selected/retained closure; later reads use project files. */
 export async function ensureProjectKit(projectRoot: string, options: {
   readonly loadSource: () => Promise<DesignKit>
   readonly previous?: ProjectKitSource
+  readonly displayOnly?: boolean
+  readonly signal?: AbortSignal
 }): Promise<ProjectKitSource> {
   const root = rootOf(projectRoot)
-  if (await exists(root)) return loadProjectKit(projectRoot, options.previous)
+  if (await exists(root)) {
+    const { previous } = options
+    if (!options.displayOnly) return loadProjectKit(projectRoot, previous, options.signal)
+    const inventory = await revisionOfProject(root, true)
+    if (previous?.kit.sourceRoot === join(root, 'kit') && displayInventories.get(previous) === inventory) return previous
+    const current = await loadProjectKit(projectRoot, previous)
+    displayInventories.set(current, inventory)
+    return current
+  }
   if (!(await lstat(projectRoot)).isDirectory()) throw new Error('project Kit: project directory unavailable')
   const kit = await options.loadSource()
   if (!kit.sourceRoot || !kit.sourceId) throw new Error('project Kit: original complete Kit source is unavailable')

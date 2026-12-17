@@ -55,13 +55,24 @@ export async function writeDesignReviewPolicy(stateRoot: string, value: unknown,
   return policy
 }
 
+export interface DesignReviewQueueEntry<T> {
+  readonly target: T
+  readonly mergeable: boolean
+  /** Evidence reuse requires a positive automatic window at admission and dispatch. */
+  readonly reuseUnchanged: boolean
+}
+
 /** Admission only; executor owns immutable snapshots, completion and errors. */
 export class DesignReviewPublicationQueue<T extends { readonly checkpoint: string }> {
   private policy: DesignReviewPolicy
   private readonly seen = new Set<string>()
-  private pending: { target: T; mergeable: boolean }[] = []
+  private pending: DesignReviewQueueEntry<T>[] = []
   private dueAt = 0
+  private reviewAnchorAt?: number
   constructor(policy: DesignReviewPolicy = DEFAULT_DESIGN_REVIEW_POLICY) { this.policy = parseDesignReviewPolicy(policy) }
+  static allowsEvidenceReuse(policy: DesignReviewPolicy): boolean {
+    return policy.mode === 'auto' && policy.autoMergeWindowMs > 0
+  }
   configure(policy: DesignReviewPolicy): void {
     const next = parseDesignReviewPolicy(policy)
     if(next.mode==='every-publication')this.dueAt=0
@@ -78,22 +89,43 @@ export class DesignReviewPublicationQueue<T extends { readonly checkpoint: strin
       throw new Error('GRA pending publication limit exceeded; finish queued reviews before admitting more')
     }
     this.seen.add(target.checkpoint)
-    const entry = { target, mergeable: this.policy.mode === 'auto' }
+    // Later saves replace the target, not the attention backoff anchor.
+    this.reviewAnchorAt ??= now
+    const mergeable = this.policy.mode === 'auto'
+    const entry = { target, mergeable, reuseUnchanged: DesignReviewPublicationQueue.allowsEvidenceReuse(this.policy) }
     const last = this.pending.at(-1)
     if (entry.mergeable && last?.mergeable) this.pending[this.pending.length - 1] = entry
     else this.pending.push(entry)
     this.dueAt = this.policy.mode === 'auto' ? now + this.policy.autoMergeWindowMs : now
     return true
   }
-  take(now: number, immediate = false): T | undefined {
+  /** Only ordinary, coalescible work may wait for another save in the same batch. */
+  dueMergeableTarget(now: number): T | undefined {
+    const head = this.pending[0]
+    if (this.policy.mode === 'auto' && this.policy.autoMergeWindowMs > 0 && head?.mergeable && now >= this.dueAt) return head.target
+    return undefined
+  }
+  takeEntry(now: number, immediate = false): DesignReviewQueueEntry<T> | undefined {
     if (!immediate && this.pending[0]?.mergeable && now < this.dueAt) return undefined
-    return this.pending.shift()?.target
+    return this.pending.shift()
+  }
+  take(now: number, immediate = false, onTaken?: (mergeable: boolean) => void): T | undefined {
+    const entry = this.takeEntry(now, immediate)
+    if (entry) onTaken?.(entry.mergeable)
+    return entry?.target
   }
   get size(): number { return this.pending.length }
   latest(): T | undefined { return this.pending.at(-1)?.target }
   delay(now: number): number { return this.pending[0]?.mergeable ? Math.max(0, this.dueAt - now) : 0 }
-  snapshot(): unknown {
-    return { schemaVersion: 1, policy: this.policy, seen: [...this.seen], pending: this.pending, dueAt: this.dueAt }
+  get feedbackAnchorAt(): number | undefined { return this.reviewAnchorAt }
+  /** An actually completed review, including a successful empty result. */
+  reviewed(now: number): void {
+    if (!Number.isSafeInteger(now) || now < 0) throw new Error('Invalid review completion time')
+    this.reviewAnchorAt = Math.max(this.reviewAnchorAt ?? 0, now)
+  }
+  snapshot() {
+    return { schemaVersion: 1, policy: this.policy, seen: [...this.seen], pending: [...this.pending], dueAt: this.dueAt,
+      ...(this.reviewAnchorAt === undefined ? {} : { reviewAnchorAt: this.reviewAnchorAt }) }
   }
   static restore<T extends { readonly checkpoint: string }>(value: unknown, validateTarget: (value: unknown) => T): DesignReviewPublicationQueue<T> {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid persisted GRA queue')
@@ -106,14 +138,26 @@ export class DesignReviewPublicationQueue<T extends { readonly checkpoint: strin
       if (typeof checkpoint !== 'string' || !checkpoint || checkpoint.length > 256) throw new Error('Invalid GRA queue identity')
       queue.seen.add(checkpoint)
     }
+    const pendingIds = new Set<string>()
     for (const entry of data.pending) {
       if (!entry || typeof entry !== 'object' || Array.isArray(entry)
-        || typeof entry.mergeable !== 'boolean') throw new Error('Invalid GRA pending entry')
+        || typeof entry.mergeable !== 'boolean'
+        || (entry.reuseUnchanged !== undefined && typeof entry.reuseUnchanged !== 'boolean')
+        || (!entry.mergeable && entry.reuseUnchanged === true)) throw new Error('Invalid GRA pending entry')
       const target = validateTarget(entry.target)
-      if (!queue.seen.has(target.checkpoint) || queue.pending.some(entry => entry.target.checkpoint === target.checkpoint)) throw new Error('Invalid GRA pending identity')
-      queue.pending.push({target, mergeable: entry.mergeable})
+      if (!queue.seen.has(target.checkpoint) || pendingIds.has(target.checkpoint)) throw new Error('Invalid GRA pending identity')
+      pendingIds.add(target.checkpoint)
+      // Legacy entries recorded coalescing only. A changed policy cannot prove the original window.
+      queue.pending.push({ target, mergeable: entry.mergeable, reuseUnchanged: entry.reuseUnchanged === true })
     }
     queue.dueAt = data.dueAt
+    if (data.reviewAnchorAt !== undefined) {
+      if (!Number.isSafeInteger(data.reviewAnchorAt) || (data.reviewAnchorAt as number) < 0) throw new Error('Invalid GRA review anchor')
+      queue.reviewAnchorAt = data.reviewAnchorAt as number
+    } else if (queue.pending.length && data.dueAt > 0) {
+      const anchor = data.dueAt - (queue.policy.mode === 'auto' ? queue.policy.autoMergeWindowMs : 0)
+      if (anchor >= 0) queue.reviewAnchorAt = anchor
+    }
     return queue
   }
 }
@@ -126,8 +170,11 @@ export class DesignContinuousReviewClock {
   private closed = false
   private readonly tick: () => Promise<void>
   private readonly onError: (error: unknown) => void
-  constructor(tick: () => Promise<void>, onError: (error: unknown) => void) {
-    this.tick = tick
+  constructor(tick: (current: () => boolean) => Promise<void>, onError: (error: unknown) => void) {
+    this.tick = () => {
+      const generation = this.generation
+      return tick(() => !this.closed && this.generation === generation)
+    }
     this.onError = onError
   }
   configure(policy: DesignReviewPolicy): void {

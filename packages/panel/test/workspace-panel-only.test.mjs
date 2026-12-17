@@ -43,10 +43,10 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
       scrollOwner: 'panel', equalsDraft: (a, b) => JSON.stringify(a) === JSON.stringify(b),
       render: () => React.createElement('div', { 'data-testid': 'original-renderer' }, 'Original panel'),
     } : undefined }
-    const saved = [], prompts = [], cancels = []
+    const saved = [], prompts = [], captures = []
     let controls
     const runtime = { nativePanels: registry, savePanel: async (...args) => { saved.push(args); return { commit: 'fixture-save' } },
-      cancelPendingNextStepQuestion: async id => { cancels.push(id); return false }, sendPrompt: async (...args) => prompts.push(args), readGraph: async () => ({ content: '{}' }) }
+      captureSaveQuestion: async id => { captures.push(id); return undefined }, sendPrompt: async (...args) => prompts.push(args), readGraph: async () => ({ content: '{}' }) }
     const props = { projectId: 'fixture-project', projectName: 'Fixture project', projectPath: '/isolated/fixture', checkpoint: 'fixture',
       worktreeRevision: null, sessionId: 'fixture-session', dockOpen: true, access: { mode: 'writable', writable: true, kit: { name: 'fixture', version: '1.0' } }, executionAttempts: [],
       design: { example: { state: { title: 'Original' }, skillManifest: { title: { zh: '示例面板', en: 'Fixture bundle' }, presentation: { mode: 'native', renderer: 'fixture' } } } },
@@ -163,7 +163,7 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
     await React.act(async () => { controls.save(); await new Promise(resolve => setTimeout(resolve, 0)) })
     assert.equal(saved.length, 1)
     assert.deepEqual(saved[0].slice(0, 3), ['fixture-session', 'example', { title: 'Saved through original control' }])
-    assert.equal(prompts.length, 1); assert.deepEqual(cancels, ['fixture-session'])
+    assert.equal(prompts.length, 1); assert.deepEqual(captures, ['fixture-session'])
     assert.equal(controls.dirty, false, 'successful owner save acknowledges the exact wire state before the projection refresh')
     assert.equal(controls.saving, false)
     await React.act(async () => root.render(React.createElement(DesignWorkspace, { ...props, presentation: 'panel-only',
@@ -176,7 +176,7 @@ test('panel-only hides workspace chrome and delegates dirty/save/retract to the 
     assert.equal(controls.dirty, false, 'demo save accepts a local UI baseline')
     assert.equal(saved.length, 1, 'demo must never call runtime.savePanel')
     assert.equal(prompts.length, 1, 'demo must never notify the Agent')
-    assert.equal(cancels.length, 1, 'demo must not alter pending Agent work')
+    assert.equal(captures.length, 1, 'demo must not alter pending Agent work')
     await React.act(async () => root.render(React.createElement(DesignWorkspace, { ...demoProps, design: structuredClone(props.design) })))
     assert.equal(controls.dirty, false, 'polling the same source preserves demo baseline')
     await React.act(async () => editDraft('example', { title: 'Undo this' }))

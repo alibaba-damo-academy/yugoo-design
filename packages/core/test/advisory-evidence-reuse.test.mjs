@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto'
 const { register } = await import('tsx/esm/api'); register()
 const { parseAdvisoryEvidenceReadReceipt, parseAdvisoryEvidenceBatch, advisoryEvidenceReceiptFromPage,
   reuseAdvisoryEvidence } = await import('../src/advisory-evidence-reuse.ts')
-const { findAdvisoryRelatedSources, renderAdvisoryRelatedSources } = await import('../src/advisory-knowledge.ts')
+const { findAdvisoryRelatedSources, renderAdvisoryRelatedSources, renderReviewRelatedSources } = await import('../src/advisory-knowledge.ts')
 const { queryKnowledgeSnapshot, knowledgeReadResult } = await import('../src/design-knowledge-query.ts')
 
 const old = 'a'.repeat(40), current = 'b'.repeat(40), path = 'design_files/functions/functions.json'
@@ -335,6 +335,25 @@ test('related locator model input has one UTF-8 byte budget across valid query p
   t.diagnostic(JSON.stringify({queryBytes:pageBytes,planBytes:Buffer.byteLength(JSON.stringify(plan)),renderedBytes:Buffer.byteLength(rendered),sources:plan.sources.length}))
 })
 
+test('a locator can share only the exact snapshot delivered in its own review text', () => {
+  const pins = { project: 'project-1', checkpoint: current, sourceCheckpoint: old, knowledgeRevision: 'rev:1' }
+  const plan = { ...pins, generation: 'dataset:3', sources: [], coverage: { seedCount: 2, relationCount: 0, unresolvedEndpoints: 1, partial: true } }
+  const standalone = renderAdvisoryRelatedSources(plan)
+  const joined = context => renderReviewRelatedSources(plan, context)
+  for (const header of [pins, { ...pins, coverage: { status: 'not-inlined' } }]) {
+    const text = joined(JSON.stringify(header))
+    const { pinsFrom, ...rest } = JSON.parse(text.split('\n')[1])
+    assert.equal(pinsFrom, 'Stored Design KAG')
+    assert.deepEqual({ ...pins, ...rest }, plan)
+    assert.ok(Buffer.byteLength(text) < Buffer.byteLength(standalone))
+  }
+  for (const field of Object.keys(pins)) {
+    assert.equal(joined(JSON.stringify({ ...pins, [field]: 'other' })), standalone)
+    assert.equal(joined(JSON.stringify({ ...pins, [field]: undefined })), standalone)
+  }
+  for (const context of [undefined, '{', 'null']) assert.equal(joined(context), standalone)
+})
+
 test('rendering also bounds externally supplied locator plans and never truncates source pins',()=>{
   const base={project:'project-1',checkpoint:current,sourceCheckpoint:old,knowledgeRevision:'rev:1',coverage:{seedCount:1,relationCount:2,unresolvedEndpoints:0,partial:false}}
   const via=[{id:'ref',origin:'file',meaning:'reference'}]
@@ -345,6 +364,10 @@ test('rendering also bounds externally supplied locator plans and never truncate
   const projected=JSON.parse(rendered.split('\n')[1])
   assert.equal(projected.coverage.partial,true)
   assert.deepEqual(projected.sources,[short])
+  const shared = renderReviewRelatedSources({ ...base, sources: [huge, short] }, JSON.stringify(base))
+  const { pinsFrom, ...rest } = JSON.parse(shared.split('\n')[1])
+  assert.equal(pinsFrom, 'Stored Design KAG')
+  assert.deepEqual({ ...base, ...rest }, projected)
   assert.deepEqual([projected.project,projected.checkpoint,projected.sourceCheckpoint,projected.knowledgeRevision],[base.project,current,old,'rev:1'])
   assert.throws(()=>renderAdvisoryRelatedSources({...base,knowledgeRevision:'r'.repeat(33000),sources:[]}),/metadata.*budget/)
   const semantic=Array.from({length:31},(_,i)=>({path:`design_files/pages/page-${i}.json`,locators:['/'+'s'.repeat(1000)],via:[{id:'semantic-'+i,origin:'embedding',meaning:'similar'}]}))

@@ -25,9 +25,9 @@ and relevant Design evidence. It uses `write` or `edit` to maintain the complete
 rule set in its owned WorkingCopy. This lightweight skill is completed directly
 by the Producer.
 
-The Producer runs
-`design_validate({outcome:"complete"})`, repairs every completion issue, and calls
-`design_publish({action:"complete"})` to publish the reviewable proposal.
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
 
 ## Maintaining existing design
 

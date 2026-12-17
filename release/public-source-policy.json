@@ -387,6 +387,7 @@
     {"kind":"file","path":"packages/companion/src/tool-details.mjs","action":"include","reason":"Shared public native tool argument/result projection for the user-confirmed Companion tool details; excludes private reasoning and preserves native values."},
     {"kind":"file","path":"packages/companion/test/conversation-retention.test.mjs","action":"include","reason":"React identity regression for retained native tool details and drafts across bounded history shifts; synthetic records only, reuses existing Panel test DOM and React owner."},
     {"kind":"file","path":"packages/companion/test/tool-details.test.mjs","action":"include","reason":"Synthetic native tool detail regression for values, streaming and UI formatting without real Host logs or credentials."},
+    {"kind":"file","path":"packages/panel/src/page-preview-toolbar.tsx","action":"include","reason":"Shared Page preview and detail toolbar using the existing record header and navigation actions."},
     {"kind":"file","path":"packages/panel/src/navigation-reorder.tsx","action":"include","reason":"Shared same-level canonical sidebar order interaction; no Bundle-specific navigation or local preference authority."},
     {"kind":"file","path":"packages/panel/test/navigation-reorder.test.mjs","action":"include","reason":"Synthetic shared sidebar and QA navigation regression: same-level movement, opt-outs, title binding and draft retention; no private project data."},
     {
@@ -438,6 +439,8 @@
     {"kind": "file", "path": "packages/core/test/design-revisit.test.mjs", "action": "include", "reason": "Tests of project-owned revisit agreements with synthetic data."},
     {"kind": "file", "path": "packages/companion/test/project-revisit.test.mjs", "action": "include", "reason": "Isolated Companion RPC and persistence regression using temporary projects."},
     {"kind": "file", "path": "packages/core/src/worktree-file-digest.ts", "action": "include", "reason": "Explicit Node filesystem capabilities for bounded stable-file fingerprints and size-preflight reads; no virtual adapter bypass or project-total byte cap."},
+    {"kind": "file", "path": "packages/core/src/design-record-evidence.ts", "action": "include", "reason": "Bounded projection of existing Design record fields and literal source anchors for model review."},
+    {"kind": "file", "path": "packages/core/src/shared-read.ts", "action": "include", "reason": "Share concurrent immutable reads with independent cancellation. No persisted data or host credentials."},
     {"kind": "file", "path": "packages/core/src/file-read-budget.ts", "action": "include", "reason": "Bounded shared file-read concurrency and abortable finite queue; no Host, model or publication authority."},
     {"kind": "file", "path": "packages/core/test/panel-worktree-media.test.mjs", "action": "include", "reason": "Owned synthetic large-file, exact/display separation, capability and mutation regressions; no user media or installed Host claim."},
     {"kind": "file", "path": "packages/companion/src/artifact-media.mjs", "action": "include", "reason": "Service-owned version-bound media resource URLs and bounded-memory HTTP ranges with backpressure/cancellation; no raw source paths, model client or project mutation."},
@@ -11962,6 +11965,9 @@
     {"kind":"file","path":"packages/panel/src/navigation-order.ts","action":"include","reason":"Shared local display-order preference helper; stores record identities only, separate from canonical business order and design save/cancel."},
     {"kind":"file","path":"packages/panel/test/tab-order-preference.test.mjs","action":"include","reason":"Synthetic tab display preference persistence, project isolation, malformed/unavailable storage and draft independence regressions."},
     {"kind":"file","path":"packages/panel/test/canvas-initial-viewport.test.mjs","action":"include","reason":"Synthetic mounted native-canvas lifecycle regression: delayed restoration/dimensions, one-time fit, readonly/reopen, viewport independence and first drawing on an empty scene."},
-    {"kind":"file","path":"packages/skills-web-app/test/page-script-context.test.mjs","action":"include","reason":"Synthetic actual Core script-tool and standalone Page CLI context/body contract regressions; no private project, host state or model output."}
+    {"kind":"file","path":"packages/skills-web-app/test/page-script-context.test.mjs","action":"include","reason":"Synthetic actual Core script-tool and standalone Page CLI context/body contract regressions; no private project, host state or model output."},
+    {"kind":"file","path":"packages/core/src/dsh-design-progress.ts","action":"include","reason":"Native Host progress projection of actual Design execution; no model client, private runtime state or additional execution authority."},
+    {"kind":"file","path":"packages/core/test/dsh-design-progress.test.mjs","action":"include","reason":"Synthetic official SDK progress lifecycle, scope and failure regressions; no recorded project data, credentials or model output."},
+    {"kind":"file","path":"packages/core/test/dsh-design-progress-entry.test.mjs","action":"include","reason":"Synthetic real SDK and public execution-plugin first-request progress-tool presentation regressions; no model calls, recorded project data or credentials."}
   ]
 }

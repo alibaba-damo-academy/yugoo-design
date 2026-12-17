@@ -84,10 +84,22 @@ async function assertStableKnowledgeRules(f) {
   assert.match(rules, /auto combines.*publication-triggered/)
   assert.match(rules, /continuous uses the online periodic scheduler even when Design Files are unchanged/)
   assert.match(rules, /off forbids.*not explicit human rechecks or Clarity/)
-  assert.match(rules, /respect recorded suggestion dispositions/)
+  assert.match(rules, /Reuse scheduled\/running reviews.*exact phase.*design_knowledge_status/)
+  assert.match(rules, /respect recorded suggestion dispositions/i)
   assert.match(rules, /publication handles exact duplicate findings/)
   assert.match(rules, /never invoke this manual path on your own initiative/)
 }
+
+test('child sessions omit main Knowledge scheduling instructions without changing the parent', async t => {
+  const f = await activationFixture(t)
+  await f.activate()
+  await assertStableKnowledgeRules(f)
+  const child = { ...f.agent, id: 'child', session: { id: 'child', header: { origin: 'subagent' } } }
+  const assembled = await f.ctx.systemPrompt.assemble({ agent: child })
+  assert.ok(!assembled.sections.some(section => section.name === 'design:knowledge-orchestration' && section.text))
+  assert.equal(assembled.variables.design_knowledge_status ?? '', '')
+  await assertStableKnowledgeRules(f)
+})
 
 test('native activation with a missing Kit preserves the session, Panel recovery and the original lease for switching and closing', async t => {
   const f = await activationFixture(t, { missing: true })
@@ -214,7 +226,7 @@ test('restoring an already-selected project emits a process-local event for deri
   service.selectedAgentRefs = new WeakMap()
   service.workspaceChangeListeners = new Set([event => events.push(event)])
 
-  const workspace = await service.restoreWorkspace(agent)
+  const {workspace} = await service.restoreWorkspace(agent)
   assert.equal(workspace.project, project)
   assert.deepEqual(events, [{ kind: 'workspace-restored', agent }])
   assert.equal(service.activeWorkspaces.get(agent), workspace)
@@ -224,6 +236,44 @@ function deferred() {
   let resolve
   const promise = new Promise(done => { resolve = done })
   return { promise, resolve }
+}
+
+for (const kind of ['switch', 'close', 'reopen', 'refresh']) {
+  test(`cold history cannot install a superseded project snapshot after ${kind}`, async t => {
+    const {service, agent, selected, project} = await activationFixture(t)
+    const next = kind === 'switch' ? await project('other') : selected
+    const snapshot = service.projects.snapshot.bind(service.projects)
+    const entered = deferred(), release = deferred()
+    const events = []
+    service.workspaceChangeListeners.add(event => events.push(event.kind))
+    let pause = true
+    service.projects.snapshot = async (...args) => {
+      const saved = await snapshot(...args)
+      if (pause) {
+        pause = false
+        entered.resolve()
+        await release.promise
+      }
+      return saved
+    }
+    const restoring = service.refreshAdvisoryProjection(agent)
+    await entered.promise
+    const port = service.conversationPort(agent)
+    try {
+      if (kind === 'close') await port.close(selected.projectId)
+      else if (kind === 'refresh') service.invalidateProjectContent(selected.projectId)
+      else await port.select(next, await snapshot(next.projectId))
+      events.length = 0
+    } finally { release.resolve() }
+    await assert.rejects(restoring, /changed while restoring/)
+    const saved = await service.bindings.read(service.bindingKey(agent))
+    assert.equal(saved.projectId, kind === 'close' ? null : next.projectId)
+    if (kind === 'close' || kind === 'refresh') assert.equal(service.selectionForAgent(agent), undefined)
+    else assert.deepEqual(service.selectionForAgent(agent), {projectId:next.projectId, revision:saved.revision})
+    assert.deepEqual(events, [], 'the old selection must not wake reviews or publish stale feedback')
+    // An ordinary fresh read is still available after the superseded operation.
+    assert.equal((await service.currentSelection(agent))?.projectId, saved.projectId ?? undefined)
+  })
 }
 
 function existingAgentFixture({ bindingGate, acquireGate, acquireError, selected = true } = {}) {
@@ -278,6 +328,13 @@ function existingAgentFixture({ bindingGate, acquireGate, acquireError, selected
 
 test('runtime replacement restores the same live Agent and durable publication without indexing or a model turn', async () => {
   const f = existingAgentFixture()
+  const snapshot = f.service.projects.snapshot
+  const snapshots = []
+  f.service.projects.snapshot = async (...args) => {
+    const saved = await snapshot(...args)
+    snapshots.push(saved)
+    return saved
+  }
   let dispose = f.service.registerDesignKnowledgeRuntime(f.runtime)
   const pending = f.service.knowledgeRestorations.get(f.agent)
   assert.equal(f.service.restoreAgentKnowledge(f.agent), pending, 'creation and registration share one restore')
@@ -291,6 +348,7 @@ test('runtime replacement restores the same live Agent and durable publication w
   dispose = f.service.registerDesignKnowledgeRuntime(f.runtime)
   await f.service.knowledgeRestorations.get(f.agent)
   assert.equal(f.counts.acquire, 2, 'same existing Agent reacquires without agent/created')
+  assert.equal(snapshots.length, 2, 'one authoritative project snapshot per restoration, including the provider lease')
   assert.equal((await f.service.knowledgeStatusSnapshot(f.agent)).latestComplete.revision, 'rev:4')
   assert.equal(f.binding.revision, 4)
   assert.equal(f.publication.checkpoint, 'published')

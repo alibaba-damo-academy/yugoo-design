@@ -143,6 +143,89 @@ test('absent provider computes edges; cache reuse is project-local and provider 
   assert.equal(instance.read('p', graph('2')).status.state, 'disabled')
 })
 
+test('persistent vector cache follows inference batches and joins partial hits by digest', async () => {
+  const instance = index(), reads = [], writes = [], inferred = [], values = new Map()
+  const input = graph('batch')
+  const units = input.semanticUnits
+  for (const id of ['c', 'd', 'e']) units.push({ ...units[0], id, nodeId: id, file: id + '.json', text: id, digest: id })
+  const storage = {
+    readSemanticCache: async () => assert.fail('expected batch read'),
+    writeSemanticCache: async () => assert.fail('expected batch write'),
+    readSemanticCacheBatch: async keys => {
+      reads.push(keys.length)
+      return new Map([...keys].reverse().filter(key => values.has(key)).map(key => [key, values.get(key)]))
+    },
+    writeSemanticCacheBatch: async entries => {
+      writes.push(entries.size)
+      for (const [key, value] of entries) values.set(key, value)
+    },
+  }
+  instance.remoteBatch = async texts => {
+    inferred.push(texts)
+    return texts.map(text => text === 'second' ? [0, 1, 0, 0, 0, 0, 0, 0] : JSON.parse(vector))
+  }
+  try {
+    const cold = await instance.compute('p', input, storage)
+    assert.deepEqual(reads, [4, 1])
+    assert.deepEqual(writes, [4, 1])
+    assert.equal(cold.status.cache, 'persistent')
+    instance.cancelProject('p')
+    values.set([...values.keys()][2], 'corrupt')
+    const warm = await instance.compute('p', input, storage)
+    assert.deepEqual(inferred, [['first', 'second', 'c', 'd'], ['e'], ['c']])
+    assert.deepEqual(warm.edges, cold.edges)
+    assert.equal(warm.status.completed, 5)
+    assert.deepEqual(writes, [4, 1, 1])
+    instance.cancelProject('p')
+    storage.writeSemanticCacheBatch = async () => { throw new Error('storage unavailable') }
+    values.clear()
+    const fallback = await instance.compute('p', input, storage)
+    assert.equal(fallback.status.cache, 'memory')
+    assert.deepEqual(fallback.edges, cold.edges)
+  } finally { await instance.close() }
+})
+
+test('a failed batch read uses memory without a second persistent attempt', async () => {
+  const instance = index()
+  let reads = 0, retries = 0
+  const storage = {
+    async readSemanticCacheBatch() { reads++; throw new Error('cache unavailable') },
+    async readSemanticCache() { retries++ },
+    async writeSemanticCache() { retries++ },
+  }
+  instance.remoteBatch = async texts => texts.map(() => JSON.parse(vector))
+  try {
+    const result = await instance.compute('p', graph('cold'), storage)
+    assert.equal(result.status.cache, 'memory')
+    assert.equal(result.edges.length, 1)
+    assert.equal(reads, 1)
+    assert.equal(retries, 0)
+  } finally { await instance.close() }
+})
+
+test('cancellation during a cache batch prevents further inference and publication', { timeout: 5000 }, async () => {
+  const instance = index(), controller = new AbortController()
+  const entered = Promise.withResolvers(), release = Promise.withResolvers()
+  const input = graph('cancel')
+  input.semanticUnits.push(...['c', 'd', 'e'].map(id => ({ ...input.semanticUnits[0], id, nodeId: id, digest: id })))
+  let calls = 0, writes = 0
+  instance.remoteBatch = async texts => { calls++; return texts.map(() => JSON.parse(vector)) }
+  const storage = {
+    async readSemanticCacheBatch() { return new Map() },
+    async writeSemanticCacheBatch(entries) { writes++; entered.resolve(entries.size); await release.promise },
+  }
+  try {
+    const pending = instance.compute('p', input, storage, controller.signal)
+    assert.equal(await entered.promise, 4)
+    controller.abort(new Error('selection changed'))
+    await assert.rejects(pending, /selection changed/)
+    release.resolve()
+    await instance.close()
+    assert.equal(calls, 1)
+    assert.equal(writes, 1)
+  } finally { release.resolve(); await instance.close() }
+})
+
 test('persistent cache read or write failure does not prevent semantic edges', async () => {
   for (const failure of ['read', 'write']) {
     const instance = index()

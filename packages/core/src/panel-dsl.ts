@@ -377,7 +377,7 @@ export interface ComponentNode {
   }
   /** Card-board bindings are ordinary declared fields, not Kit-specific semantics. */
   board?: { label: string; description: string; group?: string; rejected?: string; badge?: string; detail_sections?: readonly string[]; detail_fields?: readonly string[]; details_title?: string; detail_presentation?: 'inline' | 'cover';
-    /** Ordered labeled body fields; replaces the single unlabeled description. */
+    /** Ordered visible text/textarea fields. Include the required description field exactly once, e.g. description: notes with body_fields: [condition, outcome, notes]. */
     body_fields?: readonly string[];
     /** Whether this board offers its optional generated mind-map overview. */
     overview?: boolean;

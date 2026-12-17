@@ -10,7 +10,7 @@ test('shared handoff is source-backed and does not create a second store or new 
   assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE))
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /recognizable user situation/)
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /no new execution authority/)
-  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /dsh-design-next-step/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /While waiting for the user's Panel edit or a user-continue action, finish the response at that handoff\. When a next-step recommendation is due, use one native ask_user_question[^\n]+dsh-design-next-step/)
 })
 
 test('ordinary progress orients the user without creating an execution or permission prerequisite', () => {
@@ -51,6 +51,7 @@ test('user-input guidance names actual controls without inventing completion or 
 test('project review stays in the Design Panel while Studio links retain their authoring purpose', () => {
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /Project design results are viewed and edited in the current Design Panel/)
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /real Host Panel control or a returned project Panel URL/)
+  assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /Claim the Panel is open only with Host confirmation/)
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /Design Studio manages reusable Kit\/Bundle definitions and Panel previews/)
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /never relabel or reuse a Studio URL for project review/)
 })
@@ -69,9 +70,11 @@ test('neutral scene questions are reachable from the real loaded method and reso
     listDir: readdir, isDirectory: async path => (await stat(path)).isDirectory(), realPath: realpath }
   const kit = await loadDesignKit(fs, new URL('../../skills-web-app/', import.meta.url).pathname, { sourceId: 'package:dsh-design-skills-web-app' })
   const method = kit.skills.find(skill => skill.name === 'smart_questions').content
-  assert.match(method, /without a story template/)
-  assert.match(method, /not a required\s+three-question interview/)
-  assert.match(method, /already in the conversation and saved answers/)
+  assert.match(method, /\(reference\/context-inquiry\.md#eliciting-a-concrete-situation-without-a-story-template\)/)
+  const inquiry = kit.resources['smart_questions/reference/context-inquiry.md']
+  assert.match(inquiry, /## Eliciting a concrete situation without a story template/)
+  assert.match(inquiry, /not a required\s+three-question interview/)
+  assert.match(inquiry, /already in the conversation and saved answers/)
   assert.match(method, /reference\/artifact-contract\.md/)
   assert.ok(kit.resources['smart_questions/reference/artifact-contract.md'])
   assert.match(kit.mindset, /reading aids, not another product\s+brief, confirmation record or required report/)

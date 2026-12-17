@@ -18,8 +18,10 @@ Major changes integrated into the candidate:
 - Fix dark canvas and edge-label presentation, persistent detail titles and navigation alignment; retain dragged tab and sidebar reading order as project-local display preferences.
 - Support optional Business Rules navigation groups while preserving rule data; fit restored whiteboard content on opening and retain subsequent manual zoom and pan.
 - Organize Business Rules and Acceptance Criteria into parent and child records, with manual top-level and child creation; each rule or criterion remains independent without implicit inheritance.
+- Keep the main conversation’s review notice stable when queued work starts to avoid invalidating cached context. Review guidance distinguishes starting files already supplied in full from related evidence that still needs checking.
+- Keep the view switch in the same place in single-page preview and detail views, and show link editing on demand.
 
-Verification progress: a fixed candidate has completed the full ten-package installation and shipped-file verification in an isolated DSH environment on macOS; the repair-target and input-diagnostic fixes above have passed focused checks. The Companion background-call fixes and current five UI fixes are integrated. Complete candidate installation checks on other hosts, subsequent native behavior checks, systematic performance and quality comparisons with the formal release, and full Agentic E2E acceptance remain unfinished. Stable token savings, a lower actual review frequency or shorter whole-workflow time have not been established.
+In focused DSH checks, the web client surfaced a cross-file omission and an external assumption that needed verification. A meaning-preserving edit produced no extra suggestions. The Windows and macOS desktop clients passed save, reopen, scoring and suggestion checks with the same test package. The main conversation did not submit scores automatically in either web test. Full end-to-end acceptance of the integrated candidate remains open. Usage and elapsed time vary by task.
 
 ## 0.3.17
 

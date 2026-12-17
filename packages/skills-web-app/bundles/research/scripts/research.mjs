@@ -110,6 +110,9 @@ function codeSpanEnd(text, start, run) {
   }
   return -1
 }
+// Regex match indices and section boundaries both count UTF-16 code units.
+const maskMarkdown = text => text.replace(/[^\n]/g, ' ')
+
 function markdownLinks(text, sourcesHeading) {
   const diagnostics = [], definitions = new Map(), headings = [], lines = text.split(/(?<=\n)/u)
   let offset = 0, fence, inComment = false, codeUntil = 0
@@ -120,11 +123,11 @@ function markdownLinks(text, sourcesHeading) {
     let masked = line
     if (fence) {
       if (new RegExp(`^ {0,3}${fence.char}{${fence.size},}\\s*$`, 'u').test(bare)) fence = undefined
-      masked = line.replace(/[^\n]/gu, ' ')
+      masked = maskMarkdown(line)
     } else {
       const opening = /^ {0,3}(`{3,}|~{3,})/u.exec(bare)
-      if (opening) { fence = { char: opening[1][0], size: opening[1].length }; masked = line.replace(/[^\n]/gu, ' ') }
-      else if (/^(?: {4}|\t)/u.test(line)) masked = line.replace(/[^\n]/gu, ' ')
+      if (opening) { fence = { char: opening[1][0], size: opening[1].length }; masked = maskMarkdown(line) }
+      else if (/^(?: {4}|\t)/u.test(line)) masked = maskMarkdown(line)
     }
     let cleaned = ''
     for (let i = 0; i < masked.length;) {
@@ -134,7 +137,7 @@ function markdownLinks(text, sourcesHeading) {
       } else if (inComment) {
         const end = masked.indexOf('-->', i)
         const stop = end < 0 ? masked.length : end + 3
-        cleaned += masked.slice(i, stop).replace(/[^\n]/gu, ' '); i = stop
+        cleaned += maskMarkdown(masked.slice(i, stop)); i = stop
         if (end >= 0) inComment = false
       } else if (masked[i] === '`') {
         const run = /^`+/u.exec(masked.slice(i))[0], end = codeSpanEnd(text, offset + i, run)
@@ -152,7 +155,7 @@ function markdownLinks(text, sourcesHeading) {
         if (definitions.has(key)) diagnostics.push(`duplicate Markdown reference definition ${JSON.stringify(key)}`)
         definitions.set(key, parsed.url)
       }
-      cleaned = cleaned.replace(/[^\n]/gu, ' ')
+      cleaned = maskMarkdown(cleaned)
     }
     kept.push(cleaned)
     const atx = /^ {0,3}(#{1,6})(?:[ \t]+|$)(.*?)(?:[ \t]+#+[ \t]*)?\r?\n?$/u.exec(cleaned)
@@ -212,7 +215,7 @@ function markdownLinks(text, sourcesHeading) {
     }
     i++
   }
-  return { body: sorted(body), sources: sorted(sources), diagnostics }
+  return { hasSourcesHeading: ranges.length > 0, body: sorted(body), sources: sorted(sources), diagnostics }
 }
 
 /** Tokenize real HTML tags/attributes; quoted '>' and raw-text contents stay inert. */
@@ -291,7 +294,7 @@ function htmlLinks(text, sourcesHeading) {
   }
   if (heading) diagnostics.push('unclosed HTML heading; Sources boundary is ambiguous')
   const ranges = sectionRanges(headings, text.length, diagnostics)
-  return { body: sorted(anchors.filter(anchor => !inRanges(anchor.start, ranges)).map(anchor => anchor.url)), sources: sorted(anchors.filter(anchor => inRanges(anchor.start, ranges)).map(anchor => anchor.url)), diagnostics }
+  return { hasSourcesHeading: ranges.length > 0, body: sorted(anchors.filter(anchor => !inRanges(anchor.start, ranges)).map(anchor => anchor.url)), sources: sorted(anchors.filter(anchor => inRanges(anchor.start, ranges)).map(anchor => anchor.url)), diagnostics }
 }
 
 function selectedRound(state) {
@@ -313,6 +316,14 @@ export function checkResearchEvidence(state, files, options = {}) {
     for (const url of used) if (!listed.includes(url)) diagnostics.push(`${label}: missing cited source ${url}`)
     for (const url of listed) if (!used.includes(url)) diagnostics.push(`${label}: unused source ${url}`)
   }
+  const checkSources = (links, label, example) => {
+    diagnostics.push(...links.diagnostics.map(message => `${label}: ${message}`))
+    if (links.body.length && !links.hasSourcesHeading) {
+      // A failed parse can hide a real heading. Repair that first.
+      if (links.diagnostics.length) return
+      diagnostics.push(`${label} Sources: missing recognized heading. Use ${example} or specify the report heading with sourcesHeading. All links counted as body: ${links.body.join(', ')}`)
+    } else compare(links.body, links.sources, `${label} Sources`)
+  }
   try {
     if (options.maxSources !== undefined && (!Number.isSafeInteger(options.maxSources) || options.maxSources < 0)) throw new Error('maxSources must be a non-negative safe integer')
     if (options.sourcesHeading !== undefined && (typeof options.sourcesHeading !== 'string' || !options.sourcesHeading.trim())) throw new Error('sourcesHeading must be non-empty text when supplied')
@@ -324,13 +335,19 @@ export function checkResearchEvidence(state, files, options = {}) {
       if (files[path].trim() === '') { input(`referenced report is empty: ${path}`); return undefined }
       return files[path]
     }
+    const reports = new Map()
     for (const [directionId, direction] of Object.entries(selected.round.directions)) {
       if (!record(direction)) { input(`direction ${directionId} must be a JSON object`); continue }
       if ([undefined, null, ''].includes(direction.findings_file)) continue
-      const text = read(direction.findings_file)
-      if (text === undefined) continue
-      const label = `direction ${directionId} (${direction.findings_file})`, links = markdownLinks(text, options.sourcesHeading)
-      diagnostics.push(...links.diagnostics.map(message => `${label}: ${message}`))
+      const path = direction.findings_file, label = `direction ${directionId} (${path})`
+      if (!reports.has(path)) {
+        const text = read(path)
+        const report = text === undefined ? undefined : markdownLinks(text, options.sourcesHeading)
+        reports.set(path, report)
+        if (report) checkSources(report, label, '## Sources')
+      }
+      const links = reports.get(path)
+      if (!links) continue
       const canonical = []
       if (direction.source_urls !== undefined && !Array.isArray(direction.source_urls)) input(`${label}: source_urls must be an array when supplied`)
       else for (const value of direction.source_urls ?? []) {
@@ -339,7 +356,6 @@ export function checkResearchEvidence(state, files, options = {}) {
       }
       const accepted = sorted(canonical)
       Object.defineProperty(counts.directions, directionId, { enumerable: true, value: { body: links.body.length, sources: links.sources.length, canonical: accepted.length } })
-      compare(links.body, links.sources, `${label} Sources`)
       compare(links.body, accepted, `${label} source_urls`)
       for (const url of links.body) findings.add(url)
       for (const url of [...links.body, ...links.sources]) all.add(url)
@@ -348,10 +364,13 @@ export function checkResearchEvidence(state, files, options = {}) {
       const text = read(selected.round.conclusion_file)
       if (text !== undefined) {
         const label = `conclusion (${selected.round.conclusion_file})`, links = htmlLinks(text, options.sourcesHeading)
-        diagnostics.push(...links.diagnostics.map(message => `${label}: ${message}`))
-        compare(links.body, links.sources, `${label} Sources`)
+        checkSources(links, label, '<h2 id="sources">Sources</h2>')
         const combined = sorted([...links.body, ...links.sources]); counts.conclusion = combined.length
-        for (const url of combined) { all.add(url); if (!findings.has(url)) diagnostics.push(`${label}: source not present in accepted findings: ${url}`) }
+        for (const url of combined) {
+          all.add(url)
+          // A partial set can establish membership but cannot establish absence.
+          if (!inputError && !findings.has(url)) diagnostics.push(`${label}: source not present in accepted findings: ${url}`)
+        }
       }
     }
     counts.findings = findings.size; counts.total = all.size
@@ -382,6 +401,14 @@ function cli(argv) {
       if (!record(context)) throw new Error('file input context must be a JSON object')
       if (context.script_io !== undefined && (!record(context.script_io) || context.script_io.input_file !== STATE || context.script_io.output_file !== null)) throw new Error(`script_io must identify ${STATE} and output_file:null; validation never writes files`)
       state = JSON.parse(raw.slice(newline + 1)); files = context.input_files; maxSources = context.maxSources; sourcesHeading = context.sourcesHeading
+      // Explicit Host inputs name the files the caller expects this check to cover.
+      // A storage map, by contrast, may also contain historical or pending files.
+      if (files !== undefined) {
+        if (!record(files)) throw new Error('input_files must be a map of report paths to text')
+        const referenced = new Set(referencePaths(state))
+        const unbound = Object.keys(files).filter(path => !referenced.has(path))
+        if (unbound.length) throw new Error(`unreferenced input_files in the current round: ${unbound.join(', ')}. The integrating executor checks the round after accepting and linking reports.`)
+      }
     } else {
       const { values } = parseArgs({ args: argv.slice(1), options: { 'design-files': { type: 'string' }, 'input-file': { type: 'string' }, 'max-sources': { type: 'string' }, 'sources-heading': { type: 'string' } } })
       if (!values['design-files'] || values['input-file'] !== STATE) throw new Error(`native file mode requires --design-files ROOT --input-file ${STATE}`)

@@ -8,6 +8,13 @@ import { bindNativeProject } from './native-project-binding.mjs'
 import { requireNativeId, nativeScope, nativeInvocationId } from './native-identity.mjs'
 import { fitReviewRequestContext, fullReviewProjection, REVIEW_REQUEST_READ_GUIDANCE } from './review-request-context.mjs'
 
+// Delivery and managed execution can be suspended after dequeue. Keep the
+// original coverage with the existing target through either recovery path.
+export function takeReviewPublication(queue) {
+  const entry = queue.takeEntry(Date.now())
+  return entry && { ...entry.target, reuseUnchanged: entry.reuseUnchanged }
+}
+
 const queues = new Map()
 const canonical = value => {
   if (value === null || typeof value !== 'object') {
@@ -223,7 +230,8 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     if(!skill || project.kit.name!==target.kitName || project.kit.version!==target.kitVersion || skill.version!==target.bundleVersion)throw new Error('Action target no longer matches pinned Kit')
     return skill
   }
-  const prepare = async ({profile, userContext='', activeWork=[], exactPublication=host==='workbuddy', manualRequestId, investigationFocus, dispatchSource}, suppliedRevision, inForeground = false) => {
+  const prepare = async ({profile, userContext='', activeWork=[], exactPublication=host==='workbuddy', manualRequestId, investigationFocus, dispatchSource}, suppliedRevision,
+    { inForeground = false, automaticContext, managedClaim = false, reuseUnchanged } = {}) => {
       if(profile!=='clarity' && !Object.hasOwn(PROFILE_IDS,profile))throw new Error('Unknown review profile')
       if(inForeground && (!manualRequestId || !Object.hasOwn(PROFILE_IDS,profile)))throw new Error('Foreground GRA requires an explicit manual request')
       const serviceManaged = managedExecution && !inForeground
@@ -235,9 +243,25 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       const policy = profile === 'clarity' ? undefined : await core.readDesignReviewPolicy(join(recordsRoot, 'reviews'), project.project.root)
       const depth = policy ? core.designReviewDepth(policy.depth) : undefined
       if(manualRequestId!==undefined && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(manualRequestId))throw new Error('Invalid manual review request ID')
+      if(automaticContext && profile!=='clarity') {
+        automaticContext.feedback ??= await automaticFeedback({policy,foregroundWaiting:automaticContext.foregroundWaiting})
+        if(automaticContext.feedback.waitForChange || automaticContext.feedback.notBefore>Date.now())return {deferred:automaticContext.feedback}
+      }
       const relationVocabulary = project.kit.relationVocabulary === undefined ? undefined : clone(project.kit.relationVocabulary)
       if ((relationVocabulary?.revision ?? 'legacy-unavailable') !== revision.relationVocabularyRevision) {
         throw new Error('Kit relation vocabulary changed during review preparation')
+      }
+      // A queue admission can rule out reuse even if today's policy permits it.
+      const allowEquivalent = policy && core.DesignReviewPublicationQueue.allowsEvidenceReuse(policy)
+        && (reuseUnchanged === undefined || reuseUnchanged === true)
+      // Managed GRA claims always target one committed snapshot, including
+      // claims resolved from the current project without a queue entry.
+      const byCheckpoint = exactPublication || (managedClaim && profile !== 'clarity')
+      const allRequests=await projectRequests()
+      if (managedClaim && !manualRequestId) {
+        const prior = latestRequest(byCheckpoint ? allRequests.filter(item => item.revision.checkpoint === revision.checkpoint) : allRequests, profile)
+        if (prior && sameReviewInvestigationFocus(prior.investigationFocus, investigationFocus)
+          && await samePublishedRevision(prior.revision, revision)) return {created:false}
       }
       // Old requests instructed reviewers to exclude active Bundles entirely.
       // Do not reuse that obsolete instruction for the new scope semantics.
@@ -246,8 +270,8 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       // Dispatch origin is provenance, not a new evidence or evaluation scope.
       const requestIdentity={...(depth ? {depth} : {}),method,profile,revision:await evidenceIdentity(revision),userContext,activeWork,...(investigationFocus?{investigationFocus}:{}),
         ...(inForeground?{executionMode:'foreground',host,threadId}:{})}
-      const requestKey=digest({...requestIdentity,...(exactPublication?{publicationCheckpoint:revision.checkpoint}:{})})
-      const allRequests=await projectRequests()
+      const keyAt = checkpoint => digest({...requestIdentity, ...(checkpoint ? {publicationCheckpoint:checkpoint} : {})})
+      const requestKey = keyAt(byCheckpoint ? revision.checkpoint : undefined)
       if(manualRequestId!==undefined) {
         const prior=latestRequest(allRequests.filter(item=>item.manualRequestId===manualRequestId),profile)
         if(prior) {
@@ -259,17 +283,16 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       }
       const managed=latestRequest(allRequests.filter(item=>item.execution?.kind==='managed'),profile)
       if(!inForeground && managed && !managedExecution && await samePublishedRevision(managed.revision,revision))throw new Error('This revision uses service-owned reviews. Reopen Companion with --background-reviews; mixed review dispatch modes are unsupported.')
-      if(!inForeground && !manualRequestId && managed && sameReviewInvestigationFocus(managed.investigationFocus,investigationFocus) && (!exactPublication || managed.revision.checkpoint===revision.checkpoint)
+      if(!inForeground && !manualRequestId && managed && sameReviewInvestigationFocus(managed.investigationFocus,investigationFocus) && (!byCheckpoint || managed.revision.checkpoint===revision.checkpoint)
         && await samePublishedRevision(managed.revision,revision))return {request:clone(managed),created:false}
       const existing=latestRequest(Object.values(state.requests),profile)
-      if(!manualRequestId && existing?.requestKey===requestKey && existing.sequence===latestRequest(allRequests,profile)?.sequence)return {request:clone(existing),created:false}
-      // Auto merges product changes, not audit-only commits. Compare the same
-      // existing request identity while retaining its original immutable pin.
-      // Explicit immediate/periodic/manual policies keep their own semantics.
-      if(!manualRequestId && exactPublication && policy?.mode==='auto' && policy.autoMergeWindowMs>0
-        && existing?.exactPublication && existing.sequence===latestRequest(allRequests,profile)?.sequence
-        && existing.requestKey===digest({...requestIdentity,publicationCheckpoint:existing.revision.checkpoint})) {
-        return {request:clone(existing),created:false}
+      if (!manualRequestId && existing && existing.sequence === latestRequest(allRequests,profile)?.sequence) {
+        // Earlier managed requests may use an unpinned digest. Both forms
+        // must match the complete current method, depth, context and evidence.
+        if (existing.requestKey === requestKey || (byCheckpoint && allowEquivalent
+          && (existing.requestKey === keyAt(existing.revision.checkpoint) || existing.requestKey === keyAt(undefined)))) {
+          return {request:clone(existing),created:false}
+        }
       }
       const reviewId=randomUUID(), sequence=Math.max(state.sequence, ...allRequests.map(item=>item.sequence), 0)+1
       state.sequence=sequence
@@ -479,6 +502,12 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
         }
       }
       request.resultDigest=resultDigest;request.outcome=outcome;request.status=outcome.status
+      if(outcome.status==='completed' && request.profile!=='clarity') {
+        request.completedAt=Date.now()
+        const queue=publicationQueueFor(state)
+        queue.reviewed(request.completedAt)
+        state.publicationQueue=queue.snapshot()
+      }
       await write(state);return clone(outcome)
   })
   const readReviewStatus = async ({ workspace, activeWork=[] }={}) => {
@@ -547,6 +576,52 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
           || !!request && !(await sameRevision(request.revision,current))
           || !!readMainInput && (!mainInput || !core.designClarityInputMatches(report,{kit:current.kit,version:current.version,...mainInput}))}
   }
+  const publicationQueueFor = state => {
+    const validateTarget=value=>{
+      if(!value || typeof value!=='object' || Array.isArray(value) || !/^[a-f0-9]{40,64}$/i.test(value.checkpoint)
+        || value.revision?.checkpoint!==value.checkpoint || typeof value.context!=='string'
+        || value.context.length>8192 || typeof value.exactPublication!=='boolean'
+        || (value.reuseUnchanged!==undefined && typeof value.reuseUnchanged!=='boolean')
+        || ['worktreeRevision','kit','version','relationVocabularyRevision'].some(key=>typeof value.revision?.[key]!=='string'||!value.revision[key]))throw new Error('Invalid pending review publication')
+      if(value.dispatchSource!==undefined && !['automatic-publication','explicit-publication','agent-initiative'].includes(value.dispatchSource))throw new Error('Invalid pending review dispatch source')
+      for(const key of ['profiles','remainingProfiles'])if(value[key]!==undefined
+        && (!Array.isArray(value[key]) || value[key].length>3 || new Set(value[key]).size!==value[key].length
+          || value[key].some(profile=>!Object.hasOwn(PROFILE_IDS,profile))))throw new Error('Invalid pending review profiles')
+      if(value.manualRequestId!==undefined&&!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(value.manualRequestId))throw new Error('Invalid pending manual request')
+      if(value.periodic!==undefined && (typeof value.periodic!=='boolean' || !value.manualRequestId))throw new Error('Invalid periodic review publication')
+      normalizeReviewInvestigationFocus(value.investigationFocus,projectId)
+      return value
+    }
+    if(state.nativeDelivery?.target)validateTarget(state.nativeDelivery.target)
+    if(state.activePublication) {
+      validateTarget(state.activePublication)
+      if(!Array.isArray(state.activePublication.remainingProfiles))throw new Error('Invalid active review publication')
+    }
+    for(const key of ['manualPublications','agentPublications'])if(state[key]!==undefined) {
+      if(!Array.isArray(state[key])||state[key].length>10000)throw new Error('Invalid pending review list')
+      state[key].forEach(validateTarget)
+    }
+    const queue=state.publicationQueue===undefined ? new core.DesignReviewPublicationQueue()
+      : core.DesignReviewPublicationQueue.restore(state.publicationQueue,validateTarget)
+    return queue
+  }
+  const automaticFeedback = async ({policy,foregroundWaiting=false,manual=false,lastReviewAt,now=Date.now()}) => {
+    const entries=await journal.list(conversation)
+    const input={entries,now,policy,foregroundWaiting,manual}
+    const initial=core.computeAdvisoryReviewFeedback(input)
+    if(manual || policy.mode==='off' || foregroundWaiting || initial.counts.pendingItems+initial.counts.deferredItems===0)return initial
+    const feedbackInput={...input,maxSuggestions:core.resolveMaxSuggestions((await getSettings()).maxSuggestions)}
+    const feedback=core.computeAdvisoryReviewFeedback(feedbackInput)
+    if(feedback.waitForChange || feedback.intervalMs===0)return feedback
+    // Successful zero-finding reviews have no advice publication to anchor.
+    // Only a live cooldown needs the stored anchor. Reads and saves never
+    // create a new one, and paused/no-work paths do not scan review registries.
+    const state=await read(), anchors=[lastReviewAt,state.publicationQueue===undefined?undefined:publicationQueueFor(state).feedbackAnchorAt,
+      ...(await projectRequests()).filter(request=>request.profile!=='clarity' && request.status==='completed')
+        .map(request=>request.completedAt)].filter(value=>Number.isFinite(value) && value>=0 && value<=now)
+    const anchor=anchors.length ? Math.max(...anchors) : undefined
+    return core.computeAdvisoryReviewFeedback({...feedbackInput,...(anchor===undefined?{}:{lastReviewAt:anchor})})
+  }
   const api = {
     mutateAssessment(operation) { return locked(operation) },
     // Existing scheduler lifecycle only; never called by status/full read RPCs.
@@ -563,22 +638,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       return {settled}
     }) },
     // Current Journal facts, not the capped presentation or a cached UI status.
-    readAutomaticFeedback({policy,foregroundWaiting=false,manual=false,now=Date.now()}) { return locked(async()=>{
-      const entries=await journal.list(conversation)
-      // No advice means no pins to revalidate or pressure to measure. Do not
-      // load the full workspace/settings merely to establish that empty fact.
-      if(!entries.length)return core.computeAdvisoryReviewFeedback({entries,now,policy,foregroundWaiting,manual})
-      const limit=core.resolveMaxSuggestions((await getSettings()).maxSuggestions)
-      const input={entries,now,policy,maxSuggestions:limit,foregroundWaiting,manual}
-      const feedback=core.computeAdvisoryReviewFeedback(input)
-      if(feedback.reason!=='backlog')return feedback
-      const current=await presentationRevision(),requests=await projectRequests()
-      const checkpoints=new Map(requests.map(request=>[`${request.input.runId}/${request.input.resultId}`,request.revision.checkpoint]))
-      const changedItemIds=await core.changedAdvisoryItems({entries,currentCheckpoint:current?.checkpoint,
-        checkpoint:entry=>checkpoints.get(String(entry.advisory.id)),
-        git:new core.GitVersioning(core.nodeDesignProjectSpawn,project.project.root)})
-      return core.computeAdvisoryReviewFeedback({...input,changedItemIds})
-    }) },
+    readAutomaticFeedback(input) { return locked(()=>automaticFeedback(input)) },
     // One consistent display snapshot under the existing project lock. Mutation
     // and scheduler APIs keep their own authoritative checks; no UI cache is
     // reused as an execution decision.
@@ -604,7 +664,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       },{},project.kit.skills,checkpoint)
       return {...revision,checkpoint,worktreeRevision:projection.evidenceRevision}
     },
-    preparePublicationReviews({revision,context='',cycleId,dispatchSource}) { return locked(async()=>{
+    preparePublicationReviews({revision,context='',cycleId,dispatchSource,reuseUnchanged}) { return locked(async()=>{
       if(dispatchSource!==undefined && dispatchSource!=='automatic-publication')throw new Error('Unsupported publication review dispatch source')
       const current=await currency()
       if(revision.kit!==current.kit || revision.version!==current.version
@@ -618,7 +678,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
           requests.push({reviewId:prior.reviewId,profile,status:prior.status,dispatch:false})
           continue
         }
-        const {request,created}=await prepare({profile,userContext:context,exactPublication:true,dispatchSource,...(cycleId?{manualRequestId:cycleId}:{})},revision)
+        const {request,created}=await prepare({profile,userContext:context,exactPublication:true,dispatchSource,...(cycleId?{manualRequestId:cycleId}:{})},revision,{reuseUnchanged})
         requests.push({reviewId:request.reviewId,profile,status:request.status,dispatch:created})
       }
       return {revision,requests,dispatchOwner:'main'}
@@ -626,31 +686,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     /** Internal reducer under the existing project-wide review lock. No HTTP mutation surface. */
     publicationQueue(operation) { return locked(async()=>{
       const state=await read()
-      const validateTarget=value=>{
-        if(!value || typeof value!=='object' || Array.isArray(value) || !/^[a-f0-9]{40,64}$/i.test(value.checkpoint)
-          || value.revision?.checkpoint!==value.checkpoint || typeof value.context!=='string'
-          || value.context.length>8192 || typeof value.exactPublication!=='boolean'
-          || ['worktreeRevision','kit','version','relationVocabularyRevision'].some(key=>typeof value.revision?.[key]!=='string'||!value.revision[key]))throw new Error('Invalid pending review publication')
-        if(value.dispatchSource!==undefined && !['automatic-publication','explicit-publication','agent-initiative'].includes(value.dispatchSource))throw new Error('Invalid pending review dispatch source')
-        for(const key of ['profiles','remainingProfiles'])if(value[key]!==undefined
-          && (!Array.isArray(value[key]) || value[key].length>3 || new Set(value[key]).size!==value[key].length
-            || value[key].some(profile=>!Object.hasOwn(PROFILE_IDS,profile))))throw new Error('Invalid pending review profiles')
-        if(value.manualRequestId!==undefined&&!/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(value.manualRequestId))throw new Error('Invalid pending manual request')
-        if(value.periodic!==undefined && (typeof value.periodic!=='boolean' || !value.manualRequestId))throw new Error('Invalid periodic review publication')
-        normalizeReviewInvestigationFocus(value.investigationFocus,projectId)
-        return value
-      }
-      if(state.nativeDelivery?.target)validateTarget(state.nativeDelivery.target)
-      if(state.activePublication) {
-        validateTarget(state.activePublication)
-        if(!Array.isArray(state.activePublication.remainingProfiles))throw new Error('Invalid active review publication')
-      }
-      for(const key of ['manualPublications','agentPublications'])if(state[key]!==undefined) {
-        if(!Array.isArray(state[key])||state[key].length>10000)throw new Error('Invalid pending review list')
-        state[key].forEach(validateTarget)
-      }
-      const queue=state.publicationQueue===undefined ? new core.DesignReviewPublicationQueue()
-        : core.DesignReviewPublicationQueue.restore(state.publicationQueue,validateTarget)
+      const queue=publicationQueueFor(state)
       const result=await operation(queue,state)
       state.publicationQueue=queue.snapshot()
       await write(state)
@@ -658,7 +694,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     }) },
     // Atomic project-wide claim precedes process launch. A completed/failed/unknown
     // attempt is not silently relaunched for the same revision and task scope.
-    claimManagedReview({profile,ownerId,userContext='',activeWork=[],revision:targetRevision,exactPublication=false,manualRequestId,investigationFocus,dispatchSource}) { return locked(async()=>{
+    claimManagedReview({profile,ownerId,userContext='',activeWork=[],revision:targetRevision,exactPublication=false,manualRequestId,investigationFocus,dispatchSource,reuseUnchanged}) { return locked(async()=>{
       if(!managedExecution)throw new Error('Managed reviews are not enabled')
       if(dispatchSource!==undefined && !['automatic-publication','explicit-publication','agent-initiative'].includes(dispatchSource))throw new Error('Invalid managed review dispatch source')
       investigationFocus=normalizeReviewInvestigationFocus(investigationFocus,projectId)
@@ -675,10 +711,9 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       if (revision.kit!==project.kit.name || revision.version!==project.kit.version
         || revision.relationVocabularyRevision!==(project.kit.relationVocabulary?.revision ?? 'legacy-unavailable')) throw new Error('Review target Kit changed')
       if(!revision.checkpoint)return null
-      const candidates=(await projectRequests()).filter(item=>item.profile===profile)
-      const prior=latestRequest(exactPublication ? candidates.filter(item=>item.revision.checkpoint===revision.checkpoint) : candidates,profile)
-      if(!manualRequestId && prior && sameReviewInvestigationFocus(prior.investigationFocus,investigationFocus) && await samePublishedRevision(prior.revision,revision))return null
-      const {request}=await prepare({profile,userContext,activeWork,exactPublication,manualRequestId,investigationFocus,dispatchSource},revision)
+      const {request}=await prepare({profile,userContext,activeWork,exactPublication,manualRequestId,investigationFocus,dispatchSource},
+        revision, {managedClaim:true, reuseUnchanged})
+      if (!request) return null
       const state=await read(), stored=state.requests[request.reviewId]
       if(!stored || stored.status!=='prepared')return null
       stored.execution={kind:'managed',ownerId,attemptId:randomUUID(),expiresAt:Date.now()+60000}
@@ -715,8 +750,9 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     prepareReview(params) { return locked(async()=> {
       // Dispatch provenance belongs to the publication-rule entry, never caller
       // text or a model-supplied prepareReview argument.
-      const {dispatchSource:_untrustedSource,...input}=params
-      return (await prepare(input)).request
+      const {dispatchSource:_untrustedSource,foregroundWaiting=false,...input}=params
+      const prepared=await prepare(input,undefined,{automaticContext:{foregroundWaiting}})
+      return prepared.request ?? {outcome:'deferred',dispatchOwner:'main',requests:[],feedback:prepared.deferred}
     }) },
     prepareManualReviews({requestId,profiles=['grounding','reflection','alignment'],userContext='',executionMode='background',investigationFocus}) { return locked(async()=>{
       investigationFocus=normalizeReviewInvestigationFocus(investigationFocus,projectId)
@@ -727,6 +763,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
         ||profiles.some(profile=>!Object.hasOwn(PROFILE_IDS,profile)))throw new Error('Invalid manual GRA profiles')
       const current=await currency()
       const revision=await api.publishedRevision(current.checkpoint),requests=[]
+      const depth=core.designReviewDepth((await core.readDesignReviewPolicy(join(recordsRoot,'reviews'),project.project.root)).depth)
       // Managed services use published evidence currency, not live-worktree
       // currency. A main-conversation review retains that same boundary.
       if(executionMode==='foreground' && managedExecution)revision.worktreeRevision=current.worktreeRevision
@@ -737,7 +774,12 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
         const latest=latestRequest(requestsForProject.filter(item=>item.manualRequestId===requestId),profile)
           ?? latestRequest(requestsForProject,profile)
         const active=latest?.status==='running' && (latest.executionMode ?? 'background')===executionMode ? latest : undefined
-        let reuseActive=active && (active.manualRequestId===requestId || sameReviewInvestigationFocus(active.investigationFocus,investigationFocus)) && await sameRevision(active.revision,revision)
+        // An explicit retry owns its existing preparation. A new ID can join
+        // only the same prepared investigation, not merely the same checkpoint.
+        let reuseActive=active && (active.manualRequestId===requestId || core.designReviewDepth(active.depth)===depth
+          && sameReviewInvestigationFocus(active.investigationFocus,investigationFocus)
+          && (active.input?.userContextSummary ?? '')===userContext && canonical(active.activeWork ?? [])==='[]')
+          && await sameRevision(active.revision,revision)
         if(reuseActive && observeReviewRun) {
           const state=await read(), local=state.requests[active.reviewId]
           if(local?.status==='running' && local.nativeRun && local.execution?.kind!=='managed') {
@@ -754,12 +796,12 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
           requests.push({reviewId:active.reviewId,profile,status:active.status,dispatch:false,created:false})
           continue
         }
-        const item=await prepare({profile,userContext,investigationFocus,manualRequestId:requestId,exactPublication:true},revision,executionMode==='foreground')
+        const item=await prepare({profile,userContext,investigationFocus,manualRequestId:requestId,exactPublication:true},revision,{inForeground:executionMode==='foreground'})
         requests.push({reviewId:item.request.reviewId,profile,status:item.request.status,dispatch:item.created,created:item.created,executionMode})
       }
       return {revision,requests,dispatchOwner:'main',executionMode,requestReadGuidance:REVIEW_REQUEST_READ_GUIDANCE}
     }) },
-    prepareReviews({profiles, userContext='', activeWork=[],investigationFocus}) { return locked(async()=>{
+    prepareReviews({profiles, userContext='', activeWork=[],investigationFocus,foregroundWaiting=false}) { return locked(async()=>{
       if(typeof userContext!=='string' || userContext.length>8192 || !Array.isArray(activeWork) || canonical(activeWork).length>16384)throw new Error('Invalid review context')
       investigationFocus=normalizeReviewInvestigationFocus(investigationFocus,projectId)
       if(investigationFocus && (typeof userContext!=='string' || !userContext.trim()))throw new Error('Current-task investigation focus requires userContext')
@@ -767,8 +809,13 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       if(automatic)profiles=Object.keys(PROFILE_IDS)
       if(!Array.isArray(profiles) || !profiles.length || profiles.length>4 || new Set(profiles).size!==profiles.length
         || profiles.some(profile=>profile!=='clarity' && !Object.hasOwn(PROFILE_IDS,profile)))throw new Error('Select one to four distinct review profiles')
-      const revision=await currency(), requests=[], work=normalizeWork(activeWork)
+      const revision=await currency(), requests=[], work=normalizeWork(activeWork),automaticContext={foregroundWaiting}
+      if(profiles.some(profile=>profile!=='clarity')) {
+        const policy=await core.readDesignReviewPolicy(join(recordsRoot,'reviews'),project.project.root)
+        automaticContext.feedback=await automaticFeedback({policy,foregroundWaiting})
+      }
       for(const profile of profiles) {
+        if(profile!=='clarity' && (automaticContext.feedback.waitForChange || automaticContext.feedback.notBefore>Date.now()))continue
         if(automatic) {
           const prior=latestRequest(Object.values((await read()).requests),profile)
           if(prior && prior.sequence===latestRequest(await projectRequests(),profile)?.sequence
@@ -778,12 +825,13 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
             continue
           }
         }
-        const {request,created}=await prepare({profile,userContext,activeWork,investigationFocus},revision)
+        const {request,created,deferred}=await prepare({profile,userContext,activeWork,investigationFocus},revision,{automaticContext})
+        if(deferred)continue
         requests.push({reviewId:request.reviewId,profile,status:request.status,created,nativeRun:request.nativeRun ?? null})
       }
       // Registry locking does not lock Design Files. Never describe this as a file snapshot.
       const revisionChanged=!(await sameRevision(revision,await currency()))
-      return {revision,revisionChanged,requests:requests.map(request=>({...request,dispatch:request.created && !revisionChanged})),requestReadGuidance:REVIEW_REQUEST_READ_GUIDANCE}
+      return {revision,revisionChanged,requests:requests.map(request=>({...request,dispatch:request.created && !revisionChanged})),...(automaticContext.feedback && (automaticContext.feedback.waitForChange || automaticContext.feedback.notBefore>Date.now()) ? {outcome:'deferred',feedback:automaticContext.feedback} : {}),requestReadGuidance:REVIEW_REQUEST_READ_GUIDANCE}
     }) },
     readReview({reviewId,view='full'}) { return locked(async()=>{
       if(view!=='full'&&view!=='status')throw new Error('Invalid review read view')

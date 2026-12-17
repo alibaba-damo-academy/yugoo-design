@@ -167,6 +167,9 @@ export async function startDesignFileWorker(request: DesignFileWorkerRequest): P
       // Do not inherit an open-ended preset tool surface. Explicit local tools
       // are registered after composition, in the child's own unpublished scope.
       applyChildComposition(ctx, request.parent, { toolFilter: { allow: [] } })
+      // As with the Producer, the assignment already binds a Kit. The
+      // main session's Kit chooser cannot operate in a file Worker.
+      ctx.systemPrompt.section({ name: 'design:mindset', order: 550, text: '' })
       await selectDshChildNativeTools(ctx)
       for (const definition of tools) ctx.tools.register(definition)
       await request.installWorkerTools(ctx, worker)

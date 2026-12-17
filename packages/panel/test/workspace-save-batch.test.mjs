@@ -6,7 +6,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { join, resolve } from 'node:path'
 import React from 'react'
 import { JSDOM } from 'jsdom'
-import { cancelPendingDesignNextStepQuestion } from '../src/client/next-step-question.ts'
+import { captureDesignSaveQuestion } from '../src/client/next-step-question.ts'
 
 const deferred = () => {
   let resolve, reject
@@ -67,7 +67,7 @@ test('mounted Workspace hands off only its fully saved, current batch', async t 
       // Native input events need ReactDOM's browser feature detection after DOM setup.
       api ??= await import(pathToFileURL(join(output, 'workspace.mjs')).href)
       const { createRoot } = await import('react-dom/client')
-      const calls = { saves: [], prompts: [], cancels: [] }
+      const calls = { saves: [], prompts: [], captures: [] }
       let controls
       const definition = {
         scrollOwner: 'panel', equalsDraft: (a, b) => JSON.stringify(a) === JSON.stringify(b),
@@ -87,9 +87,9 @@ test('mounted Workspace hands off only its fully saved, current batch', async t 
           calls.saves.push(args)
           return overrides.savePanel ? overrides.savePanel(...args) : { commit: `checkpoint-${args[1]}` }
         },
-        cancelPendingNextStepQuestion: async (...args) => {
-          calls.cancels.push(args)
-          return overrides.cancel ? overrides.cancel(...args) : false
+        captureSaveQuestion: async (...args) => {
+          calls.captures.push(args)
+          return overrides.capture ? overrides.capture(...args) : undefined
         },
         sendPrompt: async (...args) => { calls.prompts.push(args); return overrides.sendPrompt?.(...args) },
         readGraph: async () => ({ content: '{}' }),
@@ -378,7 +378,7 @@ ui:
         assert.ok(!panel.querySelector('input, textarea'), 'the shared interpreter renders readable values rather than writable inputs')
         assert.equal(fixture.controls.saveDisabled, true)
         await fixture.save()
-        assert.deepEqual(fixture.calls, { saves: [], prompts: [], cancels: [] })
+        assert.deepEqual(fixture.calls, { saves: [], prompts: [], captures: [] })
         assert.deepEqual(state.items.b, { title: 'Beta', description: 'Original Beta' })
       }, { props: { access: { mode: 'recovery', writable: false, kit: { name: 'fixture', version: '1.0' } },
         design: { alpha: { panelYaml, state, skillManifest: { title: { en: 'Records' }, presentation: { mode: 'declarative' } } } } } })
@@ -393,7 +393,7 @@ ui:
         assert.equal(fixture.calls.saves.length, 1)
         assert.equal(fixture.calls.prompts.length, 1)
         assert.deepEqual(fixture.calls.prompts[0][3], [{ eventId: fixture.calls.saves[0][4], commit: 'checkpoint-alpha' }])
-      }, { cancel: () => cancelPendingDesignNextStepQuestion({ getSnapshot() { throw new Error('Host snapshot unavailable') } }, 'session-a') })
+      }, { capture: () => captureDesignSaveQuestion({ getSnapshot() { throw new Error('Host snapshot unavailable') } }, 'session-a') })
     })
 
     await t.test('a real continuation delivery failure stays visible without resending or undoing the save', async () => {
@@ -435,7 +435,7 @@ ui:
         await eventually(() => fixture.calls.saves.length === 2, 'both sequential saves should start')
         assert.equal(fixture.container.querySelector('[data-testid="regenerate-alpha"]').disabled, true, 'saving keeps native renderer actions locked')
         assert.equal(fixture.calls.prompts.length, 0, 'a partial batch must not submit its handoff')
-        assert.equal(fixture.calls.cancels.length, 0, 'recommendation cancellation follows the complete batch')
+        assert.equal(fixture.calls.captures.length, 0, 'recommendation lookup follows the complete batch')
         await React.act(async () => { second.resolve({ commit: 'checkpoint-beta' }) })
         await eventually(() => fixture.calls.prompts.length === 1 && !fixture.controls.saving, 'the complete batch should hand off once')
         assert.equal(fixture.container.querySelector('[data-testid="regenerate-alpha"]').disabled, false, 'settling save restores native renderer actions')
@@ -456,7 +456,7 @@ ui:
           { eventId: eventIds[0], commit: 'checkpoint-alpha' },
           { eventId: eventIds[1], commit: 'checkpoint-beta' },
         ])
-        assert.deepEqual(fixture.calls.cancels, [['session-a']])
+        assert.deepEqual(fixture.calls.captures, [['session-a']])
       }, { savePanel: async (_session, skill) => skill === 'beta' ? second.promise : { commit: 'checkpoint-alpha' } })
     })
 
@@ -468,7 +468,7 @@ ui:
         await eventually(() => fixture.controls.error === 'Beta save failed' && !fixture.controls.saving, 'the actual Workspace should expose save failure')
         assert.equal(fixture.calls.saves.length, 2)
         assert.deepEqual(fixture.calls.prompts, [], 'a successful first receipt cannot become a complete batch')
-        assert.deepEqual(fixture.calls.cancels, [])
+        assert.deepEqual(fixture.calls.captures, [])
         assert.equal(fixture.controls.dirty, true, 'failed edits remain pending')
       }, { savePanel: async (_session, skill) => {
         if (skill === 'beta') throw new Error('Beta save failed')
@@ -482,7 +482,7 @@ ui:
         await fixture.edit('beta', 'Demo Beta')
         await fixture.save()
         await eventually(() => !fixture.controls.dirty && !fixture.controls.saving, 'demo should settle its local baseline')
-        assert.deepEqual(fixture.calls, { saves: [], prompts: [], cancels: [] })
+        assert.deepEqual(fixture.calls, { saves: [], prompts: [], captures: [] })
       }, { props: { demonstrationSave: true } })
     })
 
@@ -503,23 +503,23 @@ ui:
           await eventually(() => !fixture.controls.saving, 'the current Workspace should leave the old save scope')
           assert.equal(fixture.calls.saves.length, 1, 'the obsolete save cannot write the next Panel')
           assert.deepEqual(fixture.calls.prompts, [])
-          assert.deepEqual(fixture.calls.cancels, [])
+          assert.deepEqual(fixture.calls.captures, [])
         }, { savePanel: () => first.promise })
       })
     }
 
-    await t.test('a project switch during recommendation cancellation cannot submit an old receipt batch', async () => {
+    await t.test('a project switch during recommendation lookup cannot submit an old receipt batch', async () => {
       const cancellation = deferred()
       await withWorkspace(async fixture => {
         await fixture.edit('alpha', 'Edited Alpha')
         await fixture.save()
-        await eventually(() => fixture.calls.cancels.length === 1, 'cancellation should follow the completed save')
+        await eventually(() => fixture.calls.captures.length === 1, 'lookup should follow the completed save')
         assert.equal(fixture.calls.saves.length, 1)
         await fixture.render({ projectId: 'project-b', projectPath: '/isolated/b' })
-        await React.act(async () => { cancellation.resolve(false) })
+        await React.act(async () => { cancellation.resolve(undefined) })
         await eventually(() => !fixture.controls.saving, 'the new project should not stay locked')
         assert.deepEqual(fixture.calls.prompts, [])
-      }, { cancel: () => cancellation.promise })
+      }, { capture: () => cancellation.promise })
     })
 
     await t.test('provider regeneration preserves its explicit target and only attaches the saved target receipt', async () => {

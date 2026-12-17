@@ -15,7 +15,7 @@ import { SessionId, type SessionEvent, type SessionHeader } from '@deepseek-ai/d
 import { designSessionEvents } from './dsh-session-events.ts'
 import { inspectDesignHistorySession, readDesignArtifactHistory, type DesignHistorySession } from './dsh-artifact-history.ts'
 import type { DesignArtifactHistoryEntry } from './artifact-activity.ts'
-import { designClarityInputMatches } from './design-clarity-report.ts'
+import { savedClarityStatus } from './design-clarity-authority.ts'
 import { projectKitContentHash } from './project-content.ts'
 import { TypertRemoteService, Remote } from '@deepseek-ai/dsh-typert-protocol'
 import { createHash, randomUUID } from 'node:crypto'
@@ -38,7 +38,7 @@ import { saveAutoPanelDefinition } from './saved-auto-panel-store.ts'
 import { generateAutoPanel } from './auto-panel-generation.ts'
 import { dshAutoPanelGenerationPort } from './dsh-auto-panel-model.ts'
 import { AutoPanelJobs, type AutoPanelJobState } from './auto-panel-jobs.ts'
-import { AutoPanelReconcileFence } from './auto-panel-reconcile-fence.ts'
+import { AutoPanelReconcileFence, type AutoPanelOwner } from './auto-panel-reconcile-fence.ts'
 import { isDeepStrictEqual } from 'node:util'
 import type { WorktreeProjection } from './panel-worktree.ts'
 import { validatorFromSchemaYaml, parseSchemaYaml, type SchemaSpec } from './schema.ts'
@@ -46,7 +46,7 @@ import { parseValidationYaml, evaluateValidationRules } from './validation-rules
 import { panelGraphSaveRules } from './panel-graph-save-rules.ts'
 import { coerceObjectState, nodeFs, requireKitSkill } from './service-tools.ts'
 import { pendingMustEditAuthorityForSave } from './design-execution-handoff-authority.ts'
-import { deriveCurrentDesignExecutionGate } from './design-execution-derivation.ts'
+import { deriveCurrentDesignExecutionGate, latestRelevantChange } from './design-execution-derivation.ts'
 import { deriveDesignContinuation, deriveDesignMustEditHandoff, type DesignContinuationDescriptor, type DesignMustEditHandoffDescriptor } from './design-continuation.ts'
 import type { DesignJournalValue } from './design-journal-payloads.ts'
 import { projectBundleExecutionOutcome, recordedBundleFailureDiagnostics, type DesignBundleExecutionOutcomeRead } from './bundle-execution-outcome.ts'
@@ -380,7 +380,7 @@ export class DesignPanelRemote extends TypertRemoteService {
       if (change.kind !== 'selection-changed' && change.kind !== 'workspace-restored' && change.kind !== 'design-changed') return
       const sequence = ++this.autoPanelReconcileSequence
       const agentKey = String(change.agent.id)
-      const owner = this.autoPanelReconcileFence.event(agentKey, sequence, change.kind !== 'design-changed')
+      const owner = this.autoPanelReconcileFence.event(agentKey, sequence, change.kind)
       queueMicrotask(() => { void this.reconcileAutoPanels(change.agent, sequence, owner) })
     })
     ctx.effect(() => () => {
@@ -391,19 +391,21 @@ export class DesignPanelRemote extends TypertRemoteService {
   }
 
   /** Reconcile only on a real project/Design event, never as a read side effect. */
-  private async reconcileAutoPanels(agent: Agent, sequence: number, owner: string): Promise<void> {
-    const signal = AbortSignal.timeout(60_000)
+  private async reconcileAutoPanels(agent: Agent, sequence: number, owner: AutoPanelOwner): Promise<void> {
+    const signal = AbortSignal.any([owner.signal, AbortSignal.timeout(60_000)])
     try {
       const agentKey = String(agent.id)
       const currentAgent = (): boolean => this.autoPanelReconcileFence.currentAgent(agentKey, sequence)
       if (!currentAgent()) return
-      const project = await this.design.selectedProjectForAgent(agent, signal)
-      if (project === undefined || !currentAgent()) return
+      const binding = await this.design.selectedProjectBindingForAgent(agent, signal)
+      if (binding === undefined || !currentAgent()) return
+      const { project, revision } = binding
       const projectKey = String(project.projectId)
       if (!this.autoPanelReconcileFence.begin(projectKey, sequence)) return
       const workspace = await this.readWorkspace(agent, signal)
       if (!currentAgent() || !this.autoPanelReconcileFence.current(projectKey, sequence)) return
-      if (workspace.projectId !== project.projectId || workspace.access.mode !== 'writable') return
+      if (workspace.projectId !== project.projectId || workspace.projectPath !== project.root || workspace.access.mode !== 'writable') return
+      this.design.assertProjectSelection(agent, project.projectId, revision)
       const pin = workspace.access.kit
       const kit = this.design.requireKitForAgent(agent)
       if (kit.name !== pin.name || kit.version !== pin.version) return
@@ -423,20 +425,21 @@ export class DesignPanelRemote extends TypertRemoteService {
         if (cached.status !== 'needs-generation') continue
         const key = `${project.projectId}:${skill.name}`
         const target = createHash('sha256').update(JSON.stringify([context, workspace.worktreeRevision])).digest('hex')
-        this.autoPanelJobs.request(key, target, owner, async (jobSignal) => {
-          const deadline = AbortSignal.any([jobSignal, AbortSignal.timeout(60_000)])
+        this.autoPanelJobs.request(key, target, `${owner.id}:${revision}`, async (jobSignal) => {
+          const deadline = AbortSignal.any([owner.signal, jobSignal, AbortSignal.timeout(60_000)])
+          this.design.assertProjectSelection(agent, project.projectId, revision)
           const result = await generateAutoPanel({
             context,
             stateRoot: project.stateRoot,
             port: dshAutoPanelGenerationPort(agent),
             signal: deadline,
             currentContext: async () => {
-              const currentProject = await this.design.selectedProjectForAgent(agent, deadline)
               const current = await this.readWorkspace(agent, deadline)
-              if (currentProject?.projectId !== project.projectId || current.access.mode !== 'writable'
+              if (current.projectId !== project.projectId || current.projectPath !== project.root || current.access.mode !== 'writable'
                 || current.access.kit.name !== pin.name || current.access.kit.version !== pin.version) {
                 throw new Error('auto panel: project or Kit changed during generation')
               }
+              this.design.assertProjectSelection(agent, project.projectId, revision)
               const currentKit = this.design.requireKitForAgent(agent)
               const currentSkill = requireKitSkill(currentKit, skill.name)
               const currentManifest = currentSkill.metadata?.skillManifest as { presentation?: { mode?: string } } | undefined
@@ -807,10 +810,9 @@ export class DesignPanelRemote extends TypertRemoteService {
     if (projectWorkspace.checkpoint !== null) {
       experienceFiles = Object.fromEntries((await store.projectFiles().listPathsAt(projectWorkspace.checkpoint, signal))
         .filter(path => path.startsWith('scenarios/')).map(path => [path, projectWorkspace.checkpoint!]))
-      needsReassessment = authority !== undefined && (kit === undefined
-        || !(await store.sameDesignEvidenceAt(authority.assessedCheckpoint, projectWorkspace.checkpoint, signal))
-        || !designClarityInputMatches(authority.report, { kit: kit.name, version: kit.version,
-          kitContentHash: projectKitContentHash(kit) }))
+      needsReassessment = await savedClarityStatus(authority, kit && {
+        kit: kit.name, version: kit.version, kitContentHash: projectKitContentHash(kit),
+      }, store, projectWorkspace.checkpoint, signal) === 'needs_reassessment'
     }
     } catch (error) {
       signal.throwIfAborted()
@@ -1111,15 +1113,22 @@ export class DesignPanelRemote extends TypertRemoteService {
       }
       trace('handoff-settled')
       const checkpoint = result.commit ?? priorHead
-      if (settledNewChange) agent.inject(createYugooDesignMessage({
-        content: [{ type: 'text', text: buildPanelSaveNote(skill, result.diff,
-          result.diff.trim() === '' || checkpoint === undefined ? undefined : {
-            projectId: project.projectId, assessedCheckpoint: checkpoint,
-            selectionRevision: this.design.clarityInputForAgent?.(agent)?.selectionRevision,
-            kitContentHash: projectKitContentHash(kit),
-          }) }],
-        notice: `design panel saved: ${skill}`,
-      }))
+      if (settledNewChange) {
+        // An edit carries the preceding Agent publication's lifecycle, not
+        // permission to resume. Reuse the journal already read for this save.
+        const lastExecution = skillDef.execution.handoff === 'user_continue'
+          ? latestRelevantChange(journal.records, kit, skillDef, 'agent')?.data.execution
+          : undefined
+        agent.inject(createYugooDesignMessage({
+          content: [{ type: 'text', text: buildPanelSaveNote(skill, result.diff,
+            result.diff.trim() === '' || checkpoint === undefined ? undefined : {
+              projectId: project.projectId, assessedCheckpoint: checkpoint,
+              selectionRevision: this.design.clarityInputForAgent?.(agent)?.selectionRevision,
+              kitContentHash: projectKitContentHash(kit),
+            }, lastExecution?.stateStatus === 'pending' && lastExecution.handoff === 'user_continue') }],
+          notice: `design panel saved: ${skill}`,
+        }))
+      }
       if (checkpoint !== undefined) assessmentReceipt = {
         project, kit, kitContentHash: projectKitContentHash(kit), eventId, commit: checkpoint,
         ...(result.commit === undefined ? {} : { returnedCommit: result.commit }), meaningful: result.diff.trim() !== '',

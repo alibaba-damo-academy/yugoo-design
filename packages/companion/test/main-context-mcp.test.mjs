@@ -92,8 +92,11 @@ test('native review MCP advertises shared nested types and preserves valid JSON 
       { schemaVersion: 1, inconsistencies: [] },
       { schemaVersion: 1, researchNeeds: [] },
       { schemaVersion: 1, questions: [] },
-      { schemaVersion: 1, questions: [{ id: 'audience', title: 'Define the intended audience', facets: ['facts'], decision: 'Audience',
-        question: 'Which audience?', rationale: 'Different needs', impact: 'Changes scope' }],
+      { schemaVersion: 1, researchNeeds: [{ id: 'delivery', title: 'Verify retry safety', facets: ['delivery'],
+        researchQuestion: 'Does the provider deduplicate retries within the required window?',
+        whyExternalKnowledge: 'Retries may duplicate notifications.', suggestedSources: ['Delivery contract'] }] },
+      { schemaVersion: 1, questions: [{ id: 'audience', title: 'Define the intended audience', facets: ['facts'],
+        question: 'Which audience?', rationale: 'Each audience needs different navigation.' }],
       knowledgeRelations: [{ from: 'a', to: 'b', relationType: 'supports', summary: 'Saved evidence',
         evidence: [{ source: 'a.json', locator: '/fact', quote: 'A' }, { source: 'b.json', locator: '/fact', quote: 'B' }] }],
       knowledgeRetractions: [] },
@@ -109,8 +112,8 @@ test('native review MCP advertises shared nested types and preserves valid JSON 
     for (const result of [
       { schemaVersion: '1', questions: [] },
       { schemaVersion: 1, questions: { item: [] } },
-      { schemaVersion: 1, questions: [{ id: 'q', facets: { item: [] }, decision: 'Audience',
-        question: 'Which audience?', rationale: 'Different needs', impact: 'Changes scope' }] },
+      { schemaVersion: 1, questions: [{ id: 'q', title: 'Define the intended audience', facets: { item: [] },
+        question: 'Which audience?', rationale: 'Different needs' }] },
     ]) {
       const rejected = await submit(result)
       assert.equal(rejected.isError, true)

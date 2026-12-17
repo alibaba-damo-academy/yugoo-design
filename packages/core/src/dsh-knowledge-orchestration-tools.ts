@@ -76,7 +76,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
   }))
   ctx.tools.register(defineTool({
     name: 'design_request_reviews',
-    description: 'Trigger only the GRA review profiles that are due for the latest settled Design revision. Optional profiles list (grounding/reflection/alignment ids); omitted means every due profile. Returns accepted with the triggered profiles, noop when nothing is due or the same revision is already scheduled/running, or rejected with a reason. Reviews run detached against the published Git commit, never block the conversation, and publish advice through the ordinary advisory inbox; they are worth triggering when newly settled design content may carry cross-file inconsistencies, doubtful domain knowledge, or decisions only the user can clarify — not after every trivial save.',
+    description: 'Trigger only the GRA review profiles that are due for the latest settled Design revision. Omit profiles for all due reviews or copy exact profile IDs from <design-knowledge-status>. Returns accepted with the triggered profiles, noop when nothing is due or the same revision is already scheduled/running, or rejected with a reason. Reviews run detached against the published Git commit, never block the conversation, and publish advice through the ordinary advisory inbox; they are worth triggering when newly settled design content may carry cross-file inconsistencies, doubtful domain knowledge, or decisions only the user can clarify — not after every trivial save.',
     parameters: {
       profiles: { type: 'array', items: { type: 'string' } },
     },
@@ -92,7 +92,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
   }))
   ctx.tools.register(defineTool({
     name: 'design_recheck_reviews',
-    description: 'Use ONLY when the user explicitly asks to check or recheck the current Design with GRA. Unlike design_request_reviews, this can re-examine an already completed revision. Supply a fresh portable requestId for each distinct user request and reuse exactly that id for any retry of the same request. Optional profiles limit grounding/reflection/alignment; omitted means all configured profiles. A same-target active review returns a no-op without consuming this requestId or starting a duplicate. The review remains detached and never requires a current KAG snapshot.',
+    description: 'Use ONLY when the user explicitly asks to check or recheck the current Design with GRA. Unlike design_request_reviews, this can re-examine an already completed revision. Supply a fresh portable requestId for each distinct user request and reuse exactly that id for any retry of the same request. Omit profiles for all configured reviews or copy exact profile IDs from <design-knowledge-status>. A matching active scope and target skip that profile without consuming a fresh ID. The review remains detached and never requires a current KAG snapshot.',
     parameters: {
       requestId: { type: 'string', required: true },
       profiles: { type: 'array', items: { type: 'string' } },

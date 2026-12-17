@@ -4,6 +4,29 @@ const { register } = await import('tsx/esm/api')
 register()
 const { default: DesignService } = await import('../src/design-service.ts')
 
+test('design_command projects entry receipts onto the declared tool output', async () => {
+  const { registerServiceTools } = await import('../src/service-tools.ts')
+  const definitions = new Map()
+  const entry = { kind: 'success', text: 'Selected', conversationPrompt: 'Resume the selected project' }
+  const partial = { kind: 'error', text: 'Missing Kit', createdProjectId: 'saved-project' }
+  const results = [
+    { ...entry, projectEntrySelection: 'changed' },
+    { ...entry, projectEntrySelection: 'unchanged' },
+    partial,
+  ]
+  registerServiceTools({ tools: { register: tool => definitions.set(tool.name, tool) } }, {
+    executeProjectCommand: async () => results.shift(),
+  })
+  const tool = definitions.get('design_command')
+  const exec = { agent: { session: { header: {} } }, signal: new AbortController().signal }
+  for (const [action, expected] of [['new', entry], ['open', entry], ['new', partial]]) {
+    const args = { action, argument: 'Project' }
+    const result = await tool.execute(args, exec)
+    assert.deepEqual(result, expected)
+    assert.deepEqual(JSON.parse(tool.output.render(args, result)[0].text), expected)
+  }
+})
+
 test('main tool command uses shared project lifecycle without steering a user message', async () => {
   const calls = []
   const selections = []
@@ -32,7 +55,10 @@ test('main tool command uses shared project lifecycle without steering a user me
   assert.equal((await run('kit web_app')).kind, 'error', 'Kit selection still requires a selected project')
   assert.equal((await run('kit')).text, '用法: /yugoo kit <kit>')
   assert.deepEqual(selections, [])
-  assert.equal((await run('new 科研平台')).kind, 'success')
+  const created = await run('new 科研平台')
+  assert.equal(created.kind, 'success')
+  assert.equal(created.projectEntrySelection, 'changed')
+  assert.equal((await run('open 科研平台')).projectEntrySelection, 'unchanged')
   assert.deepEqual(calls, ['科研平台'])
   assert.equal(selected.projectId, 'project-1')
   const activated = await run('kit web_app')
@@ -42,14 +68,19 @@ test('main tool command uses shared project lifecycle without steering a user me
   assert.deepEqual(selections, [
     { id: 'project-1', name: 'web_app' }, { id: 'project-1', name: 'web_app' },
   ])
+  const createdWithKit = await DesignService.prototype.executeProjectCommand.call(owner, main,
+    'new 科研平台Windows', new AbortController().signal, undefined, { name: 'web_app' })
+  assert.equal(createdWithKit.kind, 'success')
+  assert.equal(createdWithKit.projectEntrySelection, 'changed', 'new with explicit Kit preserves the entry receipt')
   const spec = await run('compose_spec 科研浏览')
   assert.equal(spec.kind, 'success')
   assert.match(spec.conversationPrompt, /科研浏览/)
+  assert.equal(spec.projectEntrySelection, undefined)
   assert.equal(selected.projectId, 'project-1')
   assert.equal((await run('not-a-command')).kind, 'error')
   await assert.rejects(DesignService.prototype.executeProjectCommand.call(owner,
     { session: { header: { parentSession: 'main' } } }, 'new child', new AbortController().signal), /main Agent/)
-  assert.deepEqual(calls, ['科研平台'])
+  assert.deepEqual(calls, ['科研平台', '科研平台Windows'])
   await assert.rejects(DesignService.prototype.executeProjectCommand.call(owner,
     { session: { header: { parentSession: 'main' } } }, 'compose_spec child', new AbortController().signal), /main Agent/)
   await assert.rejects(DesignService.prototype.executeProjectCommand.call(owner,
@@ -82,7 +113,7 @@ test('project migration is the canonical command without a recover alias', async
   assert.ok(!command.parameters.properties.action.enum.includes('recover'))
   const agent = { session: { header: {} } }, signal = new AbortController().signal
   await command.execute({ action: 'migrate', argument: path }, { agent, signal })
-  assert.deepEqual(calls, [[agent, `migrate ${path}`, signal]])
+  assert.deepEqual(calls, [[agent, `migrate ${path}`, signal, undefined, undefined]])
   const result = await DesignService.prototype.executeProjectCommand.call({}, agent, `recover ${path}`, signal)
   assert.equal(result.kind, 'error', 'the native service rejects the retired command before any project access')
 })
@@ -104,6 +135,8 @@ test('DSH migration resolves the source Kit and uses the renamed registry port',
     resolveKit: value => { assert.deepEqual(value, { kit: pin.name, version: pin.version }); return kit },
     listKits: () => [kit],
     requireKnowledgeRuntime: () => ({ defaultProvider: 'test-provider' }),
+    selectionForAgent: () => undefined,
+    observeReviewBatch: DesignService.prototype.observeReviewBatch,
     advisoryRuntimeStatus: () => undefined,
     conversationPort: () => ({
       current: async () => undefined,
@@ -112,17 +145,44 @@ test('DSH migration resolves the source Kit and uses the renamed registry port',
   }
   const main = { session: { header: {} } }
   const result = await DesignService.prototype.executeProjectCommand.call(owner, main, `migrate ${sourceRoot}`, signal)
-  assert.equal(result.kind, 'success')
+  assert.equal(result.kind, 'success', result.text)
   assert.deepEqual(calls, [
     ['inspect', sourceRoot, signal],
     ['migrate', sourceRoot, { knowledge: { provider: 'test-provider' }, kit: pin }, ['bounded_records'], signal],
   ])
   assert.deepEqual(selections, [migrated])
+  assert.equal(result.projectEntrySelection, 'changed')
   assert.match(result.conversationPrompt, /bounded_records/)
   assert.match(result.conversationPrompt, /不要修改来源目录/)
   await assert.rejects(DesignService.prototype.executeProjectCommand.call(owner,
     { session: { header: { parentSession: 'main' } } }, `migrate ${sourceRoot}`, signal), /main Agent/)
   assert.equal(calls.length, 2, 'a child refusal never begins migration')
+})
+
+test('reconstruction preserves the authorized source as a business instruction', async () => {
+  const sourceRoot = '/inputs/legacy materials'
+  const result = await runDesignProjectCommand({ verb: 'reconstruct', argument: sourceRoot }, {
+    projects: {
+      inspectReconstructionSource: async () => ({ sourceRoot, suggestedProjectName: 'Legacy' }),
+      list: async () => [], create: async name => ({ projectId: 'new', name, root: '/projects/new' }),
+      snapshot: async () => ({ checkpoint: 'head' }),
+    },
+    conversation: { select: async () => ({ revision: 1 }) },
+  })
+  assert.equal(result.projectEntrySelection, 'changed')
+  assert.ok(result.conversationPrompt.includes(JSON.stringify(sourceRoot)))
+})
+
+test('a failed explicit Kit selection preserves creation without an entry receipt', async () => {
+  const result = await runDesignProjectCommand({ verb: 'new', argument: 'saved', kit: 'unavailable' }, {
+    projects: { create: async () => ({ projectId: 'created', name: 'saved', root: '/projects/saved' }),
+      snapshot: async () => ({ checkpoint: 'head' }) },
+    conversation: { select: async () => ({ revision: 1 }), changeMindset: async () => { throw Error('Kit unavailable') } },
+  })
+  assert.equal(result.kind, 'error')
+  assert.equal(result.createdProjectId, 'created')
+  assert.equal(result.projectEntrySelection, undefined)
+  assert.equal(result.conversationPrompt, undefined)
 })
 
 test('Kit commands preserve exact catalog identifiers and keep the old spelling as an alias', async () => {
@@ -149,7 +209,7 @@ test('model-facing project commands expose Kit selection and forward it unchange
   assert.ok(command.parameters.properties.action.enum.includes('mindset'))
   const agent = { session: { header: {} } }, signal = new AbortController().signal
   await command.execute({ action: 'kit', argument: 'web_app' }, { agent, signal })
-  assert.deepEqual(calls, [[agent, 'kit web_app', signal]])
+  assert.deepEqual(calls, [[agent, 'kit web_app', signal, undefined, undefined]])
 })
 
 async function nativeCommands(t, owner, existing) {
@@ -183,6 +243,133 @@ test('native /yugoo is the sole entry and preserves raw arguments and host lifec
   assert.equal(events.filter(event => event.type === 'command/done').length, 1)
   assert.equal(messages.length, 1)
   assert.equal(await ctx.commands.execute(agent, '/yugoostatus', [], signal), undefined)
+})
+
+test('native project entry steers the main agent without becoming a GRA business requirement', async t => {
+  const { recentHumanContext } = await import('../src/dsh-advisory-context.ts')
+  let selection = 'changed'
+  const {ctx, agent, messages} = await nativeCommands(t, {executeProjectCommand: async () => ({
+    kind: 'success', text: 'opened', conversationPrompt: 'Open receipt', projectEntrySelection: selection,
+  })})
+  const signal = new AbortController().signal
+  const history = [{ type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: 'Old project request'}]} }]
+  agent.session.events = history
+  await ctx.commands.execute(agent, '/yugoo open B', [], signal)
+  const receipt = messages.at(-1)
+  assert.equal(receipt.content[0].text, 'Open receipt')
+  assert.deepEqual(receipt.source, {kind: 'yugoo-design', form: 'project-entry', selection: 'changed'})
+  history.push({type: 'user/message', data: receipt})
+  assert.equal(recentHumanContext(agent), undefined)
+  const direct = text => ({type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text}]}})
+  const entry = history.at(-1)
+  assert.equal(recentHumanContext({session: {events: [{type: 'turn/start'}, direct('Keep resident permissions'), entry]}}), 'Keep resident permissions')
+  assert.equal(recentHumanContext({session: {events: [{type: 'turn/start'}, direct('Previous project brief'), {type: 'turn/end'}, entry]}}), undefined)
+  history.push({type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: 'Open receipt'}]}})
+  selection = 'unchanged'
+  await ctx.commands.execute(agent, '/yugoo open B', [], signal)
+  history.push({type: 'user/message', data: messages.at(-1)})
+  assert.equal(recentHumanContext(agent), 'Open receipt', 'even identically worded direct human input survives an idempotent open')
+})
+
+test('a native task command retains its literal input and never loans the method to the human', async t => {
+  const { recentHumanContext } = await import('../src/dsh-advisory-context.ts')
+  const { designDirectUserInputCount, designOnlyContinued } = await import('../src/dsh-session-events.ts')
+  const { renderDesignClarityUserContext } = await import('../src/design-clarity-context.ts')
+  const generated = 'Generated method and project metadata'
+  const { ctx, agent, messages } = await nativeCommands(t, { executeProjectCommand: async (_agent, input) => ({
+    kind: 'success', text: 'ok', conversationPrompt: generated,
+    ...(/^(migrate|reconstruct) /.test(input.trim()) ? { projectEntrySelection: 'changed' } : {}),
+  }) })
+  for (const command of ['migrate /旧 项目', 'reconstruct /src/Team example', 'compose_spec keep Δ', 'kit My Kit']) {
+    const task = '/yugoo ' + command
+    await ctx.commands.execute(agent, task, [], new AbortController().signal)
+    const message = messages.at(-1)
+    assert.equal(message.content[0].text, generated)
+    assert.equal(message.source.kind, 'yugoo-design')
+    const call = callId => ({ type: 'tool/call', data: { name: 'run_design_skill', callId, arguments: '{}' } })
+    const human = text => ({ type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+    const session = { events: [{ type: 'turn/start' }, human('Earlier project'), call('previous'),
+      { type: 'turn/end' }, { type: 'turn/start' }, { type: 'user/message', data: message }] }
+    assert.equal(recentHumanContext({ session }), task)
+    assert.deepEqual(JSON.parse(renderDesignClarityUserContext(session.events)).messages,
+      /^(migrate|reconstruct) /.test(command) ? [task] : ['Earlier project', task])
+    assert.equal(designDirectUserInputCount(session), 2)
+    session.events.push(human('Continue'), call('current'))
+    assert.equal(designOnlyContinued(session, 'previous', 'current'), false)
+  }
+})
+
+test('restored RC3 project receipts require a matching command, successful result and queued message id', async () => {
+  const { recentHumanContext } = await import('../src/dsh-advisory-context.ts')
+  const result = '已打开设计项目 "Tower" (tower)。root: /project'
+  const text = result + '\n\n请确认 Yugoo Design 已正确载入并已进入当前 Design Project，说明当前项目。'
+  const user = (id, value) => ({id, role:'user', source:{kind:'user'}, content:[{type:'text', text:value}]})
+  const message = (value) => ({type:'user/message', data:value})
+  const received = user('receipt-id', text)
+  const run = {type:'command/run', data:{commandId:'cmd', name:'yugoo', args:' open tower'}}
+  const splice = {type:'agent/inbox/spliced', data:{inserted:[received]}}
+  const done = {type:'command/done', data:{commandId:'cmd', kind:'success', text:result}}
+  const start = {type:'turn/start'}, end = {type:'turn/end'}
+  const read = (...events) => recentHumanContext({session:{events}})
+  assert.equal(read(run,splice,start,done,message(received)),undefined)
+  assert.equal(read(message(user('earlier','Old brief')),end,run,splice,start,done,message(received)),undefined)
+  assert.equal(read(run,splice,start,message(user('author','This turn’s brief')),done,message(received)), 'This turn’s brief')
+  assert.equal(read(run,splice,start,done,message(received),message(user('typed',text))),text)
+  for (const fragment of [
+    [splice,done], [run,done], [run,splice], [run,splice,{...done,data:{...done.data,kind:'error'}}],
+    [run,splice,{...done,data:{...done.data,commandId:'other'}}],
+    [run,splice,{...done,data:{...done.data,text:'Different project'}}],
+    [run,{...splice,data:{inserted:[user('different',text)]}},done],
+    [run,{...splice,data:{inserted:[user('receipt-id','other content')]}},done],
+    [run,{...splice,data:{inserted:[received,user('other','also typed')]}},done],
+    [{...run,data:{...run.data,args:' migrate tower'}},splice,done],
+    [{...run,data:{...run.data,commandId:'outer'}},run,splice,done],
+  ]) assert.equal(read(...fragment,message(received)),text)
+  const reopenText = '设计项目 "Tower" (tower) 已是当前选择。root: /project'
+  const reopened = user('reopen',text.replace(result,reopenText))
+  assert.equal(read(message(user('a','Keep earlier brief')),end,run,
+    {...splice,data:{inserted:[reopened]}},start,{...done,data:{...done.data,text:reopenText}},message(reopened)), 'Keep earlier brief')
+})
+
+test('legacy task entries recover the actual command and selection from correlated Host receipts', async () => {
+  const { parseDesignCommand, runDesignProjectCommand } = await import('../src/design-project-adapter.ts')
+  const { designHumanTurn, designProjectEntry } = await import('../src/dsh-session-events.ts')
+  const { recentHumanContext } = await import('../src/dsh-advisory-context.ts')
+  const project = { projectId: 'next', name: 'Next', root: '/next' }
+  const ctx = {
+    projects: {
+      inspectReconstructionSource: async sourceRoot => ({ sourceRoot, suggestedProjectName: 'Next' }),
+      migrate: async sourceRoot => ({ ...project, sourceRoot, migratedBundles: ['sample'] }),
+      list: async () => [], open: async () => project, create: async () => project,
+      snapshot: async () => ({ checkpoint: 'pin' }),
+    },
+    conversation: {
+      current: async () => project, select: async () => ({ revision: 2 }),
+      changeMindset: async () => ({ kit: 'sample', version: '1', sourceRevision: 3 }),
+    },
+  }
+  for (const command of ['migrate /old project', 'reconstruct /evidence', 'compose_spec my task', 'kit sample', 'mindset sample']) {
+    const result = await runDesignProjectCommand(parseDesignCommand(command), ctx)
+    const data = { id: 'receipt', source: { kind: 'user' }, content: [{ type: 'text', text: result.conversationPrompt }] }
+    const run = { type: 'command/run', data: { name: 'yugoo', args: ' ' + command, commandId: 'command' } }
+    const queued = { type: 'agent/inbox/spliced', data: { inserted: [data] } }
+    const done = { type: 'command/done', data: { commandId: 'command', kind: 'success', text: result.text } }
+    const start = { type: 'turn/start' }, message = { type: 'user/message', data }
+    const events = [run, queued, done, start, message]
+    const changed = command.startsWith('migrate ') || command.startsWith('reconstruct ')
+    assert.equal(designProjectEntry(events, 4), changed ? 'changed' : 'unchanged')
+    assert.deepEqual(designHumanTurn(events, 4, 5).inputs, [{ type: 'command', command }])
+    assert.equal(recentHumanContext({ session: { events } }), '/yugoo ' + command)
+    for (const unproven of [
+      [run, done, start, message],
+      [run, queued, { ...done, data: { ...done.data, kind: 'error' } }, start, message],
+      [run, queued, done, start, { type: 'user/message', data: { ...data, id: 'typed' } }],
+    ]) {
+      const turn = designHumanTurn(unproven, unproven.length - 1, unproven.length)
+      assert.equal(turn.inputs[0].type, 'direct')
+      assert.equal(turn.selectionChanged, false)
+    }
+  }
 })
 
 test('another plugin may keep /design while Yugoo Panel commands use /yugoo', async t => {

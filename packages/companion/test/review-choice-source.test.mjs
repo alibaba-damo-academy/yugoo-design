@@ -1,24 +1,18 @@
-// Source-bound integration: real journal/storage and Companion review API,
+// Built Core supplies the Git worker used by the project journal. Companion uses
 // fake project currency/notification. Does not claim installed/native execution.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { registerHooks } from 'node:module'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-const { register } = await import('tsx/esm/api'); register()
-const hooks=registerHooks({resolve(specifier,context,next){
-  if(specifier==='../../core/lib/index.js' || specifier==='../../core/lib/kit-loader.js')return next(new URL('../src/core-entry.ts',import.meta.url).href,context)
-  return next(specifier,context)
-}})
-const { createCompanionReviews }=await import('../src/reviews.mjs')
-const { createDesignMcp }=await import('../src/mcp.mjs')
-const { Client }=await import('@modelcontextprotocol/sdk/client/index.js')
-const { InMemoryTransport }=await import('@modelcontextprotocol/sdk/inMemory.js')
-const { DesignJournalStorage }=await import('../../core/src/design-journal-storage.ts')
-const { DesignAdvisoryJournal }=await import('../../core/src/design-advisory-journal.ts')
-const { officialAdvisoryProfile,OFFICIAL_ALIGNMENT_PROFILE }=await import('../../core/src/official-advisory-profiles.ts')
-hooks.deregister()
+import { createCompanionReviews } from '../src/reviews.mjs'
+import { createDesignMcp } from '../src/mcp.mjs'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import {
+  DesignJournalStorage, DesignAdvisoryJournal, DesignProjectManager, GitVersioning,
+  nodeDesignProjectSpawn, designProjectRecordsRoot, officialAdvisoryProfile, OFFICIAL_ALIGNMENT_PROFILE,
+} from '../../core/lib/index.js'
 const threadId='00000000-0000-4000-8000-000000000001'
 
 test('MCP advertises bounded read and selection tools with strict choice schema',async()=>{
@@ -42,17 +36,22 @@ async function setup({supported=false,skills=[]}={}){
   const root=await mkdtemp(join(tmpdir(),'companion-choice-'))
   let revision='initial'
   const messages=[]
-  const project={project:{metadata:{id:'project'}},kit:{name:'custom',version:'1.0',skills},
+  const opened=await new DesignProjectManager().create({root:join(root,'design'),name:'Review handoff',knowledge:{provider:'ladybug-wasm'}})
+  const projectId=opened.metadata.id
+  const project={project:opened,kit:{name:'custom',version:'1.0',skills},
+    store:new GitVersioning(nodeDesignProjectSpawn,opened.root,'design_files'),mutateAssessment:operation=>operation(),
     readWorkspace:async()=>({checkpoint:'commit',worktreeRevision:revision}),sendPrompt:async({text})=>{messages.push(text);return {accepted:true}}}
-  const journal=new DesignAdvisoryJournal(new DesignJournalStorage(join(root,'project','reviews')))
-  const advice=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project({schemaVersion:1,runId:'run',resultId:'result',pins:[{source:'design-state',revision:'initial'}],facetRefs:['facts']},
-    {schemaVersion:1,questions:[{id:'q',facets:['facts'],decision:'Audience',question:'Which audience?',rationale:'Different needs',impact:'Changes scope'}]})
-  await journal.publish(`codex:${threadId}`,advice)
+  const journal=new DesignAdvisoryJournal(new DesignJournalStorage(join(designProjectRecordsRoot(opened.root),'reviews'),{},{projectRoot:opened.root}))
+  const profile=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE)
+  const question='Who can see an unpublished draft?'
+  const advice=profile.project({schemaVersion:1,runId:'run',resultId:'result',pins:[{source:'design-state',revision:'initial'}],facetRefs:['facts']},
+    profile.parseOutput({schemaVersion:1,questions:[{id:'q',title:'Clarify draft access',facets:['facts'],question,rationale:'The choice determines who can preview a draft.'}]}))
+  await journal.publish(`project:${projectId}`,advice)
   const api=createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported})
   const accepted=await api.decideAdvisory({advisoryId:advice.id,decision:'accepted'})
   const options=await api.readReviewAction({advisoryId:advice.id})
   const request={advisoryId:advice.id,acceptanceReceiptId:accepted.acceptanceReceiptId,revision:options.revision,currency:options.currency,reason:'Current user decision requires clarification'}
-  return {api,request,options,messages,reopen:()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported}),change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
+  return {api,request,options,messages,projectId,question,reopen:()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported}),change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
 }
 test('selected Bundle reaches existing claim/settle path across restart without a second notification',async()=>{
   const f=await setup({supported:true,skills:[{name:'interview',version:'1.0',description:'Ask questions',execution:{mode:'main'},metadata:{}}]})
@@ -63,7 +62,7 @@ test('selected Bundle reaches existing claim/settle path across restart without 
     const result=await f.api.selectReviewAction({...f.request,kind:'bundle',skillName:'interview'})
     const receiptId=result.actionReceipts[0].receiptId
     const api=f.reopen()
-    const nativeBinding={mode:'main',mainThreadId:threadId,projectId:'project',skill:'interview',invocationId:'main-interview-1',finished:false}
+    const nativeBinding={mode:'main',mainThreadId:threadId,projectId:f.projectId,skill:'interview',invocationId:'main-interview-1',finished:false}
     await assert.rejects(api.claimReviewAction({receiptId:f.request.acceptanceReceiptId,nativeBinding}),/Unknown/)
     await assert.rejects(api.claimReviewAction({receiptId,nativeBinding:{...nativeBinding,projectId:'foreign'}}),/exact advisory target/)
     const claim=await api.claimReviewAction({receiptId,nativeBinding})
@@ -72,6 +71,8 @@ test('selected Bundle reaches existing claim/settle path across restart without 
     await assert.rejects(api.settleReviewAction({receiptId,state:'completed',nativeBinding:{...nativeBinding,invocationId:'foreign'}}),/its Bundle invocation/)
     assert.equal((await api.settleReviewAction({receiptId,state:'completed',nativeBinding})).state,'completed')
     const restored=await f.reopen().readReviewAction({advisoryId:f.request.advisoryId})
+    assert.equal(restored.entry.advisory.items[0].detail,f.question)
+    assert.ok(!f.messages[0].includes(f.question), 'the authoritative question is read once from the saved advisory')
     assert.equal(restored.entry.actionReceipts[0].state,'completed')
     assert.equal(restored.entry.selection.kind,'bundle')
     await api.decideAdvisory({advisoryId:f.request.advisoryId,decision:'accepted'})

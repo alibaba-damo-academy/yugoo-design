@@ -1,6 +1,7 @@
 /** Rule admission for hosts whose reviewer launch remains owned by the native Agent.
  * Delivery acceptance is NOT reviewer execution. Never blindly replay a delivery.
  */
+import { takeReviewPublication } from './reviews.mjs'
 import { randomUUID } from 'node:crypto'
 import { DesignContinuousReviewClock } from '../../core/lib/index.js'
 import { REVIEW_REQUEST_READ_GUIDANCE } from './review-request-context.mjs'
@@ -22,7 +23,7 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
   }, onError)
   function schedule(delay) {
     clearTimeout(timer)
-    timer = setTimeout(() => void drain().catch(onError), delay)
+    timer = setTimeout(() => void drain().catch(onError), Math.min(2_147_483_647,Math.max(0,delay)))
     timer.unref?.()
   }
   async function pending() {
@@ -34,8 +35,18 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
       if ((policy.mode === 'off' || policy.mode!=='continuous'&&state.nativeDelivery?.target?.cycleId)
         && state.nativeDelivery?.status === 'prepared-unavailable') state.nativeDelivery.status = 'cancelled-policy'
       const retry = state.nativeDelivery?.status === 'prepared-unavailable'
-      return { size: queue.size + (retry ? 1 : 0), delay: retry ? 0 : queue.delay(Date.now()) }
+      return { size: queue.size + (retry ? 1 : 0), delay: retry ? 0 : queue.delay(Date.now()), lastReviewAt:queue.feedbackAnchorAt, target:retry?state.nativeDelivery.target:queue.snapshot().pending[0]?.target }
     })
+  }
+  async function schedulePending() {
+    clearTimeout(timer)
+    const next=await pending()
+    if(closed || !next.size || !await canDispatch())return
+    try {
+      const feedback=await getFeedback({manual:!!next.target?.manualRequestId&&!next.target.periodic,
+        policy:await getPolicy(),lastReviewAt:next.lastReviewAt})
+      if(!feedback.waitForChange)schedule(Math.max(next.delay,(feedback.notBefore??0)-Date.now(),0))
+    }catch(error){onError(error)}
   }
   async function drain(periodicTarget) {
     if (closed || draining) return
@@ -48,10 +59,10 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
       // unknown. Never test a synchronous fallback with a real review prompt.
       if (periodicTarget && policy.mode !== 'continuous' || !await canDispatch()) return
       const queued = await reduce((queue,state)=>({ size:queue.size,
-        target:periodicTarget ?? (state.nativeDelivery?.status==='prepared-unavailable' ? state.nativeDelivery.target : undefined)
+        lastReviewAt:queue.feedbackAnchorAt,target:periodicTarget ?? (state.nativeDelivery?.status==='prepared-unavailable' ? state.nativeDelivery.target : undefined)
           ?? queue.snapshot().pending[0]?.target }))
       if (!queued.target && !queued.size) return
-      feedback = await getFeedback({manual:!!queued.target?.manualRequestId&&!queued.target.periodic,policy})
+      feedback = await getFeedback({manual:!!queued.target?.manualRequestId&&!queued.target.periodic,policy,lastReviewAt:queued.lastReviewAt})
       if (feedback.waitForChange || feedback.notBefore>Date.now()) {
         // Continuous admission has no publication FIFO. Retain its one exact,
         // unsubmitted target in the existing delivery slot, not a second queue.
@@ -63,14 +74,14 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
       const pendingDelivery = await reduce((queue, state) => {
         queue.configure(policy)
         const prior = state.nativeDelivery
-        const target = periodicTarget ?? (prior?.status === 'prepared-unavailable' ? prior.target : undefined) ?? queue.take(Date.now())
+        const target = periodicTarget ?? (prior?.status === 'prepared-unavailable' ? prior.target : undefined) ?? takeReviewPublication(queue)
         if (target) state.nativeDelivery = { checkpoint: target.checkpoint, status: 'preparing' }
         return { target, refs: prior?.status === 'prepared-unavailable' && prior.checkpoint === target?.checkpoint ? prior.requests : undefined }
       })
       const { target } = pendingDelivery
       if (!target || closed) return
       if (!(await project.refreshAccess()).writable) throw new Error('Project Kit is not writable')
-      const refs = pendingDelivery.refs ?? (await reviews.preparePublicationReviews(target)).requests.filter(item => item.dispatch)
+      const refs = pendingDelivery.refs ?? (await reviews.preparePublicationReviews({...target, reuseUnchanged:target.reuseUnchanged===true})).requests.filter(item => item.dispatch)
       if (!refs.length) return
       const latestPolicy = await getPolicy()
       if (closed || latestPolicy.mode === 'off' || (periodicTarget && latestPolicy.mode !== 'continuous')) return
@@ -127,14 +138,14 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
           return queue.publish({ checkpoint: workspace.checkpoint, revision, context: '', exactPublication: true,
             ...(policy.mode==='auto'?{dispatchSource:'automatic-publication'}:{}) }, Date.now())
         })
-        if (!closed && admitted && await canDispatch()) { const next = await pending(); schedule(next.delay) }
+        if (!closed && admitted) await schedulePending()
       })
       tail = next.catch(() => {})
       return next
     },
-    async configure() { clearTimeout(timer); const next = await pending(); if (!closed && next.size && await canDispatch()) schedule(next.delay) },
-    async resumePending() { const next = await pending(); if (!closed && next.size && await canDispatch()) schedule(next.delay) },
-    async resumeAutomatic() { const next = await pending(); if (!closed && next.size && await canDispatch()) schedule(next.delay) },
+    async configure() { await schedulePending() },
+    async resumePending() { await schedulePending() },
+    async resumeAutomatic() { await schedulePending() },
     async close() {
       closed = true; clearTimeout(timer)
       clock.close()

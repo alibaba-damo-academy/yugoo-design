@@ -27,7 +27,7 @@ import {
   type DesignProducerSkillScriptPort,
   type ProducerProjectWorkspacePort,
 } from './dsh-producer-design-tools.ts'
-import type { DshProducerDesignDelegation } from './dsh-producer-delegation.ts'
+import { assignedFileWorkerContext, type DshProducerDesignDelegation } from './dsh-producer-delegation.ts'
 import type { DesignExecutionAttemptPayload } from './types.ts'
 
 /** Inputs for one attached Producer Agent engagement. */
@@ -243,10 +243,13 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
     // closes the handoff window for an abort between publication and listener.
     if (request.signal.aborted) onAbort()
     if (!cancelled) {
-      producer.followup(createYugooDesignMessage({
-        content: [{ type: 'text', text: request.prompt }],
-      }))
-      await producer.whenIdle()
+      const assigned = await request.delegation?.startAssigned?.(producer, request.signal)
+      if (!cancelled) {
+        producer.followup(createYugooDesignMessage({
+          content: [{ type: 'text', text: request.prompt + assignedFileWorkerContext(assigned) }],
+        }))
+        await producer.whenIdle()
+      }
     }
     if (tools === undefined) throw new Error('design producer: scoped Design tools were not installed')
     let receipt = tools.finished()

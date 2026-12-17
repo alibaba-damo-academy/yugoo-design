@@ -15,9 +15,9 @@ export const PANEL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024
 
 /** Shared main-conversation contract for the user's Save and assess action. */
 export const DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE = [
-  'The user chose Save and assess next step. After a meaningful Panel save, you must assess the latest saved Design evidence against the agreed user scope and call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply.',
+  'After a meaningful Panel save, you must assess the latest saved Design evidence against the agreed user scope and call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply.',
   'Use the current server-supplied project, saved checkpoint and Kit input. If those inputs have changed, read the current Design context before reporting; do not assess a superseded checkpoint as current. Explain known evidence and gaps without inventing facts or a zero score.',
-  'Several saves delivered together need one assessment of their latest relevant state. An unchanged or replayed save does not require another score; reuse an existing assessment only when its saved Design evidence, Kit content and reasoning still apply to the current agreed scope.',
+  'A save notification and its continuation represent one save, even across turns. An unchanged or replayed save does not require another score. Even unchanged scores require a current report for changed Design evidence. Assess several saves delivered together at their latest state.',
   'A later user stop, cancellation or instruction not to assess takes priority. If the reporting capability is unavailable or reporting fails, state that limitation and preserve the saved result; a missing score does not block independently authorized Design work.',
   'No second evaluator is required. Do not start another model or Bundle, reopen a settled invocation, or rewrite saved Design Files just to assess them. Existing user-input handoffs and main-Agent permissions remain in force.',
 ].join(' ')
@@ -115,7 +115,7 @@ export interface PanelSaveClarityInput {
  * @param diff - the unified diff of the save commit.
  * @returns the `<panel_save_context>` note text.
  */
-export function buildPanelSaveNote(skill: string, diff: string, clarityInput?: PanelSaveClarityInput): string {
+export function buildPanelSaveNote(skill: string, diff: string, clarityInput?: PanelSaveClarityInput, awaitingContinuation = false): string {
   return [
     '<panel_save_context>',
     `The backend has already persisted the "${skill}" panel edits. The raw Git diff below is the authoritative change record. Do not call a write tool to apply it again.`,
@@ -124,11 +124,12 @@ export function buildPanelSaveNote(skill: string, diff: string, clarityInput?: P
     '</git_diff>',
     `This is a change diff, not the complete "${skill}" state. Reuse it and the evidence already available; read the saved JSON or a referenced artifact only when needed context is absent or the diff is insufficient.`,
     ...(clarityInput === undefined ? [] : [
-      DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE,
-      `Call report_design_clarity with evidence-based U/S/T for the saved Design state and agreed user scope. Ordinary native requests bind the identity automatically; omit input rather than copying a hash. Legacy callers without that binding use input=${JSON.stringify(clarityInput)} and evidence-based U/S/T. The Design save is already completed independently of this report.`,
-      'The current assembly supplies design_clarity_input for project, saved commit and Kit content. Use current user intent to decide whether the saved reasoning needs reassessment; conversational scope is not an identity ticket.',
-      'Several saved edits may be assessed together. Reuse a score only when its evidence and reasoning remain applicable; corrections and same-turn reassessment are allowed. Reporting failure does not undo the save or block authorized work, and old scores are not fresh evidence.',
+      'This save changed Design evidence. Call report_design_clarity for the latest saved state before replying unless already reported for that state or superseded by the user.',
+      `Native requests bind design_clarity_input automatically. Omit input. Legacy callers without binding use input=${JSON.stringify(clarityInput)} and evidence-based U/S/T.`,
     ]),
+    ...(awaitingContinuation ? [
+      'The last recorded Agent publication awaited user_continue. This edit leaves that choice open. After assessment, end at the existing action. Do not repeat it in ask_user_question or start work from this save.',
+    ] : []),
     '</panel_save_context>',
   ].join('\n')
 }

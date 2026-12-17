@@ -28,10 +28,9 @@ Read [the output contract](reference/artifact-contract.md) before authoring and
 Bundle's installed resource root, never a guessed development checkout.
 
 Use the current Host adapter's actual validate/publish or main-Bundle finish tools.
-In DSH, the executor runs `design_validate({outcome:"complete"})`,
-repairs every schema or declarative validation diagnostic in the same WorkingCopy,
-and repeats until valid. It then calls `design_publish({action:"complete"})` to publish the
-reviewable proposal.
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
 
 ## Maintaining existing design
 
