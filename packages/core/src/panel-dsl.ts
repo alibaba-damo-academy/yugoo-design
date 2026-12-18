@@ -38,10 +38,15 @@ export type ControlKind = (typeof CONTROL_KINDS)[number]
 export const ROW_COLUMN_CONTROLS = ['text', 'textarea', 'select', 'ref'] as const
 export type RowColumnControl = (typeof ROW_COLUMN_CONTROLS)[number]
 
-/** Cross-panel reference: options/columns sourced from another skill panel's section. */
+/** Cross-panel reference to another skill panel’s section. */
 export interface PanelSectionRef {
   panel_type: string
   section_id: string
+}
+
+/** Only option sources may be absent. Related records and media still require their owners. */
+export interface PanelOptionSource extends PanelSectionRef {
+  optional?: boolean
 }
 
 /**
@@ -88,7 +93,7 @@ export interface RowColumn {
   /** `ref` column: options come from sections of this panel (value = record id). */
   ref_sections?: readonly string[]
   /** `ref` column: options come from another skill panel's section. */
-  options_from_panel?: PanelSectionRef
+  options_from_panel?: PanelOptionSource
   format?: 'upper_identifier'
 }
 
@@ -239,7 +244,7 @@ export interface EditorField {
   /** Finite union of local record collections; duplicate identities are not selectable. */
   options_from_sections?: readonly string[]
   /** Options come from another skill panel's section (value = record id, label = record title). */
-  options_from_panel?: PanelSectionRef
+  options_from_panel?: PanelOptionSource
   /** Self-reference rendered as a navigable parent/child record hierarchy. */
   hierarchy?: RecordHierarchy
   /** Conditional visibility: a sibling value match, or all matches in a flat list. */
@@ -465,6 +470,8 @@ export interface ComponentNode {
     /** Optional scalar annotations adjacent to the declared source/target ports. */
     source_annotation_field?: string
     target_annotation_field?: string
+    annotation_display?: 'inline' | 'selection'
+    appearance?: 'standard' | 'wireframe'
     edge_state_field?: string
     edge_pending_values?: readonly string[]
     related?: readonly {
@@ -779,8 +786,9 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
       }
     }
     const panelRef = field.options_from_panel
-    if (panelRef !== undefined && (panelRef === null || typeof panelRef !== 'object' || typeof panelRef.panel_type !== 'string' || panelRef.panel_type === '' || typeof panelRef.section_id !== 'string' || panelRef.section_id === '')) {
-      errors.push(`field "${field.key}" options_from_panel needs non-empty panel_type and section_id`)
+    if (panelRef !== undefined && (panelRef === null || typeof panelRef !== 'object' || (panelRef.optional !== undefined && typeof panelRef.optional !== 'boolean')
+      || typeof panelRef.panel_type !== 'string' || panelRef.panel_type === '' || typeof panelRef.section_id !== 'string' || panelRef.section_id === '')) {
+      errors.push(`field "${field.key}" options_from_panel needs non-empty panel_type and section_id and a boolean optional flag if supplied`)
     }
     const visibleWhen = field.visible_when
     if (field.label_when !== undefined) {
@@ -885,8 +893,9 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
             }
           }
           const columnPanelRef = column.options_from_panel
-          if (columnPanelRef !== undefined && (columnPanelRef === null || typeof columnPanelRef !== 'object' || typeof columnPanelRef.panel_type !== 'string' || columnPanelRef.panel_type === '' || typeof columnPanelRef.section_id !== 'string' || columnPanelRef.section_id === '')) {
-            errors.push(`field "${field.key}" rows column "${column.key}" options_from_panel needs non-empty panel_type and section_id`)
+          if (columnPanelRef !== undefined && (columnPanelRef === null || typeof columnPanelRef !== 'object' || (columnPanelRef.optional !== undefined && typeof columnPanelRef.optional !== 'boolean')
+            || typeof columnPanelRef.panel_type !== 'string' || columnPanelRef.panel_type === '' || typeof columnPanelRef.section_id !== 'string' || columnPanelRef.section_id === '')) {
+            errors.push(`field "${field.key}" rows column "${column.key}" options_from_panel needs non-empty panel_type and section_id and a boolean optional flag if supplied`)
           }
           if (isStringList(column.ref_sections)) {
             for (const target of column.ref_sections) {
@@ -1919,6 +1928,13 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
         }
         for (const key of [graph.edge_kind_field, graph.edge_state_field]) {
           if (key !== undefined && !ownsField(graph.edges, key)) errors.push(`${path}: graph edge display field must belong to the edge section`)
+        }
+        if (graph.appearance !== undefined && graph.appearance !== 'standard' && graph.appearance !== 'wireframe') {
+          errors.push(`${path}: graph appearance must be standard or wireframe`)
+        }
+        if (graph.annotation_display !== undefined && ((!graph.source_annotation_field && !graph.target_annotation_field)
+          || (graph.annotation_display !== 'inline' && graph.annotation_display !== 'selection'))) {
+          errors.push(`${path}: annotation_display needs endpoint annotations and must be inline or selection`)
         }
         for (const key of [graph.source_annotation_field, graph.target_annotation_field]) {
           if (key !== undefined && !['text', 'textarea', 'number', 'select', 'radio'].includes(fieldOf(graph.edges, key)?.control ?? '')) {

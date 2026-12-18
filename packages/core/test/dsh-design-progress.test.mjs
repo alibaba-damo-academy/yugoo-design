@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, createTestSession, nativeSchemas, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
 assert.ok(Boolean(process.env.DSH_TEST_WEB_ANCHOR) !== Boolean(process.env.DSH_TEST_ASAR),
   'supply one exact official SDK graph, including its native todo package')
@@ -24,8 +24,8 @@ const separateInvariant = Object.hasOwn(
 async function fixture(t, { open = true, nativeTodo = true, ancestorTodo = false } = {}) {
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  for (const plugin of [sessions.default, prompt.default, tools.default, projections.default]) await ctx.plugin(plugin)
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  for (const plugin of [await sessionPlugin(ctx, sessions), projections.default, prompt.default, tools.default]) await ctx.plugin(plugin)
+  await installNativeTools(ctx)
   if (separateInvariant) await ctx.plugin(await import('@deepseek-ai/dsh-invariants'), { enabled: true })
   const standing = ancestorTodo ? {} : undefined
   const standingScope = standing ? scope.createScope(ctx, standing) : undefined
@@ -36,7 +36,7 @@ async function fixture(t, { open = true, nativeTodo = true, ancestorTodo = false
     await (standingScope?.ctx ?? ctx).plugin(todo, { allowParallelInProgress: false })
     if (separateInvariant) await ctx.plugin(await import('@deepseek-ai/dsh-tool-todo/invariant'))
   }
-  const session = ctx.sessions.create(sessions.SessionId(randomUUID()))
+  const session = await createTestSession(ctx, sessions.SessionId(randomUUID()))
   let wakeups = 0
   // The official todo tests use the same Agent wrapper seam. Here its Context
   // is additionally created by the public native scope API, not a tool mock.
@@ -49,7 +49,7 @@ async function fixture(t, { open = true, nativeTodo = true, ancestorTodo = false
   t.after(() => agentScope.dispose())
   const nativeWrites = () => session.snapshotEvents().filter(event => event.type === 'todo/write')
   const current = () => ctx.sessionProjections.snapshot(session, ['todos']).values.todos
-  const todoVisible = () => ctx.tools.schemas(agent).some(tool => tool.name === 'todo_write')
+  const todoVisible = () => nativeSchemas(tools, ctx.tools, agent).some(tool => tool.name === 'todo_write')
   const write = todos => session.append('todo/write', { todos })
   const user = (source = { kind: 'user' }) => session.append('user/message',
     llm.createUserMessage({ content: [{ type: 'text', text: 'New input in this conversation.' }], source }),
@@ -115,7 +115,7 @@ test('native progress updates the existing todo projection, preserves foreign wo
   f.write(foreign)
   const other = { id: sessions.SessionId(randomUUID()) }
   assert.equal(f.todoVisible(), true)
-  assert.match(f.ctx.tools.schemas(f.agent).find(tool => tool.name === 'todo_write').description, /exactly one todo/)
+  assert.match(nativeSchemas(tools, f.ctx.tools, f.agent).find(tool => tool.name === 'todo_write').description, /exactly one todo/)
   assert.equal(has(f.agent), false)
   const input = options()
   const handle = begin(f.agent, input)
@@ -127,7 +127,7 @@ test('native progress updates the existing todo projection, preserves foreign wo
   assert.deepEqual(foreign, [{ content: 'Keep the user-owned plan', status: 'pending' },
     { content: 'Watch an unrelated background task', status: 'in_progress' }])
   assert.equal(f.todoVisible(), false, 'a managed Design turn must not ask the model to maintain the same list')
-  assert.equal(f.ctx.tools.schemas(other).some(tool => tool.name === 'todo_write'), true,
+  assert.equal(nativeSchemas(tools, f.ctx.tools, other).some(tool => tool.name === 'todo_write'), true,
     'another native root keeps its ordinary Host todo capability')
   handle.settle({ kind: 'completed' })
   assert.deepEqual(f.current(), [...foreign, { content: input.content, status: 'completed' }])
@@ -373,7 +373,7 @@ test('progress failure after a successful publication fixture preserves that res
   const id = llm.ToolCallId(randomUUID()), name = 'publish_design_fixture'
   const context = { signal: new AbortController().signal, agent: f.agent }
   let publication
-  if (typeof f.ctx.tools.setExecutor === 'function') {
+  if (typeof f.ctx.tools.presentAs !== 'function') {
     const { results } = await f.ctx.tools.execute({ ...context, calls: [{ type: 'tool-call', id, name, arguments: '{}' }] })
     assert.deepEqual(results.map(entry => entry.callId), [id])
     publication = results[0].result

@@ -195,6 +195,10 @@ diagram. Never place XML inside JSON. The file path remains
 has `bpmn_file: null`; a revision clears only the affected stale reference until
 its revised file passes final validation.
 
+Both validators use the layout importer’s BPMN model. Equivalent namespace
+prefixes preserve the graph. Only sequence flows connect process steps.
+Repair import warnings such as a reference to a removed node or lane.
+
 Choose the route from the file's actual state:
 
 - **New diagram:** write one coherent structure-only XML candidate, validate

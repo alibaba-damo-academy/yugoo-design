@@ -1,3 +1,4 @@
+import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import { activeDesignWork, dshAdvisoryReviewIdentity, panelChangeContext, recentHumanContext } from './dsh-advisory-context.ts'
 /**
  * The Design System capability seam, registered as `ctx.design`.
@@ -737,7 +738,7 @@ export default class DesignService extends Service {
       // publication checks. Recognize it before the ordinary host-tool guard:
       // reopening the registry here both duplicates authorization and lets an
       // unrelated registry/Git probe delay an already-bound Bundle write.
-      if (isDesignWorkspaceTool(agent.ctx.tools.get(execution.name, agent))) return next()
+      if (isDesignWorkspaceTool(scopedDesignTool(agent, execution.name))) return next()
       const selection = this.selectionForAgent(agent)
       if (selection === undefined) return next()
       const project = await this.projects.require(selection.projectId, execution.signal)

@@ -151,6 +151,52 @@ test('header metadata hides whole overflowing rows and restores them when space 
   }
 })
 
+test('host height and the intrinsic group sizes determine the project header layout', async () => {
+  const root = mount()
+  let observer
+  globalThis.ResizeObserver = class {
+    constructor(callback) { observer = callback }
+    observe() {}
+    disconnect() {}
+  }
+  try {
+    await act(async () => root.render(React.createElement('div', { className: 'dsh-design-dock' },
+      React.createElement('div', { className: 'dsh-design-project-header', style: { padding: '4px' } },
+        React.createElement(DesignDockMeta, { clarity: view(undefined, assessment), projectName: 'Project' })))))
+    const meta = document.querySelector('[data-testid="design-dock-meta"]')
+    const scores = meta.querySelector('.dsh-clarity-dock')
+    const identity = meta.querySelector('.dsh-design-project-identity')
+    Object.assign(meta.style, { rowGap: '8px', columnGap: '12px' })
+    let height = 60, width = 500, nameWidth = 180, projectHeight = 24
+    Object.defineProperty(meta.parentElement, 'clientHeight', { get: () => height })
+    Object.defineProperty(meta, 'clientWidth', { get: () => width })
+    Object.defineProperties(identity, { offsetHeight: { get: () => projectHeight }, scrollWidth: { get: () => nameWidth } })
+    Object.defineProperties(scores, { offsetHeight: { value: 20 }, scrollWidth: { value: 400 } })
+    const check = async (inline, visible) => {
+      await act(async () => observer())
+      assert.equal(meta.hasAttribute('data-inline'), inline)
+      assert.equal(meta.firstElementChild, inline ? identity : scores)
+      assert.deepEqual([...meta.children].filter(row => !row.hasAttribute('data-overflow')), visible)
+    }
+    await check(false, [scores, identity])
+    height = 59
+    await check(true, [identity])
+    width = 592
+    await check(true, [identity, scores])
+    nameWidth = 640
+    await check(true, [scores])
+    width = 399
+    await check(true, [])
+    width = 650
+    projectHeight = 20
+    await check(false, [scores, identity])
+    assert.deepEqual([...scores.querySelectorAll('[role="progressbar"]')].map(node => node.getAttribute('aria-valuenow')), ['80', '60', '40'])
+  } finally {
+    await act(async () => root.unmount())
+    delete globalThis.ResizeObserver
+  }
+})
+
 test('activity details are keyboard accessible, escaped, viewport bounded and dismissible without a job action', async () => {
   const root = mount(), detail = '<script>diagnostic</script>' + ' Long detail.'.repeat(300)
   try {

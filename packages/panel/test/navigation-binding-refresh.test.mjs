@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 
 test('same visual projection with a new DSL binding writes only the new field', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const keys = ['window', 'document', 'HTMLElement', 'Element', 'getComputedStyle', 'ResizeObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
   const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))

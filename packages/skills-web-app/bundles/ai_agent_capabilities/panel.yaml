@@ -563,6 +563,7 @@ fields:
     options_from_panel:
       panel_type: integration_design
       section_id: integrations
+      optional: true
 ui:
   component: record_workspace
   id: ai-agent-workspace

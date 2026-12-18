@@ -3,6 +3,8 @@ import test from 'node:test'
 import { JSDOM } from 'jsdom'
 import React from 'react'
 import { createRoot } from 'react-dom/client'
+import { PanelHelp } from '../src/panel-workspace.tsx'
+import { ADVISORY_CSS } from '../src/client/styles.ts'
 import { AdvisoryReviewCard } from '../src/client/ported/design/AdvisoryReviewCard.tsx'
 import { advisoryEntries } from '../fixtures/advisory-review.mjs'
 
@@ -41,7 +43,7 @@ for (const lostResponse of [false, true]) test(`polled acceptance preserves accu
     await React.act(async () => accept().click())
     assert.ok(accept(), 'the real accepted projection cannot erase retryable UI')
     assert.equal(attempts, 1, 'no automatic retry')
-    assert.match(document.querySelector('.dsh-advisory-status').textContent, /Accepted.*Delivery unconfirmed|已接受.*通知待确认/)
+    assert.match(document.querySelector('[role=alert]').textContent, /Acceptance is saved, but delivery is unconfirmed|接受已记录，通知尚未确认送达/)
     assert.equal(document.querySelector('.dsh-panel-guidance-trigger'), null, 'saved acceptance retains delivery recovery instead of advice review')
     assert.match(accept().textContent, /Retry notification|重试通知/)
     assert.match(accept().getAttribute('aria-label'), /Retry notification|重试.*通知/)
@@ -60,7 +62,11 @@ for (const lostResponse of [false, true]) test(`polled acceptance preserves accu
 })
 
 
-test('failed receipt persistence keeps the pending decision actions', async () => {
+for (const [decision, button, expectedError] of [
+  ['accepted', 'accept', /acceptance receipt could not be saved.*remains pending|接受回执保存失败.*仍待处理/],
+  ['rejected', 'reject', /save your rejection|保存拒绝/],
+  ['deferred', 'defer', /defer this advisory|保存“稍后”/],
+]) test(`failed ${decision} persistence identifies the decision and allows manual retry`, async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://advice.test/', pretendToBeVisual: true })
   for (const key of ['window', 'document', 'HTMLElement', 'MutationObserver']) globalThis[key] = dom.window[key]
   globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
@@ -68,27 +74,43 @@ test('failed receipt persistence keeps the pending decision actions', async () =
   globalThis.ResizeObserver = class { observe() {} disconnect() {} }
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
   const root = createRoot(document.getElementById('root'))
+  const attempts = []
+  const persist = status => {
+    attempts.push(status)
+    if (attempts.length === 1) throw Error('Persistence unavailable')
+  }
+  let delivered = 0, deferred = 0
   try {
     await React.act(async () => root.render(React.createElement(AdvisoryReviewCard, {
       entries: [structuredClone(advisoryEntries[0])], readingScope: 'persistence-failure',
-      onRecordAccepted: async () => { throw Error('Persistence unavailable') },
-      onAccept: async () => assert.fail('failed persistence cannot deliver'),
-      onDismiss: async () => {}, onDeferred() {},
+      onRecordAccepted: async () => {
+        persist('accepted')
+        return { acceptanceReceiptId: 'saved', actionReceipts: [], executionStatus: 'not-applicable', notification: 'sent' }
+      },
+      onAccept: async () => { delivered++ },
+      onDismiss: async (_advisory, status) => persist(status),
+      onDeferred() { deferred++ },
     })))
-    await React.act(async () => document.querySelector('.dsh-advisory-accept').click())
-    assert.equal(document.querySelector('.dsh-advisory-status'), null, 'failed receipt persistence keeps ordinary pending actions without a duplicate label')
-    assert.match(document.querySelector('.dsh-advisory-error').textContent, /remains pending|仍待处理/)
+    const click = () => React.act(async () => document.querySelector('.dsh-advisory-' + button).click())
+    await click()
+    assert.deepEqual(attempts, [decision])
+    assert.equal(delivered + deferred, 0)
+    assert.match(document.querySelector('[role=alert]').textContent, expectedError)
     assert.match(document.querySelector('.dsh-advisory-accept').textContent, /Accept|接受/)
     assert.ok(document.querySelector('.dsh-advisory-reject'))
     assert.ok(document.querySelector('.dsh-advisory-defer'))
-    assert.match(document.body.textContent, /could not be saved|保存失败/)
+    await click()
+    assert.deepEqual(attempts, [decision, decision])
+    assert.equal(document.querySelector('[role=alert]'), null)
+    assert.equal(delivered, Number(decision === 'accepted'))
+    assert.equal(deferred, Number(decision === 'deferred'))
   } finally {
     await React.act(async () => root.unmount())
     dom.window.close()
   }
 })
 
-test('advice only labels special states, with one review status and nearby deferred facts and evidence', async () => {
+test('advice retains details and evidence across deferral with equal decision controls', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://advice.test/', pretendToBeVisual: true })
   for (const key of ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver']) globalThis[key] = dom.window[key]
   globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
@@ -105,15 +127,18 @@ test('advice only labels special states, with one review status and nearby defer
   }))
   try {
     await React.act(() => render())
-    assert.equal(document.querySelectorAll('.dsh-advisory-status').length, 1)
-    assert.match(document.querySelector('.dsh-advisory-status').textContent, /Needs review|需复核/)
-    assert.equal(document.querySelector('.dsh-advisory-revalidation, .dsh-advisory-kind, .dsh-advisory-count'), null)
-    const help = document.querySelector('.dsh-panel-guidance-trigger')
-    assert.ok(help?.getAttribute('aria-label'))
-    await React.act(() => help.focus())
-    assert.match(document.querySelector('[role=tooltip]').textContent, /current design|当前设计/)
-    await React.act(() => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    assert.equal(document.querySelector('[role=tooltip]'), null)
+    const sheet = document.createElement('style')
+    sheet.textContent = ADVISORY_CSS
+    document.head.append(sheet)
+    const actions = [...document.querySelectorAll('.dsh-advisory-actions button')]
+    assert.equal(actions.length, 3)
+    const appearance = button => {
+      const style = window.getComputedStyle(button)
+      return [style.backgroundColor, style.color, style.borderColor, style.fontWeight]
+    }
+    for (const action of actions.slice(1)) assert.deepEqual(appearance(action), appearance(actions[0]))
+    assert.equal(document.querySelector('.dsh-advisory-summary').textContent, entries[0].advisory.items[0].title)
+    assert.equal(document.querySelector('.dsh-advisory-status, .dsh-panel-guidance-trigger'), null)
     const details = document.querySelector('details')
     await React.act(() => { details.open = true; details.dispatchEvent(new window.Event('toggle')) })
     assert.equal(details.open, true)
@@ -124,14 +149,10 @@ test('advice only labels special states, with one review status and nearby defer
     assert.ok(document.querySelector('.dsh-advisory-reject'))
     await React.act(async () => document.querySelector('.dsh-advisory-defer').click())
     assert.deepEqual(dismissed, ['deferred'])
-    assert.match(document.querySelector('.dsh-advisory-status').textContent, /^(Needs review|需复核)$/)
-    await React.act(() => document.querySelector('.dsh-panel-guidance-trigger').click())
-    assert.match(document.querySelector('[role=tooltip]').textContent, /You deferred this advice|你已选择稍后处理/)
-    assert.match(document.querySelector('[role=tooltip]').textContent, /current design|当前设计/)
     assert.equal(document.querySelector('details').open, false, 'deferring retains the card and collapses details')
     entries = [{ ...entries[0], stale: false }]
     await React.act(() => render())
-    assert.match(document.querySelector('.dsh-advisory-status').textContent, /^(Deferred|稍后处理)$/)
+    assert.ok(document.querySelector('.dsh-advisory-item-references'))
     assert.equal(document.querySelector('.dsh-panel-guidance-trigger'), null)
     entries = [{ ...entries[0], status: 'pending' }]
     await React.act(() => render())
@@ -142,7 +163,7 @@ test('advice only labels special states, with one review status and nearby defer
   } finally { await React.act(() => root.unmount()); dom.window.close() }
 })
 
-test('shared advisory help is styled on a cold client before any Dock, after Dock styles and after HMR', async () => {
+test('shared Panel help is styled on a cold client before any Dock, after Dock styles and after HMR', async () => {
   const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://advice.test/', runScripts: 'outside-only', pretendToBeVisual: true })
   for (const key of ['window', 'document', 'HTMLElement', 'Element', 'MutationObserver']) globalThis[key] = dom.window[key]
   globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(dom.window)
@@ -167,9 +188,9 @@ test('shared advisory help is styled on a cold client before any Dock, after Doc
     return Object.fromEntries(['width', 'minWidth', 'height', 'padding', 'borderWidth', 'borderRadius', 'backgroundColor', 'cursor'].map(key => [key, style[key]]))
   }
   const assertSharedTrigger = () => {
-    const trigger = document.querySelector('.dsh-advisory-card .dsh-panel-guidance-trigger')
+    const trigger = document.querySelector('.dsh-panel-guidance-trigger')
     assert.ok(trigger)
-    assert.equal(trigger.closest('.dsh-design-root, .dsh-design-panel'), null, 'host advice is independent of a mounted Dock')
+    assert.equal(trigger.closest('.dsh-design-root, .dsh-design-panel'), null, 'host help is independent of a mounted Dock')
     const style = geometry(trigger)
     assert.equal(style.width, '28px')
     assert.equal(style.minWidth, '28px')
@@ -189,10 +210,7 @@ test('shared advisory help is styled on a cold client before any Dock, after Doc
   }
   try {
     materialize(); materialize()
-    await React.act(() => root.render(React.createElement(AdvisoryReviewCard, {
-      entries: [{ ...structuredClone(advisoryEntries[0]), stale: true }], readingScope: 'cold-help-styles',
-      onAccept: async () => assert.fail('help cannot accept'), onDismiss: async () => assert.fail('help cannot dismiss'), onDeferred() {},
-    })))
+    await React.act(() => root.render(React.createElement(PanelHelp, { label: 'Help' }, 'Current guidance')))
     const cold = assertSharedTrigger()
     const tagCount = document.querySelectorAll('style[data-plugin="dsh-design-panel"]').length
     assert.equal(tagCount, modules.length, 'initial materialization deduplicates each shared sheet')

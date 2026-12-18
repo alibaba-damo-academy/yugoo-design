@@ -5,7 +5,7 @@ import { randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
 assert.ok(Boolean(process.env.DSH_TEST_WEB_ANCHOR) !== Boolean(process.env.DSH_TEST_ASAR), 'supply one exact official SDK graph')
 const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR })
@@ -26,7 +26,7 @@ for (const ptc of [false, true]) for (const refreshBack of [false, true]) test(`
   const root = await mkdtemp(join(tmpdir(), 'clarity-request-sdk-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context(); t.after(() => ctx.fiber.dispose())
-  for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default], [tools.default],
+  for (const [plugin, config] of [[llm.default], [await sessionPlugin(ctx, sessions)], [prompt.default], [tools.default],
     [projections.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
   if (ptc) {
     const [fs, directory] = await Promise.all(['dsh-fs-local', 'dsh-working-directory'].map(name => import('@deepseek-ai/' + name)))
@@ -38,12 +38,12 @@ for (const ptc of [false, true]) for (const refreshBack of [false, true]) test(`
       language = 'typescript'
       constructor(ctx) { super(ctx, 'ptcRuntime') }
       resolve(spec) { return { ...spec, timeoutMs: null } }
-      async run(spec) { return { logs: [], result: await spec.bindings[0].functions.inspect_pin({}) } }
+      async run(spec) { return { logs: [], output: [], result: await spec.bindings[0].functions.inspect_pin({}) } }
       async release() {}
     }
     await ctx.plugin(ScriptedProgramRuntime)
-    await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-ptc'))
-  } else if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+    await ctx.plugin(await import(typeof ctx.tools.setRoot === 'function' ? '@deepseek-ai/dsh-tool-registry-ptc' : '@deepseek-ai/dsh-tool-executor-ptc'))
+  } else await installNativeTools(ctx)
   const binding = registerDshClarityInputBinding(ctx)
   let current = pin(1), requests = 0
   let contextCommits = 0
@@ -97,9 +97,9 @@ for (const progression of [true, false]) test(`native reporting delivers a quote
   const root = await mkdtemp(join(tmpdir(), 'clarity-observation-sdk-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context(); t.after(() => ctx.fiber.dispose())
-  for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default], [tools.default],
+  for (const [plugin, config] of [[llm.default], [await sessionPlugin(ctx, sessions)], [prompt.default], [tools.default],
     [projections.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await installNativeTools(ctx)
   const { registerDesignClarityTool } = await import('../src/dsh-design-clarity-tool.ts')
   const { DESIGN_CORE_PROGRESSION_PROMPT } = await import('../src/design-core-prompt.ts')
   const { DESIGN_CLARITY_FOLLOW_UP_GUIDANCE } = await import('../src/design-clarity-context.ts')

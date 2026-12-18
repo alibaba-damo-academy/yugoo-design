@@ -258,7 +258,7 @@ See [Qoder persistent registration](README.md#claude-code-and-qoder-cli-persiste
 > request to start a project with Web App Kit. Do not create a project as part of
 > installation.
 
-For this candidate, use DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The Core manifest declares the Host range in `engines.dsh`. If activation fails, report the running Host version, the selected Yugoo version and the dependency named by DSH. For Yugoo 0.3.17 on DSH 0.2.0-rc.2, use a released package with the corrected optional executor declaration when available.
+For this candidate, use DSH 0.1.x from 0.1.7-alpha.1, 0.2.x, or 0.3.x from 0.3.0-rc.4. The Core manifest declares the Host range in `engines.dsh`. If activation fails, report the running Host version, the selected Yugoo version and the dependency named by DSH. For Yugoo 0.3.17 on DSH 0.2.0-rc.2, use a released package with the corrected optional executor declaration when available.
 
 The target is already DSH. No separate host identification, executable
 fingerprints, hand-written configuration or dependency-by-dependency registry

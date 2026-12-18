@@ -44,7 +44,18 @@ for (const action of ['validate-bpmn-file', 'validate-final-bpmn-file']) {
     check(en)
     check(localizedFlow('Produit')) // Identity must not be inferred from a name whitelist.
     check({ ...localizedFlow('系统'), roles: undefined }) // Legacy Chinese context.
-    const systemOnly = { ...en, process: { ...en.process, stakeholders: ['System'] }, xml: en.xml.replace(/<bpmn:laneSet\b[\s\S]*?<\/bpmn:laneSet>/u, '').replaceAll('bpmn:userTask', 'bpmn:serviceTask') }
+    // Removing swimlanes also removes their diagram shapes. Leaving the old
+    // shapes behind produces unresolved references in the real BPMN importer.
+    const noLanes = en.xml.replace(/<bpmn:laneSet\b[\s\S]*?<\/bpmn:laneSet>/u, '').replaceAll('bpmn:userTask', 'bpmn:serviceTask')
+    const systemOnly = {
+      ...en, process: { ...en.process, stakeholders: ['System'] },
+      xml: noLanes.replace(/<bpmndi:BPMNShape\b[^>]*bpmnElement="Lane_[^"]+"[^>]*>[\s\S]*?<\/bpmndi:BPMNShape>/gu, ''),
+    }
+    if (action === 'validate-final-bpmn-file') {
+      const stale = invoke(flowScript, action, { process_id: 'P-001', process: systemOnly.process, roles: en.roles }, noLanes)
+      assert.equal(stale.status, 1)
+      assert.match(stale.diagnostics.join('\n'), /unresolved reference <Lane_/)
+    }
     check(systemOnly)
     check({ ...systemOnly, xml: systemOnly.xml.replaceAll('bpmn:serviceTask', 'bpmn:manualTask') }, 'human_task_in_system_lane')
     check({ ...en, roles: en.roles.filter(role => role.id !== 'System') }, 'missing_system_role')

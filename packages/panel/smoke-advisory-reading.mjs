@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { AdvisoryArrivalNotice } from './src/client/advisory-sidebar-entry.tsx'
 import { JSDOM } from 'jsdom'
 import React, { act } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -119,6 +120,56 @@ try {
   assert.deepEqual(dismissals, [['later', 'deferred']])
   assert.equal(deferred, 1, 'Later keeps the existing inbox-collapse callback')
   assert.equal(acceptance.length, 4, 'Later never records acceptance or sends a continuation')
+
+  // Mount the actual arrival component against asynchronous project snapshots.
+  const opened = []
+  const notice = async (entries, loaded = true, key = 'first') => act(async () => root.render(
+    React.createElement(AdvisoryArrivalNotice, { entries, loaded, key, onOpen: (...args) => opened.push(args) })))
+  const strip = () => document.querySelector('.dsh-advisory-strip-view')
+  await notice([], false)
+  await notice([a])
+  assert.ok(!strip(), 'initial history is not an arrival')
+  await notice([a, b])
+  assert.ok(strip())
+  assert.equal(document.querySelector('.dsh-advisory-actions'), null)
+  await notice([b, a, d, c])
+  assert.equal(document.querySelectorAll('.dsh-advisory-strip-view').length, 1)
+  assert.equal(document.querySelector('.dsh-advisory-strip[aria-hidden] button'), null)
+  await click('.dsh-advisory-strip-view')
+  assert.deepEqual(opened, [['d', true]], 'only deliberate opening selects the newest published result')
+  await click('button.dsh-advisory-inbox-close')
+  await notice([a, b, c, d])
+  assert.ok(!strip(), 'rereading a projection cannot reopen a dismissed strip')
+  await notice([entry('another', 5)], true, 'second')
+  assert.ok(!strip(), 'changing project establishes a new baseline')
+  await notice([entry('another', 5), { ...b, status: 'deferred' }], true, 'second')
+  assert.ok(!strip(), 'returning deferred advice is not a new pending result')
+
+  let completed = 0, attempts = 0
+  const batch = (entries, key = 'batch') => act(async () => root.render(render(entries, 'b', {
+    key, readingScope: key, onBatchComplete: () => { completed++ },
+    onDismiss: async () => { if (++attempts === 1) throw Error('offline') },
+  })))
+  await batch([a, b])
+  assert.ok(document.querySelector('.dsh-advisory-item-detail'))
+  assert.equal(document.querySelector('.dsh-advisory-details'), null)
+  await batch([a, b, c])
+  assert.equal(current(), 'b', 'a fresh arrival must not replace the current card')
+  await click('.dsh-advisory-defer')
+  assert.equal(current(), 'b')
+  assert.ok(document.querySelector('[role=alert]'))
+  await click('.dsh-advisory-defer')
+  await batch([a, { ...b, status: 'deferred' }, c])
+  assert.notEqual(current(), 'b')
+  await act(async () => document.querySelector('.dsh-advisory-reject').dispatchEvent(
+    new window.MouseEvent('click', { bubbles: true, detail: 2 })))
+  assert.equal(attempts, 2, 'second click must not decide the next card')
+  await click('.dsh-advisory-reject')
+  assert.equal(completed, 0)
+  await click('.dsh-advisory-reject')
+  assert.equal(completed, 1)
+  await batch([{ ...b, status: 'deferred' }], 'reopened')
+  assert.equal(current(), 'b', 'Later only skips an item for this opening')
 } finally {
   await act(async () => root.unmount())
   dom.window.close()

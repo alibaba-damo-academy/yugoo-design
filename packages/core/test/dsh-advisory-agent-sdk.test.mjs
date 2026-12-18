@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, writeFile, readFile, readdir, stat, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
 assert.ok(Boolean(process.env.DSH_TEST_WEB_ANCHOR) !== Boolean(process.env.DSH_TEST_ASAR), 'exactly one explicit installed Host graph is required')
 const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR })
@@ -53,6 +53,7 @@ async function useParentPtc(agent) {
     async run() { assert.fail('the readonly child must not run parent programs') }
   }
   await agent.ctx.plugin(IdleProgramRuntime)
+  if (typeof agent.ctx.tools.setRoot === 'function') return agent.ctx.plugin(await import('@deepseek-ai/dsh-tool-registry-ptc'))
   const { PtcExecutor } = await import('@deepseek-ai/dsh-tool-executor-ptc')
   agent.ctx.tools.setExecutor(new PtcExecutor(agent.ctx))
 }
@@ -60,7 +61,7 @@ async function useParentPtc(agent) {
 async function executeTool(agent, signal, name, args) {
   const registry = agent.ctx.tools
   const id = llm.ToolCallId(randomUUID())
-  if (typeof registry.setExecutor !== 'function') return registry.execute({ agent, signal, callId: id, name, arguments: args })
+  if (typeof registry.presentAs === 'function') return registry.execute({ agent, signal, callId: id, name, arguments: args })
   const { results } = await registry.execute({ agent, signal, calls: [{ type: 'tool-call', id, name, arguments: JSON.stringify(args) }] })
   assert.deepEqual(results.map(entry => entry.callId), [id])
   return results[0].result
@@ -69,13 +70,13 @@ async function executeTool(agent, signal, name, args) {
 async function assertNestedReadDenied(agent, signal) {
   const input = { agent, signal, callId: llm.ToolCallId(randomUUID()), name: 'read',
     arguments: { path: 'project.json' }, parent: Symbol('untrusted transport') }
-  if (typeof agent.ctx.tools.setExecutor !== 'function') {
+  if (typeof agent.ctx.tools.presentAs === 'function') {
     assert.equal((await agent.ctx.tools.execute(input)).isError, true)
     return
   }
   // A root batch has no parent token. Use the same invocation pipeline as PTC subcalls.
   const { ToolExecutionPipeline } = await import('@deepseek-ai/dsh-tools/pipeline')
-  const pipeline = new ToolExecutionPipeline(agent.ctx)
+  const pipeline = new ToolExecutionPipeline(agent.ctx, agent.ctx.tools.selectRoot?.(agent))
   const prepared = await pipeline.prepare(input)
   assert.notEqual(prepared.kind, 'dispatch', 'nested dispatch must be denied before the read')
   const result = await pipeline.complete(prepared.exec, prepared)
@@ -96,11 +97,9 @@ async function assertNoManagedReview(f) {
 async function fixture(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'advisory-sdk-')); t.after(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context(); t.after(() => ctx.fiber.dispose())
-  for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default, { persona: 'review isolation test' }],
+  for (const [plugin, config] of [[llm.default], [await sessionPlugin(ctx, sessions)], [prompt.default, { persona: 'review isolation test' }],
     [tools.default], [projections.default], [query.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
-  if (typeof ctx.tools.setExecutor === 'function') {
-    await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
-  }
+  await installNativeTools(ctx)
   // RC3 requires the public working-directory service. Its real filesystem
   // implementation is rooted in this test's owned directory, not a Host profile.
   if (subagents.default.inject?.includes('workingDirectory')) {
@@ -630,21 +629,28 @@ test('installed activation runtime mounts the file Worker dispatcher without leg
 })
 
 test('explicit executor Host runs readonly children without inheriting the parent executor', {
-  skip: typeof tools.default.prototype.setExecutor !== 'function',
+  skip: typeof tools.default.prototype.presentAs === 'function',
 }, async t => {
   const f = await fixture(t, { step: () => call('structured_output', { value: 'native-child' }) })
   const parentExecutor = {
     describe() { return { schemas: [] } },
     execute() { throw Error('child must not execute through parent transport') },
   }
-  f.parent.agent.ctx.tools.setExecutor(parentExecutor)
+  const parentTools = f.parent.agent.ctx.tools
+  if (parentTools.setRoot) await useParentPtc(f.parent.agent)
+  else parentTools.setExecutor(parentExecutor)
   const run = await f.port.start('spawn', f.request)
   try {
     assert.deepEqual(await run.result, { stopReason: 'completed', structured: { value: 'native-child' }, knowledgeUsed: false })
     const child = f.children[0]
     assert.equal(child.session.header.parentSession, f.parent.agent.id)
-    assert.notEqual(child.ctx.tools.selectExecutor(child), parentExecutor)
-    assert.equal(f.parent.agent.ctx.tools.selectExecutor(f.parent.agent), parentExecutor)
+    if (parentTools.setRoot) {
+      assert.notEqual(child.ctx.tools.selectRoot(child), parentTools.selectRoot(f.parent.agent))
+      assert.deepEqual(await parentToolNames(f.parent.agent), ['run_code'])
+    } else {
+      assert.notEqual(child.ctx.tools.selectExecutor(child), parentExecutor)
+      assert.equal(parentTools.selectExecutor(f.parent.agent), parentExecutor)
+    }
     assert.ok(f.seen.flat().includes('structured_output'))
     assert.ok(!f.seen.flat().includes('run_code'))
     assert.equal(f.parent.agent.session.snapshotEvents().filter(e => e.type === 'turn/start').length, 0)
@@ -653,7 +659,7 @@ test('explicit executor Host runs readonly children without inheriting the paren
 })
 
 test('explicit executor Host runs a Worker with only its assigned local tools', {
-  skip: typeof tools.default.prototype.setExecutor !== 'function',
+  skip: typeof tools.default.prototype.presentAs === 'function',
 }, async t => {
   let writes = 0
   const f = await fixture(t, { worker: true, step: n => n === 0 ? call('assigned_write', { text: 'bounded result' }) : stop() })
@@ -679,7 +685,7 @@ test('explicit executor Host runs a Worker with only its assigned local tools', 
 })
 
 test('explicit executor Host cancels an active readonly child without a captured result', {
-  skip: typeof tools.default.prototype.setExecutor !== 'function',
+  skip: typeof tools.default.prototype.presentAs === 'function',
 }, async t => {
   const abort = new AbortController()
   const f = await fixture(t, { step: () => { abort.abort(); return stop() } })
@@ -1324,7 +1330,7 @@ for (const mode of ['overlap', 'clipped', 'different-source', 'different-evidenc
   })
 }
 
-test('Knowledge reads preserve exact pins and the authorized parent binding', async t => {
+for (const ptc of [false, true]) test(`Knowledge reads preserve exact pins and the authorized parent binding (${ptc ? 'PTC' : 'native'})`, async t => {
   const oid = 'a'.repeat(40)
   let queries = 0, expectedParent
   const f = await fixture(t, { step(n) {
@@ -1336,6 +1342,7 @@ test('Knowledge reads preserve exact pins and the authorized parent binding', as
     parameters: { project: { type: 'string', required: true }, checkpoint: { type: 'string', required: true }, revision: { type: 'string', required: true } },
     async execute(args, exec) { assert.equal(exec.agent, expectedParent); queries++; return 'bounded graph' },
   }))
+  if (ptc) await useParentPtc(f.parent.agent)
   const run = await f.port.start('spawn', { ...f.request, knowledgeContext: JSON.stringify({ project: 'project', checkpoint: oid, knowledgeRevision: 'rev:1' }) })
   try {
     const result = await run.result

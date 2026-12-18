@@ -1,5 +1,6 @@
 /** Native SDK assembly and the registered Producer entry; no model or publication. */
 import test from 'node:test'
+import { installNativeTools } from './dsh-asar-test-loader.mjs'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -42,7 +43,7 @@ async function fixture(t) {
   })
   await ctx.plugin(SystemPrompt, { persona: 'Invocation context fixture' })
   await ctx.plugin(Tools)
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await installNativeTools(ctx)
   ctx.provide('subprocess', {})
   const design = new DesignService(ctx, { stateRoot: join(root, 'state'), projectsRoot: join(root, 'projects'), hostInstanceId: 'producer-context-test' })
   const installed = { ...kit, mindset: 'Unrelated installed library method must not replace project content.' }

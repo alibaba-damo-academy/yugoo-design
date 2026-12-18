@@ -6,7 +6,9 @@ and guided iteration.
 
 ## Install or update in your DSH conversation
 
-This candidate requires DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The published Yugoo Design 0.3.17 can be disabled by the older 0.2.0-rc.2 loader because of its optional executor declaration. Use a release containing the corrected peer range for that Host.
+Use DSH `0.3.0-rc.4`, the primary test version for the Yugoo `0.4.0` candidate. On `0.2.2-rc.3` we check loading, project creation, the Panel and the project folder action. The [declared range](#current-dsh-host-admission) retains `0.1.x` from `0.1.7-alpha.1` without new adaptations or retesting this round.
+
+The published Yugoo Design 0.3.17 can be disabled by the older 0.2.0-rc.2 loader because of its optional executor declaration. Use a release containing the corrected peer range for that Host.
 
 In your current working DeepSeek Harness conversation, give the Agent this request:
 
@@ -245,7 +247,7 @@ path; Companion hosts use their own adapters rather than this DSH bundle.
 
 The selected release's package declarations own compatibility. The current
 [Core manifest](../core/package.json) declares `engines.dsh` as
-`>=0.1.7-alpha.1 <0.3.0-0`; the integration modules declare their SDK peer ranges
+`>=0.1.7-alpha.1 <0.3.0-0 || ^0.3.0-rc.4`; the integration modules declare their SDK peer ranges
 in their own manifests. Development SDK dependencies remain pinned to
 `0.2.0-rc.2`; that build input is not the minimum Host version. See the
 [Host guide](../../docs/wiki/hosts.en.md#deepseek-harness) for the older Host

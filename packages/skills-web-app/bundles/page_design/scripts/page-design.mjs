@@ -286,21 +286,26 @@ function commonSpecDiagnostics(state, pages) {
 	return diagnostics;
 }
 /** Check shared asset references before any Page HTML is generated. */
-function pageMapAssetDiagnostics(state, styleAuthority) {
+function pageMapAssetDiagnostics(state, readStyle) {
 	const diagnostics = commonSpecDiagnostics(state, record$2(state.pages));
 	diagnostics.push(...pageNavigationContextDiagnostics(state));
 	const spec = record$2(state.common_spec);
-	const authority = record$2(styleAuthority);
+	const configured = value => typeof value === "string" && value.trim() !== "";
+	const refs = (Array.isArray(spec.navigation) ? spec.navigation : []).map(entry => record$2(entry).icon_ref).filter(configured);
+	const mark = record$2(spec.logo).mark_ref;
+	const hasPatterns = values => Array.isArray(values) && values.some(configured);
+	const usesStyle = spec.source === "design_style" || hasPatterns(spec.visual_pattern_refs)
+		|| Object.values(record$2(state.pages)).some(page => hasPatterns(record$2(page).style_pattern_refs));
+	if (!usesStyle && !refs.length && !configured(mark)) return diagnostics;
+	const authority = readStyle();
 	const icons = record$2(authority.icons);
-	for (const entry of Array.isArray(spec.navigation) ? spec.navigation : []) {
-		const ref = record$2(entry).icon_ref;
-		if (typeof ref === "string" && ref.trim() !== "" && !(typeof record$2(icons[ref]).svg === "string" && icons[ref].svg.trim() !== "")) {
+	for (const ref of refs) {
+		if (!(typeof record$2(icons[ref]).svg === "string" && icons[ref].svg.trim() !== "")) {
 			diagnostics.push(`common_spec navigation icon_ref ${JSON.stringify(ref)} has no SVG in Design Style; use an existing semantically correct reference or ask the main Agent to revise Design Style before generating affected Pages`);
 		}
 	}
-	const mark = record$2(spec.logo).mark_ref;
 	const brand = record$2(authority.brand);
-	if (typeof mark === "string" && mark.trim() !== "" && (brand.mark_id !== mark || typeof brand.mark_svg !== "string" || brand.mark_svg.trim() === "")) {
+	if (configured(mark) && (brand.mark_id !== mark || typeof brand.mark_svg !== "string" || brand.mark_svg.trim() === "")) {
 		diagnostics.push(`common_spec logo mark_ref ${JSON.stringify(mark)} has no matching SVG in Design Style; omit an unconfigured mark or request a Design Style revision before generating affected Pages`);
 	}
 	return diagnostics;
@@ -378,7 +383,7 @@ function record(value, label) {
 function fileInputHelp() {
 	return operation === "validate-html-file"
 		? 'Use run_skill_script with input_file set to the assigned HTML path, input_context: {"page_id":"<assigned Page ID>"}, and input_files: ["page_design/page_design.json","design_style/design_style.json","design_style/tokens.css"]. Keep HTML in the file, not input_json. Native CLI equivalent: validate-html-file --design-files ROOT --input-file RELATIVE_HTML --page-id PAGE_ID.'
-		: 'Use run_skill_script with input_file: "page_design/page_design.json" and input_files: ["design_style/design_style.json"]. Native CLI equivalent: validate-map-file --design-files ROOT --input-file page_design/page_design.json.';
+		: 'Use run_skill_script with input_file: "page_design/page_design.json" and, for Design Style sources, patterns or assets, input_files: ["design_style/design_style.json"]. Native CLI equivalent: validate-map-file --design-files ROOT --input-file page_design/page_design.json.';
 }
 function parseFileInput(text) {
 	const boundary = text.indexOf("\n");
@@ -414,18 +419,22 @@ function readConfined(root, path) {
 	return readFileSync(target, "utf8");
 }
 function fileInputs() {
-	if (process.argv.length === 3) return parseFileInput(readFileSync(0, "utf8"));
+	if (process.argv.length === 3) {
+		const { content, context } = parseFileInput(readFileSync(0, "utf8"));
+		return { content, context: () => context };
+	}
 	const { values } = parseArgs({ args: process.argv.slice(3), options: {
 		"design-files": { type: "string" }, "input-file": { type: "string" }, "page-id": { type: "string" },
 	} });
 	if (!values["design-files"] || !values["input-file"]) throw new Error("native mode requires --design-files ROOT --input-file RELATIVE_PATH");
 	const root = realpathSync(values["design-files"]);
 	if (operation === "validate-map-file" && values["input-file"] !== PAGE_STATE) throw new Error("map input must be " + PAGE_STATE);
+	const content = readConfined(root, values["input-file"]);
 	const paths = operation === "validate-map-file" ? [STYLE_STATE] : [PAGE_STATE, STYLE_STATE, STYLE_TOKENS];
-	return { content: readConfined(root, values["input-file"]), context: {
+	return { content, context: () => ({
 		page_id: values["page-id"],
 		input_files: Object.fromEntries(paths.map(path => [path, readConfined(root, path)])),
-	} };
+	}) };
 }
 function fileAuthority(context) {
 	const files = record(context.input_files, "input_files");
@@ -445,16 +454,18 @@ try {
 	if (!["validate-map-file", "validate-html-file"].includes(operation)) throw new Error("usage: page-design.mjs validate-map-file | validate-html-file");
 	const input = fileInputs();
 	// File authority is exclusive: incomplete files never fall back to copied objects.
-	const context = Object.hasOwn(input.context, "input_files")
-		? { page_id: input.context.page_id, ...fileAuthority(input.context) } : input.context;
+	const contextForValidation = () => {
+		const context = input.context();
+		return Object.hasOwn(context, "input_files") ? { page_id: context.page_id, ...fileAuthority(context) } : context;
+	};
 	if (operation === "validate-map-file") {
 		const { content } = input;
 		const state = record(JSON.parse(content), "state");
-		const authority = record(context.style_authority, "style_authority");
-		const diagnostics = pageMapAssetDiagnostics(state, authority);
+		const diagnostics = pageMapAssetDiagnostics(state, () => record(contextForValidation().style_authority, "style_authority"));
 		process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`);
 		if (diagnostics.length > 0) process.exitCode = 1;
 	} else if (operation === "validate-html-file") {
+		const context = contextForValidation();
 		const { content: html } = input;
 		const pageId = typeof context.page_id === "string" ? context.page_id.trim() : "";
 		if (pageId === "") throw new Error("validate-html-file requires input_context.page_id (native CLI: --page-id) for the assigned page in page_design/page_design.json. " + fileInputHelp());

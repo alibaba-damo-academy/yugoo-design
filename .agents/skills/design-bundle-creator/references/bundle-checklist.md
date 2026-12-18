@@ -17,6 +17,12 @@
 
 完整 manifest 起点见 [skill.template.yaml](../assets/skill.template.yaml)，不要只凭字段名称重写槽位；`title` 与 `label` 都要保留。安装版作者通过资源索引读取本说明、模板、校验说明及成熟示例，无需开发源码路径。
 
+## 独立迁移
+
+- 把分发版单独导出、导入另一个兼容 Kit，保持运行名。在源码树外检查实际读到的方法、资源、脚本入口与传递依赖，不能借用原 Kit 或开发机的依赖。
+- 逐项区分必需的 owner、按操作读取的项目产物和可选候选。已有替代填写路径时才可声明 `options_from_panel.optional: true`，对照缺席、正常挂载、错误分区和旧值保留。真实依赖按原契约验证，不能靠忽略错误获得单挂成功。
+- 用实际数据复核展示、改动和保存重开。共享组件再用领域含义不同的另一个 Bundle 核对。分别记录归档、挂载、执行和交互结论。
+
 ## 可选 profile
 
 - `presentation.mode: declarative`：系统选择解释器，带 panel.yaml；可选摘要写在 skill.yaml.summary，无需固定 renderer/version 字段。

@@ -631,6 +631,19 @@ the canvas exposes a localized warning with record selection into the same
 inspector, including when both endpoints are absent. Read-only inspection stays
 read-only; no placeholder endpoints are invented and no automatic repair occurs.
 
+The `relation_graph` view supports `graph.appearance: standard` (default) or
+`wireframe` for emphasizing objects over line labels. This view choice is
+independent of which endpoint information is visible. It leaves the canvas
+background, directional meaning, edit operations and stored data unchanged.
+
+For binary edges, `graph.source_annotation_field` and
+`graph.target_annotation_field` bind scalar endpoint labels. With either binding,
+`graph.annotation_display` can be `inline` (default) or `selection`. Inline
+reserves space for the endpoint text and shows a distinct kind on the edge.
+Selection keeps the main label on the edge and displays kind and annotated
+endpoints together on selection. Both modes preserve canonical fields. The
+presence of a role or quantity alone does not opt into compact presentation.
+
 An authored `relation_graph` may instead bind
 `graph.participants: {field, reference_field, role_field, order_field}`. The field
 is an edge-owned `record_map` with a child `record_select` into the node section,
@@ -1058,7 +1071,12 @@ fields:
 - `options_from_section` / `options_from_panel` resolve choice options from
   record ids (label = record title). Cross-panel refs resolve through the
   host-supplied `panelData` render option; an absent resolver yields no
-  options and never copies data into this panel.
+  options and never copies data into this panel. Fields and row references
+  may declare `options_from_panel: {panel_type: owner, section_id: items, optional: true}`
+  when the owner only supplies optional choices. This permits an unmounted owner
+  and leaves existing values intact. A mounted owner must supply the named
+  section. Missing owners are errors by default. Related records and media
+  always require their actual owners.
 - Static `options[]` entries may carry `when: { field, in }` to offer the
   option only while another field of the record matches.
 - `rows` edits an array of row objects cell-by-cell; column controls are

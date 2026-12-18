@@ -1005,12 +1005,12 @@ test('active bundled materials use exact public paths; historical and future sib
     "sha256": "e132ed46f92916593bab00f4c315510b4a239c2b1504fd1bed6d8bed436c7f54"
   },
   "scripts/companion-bundled-license.mjs": {
-    "bytes": 35815,
-    "sha256": "1a3322887b6d0d18c7100d8ada950d1dda2adef000fbf6407ec77ca28273c34b"
+    "bytes": 37649,
+    "sha256": "c3cd4e74e0607348863396b71dfdc492683deec7dd820b28d1e18da18d094f22"
   },
   "scripts/companion-bundled-license.test.mjs": {
-    "bytes": 16852,
-    "sha256": "9992306e0ae290d4adbb7076f301106995202f221faac07138b9e5a49483a025"
+    "bytes": 20455,
+    "sha256": "151bfb6078fc8110980a1454095a1db1a189904bf2728f29d2657eae9ff18f43"
   }
 }
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')

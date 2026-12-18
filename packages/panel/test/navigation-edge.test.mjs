@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { navigationEdge, NAVIGATION_HANDLE_POSITIONS, navigationHandleId } from '../src/navigation-edge.ts'
+import { navigationEdge, navigationRoutes, NAVIGATION_HANDLE_POSITIONS, navigationHandleId } from '../src/navigation-edge.ts'
 import React from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { ReactFlowProvider } from '@xyflow/react'
@@ -51,4 +51,35 @@ test('live drag positions change routing without changing edge identity, label o
   assert.equal(after.labelShowBg, true)
   assert.ok(after.labelBgStyle.fillOpacity > 0.9)
   assert.deepEqual(edge, before)
+})
+
+test('measured maps reserve separate labels for return and parallel trips without moving authored positions', () => {
+  const nodes = ['alpha', 'beta', 'gamma'].map((record, i) => ({ id: 'node:' + record, type: 'navigation-record',
+    position: { x: i * 270, y: 22 }, measured: { width: 250, height: 142 }, data: { record } }))
+  nodes.push({ type: 'navigation-frame', position: { x: -50, y: -30 }, measured: { width: 920, height: 280 } })
+  const links = [['alpha', 'beta'], ['beta', 'alpha'], ['alpha', 'beta'], ['alpha', 'gamma'], ['gamma', 'beta']].map(
+    ([source, target], i) => ({ id: 'jump:' + i, source, target, label: 'Open another workspace ' + i }))
+  const before = structuredClone({ nodes, links })
+  const sizes = new Map(links.map(link => [link.id, { width: 176, height: 32 }]))
+  const { routes, bounds } = navigationRoutes(nodes, links, sizes)
+  assert.equal(routes.size, links.length)
+  const slots = []
+  for (const link of links) {
+    const route = routes.get(link.id), { x, y } = route.labels.main
+    assert.ok(x - 88 >= bounds.x && x + 88 <= bounds.x + bounds.width && y - 16 >= bounds.y && y + 16 <= bounds.y + bounds.height)
+    assert.ok(slots.every(other => Math.abs(other.x - x) >= 176 || Math.abs(other.y - y) >= 32))
+    assert.ok(nodes.slice(0, 3).every(n => x + 88 <= n.position.x || x - 88 >= n.position.x + 250 || y + 16 <= 22 || y - 16 >= 164))
+    slots.push({ x, y })
+    const edge = navigationEdge(link, nodes[0].position, nodes[1].position, true, route)
+    assert.equal(edge.type, 'routed')
+    assert.equal(edge.sourceHandle, route.sourceSide)
+    assert.equal(edge.targetHandle, route.targetSide)
+    assert.equal(edge.selected, true)
+    assert.equal(edge.label, link.label)
+  }
+  assert.deepEqual({ nodes, links }, before)
+  nodes[1].position.y += 400
+  assert.notDeepEqual(navigationRoutes(nodes, links, sizes).routes.get('jump:0').points, routes.get('jump:0').points)
+  delete nodes[1].measured
+  assert.equal(navigationRoutes(nodes, links, sizes), undefined)
 })

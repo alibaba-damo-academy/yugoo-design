@@ -19,6 +19,20 @@ const fs = {
   realPath: realpath,
 }
 
+test('only explicitly optional option owners may be absent, never a wrong mounted section', async () => {
+  const root = fileURLToPath(new URL('../../skills-web-app/', import.meta.url))
+  const load = replacement => loadDesignKit({ ...fs, async readText(path) {
+    const text = await fs.readText(path)
+    return path.endsWith('/notification_design/panel.yaml') ? text.replace(
+      '{panel_type: role_access, section_id: roles, optional: true}', replacement) : text
+  } }, root, { sourceId: 'fixture:optional-choices' })
+  const kit = await load('{panel_type: absent, section_id: items, optional: true}')
+  assert.ok(kit.skills.some(skill => skill.name === 'notification_design'))
+  await assert.rejects(load('{panel_type: absent, section_id: items}'), /unknown panel/)
+  await assert.rejects(load('{panel_type: role_access, section_id: absent, optional: true}'), /unknown section/)
+  await assert.rejects(load('{panel_type: absent, section_id: items, optional: "yes"}'), /boolean optional/)
+})
+
 async function checkKit(directory, count) {
   const root = fileURLToPath(new URL(`../../${directory}/`, import.meta.url))
   const kit = await loadDesignKit(fs, root, { sourceId: `fixture:shared-ui:${directory}` })
@@ -211,7 +225,9 @@ test('all 15 Web App bundles load their declarative profiles while preserving ex
   for (const locale of ['zh-CN', 'en-US']) {
     const panel = localizePanelManifest(notification.metadata.panelManifest, locale)
     assert.equal(panel.fields.find(field => field.key === 'channels').token_add_mode, 'menu')
-    assert.equal(panel.fields.find(field => field.key === 'recipients').token_add_mode, undefined, 'existing recipient entry stays inline')
+    const recipients = panel.fields.find(field => field.key === 'recipients')
+    assert.equal(recipients.token_add_mode, 'menu')
+    assert.deepEqual(recipients.options_from_panel, { panel_type: 'role_access', section_id: 'roles', optional: true })
   }
   for (const locale of ['zh-CN', 'en-US']) {
     const panel = localizePanelManifest(page.metadata.panelManifest, locale)

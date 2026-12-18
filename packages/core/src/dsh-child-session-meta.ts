@@ -2,12 +2,11 @@
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { childSessionMeta } from '@deepseek-ai/dsh-subagent'
 
-/**
- * Older hosts take a numeric seed length; newer hosts take an isSeeded boolean.
- * Both plugin callers create fresh, unseeded sessions. Retain the host's own
- * cwd/preset/lineage fields, and normalize only its advertised seeding field.
- * Do not introduce isSeeded into legacy headers, which reject unknown fields.
- */
+// Only parent and depth have stable meanings. The next argument changed
+// from a seed marker to a preset override. Leave it unset on every Host
+// so the Host resolves its own preset and advertises its header shape.
+const freshChildMeta = childSessionMeta as (parent: Agent, depth: number) => ReturnType<typeof childSessionMeta>
+
 export function normalizeUnseededChildSessionMeta(
   meta: ReturnType<typeof childSessionMeta>,
 ): ReturnType<typeof childSessionMeta> {
@@ -19,7 +18,7 @@ export function normalizeUnseededChildSessionMeta(
     throw new Error('design: unseeded child metadata must not contain seedLength')
   }
   if (!Object.hasOwn(fields, 'isSeeded')) return { ...meta }
-  if (fields.isSeeded !== false && fields.isSeeded !== 0) {
+  if (fields.isSeeded !== undefined && fields.isSeeded !== false && fields.isSeeded !== 0) {
     throw new Error('design: host child metadata does not describe an unseeded session')
   }
   const normalized = { ...meta, isSeeded: false }
@@ -27,11 +26,5 @@ export function normalizeUnseededChildSessionMeta(
 }
 
 export function designUnseededChildSessionMeta(parent: Agent, depth: number) {
-  // Zero is accepted by both implementations at runtime. Normalize the result
-  // before it reaches Session validation, rather than guessing a host version.
-  // Their declaration files also differ; keep this scalar compatibility bridge
-  // local, rather than weakening Agent/create types or casting the whole helper.
-  return normalizeUnseededChildSessionMeta(childSessionMeta(
-    parent, depth, 0 as unknown as Parameters<typeof childSessionMeta>[2],
-  ))
+  return normalizeUnseededChildSessionMeta(freshChildMeta(parent, depth))
 }

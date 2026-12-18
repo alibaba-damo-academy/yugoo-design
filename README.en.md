@@ -43,7 +43,7 @@ Before installing, check that your host agent is working. During installation, *
    Preserve projects, settings and receipts. Consult GitHub only for a specific question unanswered by the packaged help; no clone or source build. Report acquired/loaded versions and remaining setup, then provide a first Web App Kit project request.
    ```
 
-   For DSH, check the Host range of the selected Yugoo release. This candidate requires DSH 0.1.7-alpha.1 or later in the 0.1.x or 0.2.x series. The [host guide](docs/wiki/hosts.en.md) covers installation and background review support for each app.
+   DSH `0.3.0-rc.4` is the primary test version for the Yugoo `0.4.0` candidate. We check key operations on `0.2.2-rc.3`. The existing `0.1.x` range starts at `0.1.7-alpha.1` and was not retested this round. See the [host guide](docs/wiki/hosts.en.md) for installation, version ranges and background review support.
 
    If your existing Yugoo installation is managed through DSH's official tools, you can also update the aggregate package directly with its plugin manager:
 

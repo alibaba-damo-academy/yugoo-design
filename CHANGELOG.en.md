@@ -20,8 +20,11 @@ Major changes integrated into the candidate:
 - Organize Business Rules and Acceptance Criteria into parent and child records, with manual top-level and child creation; each rule or criterion remains independent without implicit inheritance.
 - Keep the main conversation’s review notice stable when queued work starts to avoid invalidating cached context. Review guidance distinguishes starting files already supplied in full from related evidence that still needs checking.
 - Keep the view switch in the same place in single-page preview and detail views, and show link editing on demand.
+- New DSH suggestions appear in a strip. Hover or click to read details. Incoming suggestions preserve the current item, and the reader stays open while you work through a batch.
+- Route Business Data relationships around nodes and labels. Validate proposed and saved Business Flows against the same BPMN model.
+- Adapt child sessions, tool calls and project folder opening to DSH `0.3.0-rc.4`, retaining the older folder action.
 
-In focused DSH checks, the web client surfaced a cross-file omission and an external assumption that needed verification. A meaning-preserving edit produced no extra suggestions. The Windows and macOS desktop clients passed save, reopen, scoring and suggestion checks with the same test package. The main conversation did not submit scores automatically in either web test. Full end-to-end acceptance of the integrated candidate remains open. Usage and elapsed time vary by task.
+In earlier focused DSH checks, the web client surfaced a cross-file omission and an external assumption that needed verification. A meaning-preserving edit produced no extra suggestions. The Windows and macOS desktop clients passed save, reopen, scoring and suggestion checks with the same test package. The main conversation did not submit scores automatically in either web test. Full end-to-end acceptance of the integrated candidate remains open. Usage and elapsed time vary by task.
 
 ## 0.3.17
 

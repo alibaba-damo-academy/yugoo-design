@@ -73,7 +73,7 @@ right-click or Shift+F10; existing child collections retain one trailing Add.
 All entries honor the same declared creation capability and draft operation.
 The ported utility stylesheet includes this same foundation, including load-error
 surfaces. The initial client-owned styles entry also loads that foundation, so
-host-level shared controls such as advisory help do not depend on opening the
+host-level shared controls such as Panel help do not depend on opening the
 Design Dock first. Both paths retain the same source and existing CSS/HMR owner;
 dock chrome must not add another palette or copy of a control's styles. Canvas
 theme controls retain explicit user choices; their initial default follows Host.
@@ -240,6 +240,17 @@ unavailable. Current execution takes precedence over historical activity; histor
 does not restore a running state or restart automatic progress. Failed directions
 without a report retain their editable plan and can open their real activity in
 Details, without fabricating a findings file.
+
+In DSH, new advice appears as a single title above the composer. A later
+arrival replaces the strip with the latest title. Hover, click or press Enter
+on the strip to read the full advice. Moving away leaves the reader open.
+New arrivals keep your place. Expand the evidence when needed. A successful
+decision moves to the next unresolved item. Later sets an item aside until
+you reopen the inbox from the lightbulb.
+
+Advisory cards give Accept, Reject and Later equal visual weight. A failed
+save identifies the attempted action and leaves the decision available. Once
+acceptance is recorded, only the notification can be retried.
 
 In DSH, accepting an advisory records the real acceptance first, then the host
 adapter queues a Yugoo-authored notice through the existing Agent inbox. Its

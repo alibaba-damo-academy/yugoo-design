@@ -37,6 +37,11 @@ creator skill under `.agents/skills/`. For Panel, Studio or A2UI/DSL presentatio
 also read the [Panel UIUX standard](docs/panel-uiux-standard.md). Preserve domain
 methods, user-owned facts and project definitions when reorganizing content.
 
+Treat the distributed Bundle as the unit of migration. Keep domain policies,
+scripts and resources with their owner. Shared code implements reusable
+capabilities without inferring intent from names or data shape. Verify the
+[portability contract](docs/bundle-contract.md#bundle-portability) in another Kit.
+
 ## Apply Occam's razor
 
 This is a local, single-user plugin inside a native Agent Host. Favor stability,

@@ -1,5 +1,6 @@
 /** Actual official SDK regressions; shared setup retains the original fixture. */
 import test from 'node:test'
+import { installNativeTools } from '../../core/test/dsh-asar-test-loader.mjs'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
@@ -18,7 +19,7 @@ test('Studio customization guidance follows its actual tool in assembled parent 
     })
     return stop()
   } })
-  if (typeof f.ctx.tools.setExecutor === 'function') await f.ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  await installNativeTools(f.ctx)
   registerStudioCustomizationTool(f.ctx, {})
   const unscoped = await f.ctx.systemPrompt.assemble({})
   assert.equal(unscoped.sections.find(section => section.name === 'studio:customization-methods').text, '',
@@ -109,7 +110,10 @@ test('actual SDK prepares the same receipt while native completion remains separ
     execute() { throw Error('Studio child must not execute through the parent transport') },
   }
   if (typeof parentTools.presentAs === 'function') parentTools.presentAs('ptc')
-  else parentTools.setExecutor(parentExecutor)
+  else if (parentTools.setRoot) {
+    const { NativeToolRegistry } = await import('@deepseek-ai/dsh-tools/pipeline')
+    parentTools.setRoot(new NativeToolRegistry())
+  } else parentTools.setExecutor(parentExecutor)
   const references = [], candidates = []
   const run = await f.adapter.start({ ...f.request, onReference: ref => references.push(ref), onPrepared: value => { candidates.push(value); prepared.resolve() } })
   await prepared.promise
@@ -118,7 +122,9 @@ test('actual SDK prepares the same receipt while native completion remains separ
   const during = await run.observe(); assert.equal(during.consumed, true); assert.equal(during.terminal, false); assert.equal(during.status, 'running')
   const child = f.ctx.agents.get(run.reference.sessionId)
   assert.equal(child.session.header.parentSession, f.parent.agent.id)
-  if (typeof parentTools.presentAs !== 'function') {
+  if (parentTools.setRoot) {
+    assert.notEqual(child.ctx.tools.selectRoot(child), parentTools.selectRoot(f.parent.agent))
+  } else if (typeof parentTools.presentAs !== 'function') {
     assert.notEqual(child.ctx.tools.selectExecutor(child), parentExecutor)
     assert.equal(parentTools.selectExecutor(f.parent.agent), parentExecutor)
   }

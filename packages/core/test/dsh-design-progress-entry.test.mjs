@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, createTestSession, nativeSchemas, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
 const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR })
 test.after(() => runtime.close())
@@ -15,8 +15,8 @@ const [{ Context }, sessions, prompt, tools, projections, todo, scope, execution
 async function fixture(t, { nativeTodo = true, ancestorTodo = false } = {}) {
   const ctx = new Context(), selected = new WeakSet(), liveScopes = [], workspaceListeners = []
   t.after(async () => { for (const live of liveScopes.reverse()) await live.dispose(); await ctx.fiber.dispose() })
-  for (const plugin of [sessions.default, prompt.default, tools.default, projections.default]) await ctx.plugin(plugin)
-  if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+  for (const plugin of [await sessionPlugin(ctx, sessions), projections.default, prompt.default, tools.default]) await ctx.plugin(plugin)
+  await installNativeTools(ctx)
   const standing = ancestorTodo ? {} : undefined
   const standingScope = standing ? scope.createScope(ctx, standing) : undefined
   if (standingScope) liveScopes.push(standingScope)
@@ -38,8 +38,8 @@ async function fixture(t, { nativeTodo = true, ancestorTodo = false } = {}) {
     maxArtifactInputFileBytes: 1024, maxArtifactInputTotalBytes: 10240 })
   let carrier
   await ctx.plugin({ inject: ['tools', 'systemPrompt', 'sessionProjections'], apply(inner) { carrier = inner } })
-  const makeAgent = ({ isSelected = false, origin, open = true } = {}) => {
-    const session = ctx.sessions.create(sessions.SessionId(randomUUID()), { meta: { ...(origin ? { origin } : {}) } })
+  const makeAgent = async ({ isSelected = false, origin, open = true } = {}) => {
+    const session = await createTestSession(ctx, sessions.SessionId(randomUUID()), origin ? { origin } : {})
     const agent = { id: session.id, session, status: 'running',
       inject() { assert.fail('no model inbox update') }, steer() { assert.fail('no steering') }, followup() { assert.fail('no model turn') } }
     const live = scope.createScope(carrier, agent, { parent: standing }); liveScopes.push(live); agent.ctx = live.ctx
@@ -54,10 +54,10 @@ async function fixture(t, { nativeTodo = true, ancestorTodo = false } = {}) {
 }
 
 test('initial Design progress assembly omits inherited todo without claiming progress or changing file tools', async t => {
-  const f = await fixture(t), agent = f.makeAgent({ isSelected: true })
+  const f = await fixture(t), agent = await f.makeAgent({ isSelected: true })
   const foreign = [{ content: 'Existing user task', status: 'in_progress' }]
   agent.session.append('todo/write', { todos: foreign })
-  const events = agent.session.snapshotEvents(), registry = f.ctx.tools.schemas(agent)
+  const events = agent.session.snapshotEvents(), registry = nativeSchemas(tools, f.ctx.tools, agent)
   const global = f.ctx.tools.get('todo_write')
   const actual = await f.assemble(agent)
   assert.equal(f.names(actual).includes('todo_write'), false)
@@ -66,14 +66,14 @@ test('initial Design progress assembly omits inherited todo without claiming pro
   }
   assert.equal(f.ctx.tools.get('todo_write', agent), undefined, 'public scoped restriction precedes the schema snapshot')
   assert.equal(f.ctx.tools.get('todo_write'), global, 'the original global definition remains intact')
-  assert.deepEqual(f.ctx.tools.schemas(agent), registry.filter(tool => tool.name !== 'todo_write'))
+  assert.deepEqual(nativeSchemas(tools, f.ctx.tools, agent), registry.filter(tool => tool.name !== 'todo_write'))
   assert.deepEqual(agent.session.snapshotEvents(), events, 'assembly does not append initial progress')
   assert.deepEqual(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, foreign)
 })
 
 test('initial Design progress assembly masks standing-ancestor todo while preserving siblings and own overrides', async t => {
-  const f = await fixture(t, { ancestorTodo: true }), agent = f.makeAgent({ isSelected: true })
-  const sibling = f.makeAgent(), ownedAgent = f.makeAgent({ isSelected: true })
+  const f = await fixture(t, { ancestorTodo: true }), agent = await f.makeAgent({ isSelected: true })
+  const sibling = await f.makeAgent(), ownedAgent = await f.makeAgent({ isSelected: true })
   const native = f.ctx.tools.get('todo_write', f.standing), owned = f.definition('todo_write')
   t.after(ownedAgent.ctx.tools.register(owned))
   assert.equal(scope.scopeParentOf(agent), f.standing)
@@ -84,7 +84,7 @@ test('initial Design progress assembly masks standing-ancestor todo while preser
   assert.equal(f.ctx.tools.get('todo_write', ownedAgent), owned)
   const foreign = [{ content: 'Keep the existing user task', status: 'in_progress' }]
   agent.session.append('todo/write', { todos: foreign })
-  const before = agent.session.snapshotEvents(), registry = f.ctx.tools.schemas(agent)
+  const before = agent.session.snapshotEvents(), registry = nativeSchemas(tools, f.ctx.tools, agent)
   const actual = await f.assemble(agent)
   assert.equal(f.names(actual).includes('todo_write'), false)
   assert.equal(f.ctx.tools.get('todo_write', agent), undefined)
@@ -104,21 +104,21 @@ test('initial Design progress assembly masks standing-ancestor todo while preser
 })
 
 test('initial Design progress assembly restores on Kit exit and leaves other native scopes unchanged', async t => {
-  const f = await fixture(t), selected = f.makeAgent({ isSelected: true })
+  const f = await fixture(t), selected = await f.makeAgent({ isSelected: true })
   assert.equal(f.names(await f.assemble(selected)).includes('todo_write'), false)
   f.selected.delete(selected)
   f.selectionChanged(selected)
   assert.ok(f.ctx.tools.get('todo_write', selected), 'selection exit restores before the next tool activation')
   assert.equal(f.names(await f.assemble(selected)).includes('todo_write'), true)
-  const other = f.makeAgent(), child = f.makeAgent({ isSelected: true, origin: 'subagent' })
+  const other = await f.makeAgent(), child = await f.makeAgent({ isSelected: true, origin: 'subagent' })
   assert.equal(child.session.header.origin, 'subagent')
-  const closed = f.makeAgent({ isSelected: true, open: false })
+  const closed = await f.makeAgent({ isSelected: true, open: false })
   for (const agent of [other, child, closed]) assert.equal(f.names(await f.assemble(agent)).includes('todo_write'), true)
   assert.equal(f.names(await f.ctx.systemPrompt.assemble({})).includes('todo_write'), true)
 })
 
 test('initial Design progress assembly preserves todo when its native projection is absent', async t => {
-  const f = await fixture(t, { nativeTodo: false }), agent = f.makeAgent({ isSelected: true })
+  const f = await fixture(t, { nativeTodo: false }), agent = await f.makeAgent({ isSelected: true })
   assert.equal(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, undefined)
   const before = agent.session.snapshotEvents()
   assert.equal(f.names(await f.assemble(agent)).includes('todo_write'), true)
@@ -126,7 +126,7 @@ test('initial Design progress assembly preserves todo when its native projection
 })
 
 test('initial Design progress assembly preserves an Agent-owned todo override', async t => {
-  const f = await fixture(t), agent = f.makeAgent({ isSelected: true }), owned = f.definition('todo_write')
+  const f = await fixture(t), agent = await f.makeAgent({ isSelected: true }), owned = f.definition('todo_write')
   const remove = agent.ctx.tools.register(owned); t.after(remove)
   assert.notEqual(f.ctx.tools.get('todo_write'), owned)
   assert.equal(f.ctx.tools.get('todo_write', agent), owned)
@@ -136,7 +136,7 @@ test('initial Design progress assembly preserves an Agent-owned todo override', 
 })
 
 test('initial Design progress masks release before turn close and ignore a prior turn stopping', async t => {
-  const f = await fixture(t), agent = f.makeAgent({ isSelected: true })
+  const f = await fixture(t), agent = await f.makeAgent({ isSelected: true })
   await f.assemble(agent)
   assert.equal(f.ctx.tools.get('todo_write', agent), undefined)
   const signal = new AbortController().signal

@@ -1,8 +1,8 @@
 /**
- * Two-line project header: completion, then name and a native folder action.
+ * Project header with completion, project name and a native folder action.
  * The directory is an action input, never a third line or hidden path tooltip.
  */
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { parseClarityView } from './clarity.ts'
 import { ClarityDockReadout } from './clarity-dock.tsx'
 import { useLang } from './ported/host.ts'
@@ -20,7 +20,7 @@ export function hasDockMeta(
 }
 
 /**
- * The two-line metadata block rendered above the Design Bundle tabs.
+ * The metadata block rendered above the Design Bundle tabs.
  * @param props.clarity - the DesignJournal-backed clarity value.
  * @param props.projectName - selected project's human-readable name.
  * @param props.projectPath - selected project root, or null before binding.
@@ -45,17 +45,41 @@ export function DesignDockMeta(props: {
   const [operation, setOperation] = useState({ pending: false, failed: false })
   const generation = useRef(0)
   const metadata = useRef<HTMLDivElement>(null)
-  useEffect(() => {
+  const [inline, setInline] = useState(false)
+  useLayoutEffect(() => {
     const element = metadata.current
-    if (!element?.closest('.dsh-design-project-header')) return
-    // Keep each header line intact. Hidden lines retain their measured extent,
-    // so widening the dock can reveal them without a second layout authority.
+    const header = element?.closest<HTMLElement>('.dsh-design-project-header')
+    if (!element || !header) return
     const rows = props.compact ? [element] : [...element.querySelectorAll<HTMLElement>(':scope > div')]
+    const adaptive = !props.compact && header.closest('.dsh-design-dock')
+    // Budget the project (including its folder action) first in a shared row.
+    const project = rows.find(row => row.classList.contains('dsh-design-project-identity'))
+    const priority = project ? [project, ...rows.filter(row => row !== project)] : rows
     const measure = (): void => {
-      for (const row of rows) row.toggleAttribute('data-overflow', row.scrollWidth > row.clientWidth)
+      if (!adaptive) {
+        for (const row of rows) row.toggleAttribute('data-overflow', row.scrollWidth > row.clientWidth)
+        return
+      }
+      const style = header.ownerDocument.defaultView!.getComputedStyle(header)
+      const gaps = element.ownerDocument.defaultView!.getComputedStyle(element)
+      const height = header.clientHeight - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom)
+      const stacked = rows.reduce((total, row) => total + row.offsetHeight, 0) + parseFloat(gaps.rowGap)
+      const single = rows.length > 1 && stacked > height
+      setInline(single)
+      // Hidden groups stay measurable but take no space in either layout.
+      let available = element.clientWidth
+      for (const row of priority) {
+        const required = row.scrollWidth
+        row.toggleAttribute('data-overflow', required > available)
+        if (single && required <= available) available -= required + parseFloat(gaps.columnGap)
+      }
     }
     measure()
     const observer = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    if (adaptive) {
+      observer?.observe(header)
+      observer?.observe(element)
+    }
     for (const row of rows) {
       observer?.observe(row)
       for (const child of row.children) observer?.observe(child)
@@ -84,22 +108,24 @@ export function DesignDockMeta(props: {
     )
   }
   if (!hasDockMeta(props.clarity, props.projectPath, props.projectName)) return null
+  const identity = name || folderAvailable ? (
+    <div key='identity' className={props.compact ? 'dsh-design-compact-project' : 'dsh-design-project-identity'}>
+      {name && <span data-testid='design-dock-meta-name' title={name}>{props.compact ? name : `${t.design_project_label}${name}`}</span>}
+      {path && folderAvailable && <button type='button' className='dsh-design-project-folder'
+        data-testid='design-project-open-folder' aria-label={t.design_project_open_folder}
+        title={t.design_project_open_folder} disabled={operation.pending} aria-busy={operation.pending || undefined}
+        onClick={openFolder}>
+        <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true'>
+          <path d='M3 8V5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v3M3 8h18l-3 12H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z' />
+        </svg>
+      </button>}
+    </div>
+  ) : null
+  const completion = <ClarityDockReadout key='completion' value={props.clarity} compact={props.compact} singleLine={!props.compact} />
   return (
-    <div ref={metadata} className={`dsh-design-dock-meta${props.compact ? ' dsh-design-dock-meta-compact' : ''}`} data-testid='design-dock-meta'>
-      <ClarityDockReadout value={props.clarity} compact={props.compact} singleLine={!props.compact} />
-      {name || folderAvailable ? (
-        <div className={props.compact ? 'dsh-design-compact-project' : 'dsh-design-project-identity'}>
-          {name && <span data-testid='design-dock-meta-name' title={name}>{props.compact ? name : `${t.design_project_label}${name}`}</span>}
-          {path && folderAvailable && <button type='button' className='dsh-design-project-folder'
-            data-testid='design-project-open-folder' aria-label={t.design_project_open_folder}
-            title={t.design_project_open_folder} disabled={operation.pending} aria-busy={operation.pending || undefined}
-            onClick={openFolder}>
-            <svg width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='currentColor' strokeWidth='1.5' strokeLinecap='round' strokeLinejoin='round' aria-hidden='true'>
-              <path d='M3 8V5a1 1 0 0 1 1-1h5l2 2h9a1 1 0 0 1 1 1v3M3 8h18l-3 12H3a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1Z' />
-            </svg>
-          </button>}
-        </div>
-      ) : null}
+    <div ref={metadata} className={`dsh-design-dock-meta${props.compact ? ' dsh-design-dock-meta-compact' : ''}`}
+      data-testid='design-dock-meta' data-inline={inline || undefined}>
+      {inline ? [identity, completion] : [completion, identity]}
       {operation.failed && <span role='alert' className='dsh-design-project-folder-error'>{t.design_project_open_folder_failed}</span>}
     </div>
   )

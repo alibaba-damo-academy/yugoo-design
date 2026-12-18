@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
@@ -31,7 +31,33 @@ async function buildArchive(root) {
   return join(root, JSON.parse(pack.stdout)[0].filename)
 }
 
-test('actual npm content inventory relocates the whole Flow Bundle without dependencies and retains source/resources/materials', { timeout: 60000 }, async t => {
+// Exercise only the files shipped in each Bundle. Supplying the original Kit
+// here would mask accidental dependencies on siblings during discovery.
+async function checkIndependentMounts(packageRoot, root) {
+  const { tsImport } = await import('tsx/esm/api')
+  const { loadDesignKit, createDirectoryBundleResolver, parseKitMounts } = await tsImport('../../core/src/kit-loader.ts', import.meta.url)
+  const readText = async path => {
+    try { return await readFile(path, 'utf8') }
+    catch (error) { if (error.code !== 'ENOENT') throw error }
+  }
+  const fs = { readText, listDir: readdir, isDirectory: async path => (await stat(path)).isDirectory(), realPath: realpath }
+  const src = join(packageRoot, 'lib')
+  const mounts = parseKitMounts(await readText(join(src, 'kits/web_app/kit.yaml')))
+  assert.ok(mounts.length)
+  for (const { name, version } of mounts) {
+    const rootDir = join(root, 'isolated', name), bundlesDir = join(rootDir, 'bundles')
+    const mindsetPath = join(rootDir, 'mindset.md'), manifestPath = join(rootDir, 'kit.yaml')
+    await cp(join(src, 'bundles', name), join(bundlesDir, name), { recursive: true })
+    await writeFile(mindsetPath, '---\nname: independent_kit\nrun_mode: interactive\nversion: "1.0"\ndescription: Independent mount\n---\n# Independent\n')
+    await writeFile(manifestPath, `version: 1\nmounts:\n  - bindingKey: ${name}\n    name: ${name}\n    version: "${version}"\n`)
+    const sourceId = 'test:independent'
+    const kit = await loadDesignKit(fs, { rootDir, mindsetPath, manifestPath, skillsDir: join(rootDir, 'skills'), bundlesDir },
+      { sourceId, resolveBundle: createDirectoryBundleResolver(fs, [{ rootDir: bundlesDir, sourceId }]) })
+    assert.deepEqual(kit.skills.map(skill => skill.name), [name])
+  }
+}
+
+test('npm content mounts each Bundle independently and runs the relocated Flow Bundle with its own dependencies', { timeout: 60000 }, async t => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'web-app-portable-pack-')))
   t.after(() => rm(root, { recursive: true, force: true }))
   // Acceptance can use the exact candidate already built by the package owner.
@@ -40,6 +66,7 @@ test('actual npm content inventory relocates the whole Flow Bundle without depen
   const unpack = spawnSync('tar', ['-xzf', archive, '-C', extracted], { encoding: 'utf8' })
   assert.equal(unpack.status, 0, unpack.stderr)
   const packageRoot = join(extracted, 'package'), manifest = JSON.parse(await readFile(join(packageRoot, 'package.json')))
+  await checkIndependentMounts(packageRoot, root)
   const members = await paths(packageRoot)
   assert.ok(members.includes('lib/kits/web_app/kit.yaml'))
   assert.ok(members.includes('lib/bundles/flow_design/SKILL.md'))
@@ -57,7 +84,7 @@ test('actual npm content inventory relocates the whole Flow Bundle without depen
   }
   assert.ok(!members.some(path => /^(?:kits|bundles|test|scripts)\//u.test(path) || path.includes('node_modules') || path === 'build.mjs'))
   assert.deepEqual(manifest.designSystem.kit, { root: './lib/kits/web_app', mindset: './lib/kits/web_app/mindset.md', manifest: './lib/kits/web_app/kit.yaml', bundles: './lib/bundles' })
-  const compiled = new Set(['flow_design/scripts/layout.mjs', 'flow_design/scripts/layout-metrics.mjs', 'flow_design/scripts/layout-search.mjs', 'web_app_prd_assembly/scripts/prd.mjs'])
+  const compiled = new Set(['flow_design/scripts/bpmn-validator.mjs', 'flow_design/scripts/layout.mjs', 'flow_design/scripts/layout-metrics.mjs', 'flow_design/scripts/layout-search.mjs', 'web_app_prd_assembly/scripts/prd.mjs'])
   for (const prefix of ['kits', 'bundles']) for (const path of await paths(join(here, prefix))) {
     if (prefix === 'bundles' && compiled.has(path)) continue
     assert.equal(sha(await readFile(join(packageRoot, 'lib', prefix, path))), sha(await readFile(join(here, prefix, path))), `source resource changed: ${prefix}/${path}`)
@@ -102,11 +129,12 @@ test('actual npm content inventory relocates the whole Flow Bundle without depen
   assert.equal(invalid.status, 2); assert.equal(invalid.stdout, '')
   const index = JSON.parse(await readFile(join(bundle, 'licenses/flow-build.json')))
   assert.deepEqual(index.components.map(item => item.name), ['bpmn-moddle', 'elkjs', 'min-dash', 'moddle', 'moddle-xml', 'saxen'])
+  assert.ok(index.components.find(item => item.name === 'bpmn-moddle').outputs.includes('scripts/bpmn-validator.mjs'))
   for (const component of [...index.components, index.generatedRuntime]) for (const material of component.materials) assert.equal(sha(await readFile(join(bundle, material.path))), material.sha256)
   for (const [path, hash] of Object.entries(index.outputs)) assert.equal(sha(await readFile(join(bundle, path))), hash)
   assert.equal(index.completeBundledInventoryVerified, false); assert.equal(index.releaseLicenseAcceptance, false)
   const standalone = join(root, 'standalone'); await mkdir(standalone)
-  for (const name of ['layout', 'layout-metrics', 'layout-search']) await cp(join(scripts, name + '.mjs'), join(standalone, name + '.mjs'))
+  for (const name of ['bpmn-validator', 'layout', 'layout-metrics', 'layout-search']) await cp(join(scripts, name + '.mjs'), join(standalone, name + '.mjs'))
   await checkEmitted(standalone, new Set())
   await rm(join(standalone, 'layout-metrics.mjs'))
   await assert.rejects(checkEmitted(standalone, new Set()), 'search requires the metrics sibling')

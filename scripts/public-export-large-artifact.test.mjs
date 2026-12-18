@@ -5,6 +5,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
+import { inspectPublicSnapshot, EXPORT_TOTAL_BYTE_LIMIT, EXPORT_FILE_BYTE_LIMIT } from './public-snapshot-preflight.mjs'
 import { stagePublicSnapshot, inspectPublicSync } from './public-snapshot-stage.mjs'
 import { preparePublicSync } from './public-sync-prepare.mjs'
 import { verifyPreparedPublicSync } from './public-sync-receipt.mjs'
@@ -32,4 +33,24 @@ test('reviewed 12 MiB binary survives staging, inspection, preparation and recei
   assert.equal(digest(await readFile(join(prepared.preparationRoot, 'next/fixture.wasm'))), digest(bytes))
   await assert.rejects(readFile(join(target, 'fixture.wasm')), { code: 'ENOENT' })
   assert.equal(prepared.targetUpdated, false)
+})
+
+test('the export budget counts every destination even when reviewed assets share one Git blob', async t => {
+  const source = await mkdtemp(join(tmpdir(), 'public-tree-budget-'))
+  t.after(() => rm(source, { recursive: true, force: true }))
+  const git = (args, input) => execFileSync('git', ['-C', source, ...args], { input, encoding: 'utf8' }).trim()
+  git(['init', '-q'])
+  const revision = () => git(['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+    '-c', 'commit.gpgsign=false', 'commit-tree', git(['write-tree']), '-m', 'fixture'])
+  const oid = git(['hash-object', '-w', '--stdin'], Buffer.alloc(EXPORT_FILE_BYTE_LIMIT))
+  const policy = { version: 1, rules: [{ kind: 'prefix', path: 'assets/', action: 'include', reason: 'Synthetic assets' }], reviewedFiles: [] }
+  for (let size = 0; size < EXPORT_TOTAL_BYTE_LIMIT; size += EXPORT_FILE_BYTE_LIMIT) {
+    const path = 'assets/' + size
+    git(['update-index', '--add', '--cacheinfo', '100644', oid, path])
+    policy.reviewedFiles.push({ path, oid, bytes: EXPORT_FILE_BYTE_LIMIT, findings: ['large_file_manual_review'], reason: 'Synthetic zero bytes' })
+  }
+  const inspect = () => inspectPublicSnapshot({ source, revision: revision(), policy })
+  assert.equal(inspect().automatedChecksPassed, true)
+  git(['update-index', '--add', '--cacheinfo', '100644', git(['hash-object', '-w', '--stdin'], 'x'), 'assets/extra'])
+  assert.throws(inspect, /Selected export exceeds total byte bound/)
 })

@@ -2,11 +2,11 @@ import { preferredNavigationIds } from './navigation-order.ts'
 import { useColorScheme } from './use-color-scheme.ts'
 import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { PageReturnToolbar } from './page-preview-toolbar.tsx'
-import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2 } from 'lucide-react'
+import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2, Maximize } from 'lucide-react'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
-import { Children, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ReactFlow, Background, Controls, ConnectionMode, applyNodeChanges, type Node, type ReactFlowInstance } from '@xyflow/react'
+import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { ReactFlow, Background, Controls, ControlButton, BaseEdge, type EdgeProps, ConnectionMode, applyNodeChanges, type Node, type ReactFlowInstance } from '@xyflow/react'
 import type { ComponentNode, PanelManifest } from './dsl.ts'
 import type { RenderOptions } from './interpreter.ts'
 import { navigationPreviewLinks, bindNavigationHotspot, unbindNavigationHotspot } from './navigation-map-state.ts'
@@ -14,7 +14,7 @@ import { freshRecordId, pathGet, recordIdentityOf, recordsAtPath } from './recor
 import { navigationFormUpdates, translateNavigationFrame } from './navigation-map-edits.ts'
 import { PanelWorkspace, PanelWorkspaceTree, PanelWorkspaceTreeGroup, PanelWorkspaceTreeItem, PanelWorkspaceTreeAdd, PanelWorkspaceCover, PanelWorkspaceCanvasToggle, PanelCanvasToolbar, PanelRecordId } from './panel-workspace.tsx'
 import { ComponentTabs } from './component-tabs.tsx'
-import { RELATION_GRAPH_AUTO_FIT } from './relation-graph-layout.ts'
+import { RELATION_GRAPH_AUTO_FIT, relationGraphFitViewport, routedPath, type RelationRoute, type GraphSize } from './relation-graph-layout.ts'
 import { usePanelI18n } from './panel-i18n.tsx'
 import { canvasAriaLabels } from './canvas-i18n.ts'
 import { NavigationPreview } from './navigation-preview.tsx'
@@ -23,12 +23,21 @@ import { NavigationRecordNode } from './navigation-record-node.tsx'
 import { navigationNodeExecution } from './navigation-node-state.ts'
 import { useNavigationStylesheet } from './use-navigation-stylesheet.ts'
 import { projectNavigationWorkspace, moveNavigationWorkspaceRecord } from './navigation-workspace-projection.ts'
-import { navigationEdge } from './navigation-edge.ts'
+import { navigationEdge, navigationRoutes } from './navigation-edge.ts'
 import { NavigationFrameNode } from './navigation-frame-node.tsx'
 import { centeredNavigationPosition } from './navigation-viewport.ts'
 import { canCreateNavigationConnection, newNavigationConnectionLabel } from './navigation-connection.ts'
 import { navigationFrameDragPositions, previewNavigationFrameMembers } from './navigation-frame-drag.ts'
 import type { PreviewNavigationContext } from './preview-navigation-context.ts'
+
+function RoutedEdge(props: EdgeProps) {
+  const route = props.data!.route as RelationRoute
+  const path = routedPath(route, { x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY })
+  return <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style}
+    label={props.label} labelX={route.labels.main?.x} labelY={route.labels.main?.y} labelStyle={props.labelStyle}
+    labelShowBg={props.labelShowBg} labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
+}
+const edgeTypes = { routed: RoutedEdge }
 
 const types = { 'navigation-frame': NavigationFrameNode, 'navigation-record': NavigationRecordNode }
 const point = (value: unknown, fallback: { x: number; y: number }) => value && typeof value === 'object'
@@ -72,7 +81,8 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   const [flow, setFlow] = useState<ReactFlowInstance>()
   const mapElement = useRef<HTMLDivElement>(null)
   const colorScheme = useColorScheme(mapElement)
-  useFlowContainerFit(mapElement, flow)
+  const bounds = useRef<{ x: number; y: number; width: number; height: number }>()
+  useFlowContainerFit(mapElement, flow, bounds, 'all')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(artifactMode)
@@ -177,6 +187,40 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   }, [dragToken, restoreProjection])
   const sections = artifactMode ? [binding.nodes.path] : [binding.nodes.path, binding.edges.path, binding.frames.path]
   const livePositions = new Map(nodes.map(item => [item.id, item.position]))
+  const links = map.edges.filter(edge => !map.invalidEdges.includes(edge.id))
+  const [sizes, setSizes] = useState(new Map<string, GraphSize>())
+  const layout = useMemo(() => navigationRoutes(nodes, links, sizes), [nodes, fingerprint, sizes])
+  const fitAll = () => {
+    const canvas = mapElement.current
+    if (canvas && bounds.current) void flow?.setViewport(relationGraphFitViewport(bounds.current, canvas.clientWidth, canvas.clientHeight))
+    else void flow?.fitView(RELATION_GRAPH_AUTO_FIT)
+  }
+  const fitted = useRef<ReactFlowInstance>()
+  useLayoutEffect(() => {
+    bounds.current = layout?.bounds
+    if (!layout?.bounds || !flow || fitted.current === flow) return
+    const frame = requestAnimationFrame(() => { fitAll(); fitted.current = flow })
+    return () => cancelAnimationFrame(frame)
+  }, [flow, layout])
+  useEffect(() => {
+    if (!flow || !layout || !mapElement.current) return
+    // SVG geometry is in graph units. Include the edge background padding.
+    const labels = mapElement.current.querySelectorAll<SVGTextElement>('.react-flow__edge-text')
+    const measure = () => {
+      const next = new Map<string, GraphSize>()
+      for (const text of labels) {
+        const id = text.closest('.react-flow__edge')?.getAttribute('data-id')
+        const box = text.getBBox?.()
+        if (id && box?.width && box.height) next.set(id, { width: Math.ceil(box.width) + 12, height: Math.ceil(box.height) + 8 })
+      }
+      if (next.size) setSizes(previous => previous.size === next.size && [...next].every(([id, size]) =>
+        previous.get(id)?.width === size.width && previous.get(id)?.height === size.height) ? previous : next)
+    }
+    const observer = new ResizeObserver(measure)
+    labels.forEach(text => observer.observe(text))
+    measure()
+    return () => observer.disconnect()
+  }, [flow, fingerprint, !!layout])
   const orderedIds = (section: string) => preferredNavigationIds(options, section, section === binding.nodes.path ? map.nodes.map(item => item.id)
     : section === binding.edges.path ? map.edges.map(item => item.id) : map.frames.map(item => item.id))
   const sidebarSiblings = (section: string, id: string) => {
@@ -233,11 +277,11 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
             artifactId={String(item.data.record)} artifactKind={binding.nodes.artifact_kind}
             path={recordsAtPath(data, binding.nodes.path)[String(item.data.record)]?.[binding.nodes.artifact]}
             title={String(item.data.label)} options={options} stylesheet={binding.stylesheet} sharedStylesheet={sharedStylesheet} /> : undefined,
-        } })} nodeTypes={types} edges={map.edges.filter(edge => !map.invalidEdges.includes(edge.id)).map(edge => navigationEdge({ ...edge,
+        } })} nodeTypes={types} edgeTypes={edgeTypes} edges={links.map(edge => navigationEdge({ ...edge,
           ariaLabel: `${map.nodes.find(item => item.id === edge.source)?.label} → ${map.nodes.find(item => item.id === edge.target)?.label}${edge.label ? ` · ${edge.label}` : ''}` },
           livePositions.get(`node:${edge.source}`) ?? { x: 0, y: 0 },
           livePositions.get(`node:${edge.target}`) ?? { x: 0, y: 0 },
-          selection?.section === binding.edges.path && selection.id === edge.id))}
+          selection?.section === binding.edges.path && selection.id === edge.id, layout?.routes.get(edge.id)))}
           fitView fitViewOptions={RELATION_GRAPH_AUTO_FIT} minZoom={0.15} maxZoom={2.5} onInit={setFlow} nodesDraggable={editable} nodesConnectable={editable} deleteKeyCode={null}
           elevateNodesOnSelect={false}
           // A visible port can receive a directed link as well as start one.
@@ -325,7 +369,9 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
                   { width: item.measured?.width ?? 320, height: item.measured?.height ?? 228 }))
               } catch (failure) { setRestoreProjection(value => value + 1); setError(String(failure)) }
             }
-          }}><Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} /></ReactFlow>
+          }}><Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} showFitView={false}>
+            <ControlButton className="react-flow__controls-fitview" onClick={fitAll} title={t('fitAll')} aria-label={t('fitAll')}><Maximize /></ControlButton>
+          </Controls></ReactFlow>
       </div>)
   const edgeLabelField = manifest.fields?.find(field => field.key === binding.edges.label && field.applies_to?.includes(binding.edges.path))
   const selectedEdge = selection?.section === binding.edges.path ? map.edges.find(edge => edge.id === selection.id) : undefined

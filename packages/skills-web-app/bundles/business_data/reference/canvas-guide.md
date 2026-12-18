@@ -17,7 +17,9 @@ unknowns; parent fields remain at the parent, not copied onto child records.
 
 ## Layout, routing and unknowns
 
-The declaration uses the shared `relation_graph`, with object summaries and
+The shared `relation_graph` uses `appearance: wireframe` and `annotation_display: selection`.
+Show the relationship name (or kind) on the line. Selecting it reveals the
+kind, endpoints and quantities together. Keep object summaries and
 selection returning to the original object form. Placement/grouping is a view,
 not a new business fact. Coordinates, viewport and collapsed branches are not
 saved here. The installed renderer owns layout, ports and label avoidance;

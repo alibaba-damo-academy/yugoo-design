@@ -42,7 +42,7 @@ test('actual Kit loader retains notification fields with one label level and a s
     const section = panel.sections[0]
     assert.equal(section.order, 'notification_order')
     assert.equal(section.form.reorder, false)
-    assert.deepEqual(section.form.header, { variant: 'detail', title: { field: 'title', editable: true } })
+    assert.deepEqual(section.form.header, { variant: 'detail', show_id: true, title: { field: 'title', editable: true } })
     const fields = ['trigger', 'recipients', 'channels', 'message', 'action_target']
     assert.deepEqual(section.form.body.map(group => group.items.map(item => item.field)), [fields.slice(0, 3), fields.slice(3)])
     assert.ok(section.form.body.every(item => item.kind === 'group' && !item.collapsible), 'the two main task sections stay visible')

@@ -3,17 +3,19 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { tmpdir } from 'node:os'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, createTestSession, sessionPlugin } from './dsh-asar-test-loader.mjs'
 
 const runtime = process.env.DSH_TEST_WEB_ANCHOR || process.env.DSH_TEST_ASAR
   ? loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR })
   : undefined
-const [{ Context }, sdk, llm, projection, history] = await Promise.all([
+const [{ Context }, sessionTypes, llm, projection, history] = await Promise.all([
   import('@deepseek-ai/cordis'), import('@deepseek-ai/dsh-session'), import('@deepseek-ai/dsh-llm'),
   import(process.env.YUGOO_RUNTIME_CONTEXT_MODULE ?? '../src/dsh-runtime-context-projection.ts'),
   import('../src/dsh-session-events.ts'),
 ])
 const { retireSupersededDesignRuntimeContexts: retire, registerDshDesignRuntimeContextProjection: register } = projection
+const sdk = sessionTypes.default ? sessionTypes : { ...sessionTypes, ...await import('@deepseek-ai/dsh-session-store') }
+const data = sdk.Session.fromData ? await import('@deepseek-ai/dsh-session-data') : undefined
 const { designSessionEvents: events } = history
 const position = { turn: 2, step: 3 }
 const append = { surfaceOp: 'append' }
@@ -22,6 +24,11 @@ const text = value => [{ type: 'text', text: value }]
 
 function session(seed, original) {
   const id = original?.id ?? sdk.SessionId(randomUUID())
+  if (data) {
+    const header = original?.header ?? sdk.buildSessionHeader(id, { cwd: tmpdir() })
+    const log = sdk.checkSessionLog(id, header, seed, original?.inheritedEventCount, 'snapshot')
+    return sdk.Session.fromData(new data.ArraySessionData(log), { mode: original ? 'restore' : 'create' })
+  }
   const header = original?.header ?? { version: sdk.SESSION_FORMAT_VERSION, id,
     createdAt: Date.now(), isSeeded: false, cwd: tmpdir() }
   return typeof sdk.Session.create === 'function'
@@ -207,11 +214,11 @@ test('restoring the real append-only log keeps retirement effective and idempote
 
 test('fork retirement changes the child surface only, never the parent source events or messages', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose())
-  await ctx.plugin(sdk.default)
-  const parent = ctx.sessions.create(sdk.SessionId(randomUUID()), { meta: { cwd: tmpdir() } })
+  await ctx.plugin(await sessionPlugin(ctx, sessionTypes))
+  const parent = await createTestSession(ctx, sdk.SessionId(randomUUID()), { cwd: tmpdir() })
   snapshot(parent, 1); user(parent, 'Keep accepted scope in both conversations.'); snapshot(parent, 2)
   const parentLog = events(parent), parentMessages = parent.deriveMessages()
-  const child = ctx.sessions.fork(parent)
+  const child = await createTestSession(ctx, sdk.SessionId(randomUUID()), {}, parent)
   assert.equal(retire(child, position), 1)
   assert.deepEqual(events(parent), parentLog)
   assert.deepEqual(parent.deriveMessages(), parentMessages)

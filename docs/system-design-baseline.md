@@ -541,6 +541,11 @@ is not forced through a publication workflow. Complete Kit transport includes it
 Bundle closure. Import/export and local editing are separate from product npm
 publishing and public-source synchronization.
 
+The unit of migration is a distributed Bundle on a compatible runtime.
+[Bundle portability](bundle-contract.md#bundle-portability) defines the boundary
+between domain declarations or artifact scripts, shared runtime primitives and
+project inputs. A Kit composes these units without supplying hidden defaults.
+
 ### Common Bundle requirements
 
 Every Bundle provides the semantic equivalents of:

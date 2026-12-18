@@ -11,7 +11,7 @@ import { createUserMessage, type UserMessage } from '@deepseek-ai/dsh-llm'
 import { applyChildComposition, appendDelegatedPolicyOverrides, captureDelegatedPolicyOverrides,
   resolveChildAgentOptions, resolveChildDepth } from '@deepseek-ai/dsh-subagent'
 import { defineTool, type ToolDefinition, type ToolExecution } from '@deepseek-ai/dsh-tools'
-import { selectDshChildNativeTools } from 'dsh-design-core/execution'
+import { designUnseededChildSessionMeta, selectDshChildNativeTools } from 'dsh-design-core/execution'
 import type { StudioAuthoringObservation, StudioAuthoringReference, StudioAuthoringRequest,
   StudioAuthoringResumeRequest, StudioAuthoringRun, StudioAuthoringScope } from './authoring-agent.types.ts'
 import { readStudioAuthoringMaterial, readStudioPanelComponents, STUDIO_AUTHORING_METHOD_GUIDANCE } from './authoring-material.ts'
@@ -284,8 +284,8 @@ export function createStudioAuthoringAgent(ctx: Context) {
     try {
       const common = { parentAgent: parent, agentOptions: resolveChildAgentOptions(parent, undefined, depth), signal: signal, setup }
       handle = previous ? await parent.ctx.agents.resume({ ...common, resumeSessionId: SessionId(sessionId) })
-        : await parent.ctx.agents.create({ ...common, sessionId: SessionId(sessionId), meta: { cwd: workspaceRoot,
-          parentSession: parent.session.id, delegationDepth: depth, isSeeded: false } })
+        : await parent.ctx.agents.create({ ...common, sessionId: SessionId(sessionId), meta: {
+          ...designUnseededChildSessionMeta(parent, depth), cwd: workspaceRoot } })
       signal.throwIfAborted()
       assert.equal(String(handle.agent.id), sessionId)
       const lease = await ctx.sessionQuery.observeSession(SessionId(sessionId), { projectionMode: 'none' })

@@ -174,9 +174,12 @@ close-out, not a new runtime gate, status field or approval round.
 
 Before delegating or serially generating HTML, the Producer runs `page-design.mjs` with
 `args: ["validate-map-file"]`, `input_file: "page_design/page_design.json"`
-and `input_files: ["design_style/design_style.json"]`. The script reads the
-exact saved `config` including SVG bytes; never copy or summarize Style into
-`input_context`. This checks map references without
+and `input_context: {"operation":"validate-map-file"}`. For a Design Style source,
+pattern references, navigation `icon_ref` or logo `mark_ref`, also supply
+`input_files: ["design_style/design_style.json"]`. The script checks the exact
+saved `config` including SVG bytes. Never copy or summarize Style into
+`input_context`. A map with no Style dependency can be checked independently.
+HTML checks still need the saved Style and tokens. This checks map references without
 HTML generation. If an icon or brand reference is missing, fix a wrong Page
 reference using a semantically correct existing asset, or report the precise
 Style gap to the main Agent. Do not invent SVG authority or send every Worker

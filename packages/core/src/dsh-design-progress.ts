@@ -1,4 +1,5 @@
 /** Host-native progress is a projection of actual Design execution, not Design state. */
+import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
@@ -267,7 +268,7 @@ function beginProgress(agent: Agent, options: DshDesignProgressOptions): DshDesi
   if (created) {
     scopes.set(agent, scope)
     const tools = agent.ctx.get('tools')
-    if (tools?.get('todo_write', agent) !== undefined && typeof tools.restrict === 'function') {
+    if (typeof tools?.restrict === 'function' && scopedDesignTool(agent, 'todo_write', tools) !== undefined) {
       scope.remove.push(tools.restrict({ deny: ['todo_write'] }))
     }
     scope.remove.push(agent.ctx.on('session/event', (changed, event) => {

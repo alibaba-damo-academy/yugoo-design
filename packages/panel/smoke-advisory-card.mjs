@@ -40,14 +40,9 @@ assert.match(
   'advisory inbox must remain mounted in the conversation input dock',
 )
 assert.match(client, /id='dsh-advisory-composer-inbox'/, 'the composer inbox must be the sidebar trigger target')
-assert.match(client, /const pending = pendingAdvisoryCount\(entries\)/, 'the single inbox must retain every unresolved retryable review')
 assert.match(client, /useAdvisoryInboxExpanded\(sessionId\)/, 'sidebar and composer slots must share one controlled visibility state')
-assert.match(client, /workspace\.projectId === null \|\| !expanded/, 'collapsed state must unmount the composer inbox; open empty state remains visible')
-assert.match(
-  client,
-  /if \(hasNewPending && !expanded\)/,
-  'new arrivals reopen a closed inbox but never interrupt an open card',
-)
+assert.match(client, /if \(!expanded\) \{\s*return <AdvisoryArrivalNotice key=\{advisoryScope\}/, 'only collapsed sessions show an arrival strip')
+assert.match(client, /if \(focus\) revealAdvisoryComposerInbox\(\)/, 'hover must leave the composer focus alone')
 const advisoryRule = styles.match(/\.dsh-advisory-inbox\{([^}]+)\}/)?.[1]
 assert.notEqual(advisoryRule, undefined, 'advisory inbox CSS rule must exist')
 assert.match(advisoryRule, /box-sizing:border-box/)
@@ -149,19 +144,10 @@ assert.equal(adjacentAdvisoryIndex(1, 2, 1), 1, 'next stays disabled at the last
 assert.match(advisoryComponent, /if \(expandedId !== null\) setExpandedId\(next\.id\)/, 'switching cards preserves expanded mode')
 assert.match(
   advisoryComponent,
-  /if \(!result\.receiptRecorded \|\| !result\.promptDelivered\)[\s\S]*?addTo\(setFailed, advisory\.id\)[\s\S]*?return[\s\S]*?addTo\(setLocallyHandled, advisory\.id\)/,
+  /if \(!result\.receiptRecorded \|\| !result\.promptDelivered\)[\s\S]*?setFailed\(previous => new Map\(previous\)\.set\(advisory\.id, 'accepted'\)\)[\s\S]*?return[\s\S]*?addTo\(setLocallyHandled, advisory\.id\)/,
   'successful acceptance must leave the carousel while failed delivery remains retryable',
 )
-assert.match(
-  advisoryComponent,
-  /await onDismiss\(advisory, decision\)[\s\S]*?setExpandedId\(\(current\) => current === advisory\.id \? null : current\)[\s\S]*?if \(decision === 'rejected'\) addTo\(setLocallyHandled, advisory\.id\)[\s\S]*?else onDeferred\(\)/,
-  'defer collapses the shared inbox while reject removes the card from the review surface',
-)
-assert.match(
-  client,
-  /onDeferred=\{\(\) => \{ advisoryInboxVisibility\.setExpanded\(sessionId, false\) \}\}/,
-  'the composer host must collapse the same shared inbox controlled by the sidebar bubble',
-)
+assert.match(client, /onBatchComplete=\{close\}/, 'the composer closes its shared inbox after the last decision')
 assert.match(
   client,
   /setExpanded: \(sessionId: string \| undefined, expanded: boolean, target\?: string\): void => \{[\s\S]*?isExpanded\(sessionId\) === expanded[\s\S]*?advisoryInboxVisibilityBySession\.set\(sessionId, expanded\)/,

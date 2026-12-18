@@ -4,8 +4,8 @@ import test from 'node:test'
 const { register } = await import('tsx/esm/api'); register()
 const { normalizeUnseededChildSessionMeta, designUnseededChildSessionMeta } = await import('../src/dsh-child-session-meta.ts')
 
-test('official boolean header normalizes legacy zero without losing host lineage or mutating input', () => {
-  for (const isSeeded of [0, false]) {
+test('official boolean header normalizes an unset seed marker or legacy zero without losing host lineage or mutating input', () => {
+  for (const isSeeded of [undefined, 0, false]) {
     const meta = Object.freeze({ cwd: '/owned', agentPreset: 'host-preset', parentSession: 'parent', origin: 'subagent', delegationDepth: 2, isSeeded })
     const result = normalizeUnseededChildSessionMeta(meta)
     assert.deepEqual(result, { ...meta, isSeeded: false })
@@ -21,7 +21,7 @@ test('legacy header stays legacy; no new seeding field or invented preset', () =
 })
 
 test('unexpected seeded or malformed metadata fails closed', () => {
-  for (const meta of [null, [], 'bad', { seedLength: 0 }, { seedLength: 1 }, { isSeeded: true }, { isSeeded: 1 }, { isSeeded: undefined }, { isSeeded: 'false' }]) {
+  for (const meta of [null, [], 'bad', { seedLength: 0 }, { seedLength: 1 }, { isSeeded: true }, { isSeeded: 1 }, { isSeeded: 'false' }]) {
     assert.throws(() => normalizeUnseededChildSessionMeta(meta), /metadata/)
   }
 })

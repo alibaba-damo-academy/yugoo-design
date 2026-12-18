@@ -68,6 +68,11 @@ capture: respect their stated gaps and verify implemented behavior. Engineering
 and runtime protocols keep their existing owners; moving product details must
 retain their meanings rather than remove requirements.
 
+Apply the [Bundle portability contract](bundle-contract.md#bundle-portability)
+to both Bundle changes and shared defaults. Identify the domain decision, the
+portable files and the runtime or project inputs before choosing the owner.
+Verify the shipped copy away from its original Kit and compare an unlike consumer.
+
 Do not hard-code a Bundle name in a shared layer to repair one Bundle. Reuse
 existing save, validation, publication and host adapters rather than creating
 parallel authorities. A graph and its detail form edit the same canonical data.

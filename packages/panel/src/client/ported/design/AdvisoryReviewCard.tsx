@@ -282,7 +282,7 @@ export async function completeAdvisoryAcceptance(
 
 export interface IAdvisoryReviewCardProps {
   readonly readingScope?: string
-  /** Set only when a new result automatically opens a previously closed inbox. */
+  /** Select the result named by the arrival strip when opening the inbox. */
   readonly preferredAdvisoryId?: string
   /** Advisory review entries; only pending human-review ones render. */
   readonly entries: readonly AdvisoryReviewEntry[]
@@ -297,17 +297,30 @@ export interface IAdvisoryReviewCardProps {
   /** Local disposition callback; must never send a prompt or wake the Agent. */
   readonly onDismiss: (advisory: AdvisoryCardView, decision: AdvisoryDismissDecision) => Promise<void>
   /** Collapse the shared advisory inbox after a successful deferred disposition. */
-  readonly onDeferred: () => void
+  readonly onDeferred?: () => void
+  /** Composer reading mode. Finish only when all decisions in this opening have succeeded. */
+  readonly onBatchComplete?: () => void
   /** Copy for the empty state; the card renders nothing when omitted. */
   readonly emptyText?: string
 }
 
+type AdvisoryDecision = 'accepted' | AdvisoryDismissDecision
+
+function decisionError(decision: AdvisoryDecision, receiptSaved: boolean, isZh: boolean): string {
+  if (decision === 'rejected') return isZh ? '未能保存拒绝操作，请重试。' : 'Could not save your rejection. Please retry.'
+  if (decision === 'deferred') return isZh ? '未能保存“稍后”操作，请重试。' : 'Could not defer this advisory. Please retry.'
+  if (receiptSaved) return isZh
+    ? '接受已记录，通知尚未确认送达。请先查看原对话，再决定是否重试。'
+    : 'Acceptance is saved, but delivery is unconfirmed. Check the original conversation before retrying.'
+  return isZh ? '接受回执保存失败，建议仍待处理。' : 'The acceptance receipt could not be saved. The advisory remains pending.'
+}
+
 /** The pending human-review advisory card. */
-export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDismiss, onDeferred, emptyText, readingScope = 'default', preferredAdvisoryId }: IAdvisoryReviewCardProps): ReactElement | null {
+export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDismiss, onDeferred, onBatchComplete, emptyText, readingScope = 'default', preferredAdvisoryId }: IAdvisoryReviewCardProps): ReactElement | null {
   const isZh = currentLanguage() === 'zh_CN'
   const [locallyHandled, setLocallyHandled] = useState<ReadonlySet<string>>(new Set())
   const [busy, setBusy] = useState<ReadonlySet<string>>(new Set())
-  const [failed, setFailed] = useState<ReadonlySet<string>>(new Set())
+  const [failed, setFailed] = useState<ReadonlyMap<string, AdvisoryDecision>>(new Map())
   // A durable acceptance may arrive through polling before notification fails.
   // Retain that exact card for explicit recovery until delivery is confirmed.
   const accepting = useRef(new Map<string, AdvisoryCardView>())
@@ -357,6 +370,9 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
       reading.read.add(advisory.id)
     }
   }, [advisory?.id, reading])
+  useEffect(() => {
+    if (locallyHandled.size > 0 && visible.length === 0 && busy.size === 0) onBatchComplete?.()
+  }, [locallyHandled, visible.length, busy.size, onBatchComplete])
   if (visible.length === 0) {
     if (emptyText === undefined) return null
     return <div className='dsh-advisory-empty' role='status'>{emptyText}</div>
@@ -372,12 +388,20 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
       return next
     })
   }
+  const clearFailure = (id: string): void => {
+    setFailed(previous => {
+      if (!previous.has(id)) return previous
+      const next = new Map(previous)
+      next.delete(id)
+      return next
+    })
+  }
   const accept = async (advisory: AdvisoryCardView): Promise<void> => {
     if (busyRef.current.has(advisory.id)) return
     accepting.current.set(advisory.id, advisory)
     busyRef.current.add(advisory.id)
     addTo(setBusy, advisory.id)
-    removeFrom(setFailed, advisory.id)
+    clearFailure(advisory.id)
     try {
       const result = await completeAdvisoryAcceptance(
         advisory,
@@ -390,7 +414,7 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
         onAccept,
       )
       if (!result.receiptRecorded || !result.promptDelivered) {
-        addTo(setFailed, advisory.id)
+        setFailed(previous => new Map(previous).set(advisory.id, 'accepted'))
         return
       }
       setExpandedId((current) => current === advisory.id ? null : current)
@@ -405,14 +429,15 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
     if (busyRef.current.has(advisory.id)) return
     busyRef.current.add(advisory.id)
     addTo(setBusy, advisory.id)
-    removeFrom(setFailed, advisory.id)
+    clearFailure(advisory.id)
     try {
       await onDismiss(advisory, decision)
       setExpandedId((current) => current === advisory.id ? null : current)
-      if (decision === 'rejected') addTo(setLocallyHandled, advisory.id)
-      else onDeferred()
+      // Deferred advice stays in the projection for the next opening.
+      if (decision === 'rejected' || onBatchComplete) addTo(setLocallyHandled, advisory.id)
+      else onDeferred?.()
     } catch {
-      addTo(setFailed, advisory.id)
+      setFailed(previous => new Map(previous).set(advisory.id, decision))
     } finally {
       busyRef.current.delete(advisory.id)
       removeFrom(setBusy, advisory.id)
@@ -420,6 +445,7 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
   }
 
   if (advisory === undefined) return null
+  const failure = failed.get(advisory.id)
   const receiptSaved = advisory.acceptanceReceiptId !== undefined
   const expanded = expandedId === advisory.id
   const selectIndex = (index: number): void => {
@@ -439,47 +465,90 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
     }
   }
 
+  const batch = onBatchComplete !== undefined
+  const items = (
+    <div className='dsh-advisory-items-scroll'>
+      <ul className='dsh-advisory-items'>
+        {advisory.items.map((item) => (
+          <li key={item.id} className='dsh-advisory-item' data-item-id={item.id}>
+            {(batch || advisory.items.length > 1) && <span className='dsh-advisory-item-title'>{item.title}</span>}
+            <span className='dsh-advisory-item-detail'>{item.detail}</span>
+            {item.rationale !== undefined && <span className='dsh-advisory-item-rationale'>{item.rationale}</span>}
+            {item.references.length > 0 && (batch ? (
+              <details className='dsh-advisory-evidence'>
+                <summary className='dsh-panel-disclosure'>{isZh ? '查看依据' : 'View evidence'}<PanelDisclosureIcon expanded={false} /></summary>
+                <span className='dsh-advisory-item-references'>{item.references.join(' · ')}</span>
+              </details>
+            ) : <span className='dsh-advisory-item-references'>{isZh ? '依据：' : 'Evidence: '}{item.references.join(' · ')}</span>)}
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+  const pagination = (
+    <nav className='dsh-advisory-carousel-controls' aria-label={isZh ? '设计建议翻页' : 'Design advisory pagination'}>
+      {advisoryDisplayTime(advisory.publishedAt, isZh) && <time className='dsh-advisory-time'
+        dateTime={new Date(advisory.publishedAt!).toISOString()}
+        title={new Date(advisory.publishedAt!).toLocaleString(isZh ? 'zh-CN' : 'en-US')}>
+        {advisoryDisplayTime(advisory.publishedAt, isZh)}
+      </time>}
+      <button
+        type='button'
+        className='dsh-advisory-previous'
+        aria-label={isZh ? '上一条设计建议' : 'Previous design advisory'}
+        title={isZh ? '上一条设计建议' : 'Previous design advisory'}
+        disabled={selectedIndex === 0}
+        onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, -1))}
+      >
+        <span aria-hidden='true'>←</span>
+      </button>
+      <span className='dsh-advisory-position' aria-live='polite'>
+        {selectedIndex + 1} / {visible.length}
+      </span>
+      <button
+        type='button'
+        className='dsh-advisory-next'
+        aria-label={isZh ? '下一条设计建议' : 'Next design advisory'}
+        title={isZh ? '下一条设计建议' : 'Next design advisory'}
+        disabled={selectedIndex === visible.length - 1}
+        onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, 1))}
+      >
+        <span aria-hidden='true'>→</span>
+      </button>
+    </nav>
+  )
   const carousel = (
     <div className='dsh-advisory-carousel' onKeyDown={navigateByKeyboard}>
       <article key={advisory.id} className='dsh-advisory-card' data-advisory-id={advisory.id} data-expanded={expanded || undefined}>
-          <p className='dsh-advisory-summary'>{advisory.items.length > 0
-            ? advisory.items.map(item => item.title).join(isZh ? '；' : '; ')
-            : advisory.summary}</p>
-          {advisory.items.length > 0 && (
-            <details
-              className='dsh-advisory-details'
-              open={expanded}
-              onToggle={(event) => {
-                const open = event.currentTarget.open
-                setExpandedId((current) => open ? advisory.id : current === advisory.id ? null : current)
-              }}
-            >
-              <summary className='dsh-panel-disclosure' aria-label={isZh ? `${expanded ? '收起' : '展开'}设计建议 ${advisory.id} 的详情` : `${expanded ? 'Hide' : 'Show'} advisory details for ${advisory.id}`}>
-                <span>{isZh ? '详情' : 'Details'}</span>
-                <PanelDisclosureIcon expanded={false} />
-              </summary>
-              <div className='dsh-advisory-items-scroll'>
-                <ul className='dsh-advisory-items'>
-                  {advisory.items.map((item) => (
-                    <li key={item.id} className='dsh-advisory-item' data-item-id={item.id}>
-                      {advisory.items.length > 1 && <span className='dsh-advisory-item-title'>{item.title}</span>}
-                      <span className='dsh-advisory-item-detail'>{item.detail}</span>
-                      {item.rationale !== undefined && <span className='dsh-advisory-item-rationale'>{item.rationale}</span>}
-                      {item.references.length > 0 && <span className='dsh-advisory-item-references'>{isZh ? '依据：' : 'Evidence: '}{item.references.join(' · ')}</span>}
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            </details>
+          {batch && advisory.items.length > 0 ? items : <>
+            <p className='dsh-advisory-summary'>{advisory.items.length > 0
+              ? advisory.items.map(item => item.title).join(isZh ? '；' : '; ')
+              : advisory.summary}</p>
+            {advisory.items.length > 0 && (
+              <details
+                className='dsh-advisory-details'
+                open={expanded}
+                onToggle={(event) => {
+                  const open = event.currentTarget.open
+                  setExpandedId((current) => open ? advisory.id : current === advisory.id ? null : current)
+                }}
+              >
+                <summary className='dsh-panel-disclosure' aria-label={isZh ? `${expanded ? '收起' : '展开'}设计建议 ${advisory.id} 的详情` : `${expanded ? 'Hide' : 'Show'} advisory details for ${advisory.id}`}>
+                  <span>{isZh ? '详情' : 'Details'}</span>
+                  <PanelDisclosureIcon expanded={false} />
+                </summary>
+                {items}
+              </details>
+            )}
+          </>}
+          {failure && (
+            <p className='dsh-advisory-error' role='alert'>{decisionError(failure, receiptSaved, isZh)}</p>
           )}
-          {failed.has(advisory.id) && (
-            <p className='dsh-advisory-error' role='alert'>
-              {advisory.acceptanceReceiptId !== undefined
-                ? (isZh ? '接受已记录，通知尚未确认送达。请先查看原对话，再决定是否重试。' : 'Acceptance is saved, but delivery is unconfirmed. Check the original conversation before retrying.')
-                : (isZh ? '接受回执保存失败，建议仍待处理。' : 'The acceptance receipt could not be saved. The advisory remains pending.')}
-            </p>
-          )}
-          <footer className='dsh-advisory-actions'>
+          <footer className='dsh-advisory-actions'
+            onClickCapture={event => { if (batch && event.detail > 1) event.stopPropagation() }}
+            onKeyDownCapture={event => {
+              if (batch && event.repeat && (event.key === 'Enter' || event.key === ' ')) event.preventDefault()
+            }}>
             <button
               type='button'
               className='dsh-advisory-accept'
@@ -509,38 +578,10 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
             >
               {isZh ? '稍后' : 'Later'}
             </button></>}
+            {batch && pagination}
           </footer>
       </article>
-      <nav className='dsh-advisory-carousel-controls' aria-label={isZh ? '设计建议翻页' : 'Design advisory pagination'}>
-        {advisoryDisplayTime(advisory.publishedAt, isZh) && <time className='dsh-advisory-time'
-          dateTime={new Date(advisory.publishedAt!).toISOString()}
-          title={new Date(advisory.publishedAt!).toLocaleString(isZh ? 'zh-CN' : 'en-US')}>
-          {advisoryDisplayTime(advisory.publishedAt, isZh)}
-        </time>}
-        <button
-          type='button'
-          className='dsh-advisory-previous'
-          aria-label={isZh ? '上一条设计建议' : 'Previous design advisory'}
-          title={isZh ? '上一条设计建议' : 'Previous design advisory'}
-          disabled={selectedIndex === 0}
-          onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, -1))}
-        >
-          <span aria-hidden='true'>←</span>
-        </button>
-        <span className='dsh-advisory-position' aria-live='polite'>
-          {selectedIndex + 1} / {visible.length}
-        </span>
-        <button
-          type='button'
-          className='dsh-advisory-next'
-          aria-label={isZh ? '下一条设计建议' : 'Next design advisory'}
-          title={isZh ? '下一条设计建议' : 'Next design advisory'}
-          disabled={selectedIndex === visible.length - 1}
-          onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, 1))}
-        >
-          <span aria-hidden='true'>→</span>
-        </button>
-      </nav>
+      {!batch && pagination}
     </div>
   )
 

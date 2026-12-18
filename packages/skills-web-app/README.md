@@ -72,7 +72,7 @@ it does not inject tool typography into user artifacts or translate their conten
 
 | Package | Used by | Purpose |
 | --- | --- | --- |
-| `bpmn-moddle` ^9.0.1 | `bundles/flow_design/scripts/layout.mjs`, `layout-metrics.mjs`, `layout-search.mjs` | BPMN XML parse/serialize |
+| `bpmn-moddle` ^9.0.1 | `bundles/flow_design/scripts/bpmn-validator.mjs`, `layout.mjs`, `layout-metrics.mjs`, `layout-search.mjs` | BPMN XML parse/serialize |
 | `elkjs` ^0.10.0 | `bundles/flow_design/scripts/layout.mjs` | layered graph layout geometry |
 | `bpmn-js` ^18.24.0 | `bundles/web_app_prd_assembly/scripts/visual-renderer.mjs` | conditional BPMN snapshots |
 | `playwright` ^1.61.1 | `bundles/web_app_prd_assembly/scripts/visual-renderer.mjs` | conditional browser snapshots |
@@ -121,8 +121,10 @@ metrics, search and structure/final validation with no ancestor `node_modules`.
 - Validator entry: `node bundles/flow_design/scripts/bpmn-validator.mjs
   validate-bpmn-file < input.txt` (and `validate-final-bpmn-file`); stdin contains
   a JSON context on the first line followed by BPMN XML, not a positional file
-  path. Invoked without
-  arguments it prints usage and exits non-zero.
+  path. Both checks use the same BPMN parser as layout and report import
+  warnings as validation failures. The final check reads the saved diagram
+  without changing its geometry. With no arguments the CLI prints usage and
+  exits non-zero.
 
 ## PRD visual rendering (conditional limits)
 

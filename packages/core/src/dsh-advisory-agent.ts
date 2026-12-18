@@ -18,7 +18,7 @@ import { designUnseededChildSessionMeta } from './dsh-child-session-meta.ts'
 import { designSessionEvents } from './dsh-session-events.ts'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
 import { DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS } from './dsh-producer-design-tools.ts'
-import { dshSubagentBackend, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
+import { dshSubagentBackend, scopedDesignTool, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
 import { renderDesignReviewStartingPoints } from './design-review-depth.ts'
 
 function reviewPageSize(requested = DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS): number {
@@ -992,7 +992,7 @@ async function startReadOnlyReview(
           if (request.knowledgeContext) {
             const initialContext = request.knowledgeContext
             const pins = JSON.parse(initialContext) as Record<string, unknown>
-            const original = request.parent.ctx.tools.get('design_query_knowledge', request.parent)
+            const original = scopedDesignTool(request.parent, 'design_query_knowledge')
             if (!original || typeof pins.project !== 'string' || pins.checkpoint !== request.reviewCommit || typeof pins.knowledgeRevision !== 'string') {
               throw new Error('design advisory: pinned Knowledge read capability unavailable')
             }

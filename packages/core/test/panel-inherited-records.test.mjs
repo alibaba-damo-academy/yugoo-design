@@ -24,3 +24,21 @@ test('author inheritance policy resolves only through its actual workspace graph
     f => { f.ui = f.ui.children[1].children[1] },
   ]) { const candidate = fixture(); mutate(candidate); assert.ok(validatePanelManifest(candidate).length, String(mutate)) }
 })
+
+test('annotation presentation is explicit and requires a scalar endpoint binding', () => {
+  const panel = fixture(), graph = panel.ui.children[0].graph
+  graph.appearance = 'wireframe'
+  assert.deepEqual(validatePanelManifest(panel), [])
+  graph.appearance = 'unknown'
+  assert.match(validatePanelManifest(panel).join(), /graph appearance/)
+  graph.appearance = 'standard'
+  graph.annotation_display = 'selection'
+  assert.match(validatePanelManifest(panel).join(), /annotation_display/)
+  graph.source_annotation_field = 'name'
+  for (const mode of [undefined, 'inline', 'selection']) {
+    graph.annotation_display = mode
+    assert.deepEqual(validatePanelManifest(panel), [])
+  }
+  graph.annotation_display = 'hidden'
+  assert.match(validatePanelManifest(panel).join(), /annotation_display/)
+})

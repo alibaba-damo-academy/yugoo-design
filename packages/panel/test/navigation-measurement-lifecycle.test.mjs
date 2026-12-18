@@ -6,6 +6,7 @@ import { JSDOM } from 'jsdom'
 // replacement edge renderer. Geometry is synthetic; this is not visual proof.
 test('navigation retains measured handles across parent updates and resize delivery', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const keys = ['window', 'document', 'HTMLElement', 'Element', 'getComputedStyle', 'ResizeObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
   const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))

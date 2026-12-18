@@ -8,6 +8,36 @@ This document defines the zero-code declarative Bundle profile. The common Bundl
 
 The governing ownership rule is: **Bundle-specific instructions, schemas, validation declarations, and presentation references belong to the Bundle; generic Core, Panel, and Studio code do not enumerate Bundle names.** Adding a declarative Bundle means adding content, while compiled native behavior remains in a separately installed trusted provider and is bound to the Bundle through stable contribution ids.
 
+## Bundle portability
+
+Move the **distributed Bundle** with its runtime identity into a different Kit
+on a compatible runtime. Its own method, schema, validation, summary, locales,
+assets, commands and presentation policy must still agree. The original Kit,
+source checkout, developer dependencies and adjacent private files are not
+runtime inputs. A project keeps its own definitions when a library copy changes.
+
+- Declare domain meaning in the Bundle. For a live graph this includes direction,
+  grouping, endpoint meaning, annotation visibility and which positions are facts.
+  The shared renderer measures, routes, avoids collisions, handles gestures and
+  fits the viewport. It cannot infer a business rule from a field name, a sample
+  shape, the presence of annotations or a Kit identity.
+- Ship a specialist algorithm with its entry, transitive dependencies and assets
+  when the Bundle must produce a reproducible artifact such as BPMN DI. Shared
+  build sources are fine. Exercise the shipped entry outside the source tree
+  via the existing script contract. Keep executable code out of Panel YAML.
+- Identify required providers and project artifacts at their use site. Keep
+  hard references strict. Mark a choice source optional only when another
+  supported authoring path remains. Preserve saved references when unavailable.
+  Missing evidence limits the operation that needs it. Never invent a resource,
+  duplicate a record or silently substitute data from another project.
+
+For a changed dependency or shared capability, export and reimport the Bundle,
+mount the result in a minimal second Kit and exercise the affected operation.
+Include the declared required owners, verify the failure without them and repeat
+with optional sources absent and present. Check a second consumer with different
+semantics, plus editing and reopening the same facts. Record archive, load,
+script execution and UI results separately.
+
 ## Fixed slots of a declarative Bundle
 
 Each required file answers exactly one question. Conditional presentation,

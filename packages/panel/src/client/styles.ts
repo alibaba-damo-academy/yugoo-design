@@ -81,8 +81,7 @@ export const DOCK_CSS = `
 .dsh-workspace-preference-error,.dsh-workspace-preference-status{max-width:28em;font-size:12px;line-height:20px;overflow-wrap:anywhere}
 .dsh-workspace-preference-error{display:flex;align-items:center;flex-wrap:wrap;gap:4px;color:var(--ds-error-6)}
 .dsh-workspace-preference-status{color:var(--ds-text-secondary)}
-/* Keep the shared 8px rhythm; shorter Host bars reserve 20px + 24px rows and their divider. */
-.dsh-design-dock-meta{display:flex;min-width:0;flex-direction:column;justify-content:center;gap:clamp(0px,calc(var(--dsh-host-primary-header-height,64px) - 45px),var(--ds-space-2,8px))}
+.dsh-design-dock-meta{display:flex;min-width:0;flex-direction:column;justify-content:center;gap:var(--ds-space-2,8px) var(--ds-space-3,12px)}
 .dsh-design-dock-meta>div{margin:0;min-height:20px;line-height:20px}
 .dsh-design-project-identity{display:flex;align-items:center;gap:6px;width:100%;min-width:0;font-size:13px;color:var(--ds-text-secondary)}
 .dsh-design-project-identity>[data-testid="design-dock-meta-name"]{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -94,8 +93,12 @@ export const DOCK_CSS = `
 .dsh-design-dock .dsh-design-project-header[data-testid="design-project-header"]:not([data-compact=true]){
   position:relative;height:var(--dsh-host-primary-header-height,64px);
   padding-block:4px;border-bottom-width:.5px}
+.dsh-design-dock .dsh-design-project-header:not([data-compact=true])>.dsh-workspace-preferences{align-self:center;flex:none}
+.dsh-design-dock .dsh-design-project-header:not([data-compact=true]) .dsh-design-dock-meta>div{width:max-content;flex:none}
+.dsh-design-dock .dsh-design-project-header .dsh-design-dock-meta[data-inline]{flex-direction:row;align-items:center;justify-content:flex-start}
+.dsh-design-dock .dsh-design-project-header .dsh-design-dock-meta>div[data-overflow]{position:absolute;top:0;left:0;max-width:100%}
 .dsh-design-dock .dsh-design-project-header[data-testid="design-project-header"]:not([data-compact=true]) .dsh-design-project-folder{width:24px;height:24px}
-.dsh-design-dock .dsh-design-project-header[data-testid="design-project-header"]:not([data-compact=true]) .dsh-design-project-folder-error{
+.dsh-design-dock .dsh-design-project-header[data-testid="design-project-header"]:not([data-compact=true]) :is(.dsh-design-project-folder-error,.dsh-workspace-preference-error,.dsh-workspace-preference-status){
   position:absolute;top:calc(100% + 1px);left:0;right:0;z-index:1;padding:4px 16px;background:var(--ds-bg-white,light-dark(#fff,#19191c));border-bottom:1px solid var(--ds-line-1,#e8e8e8)}
 .dsh-current-project-trigger{display:flex;align-items:center;gap:10px;min-height:40px;width:100%;padding:0 8px;border:0;border-radius:6px;background:transparent;color:inherit;font:inherit;font-size:14px;line-height:22px;text-align:left;cursor:pointer}
 .dsh-current-project-trigger[data-wide=false]{width:36px;justify-content:center;padding:0}
@@ -315,12 +318,55 @@ export const ADVISORY_CSS = `
   background:var(--dsw-alias-bg-base,light-dark(#fff,#19191c))}
 .dsh-advisory-actions button{display:inline-flex;box-sizing:border-box;height:32px;align-items:center;justify-content:center;border:1px solid var(--dsw-alias-border-l2,light-dark(#dfdfdf,#46464e));border-radius:7px;background:var(--dsw-alias-bg-base,light-dark(#fff,#19191c));
   color:var(--dsw-alias-label-primary,light-dark(#272727,#f2f2f5));padding:0 12px;font:inherit;cursor:pointer}.dsh-advisory-actions button:disabled{cursor:wait;opacity:.55}
-.dsh-advisory-actions .dsh-advisory-accept{border-color:var(--dsw-alias-state-business-primary,#2563eb);background:var(--dsw-alias-state-business-primary,#2563eb);color:#fff}
 .dsh-advisory-error{margin:6px 0;color:#b91c1c;font-size:12px}
 .dsh-advisory-card[data-expanded] .dsh-advisory-summary{max-height:120px;flex:0 0 auto}
 .dsh-advisory-card[data-expanded] .dsh-advisory-details{display:flex;min-height:0;flex:1;flex-direction:column;overflow:hidden}
 .dsh-advisory-card[data-expanded] .dsh-advisory-details::details-content{display:flex;min-height:0;flex:1;flex-direction:column;overflow:hidden}
 .dsh-advisory-card[data-expanded] .dsh-advisory-items-scroll{min-height:0;max-height:none;flex:1;overflow-y:auto}
+/* In the DSH composer the arrival strip and expanded reader share one bottom edge. */
+.dsh-advisory-notice,.dsh-advisory-reading{position:relative;flex:none;overflow:visible;padding:0;border:0;border-radius:16px;background:transparent;
+  --advice-border:light-dark(#ded9f1,#49425e);--advice-accent:var(--ds-brand-6,light-dark(#6144b7,#c4b4ff));
+  --advice-text:var(--dsw-alias-label-primary,light-dark(#25263a,#f2f2f5));
+  --advice-strip:linear-gradient(108deg,light-dark(#f1eefc,#2e2941),light-dark(#f7f6fd,#292638) 70%,light-dark(#f5f5fe,#28263a));
+  font:400 14px/1.5 var(--ds-font-main,system-ui,sans-serif);box-shadow:0 6px 22px #3023690c,0 2px 6px #30236904}
+.dsh-advisory-strip,.dsh-advisory-strip-view{display:flex;align-items:center;gap:8px;min-width:0;color:var(--advice-accent)}
+.dsh-advisory-strip{flex:none;box-sizing:border-box;min-height:50px;padding:8px 9px 8px 13px;background:var(--advice-strip);border:1px solid var(--advice-border);border-radius:16px}
+.dsh-advisory-strip-view{flex:1;padding:0;min-height:32px;background:transparent;border:none;border-radius:6px;font:inherit;text-align:start;cursor:pointer}
+.dsh-advisory-strip-label{flex:1;min-width:0;color:var(--advice-text);font-weight:550;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.dsh-advisory-strip svg{flex:none}
+.dsh-advisory-strip[aria-hidden]{position:absolute;inset:0;pointer-events:none;visibility:hidden}
+.dsh-advisory-reading{box-shadow:0 8px 30px #30236914}
+.dsh-advisory-reading .dsh-advisory-strip{border-radius:0 0 16px 16px}
+.dsh-advisory-reading .dsh-advisory-strip-label{color:inherit;font-size:13px;font-weight:500}
+.dsh-advisory-reading .dsh-advisory-review{border:1px solid var(--advice-border);border-bottom:0;border-radius:16px 16px 0 0;
+  background:linear-gradient(light-dark(#f9f8ff,#211e2c),var(--dsw-alias-bg-base,light-dark(#fff,#19191c)))}
+.dsh-advisory-reading .dsh-advisory-card{border:0;padding:0;background:transparent;max-height:none}
+.dsh-advisory-reading .dsh-advisory-items-scroll,.dsh-advisory-reading .dsh-advisory-summary{
+  margin:0;max-height:none;min-height:0;padding:16px 17px;overflow:auto;background:transparent;overscroll-behavior:contain}
+.dsh-advisory-reading .dsh-advisory-items{padding:0;list-style:none}
+.dsh-advisory-reading .dsh-advisory-item-title,.dsh-advisory-reading .dsh-advisory-summary{color:var(--advice-text);font:600 16px/24px var(--ds-font-main,system-ui,sans-serif)}
+.dsh-advisory-reading .dsh-advisory-item-detail,.dsh-advisory-reading .dsh-advisory-item-rationale{
+  margin:0;color:var(--dsw-alias-label-secondary,light-dark(#424452,#d6d5dd));font:400 14px/23px var(--ds-font-main,system-ui,sans-serif)}
+.dsh-advisory-reading .dsh-advisory-item-detail{margin-top:8px}
+.dsh-advisory-evidence{margin-top:12px;font-size:12px;color:var(--dsw-alias-label-tertiary,light-dark(#6f7282,#aaaab5))}
+.dsh-advisory-evidence summary{display:inline-flex;align-items:center;gap:4px;list-style:none;cursor:pointer}
+.dsh-advisory-reading .dsh-advisory-error,.dsh-advisory-reading .dsh-advisory-empty{padding:8px 16px}
+.dsh-advisory-reading .dsh-advisory-actions{margin:0;padding:10px 14px;gap:6px}
+.dsh-advisory-reading .dsh-advisory-actions button{font-size:13px;padding:0 10px}
+.dsh-advisory-reading .dsh-advisory-carousel-controls{margin-left:auto;gap:3px;flex-wrap:wrap}
+.dsh-advisory-reading .dsh-advisory-carousel-controls button{height:26px;padding:0;border:0;background:transparent}
+.dsh-advisory-reading .dsh-advisory-carousel-controls button:enabled:hover{background:var(--dsw-alias-bg-secondary,light-dark(#efeff5,#32323a))}
+@media(prefers-reduced-motion:no-preference){
+  .dsh-advisory-notice>.dsh-advisory-strip:only-child{animation:dsh-advice-show .21s ease-out}
+  .dsh-advisory-notice>.dsh-advisory-strip[aria-hidden]{animation:dsh-advice-out .41s cubic-bezier(.3,.1,.24,1)}
+  .dsh-advisory-notice>.dsh-advisory-strip+.dsh-advisory-strip{animation:dsh-advice-in .41s cubic-bezier(.3,.1,.24,1)}
+  .dsh-advisory-reading>.dsh-advisory-review{animation:dsh-advice-unfold .19s ease-out}
+}
+@keyframes dsh-advice-show{from{opacity:0;transform:translateY(8px)}}
+@keyframes dsh-advice-out{from{visibility:visible;opacity:1;transform:translateY(0)}65%,to{visibility:visible;opacity:0;transform:translateY(-22px)}}
+@keyframes dsh-advice-in{0%,20%{opacity:0;transform:translateY(10px)}}
+@keyframes dsh-advice-unfold{from{opacity:.45;clip-path:inset(35% 0 0);transform:translateY(5px)}to{opacity:1;clip-path:inset(0);transform:translateY(0)}}
+
 `
 
 /** Host-composer native continuation bar; independent of the Design dock. */

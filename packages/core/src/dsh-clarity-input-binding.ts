@@ -79,7 +79,10 @@ export class DshClarityInputBinding {
   executing(exec: Execution): void {
     if (!exec.agent || !isExecutionToken(exec.token)) return
     if (exec.parent) {
-      const parent = this.executions.get(exec.parent)
+      // PTC passes the parent token directly or in its Host descriptor.
+      const key = typeof exec.parent === 'object' && 'token' in exec.parent ? exec.parent.token : exec.parent
+      if (!isExecutionToken(key)) return
+      const parent = this.executions.get(key)
       if (parent?.agent === exec.agent) this.executions.set(exec.token, parent)
       return
     }

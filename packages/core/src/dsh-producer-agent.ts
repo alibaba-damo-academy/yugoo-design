@@ -2,6 +2,7 @@
  * DSH adapter for one foreground-attached Design Producer engagement. Each run
  * owns a fresh Agent until complete publication, pending-state pause, or cancel.
  */
+import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
@@ -113,7 +114,7 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
   // definitions before creation; a global allowlist cannot name parent-local
   // tools, and joining a preset does not copy every parent-local capability.
   const evidenceTools = [...new Set(request.allowedInheritedTools)].map(name => {
-    const definition = request.parent.ctx.tools.get(name, request.parent)
+    const definition = scopedDesignTool(request.parent, name)
     if (definition === undefined) throw new Error(`design producer: parent evidence tool is unavailable: ${name}`)
     return definition
   })

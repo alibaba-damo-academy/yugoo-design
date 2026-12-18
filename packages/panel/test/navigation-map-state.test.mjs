@@ -183,6 +183,12 @@ test('real schema7 Panel Save/reopen preserves geometry and scoped artifact inva
     try { return { exitCode: 0, ...await exec(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env } }) } }
     catch (e) { return { exitCode: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' } }
   }
+  // Match Core's source tests: workers execute the emitted JavaScript entry.
+  const { NativeGitExecutor } = await import('../../core/src/git-native-executor.ts')
+  const { Worker, SHARE_ENV } = await import('node:worker_threads')
+  const executor = new NativeGitExecutor(() => new Worker(new URL('../../core/lib/git-native-worker.js', import.meta.url), { execArgv: [], env: SHARE_ENV }))
+  t.after(() => executor.close())
+  spawn.native = request => executor.execute(request)
   const git = new GitVersioning(spawn, root, 'design_files'); await git.ensureRepo()
   const store = new DesignFilesStore(fs, git, join(root, 'design_files'))
   const validate = validatorFromSchemaYaml(await readFile(new URL('../../skills-web-app/bundles/page_design/schema.yaml', import.meta.url), 'utf8'))

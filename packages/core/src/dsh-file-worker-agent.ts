@@ -7,7 +7,7 @@ import { createYugooDesignMessage } from './dsh-message-source.ts'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import { designSessionEvents } from './dsh-session-events.ts'
 import { designUnseededChildSessionMeta } from './dsh-child-session-meta.ts'
-import { dshSubagentBackend, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
+import { dshSubagentBackend, scopedDesignTool, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
 import {
   appendDelegatedPolicyOverrides, applyChildComposition, captureDelegatedPolicyOverrides,
   finalAssistantOutput, resolveChildAgentOptions, resolveChildDepth,
@@ -146,7 +146,7 @@ export async function startDesignFileWorker(request: DesignFileWorkerRequest): P
     throw new Error('design file worker: exact live parent required')
   }
   const tools = names.map(name => {
-    const definition = request.parent.ctx.tools.get(name, request.parent)
+    const definition = scopedDesignTool(request.parent, name)
     if (!definition) throw new Error('design file worker: inherited tool is unavailable')
     return definition
   })

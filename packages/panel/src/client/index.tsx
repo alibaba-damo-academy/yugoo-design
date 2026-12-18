@@ -33,11 +33,10 @@ import { NativePanelRegistry } from './native-panel-registry.ts'
 import type { BinaryArtifactRead } from './panels/shared.ts'
 import {
   AdvisoryReviewCard,
-  selectPendingAdvisories,
   type AdvisoryAcceptanceAuthority,
   type AdvisoryReviewEntry,
 } from './ported/design/AdvisoryReviewCard.tsx'
-import { AdvisorySidebarEntry, hasVisibleAdvisorySidebarEntry, observeAdvisorySidebarVisibility, pendingAdvisoryCount } from './advisory-sidebar-entry.tsx'
+import { AdvisoryArrivalNotice, AdvisoryStrip, AdvisorySidebarEntry, hasVisibleAdvisorySidebarEntry, observeAdvisorySidebarVisibility, pendingAdvisoryCount } from './advisory-sidebar-entry.tsx'
 import { DesignProjectSidebarEntry } from './design-project-sidebar-entry.tsx'
 import { executeDesignCommand, type DesignCommandRemote } from './design-command.ts'
 import { currentLanguage, bindDesignHostLocale, bindDesignHostTheme, useDesignHostPreferences, useCurrentLanguage, type DesignHostLocale } from './ported/host.ts'
@@ -71,6 +70,7 @@ import {
   createPanelSessionAdapter,
   panelComposerFocus,
   createPanelProjectFolderActions,
+  type PanelDesktopFilesRemote,
   type PanelProjectFolderRemote,
   type PanelSessions,
   type PanelSessionInfo,
@@ -577,7 +577,9 @@ function mountPanelShell(ctx: Context): void {
   const pendingInteractions = createPendingDesignInteractionSource(face.uiSession)
   const mountedRuntime: NonNullable<typeof runtime> = {
     composerFocus: id => panelComposerFocus(face.sessions, ctx, id),
-    ...createPanelProjectFolderActions(face.remote.session),
+    // Optional Remote namespaces may mount after the shell. Cordis property
+    // access requires injection, which would make desktopFiles mandatory on old Hosts.
+    ...createPanelProjectFolderActions(face.remote.session, () => ctx.get('remote.desktopFiles') as PanelDesktopFilesRemote | undefined),
     nativePanels,
     readReviewPolicy: async id => unwrap('designPanel/readReviewPolicy', await face.remote.designPanel.readReviewPolicy(id)),
     updateReviewPolicy: async (id, policy) => unwrap('designPanel/updateReviewPolicy', await face.remote.designPanel.updateReviewPolicy(id, policy)),
@@ -1070,7 +1072,10 @@ function AdvisorySidebarHost({ wide, composer = false }: { readonly wide: boolea
       expanded={expanded}
       onToggle={() => {
         const next = advisoryInboxVisibility.toggle(sessionId)
-        if (next && sessionId !== undefined) bumpAdvisoryClientRevision(sessionId)
+        if (next && sessionId !== undefined) {
+          bumpAdvisoryClientRevision(sessionId)
+          revealAdvisoryComposerInbox()
+        }
       }}
     />
   )
@@ -1222,61 +1227,26 @@ function AdvisoryComposerInbox(): ReactElement | null {
   const workspace = usePanelWorkspace(info.sessionId)
   const { entries: projected, loaded } = useAdvisoryEntries(info)
   const entries = advisoryReviewEntries(projected)
-  const pending = pendingAdvisoryCount(entries)
   const sessionId = info.sessionId
   const expanded = useAdvisoryInboxExpanded(sessionId)
   const advisoryScope = JSON.stringify([sessionId, workspace?.projectId, workspace?.projectPath])
-  const actionableIds = entries
-    .filter(entry => entry.status === 'pending' || entry.status === 'deferred')
-    .map(entry => entry.advisory.id)
-  const actionableIdKey = actionableIds.join('\0')
-  const observedAdvisories = useRef<{ readonly scope: string; readonly ids: ReadonlySet<string>; readonly initialized: boolean }>({
-    scope: advisoryScope,
-    ids: new Set(),
-    initialized: false,
-  })
-  const previousExpanded = useRef(expanded)
-  useEffect(() => {
-    const previous = observedAdvisories.current
-    if (!loaded) return
-    if (!previous.initialized || previous.scope !== advisoryScope) {
-      // The first successful snapshot contains existing advice, not arrivals.
-      observedAdvisories.current = { scope: advisoryScope, ids: new Set(actionableIds), initialized: true }
-      return
-    }
-    const hasNewPending = entries.some(entry => entry.status === 'pending' && !previous.ids.has(entry.advisory.id))
-    observedAdvisories.current = { scope: advisoryScope, ids: new Set(actionableIds), initialized: true }
-    // "Later" collapses the current card. A genuinely new advisory is new
-    // information and should surface again without requiring the user to
-    // notice only the sidebar badge.
-    if (hasNewPending && !expanded) {
-      const fresh = selectPendingAdvisories(entries, new Set()).find(item => !previous.ids.has(item.id) && item.status === 'pending')
-      advisoryInboxVisibility.setExpanded(sessionId, true, fresh?.id)
-    }
-  }, [actionableIdKey, advisoryScope, entries, expanded, loaded, sessionId])
-  useEffect(() => {
-    const newlyExpanded = expanded && !previousExpanded.current
-    previousExpanded.current = expanded
-    if (newlyExpanded) revealAdvisoryComposerInbox()
-  }, [expanded, pending])
-  if (runtime === undefined || sessionId === undefined || workspace?.projectId === undefined || workspace.projectId === null || !expanded) return null
+  if (runtime === undefined || sessionId === undefined || workspace?.projectId == null) return null
+  if (!expanded) {
+    return <AdvisoryArrivalNotice key={advisoryScope} entries={entries} loaded={loaded} onOpen={(id, focus) => {
+      advisoryInboxVisibility.setExpanded(sessionId, true, id)
+      if (focus) revealAdvisoryComposerInbox()
+    }} />
+  }
+  const close = (): void => advisoryInboxVisibility.setExpanded(sessionId, false)
   return (
     <section
       id='dsh-advisory-composer-inbox'
-      className='dsh-advisory-inbox'
+      className='dsh-advisory-inbox dsh-advisory-reading'
       aria-label={isZh ? '设计建议收件箱' : 'Design advisory inbox'}
-      key={`${sessionId}:${workspace.projectId}`}
+      key={advisoryScope}
       tabIndex={-1}
+      onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && !event.currentTarget.querySelector('dialog[open]')) close() }}
     >
-      <div className='dsh-advisory-inbox-heading'>
-        <div className='dsh-advisory-inbox-title'>
-          <span>{isZh ? '设计建议' : 'Design Advisories'}</span>
-          {runtime.readReviewPolicy && runtime.updateReviewPolicy && <ReviewPolicyControl key={`${sessionId}:${workspace.projectId}`} sessionId={sessionId} runtime={runtime} />}
-        </div>
-        <div className='dsh-advisory-inbox-actions'>
-          <button type='button' className='dsh-advisory-inbox-close' aria-label={isZh ? '关闭设计建议' : 'Close design advisories'} title={isZh ? '关闭设计建议' : 'Close design advisories'} onClick={() => advisoryInboxVisibility.setExpanded(sessionId, false)}>×</button>
-        </div>
-      </div>
       <AdvisoryReviewCard
         readingScope={advisoryScope}
         preferredAdvisoryId={advisoryOpeningTargetBySession.get(sessionId)}
@@ -1300,8 +1270,11 @@ function AdvisoryComposerInbox(): ReactElement | null {
           }
         }}
         onDismiss={async (advisory, decision) => { await runtime?.decideAdvisory(sessionId, advisory.id, decision) }}
-        onDeferred={() => { advisoryInboxVisibility.setExpanded(sessionId, false) }}
+        onBatchComplete={close}
       />
+      <AdvisoryStrip expanded title={isZh ? '设计建议' : 'Design Advisories'} onView={close} onClose={close}
+        settings={runtime.readReviewPolicy && runtime.updateReviewPolicy &&
+          <ReviewPolicyControl key={advisoryScope} sessionId={sessionId} runtime={runtime} />} />
     </section>
   )
 }

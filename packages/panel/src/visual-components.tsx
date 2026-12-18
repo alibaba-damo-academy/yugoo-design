@@ -1,13 +1,13 @@
 import { preferredNavigationEntries } from './navigation-order.ts'
-import { Children, Fragment, createContext, useContext, useEffect, useId, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ArrowUpRight, GitBranch, Plus } from 'lucide-react'
+import { Children, Fragment, createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { ArrowUpRight, GitBranch, Maximize, Plus } from 'lucide-react'
 import type { HierarchyRecord } from './record-hierarchy.ts'
 import { RecordHierarchyTree } from './record-hierarchy-tree.tsx'
 import { useColorScheme } from './use-color-scheme.ts'
 import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
 import { PanelSelect } from './panel-select.tsx'
-import { ReactFlow, Background, Controls, BaseEdge, EdgeLabelRenderer, MarkerType, Position, ConnectionMode, applyNodeChanges, useUpdateNodeInternals,
+import { ReactFlow, Background, Controls, ControlButton, BaseEdge, EdgeLabelRenderer, MarkerType, Position, ConnectionMode, applyNodeChanges, useUpdateNodeInternals,
   type EdgeProps, type Node, type NodeProps, type ReactFlowInstance } from '@xyflow/react'
 import type { ComponentNode, EditorField, PanelManifest, SidebarIcon } from './dsl.ts'
 import type { ELK } from 'elkjs/lib/elk-api.js'
@@ -21,7 +21,7 @@ import { usePanelI18n } from './panel-i18n.tsx'
 import { canvasAriaLabels } from './canvas-i18n.ts'
 import { ComponentTabsNavigation } from './component-tabs.tsx'
 import { relationParents, relationAncestors, relationRoots, relationHasCycle, reverseRelation, relationParticipants, projectParticipantRelations } from './relation-records.ts'
-import { RELATION_GRAPH_AUTO_FIT, isRelationSide, relationFallbackCurve, relationGraphFitViewport, layoutRelationGraph, relationRoute, relationNodeId, relationEdgeId, type RelationSide, type RelationRoute, type RelationLayoutLink, type GraphSize } from './relation-graph-layout.ts'
+import { RELATION_GRAPH_AUTO_FIT, isRelationSide, relationFallbackCurve, relationGraphFitViewport, relationBounds, routedPath, routeFixedGraph, supportsFixedRoute, facingPorts, layoutRelationGraph, relationRoute, relationNodeId, relationEdgeId, type RelationSide, type RelationRoute, type RelationLayoutLink, type GraphSize } from './relation-graph-layout.ts'
 import { planRelationHierarchyCreate } from './relation-hierarchy-create.ts'
 import { planRelationParentEdit, relationHasParentConflict } from './relation-parent-edit.ts'
 import { projectReferenceGraph, referenceMatches, referenceNodeKey, referenceRecordLabel, withReferenceContext } from './reference-graph.ts'
@@ -99,7 +99,7 @@ function BusinessRecordNode({ data, selected, isConnectable }: NodeProps): React
   return <div data-graph-measure={relationNodeId(value.record)} className={`dsh-business-node${selected ? ' is-selected' : ''}${value.connecting === 'source' ? ' is-connection-source' : ''}`}>
     <PanelCanvasHandles isConnectable={isConnectable} />
     <div className="dsh-business-node-heading">
-      <span className="dsh-business-node-symbol" aria-hidden="true">{sidebarIcon(value.icon) ?? '◇'}</span>
+      <span className="dsh-business-node-symbol" data-placeholder={!value.icon || undefined} aria-hidden="true">{sidebarIcon(value.icon) ?? '◇'}</span>
       <span className="dsh-business-node-title">{value.label}</span>
       {value.kind ? <span className="dsh-business-node-kind">{value.kind}</span> : null}
     </div>
@@ -117,22 +117,19 @@ function RelationEdge(props: EdgeProps): ReactElement {
   const offset = Number(props.data?.offset ?? 0)
   const fallback = relationFallbackCurve({ x: sx, y: sy }, { x: tx, y: ty },
     props.sourcePosition as RelationSide, props.targetPosition as RelationSide, offset)
-  const route = props.data?.route as RelationRoute | undefined
-  // A manual drag invalidates routed geometry until the next auto-layout.
-  const points = route?.points
-  const routed = points && Math.abs(points[0]!.x - sx) < 8 && Math.abs(points[0]!.y - sy) < 2
-    && Math.abs(points.at(-1)!.x - tx) < 8 && Math.abs(points.at(-1)!.y - ty) < 2 ? route : undefined
-  const path = routed ? [{ x: sx, y: sy }, ...routed.points.slice(1, -1), { x: tx, y: ty }]
-    .map((point, index) => `${index ? 'L' : 'M'} ${point.x} ${point.y}`).join(' ')
-    : fallback.path
+  const routed = props.data?.route as RelationRoute | undefined
+  const path = routed ? routedPath(routed, { x: sx, y: sy }, { x: tx, y: ty }) : fallback.path
   const pending = props.data?.pending === true
   const { x, y } = routed?.labels.main ?? fallback.label
   return <><BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style} />
-    <EdgeLabelRenderer>{props.label || props.data?.kindLabel ? <span data-graph-measure={`${props.id}:main`} className={`dsh-business-edge-label${pending ? ' is-pending' : ''}`}
-      style={{ position: 'absolute', transform: `translate(-50%, -50%) translate(${x}px, ${y}px)`, pointerEvents: 'none' }}>
+    <EdgeLabelRenderer>{props.label ? <button type="button" data-graph-measure={`${props.id}:main`}
+      className={`dsh-business-edge-label nodrag nopan${pending ? ' is-pending' : ''}`}
+      aria-label={String(props.data?.description)} aria-pressed={props.selected}
+      onClick={props.data?.select as () => void}
+      style={{ position: 'absolute', transform: `translate(-50%, -50%) translate(${x}px, ${y}px)` }}>
       <strong>{props.label}</strong>
-      {props.data?.kindLabel && String(props.data.kindLabel) !== String(props.label) ? <small>{String(props.data.kindLabel)}</small> : null}
-    </span> : null}
+      {props.data?.kindLabel ? <small>{String(props.data.kindLabel)}</small> : null}
+    </button> : null}
       {[{ id: 'source', value: props.data?.sourceAnnotation, ...(routed?.labels.source ?? fallback.sourceAnnotation) },
         { id: 'target', value: props.data?.targetAnnotation, ...(routed?.labels.target ?? fallback.targetAnnotation) }].map(item => item.value !== undefined && item.value !== '' ? <span key={item.id}
         data-graph-measure={`${props.id}:${item.id}`} className="dsh-business-edge-annotation" style={{ position: 'absolute', transform: `translate(-50%, -50%) translate(${item.x}px, ${item.y}px)`, pointerEvents: 'none' }}>{String(item.value)}</span> : null)}
@@ -1105,7 +1102,7 @@ function ParticipantRelationGraph(props: Props): ReactElement {
         field.key === value.field && field.applies_to?.includes(value.section))?.label ?? value.field}: {value.id} ⚠</button>)}
     </div> : null}
     <RelationCanvas node={{ ...props.node, graph: {
-      nodes, edges, source_field: 'source', target_field: 'target', label_field: 'title', node_kind_field: 'kind', edge_kind_field: 'kind',
+      nodes, edges, appearance: graph.appearance, source_field: 'source', target_field: 'target', label_field: 'title', node_kind_field: 'kind', edge_kind_field: 'kind',
       source_annotation_field: 'source_role', target_annotation_field: 'target_role', edge_state_field: 'state', edge_pending_values: graph.edge_pending_values,
     } }} manifest={manifest} data={{ [nodes]: projection.nodes, [edges]: projection.edges }}
       options={{ ...props.options, onEdit: undefined, onPanelUpdate: undefined, onTransaction: undefined }}
@@ -1129,14 +1126,23 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
   const invalidEdgeIds = Object.keys(edgeRecords).filter(id => !validEdgeIds.has(id))
   const [edgePorts, setEdgePorts] = useState<Record<string, { source: string; target: string; sourceSide: RelationSide; targetSide: RelationSide }>>({})
   const canonicalStructure = JSON.stringify([Object.keys(nodeRecords), projection.valid])
+  const wireframe = binding.appearance === 'wireframe'
+  const onSelection = binding.annotation_display === 'selection'
   const edgeCopy = (link: { id: string; source: string; target: string }) => {
     const value = edgeRecords[link.id] ?? {}
-    const sourceLabel = String(nodeRecords[link.source]?.[binding.label_field] ?? link.source)
-    const targetLabel = String(nodeRecords[link.target]?.[binding.label_field] ?? link.target)
-    const kindLabel = displayValue(props.manifest, binding.edges, binding.edge_kind_field, value[binding.edge_kind_field ?? ''])
-    return { sourceLabel, targetLabel, kindLabel,
-      label: relationCanvasLabel(value[binding.label_field], sourceLabel, targetLabel, kindLabel) }
+    const field = (key?: string) => displayValue(props.manifest, binding.edges, key, value[key ?? ''])
+    const source = String(nodeRecords[link.source]?.[binding.label_field] ?? link.source)
+    const target = String(nodeRecords[link.target]?.[binding.label_field] ?? link.target)
+    const kind = field(binding.edge_kind_field)
+    const label = relationCanvasLabel(value[binding.label_field], source, target, kind)
+    const kindLabel = label === kind ? '' : kind
+    const endpoint = (name: string, count: string) => count ? `${name} (${count})` : name
+    const sourceAnnotation = field(binding.source_annotation_field), targetAnnotation = field(binding.target_annotation_field)
+    const endpoints = `${endpoint(source, sourceAnnotation)} → ${endpoint(target, targetAnnotation)}`
+    const inline = onSelection ? {} : { kindLabel, sourceAnnotation, targetAnnotation }
+    return { label, inline, description: [label, kindLabel, endpoints].filter(Boolean).join(' · ') }
   }
+  const activeLink = onSelection && selected?.section === binding.edges ? projection.valid.find(link => link.id === selected.record) : undefined
   // Handle choice belongs to the current view, never a Design File. Drop it
   // when its canonical edge disappears or changes direction/endpoints.
   useEffect(() => setEdgePorts(previous => {
@@ -1147,13 +1153,13 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
   const portsFor = (link: { id: string; source: string; target: string }) => {
     const ports = edgePorts[link.id]
     return ports?.source === link.source && ports.target === link.target
-      ? { sourceSide: ports.sourceSide, targetSide: ports.targetSide } : { sourceSide: 'right' as const, targetSide: 'left' as const }
+      ? { sourceSide: ports.sourceSide, targetSide: ports.targetSide } : undefined
   }
   const structure = JSON.stringify([Object.keys(nodeRecords), projection.valid.map(link => ({ ...link, ...portsFor(link) }))])
   const [nodes, setNodes] = useState<Node[]>([])
-  const [routes, setRoutes] = useState<Record<string, RelationRoute>>({})
+  const [routes, setRoutes] = useState<Record<string, RelationRoute> | undefined>({})
   const [measurements, setMeasurements] = useState<Record<string, GraphSize>>({})
-  const presentation = JSON.stringify([Object.values(nodeRecords).map(value => [value[binding.label_field], value[binding.node_kind_field ?? '']]),
+  const presentation = JSON.stringify([wireframe, onSelection, Object.values(nodeRecords).map(value => [value[binding.label_field], value[binding.node_kind_field ?? '']]),
     Object.values(edgeRecords).map(value => [value[binding.label_field], value[binding.edge_kind_field ?? ''], value[binding.source_annotation_field ?? ''], value[binding.target_annotation_field ?? '']]), props.manifest.i18n, t('relationGraph')])
   const [flow, setFlow] = useState<ReactFlowInstance>()
   const canvasElement = useRef<HTMLDivElement>(null)
@@ -1183,9 +1189,20 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
   const [connectSource, setConnectSource] = useState<string>()
   const epoch = useRef(0)
   const nodeId = relationNodeId
+  const measuredLink = (link: Omit<RelationLayoutLink, 'labels'>) => {
+    const copy = edgeCopy(link)
+    const labels: RelationLayoutLink['labels'] = copy.label
+      ? [{ id: 'main', placement: 'CENTER', ...(measurements[`${relationEdgeId(link.id)}:main`] ?? { width: 160, height: 32 }) }] : []
+    for (const [id, text, placement] of [['source', copy.inline.sourceAnnotation, 'TAIL'], ['target', copy.inline.targetAnnotation, 'HEAD']] as const) {
+      if (text) labels.push({ id, placement, ...(measurements[`${relationEdgeId(link.id)}:${id}`] ?? { width: 150, height: 36 }) })
+    }
+    return { ...link, labels }
+  }
+  const links = useMemo(() => projection.valid.map(link => measuredLink({ ...link, ...portsFor(link) })),
+    [structure, presentation, measurements])
   useEffect(() => {
     const revision = ++epoch.current
-    const [ids, links] = JSON.parse(structure) as [string[], Array<{ id: string; source: string; target: string; sourceSide: RelationSide; targetSide: RelationSide }>]
+    const ids = Object.keys(nodeRecords)
     setNodes(previous => {
       const existing = new Map(previous.map(node => [node.id, node]))
       // Preserve React Flow's measured dimensions. Replacing a same-size DOM
@@ -1194,7 +1211,7 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
       return ids.map((id, index) => existing.get(nodeId(id)) ?? {
         id: nodeId(id), type: 'business-record', data: { record: id },
         position: { x: (index % 3) * 230, y: Math.floor(index / 3) * 130 },
-        sourcePosition: Position.Right, targetPosition: Position.Left, style: { width: 180, minHeight: 64 },
+        sourcePosition: Position.Right, targetPosition: Position.Left,
       })
     })
     setLayoutError('')
@@ -1206,19 +1223,10 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
       const aspectRatio = canvas?.clientWidth && canvas.clientHeight ? canvas.clientWidth / canvas.clientHeight : undefined
       // elk.bundled uses an in-process worker shim (no workerUrl/factory).
       // Its shim has no terminate(); terminateWorker would discard a successful layout.
-      return await layoutRelationGraph(elk, ids.map(id => ({ id, ...(measurements[nodeId(id)] ?? { width: 180, height: 64 }) })), links.map(link => {
-        const value = edgeRecords[link.id] ?? {}
-        const labels: RelationLayoutLink['labels'] = edgeCopy(link).label
-          ? [{ id: 'main', placement: 'CENTER', ...(measurements[`${relationEdgeId(link.id)}:main`] ?? { width: 160, height: 44 }) }] : []
-        for (const [id, field, placement] of [['source', binding.source_annotation_field, 'TAIL'], ['target', binding.target_annotation_field, 'HEAD']] as const) {
-          if (displayValue(props.manifest, binding.edges, field, value[field ?? ''])) labels.push({ id, placement,
-            ...(measurements[`${relationEdgeId(link.id)}:${id}`] ?? { width: 150, height: 36 }) })
-        }
-        return { ...link, labels }
-      }), aspectRatio)
+      return await layoutRelationGraph(elk, ids.map(id => ({ id, ...(measurements[nodeId(id)] ?? { width: 180, height: 48 }) })), links, aspectRatio)
     }).then(result => {
       if (epoch.current !== revision) return
-      layoutBounds.current = result.width && result.height ? { x: 0, y: 0, width: result.width, height: result.height } : undefined
+      layoutBounds.current = relationBounds(result)
       setNodes(previous => previous.map(node => {
         const location = result.children?.find(child => child.id === node.id)
         return location ? { ...node, position: { x: location.x ?? 0, y: location.y ?? 0 } } : node
@@ -1228,19 +1236,19 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
         return route ? [[edge.id, route]] : []
       })))
       requestAnimationFrame(() => {
-        if (epoch.current === revision && result.width && result.height) {
+        if (epoch.current === revision && layoutBounds.current) {
           // Include labels and loop routes outside the node bounds.
           // fitBounds uses the manual maxZoom in this React Flow version.
           // Its public viewport utility lets automatic framing keep a separate
           // readable ceiling while retaining labels/loop routes in the bounds.
           const canvas = canvasElement.current
           if (canvas?.clientWidth && canvas.clientHeight) void flow?.setViewport(relationGraphFitViewport(
-            { x: 0, y: 0, width: result.width, height: result.height }, canvas.clientWidth, canvas.clientHeight))
+            layoutBounds.current, canvas.clientWidth, canvas.clientHeight, 'read'))
         }
       })
     }).catch(error => { if (epoch.current === revision) setLayoutError(String(error)) })
     return () => { epoch.current += 1 }
-  }, [structure, layoutRequest, flow, measurements])
+  }, [structure, layoutRequest, flow, measurements, onSelection])
   const nodeLabel = (id: string) => String(nodeRecords[id]?.[binding.label_field] ?? id)
   const editable = props.options?.editable === true && (!!props.options.onPanelUpdate || !!props.createConnection)
   const [connectionError, setConnectionError] = useState('')
@@ -1260,6 +1268,19 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
     const id = insertVisualRecord(props, binding.edges, candidate)
     if (id) select({ section: binding.edges, record: id })
     return id
+  }
+  const boxes = new Map(nodes.map(node => [node.id, { ...node.position, ...(measurements[node.id] ?? { width: 180, height: 48 }) }]))
+  // A moved box can obstruct any link. Reuse the fixed-position router
+  // without asking ELK to move the records or resetting the viewport.
+  const manual = useMemo(() => routes ? undefined : routeFixedGraph(
+    new Map(nodes.map(node => [String(node.data.record), boxes.get(node.id)!])),
+    links,
+  ), [routes, nodes, links])
+  useLayoutEffect(() => { if (manual) layoutBounds.current = manual.bounds }, [manual])
+  const fitAll = () => {
+    const canvas = canvasElement.current
+    if (canvas && layoutBounds.current) void flow?.setViewport(relationGraphFitViewport(layoutBounds.current, canvas.clientWidth, canvas.clientHeight))
+    else void flow?.fitView(RELATION_GRAPH_AUTO_FIT)
   }
   return <div className="dsh-relation-graph">
     {connectionError ? <p className="dsh-relation-issues" role="alert">{connectionError}</p> : null}
@@ -1283,7 +1304,7 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
         {String(edgeRecords[record]?.[binding.label_field] || record)}
       </button>)}</div>
     </div> : null}
-    <div ref={canvasElement} className="dsh-visual-canvas" aria-label={t('relationCanvas')}>
+    <div ref={canvasElement} className="dsh-visual-canvas" data-appearance={binding.appearance} data-connecting={connectMode || undefined} aria-label={t('relationCanvas')}>
       <ReactFlow colorMode={colorScheme} ariaLabelConfig={canvasAriaLabels(t)} nodeTypes={relationNodeTypes} edgeTypes={relationEdgeTypes} nodes={nodes.map(node => {
         const record = String(node.data.record), value = nodeRecords[record] ?? {}
         return { ...node, type: 'business-record', connectable: editable && (!props.connectableRecords || props.connectableRecords.has(record)), selected: selected?.section === binding.nodes && selected.record === node.data.record,
@@ -1295,26 +1316,48 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
       })}
         edges={projection.valid.map(link => {
           const peers = projection.valid.filter(other => [other.source, other.target].sort().join('\0') === [link.source, link.target].sort().join('\0'))
-          const offset = link.source === link.target ? -100 - peers.indexOf(link) * 44 : (peers.indexOf(link) - (peers.length - 1) / 2) * 64
+          const lane = (peers.indexOf(link) - (peers.length - 1) / 2) * 64
+          const offset = link.source === link.target ? -100 - peers.indexOf(link) * 44 : link.source < link.target ? lane : -lane
           const value = edgeRecords[link.id] ?? {}
           const pending = binding.edge_state_field !== undefined && binding.edge_pending_values?.includes(String(value[binding.edge_state_field])) === true
           const hierarchical = !!binding.edge_kind_field && binding.hierarchy?.values.includes(String(value[binding.edge_kind_field])) === true
-          const ports = portsFor(link)
+          const isSelected = selected?.section === binding.edges && selected.record === link.id
+          const route = routes?.[relationEdgeId(link.id)] ?? manual?.routes.get(link.id)
+          const source = boxes.get(nodeId(link.source)), target = boxes.get(nodeId(link.target))
+          const ports = portsFor(link) ?? route ?? (source && target && source !== target ? facingPorts(source, target)
+            : { sourceSide: 'right', targetSide: 'left' })
           const copy = edgeCopy(link)
-          return { id: `edge:${encodeURIComponent(link.id)}`, source: nodeId(link.source), target: nodeId(link.target),
+          const description = copy.description + (pending ? ` · ${t('graphPending')}` : '')
+          const stroke = isSelected ? 'var(--ds-brand-7, #7154bf)' : pending ? '#8a91a1'
+            : wireframe ? 'var(--ds-text-tertiary, #8995a7)' : '#596579'
+          return { id: relationEdgeId(link.id), source: nodeId(link.source), target: nodeId(link.target),
           sourceHandle: ports.sourceSide, targetHandle: ports.targetSide, type: 'relation',
-          data: { record: link.id, offset, pending, route: routes[relationEdgeId(link.id)],
-            kindLabel: copy.kindLabel,
-            sourceAnnotation: displayValue(props.manifest, binding.edges, binding.source_annotation_field, value[binding.source_annotation_field ?? '']),
-            targetAnnotation: displayValue(props.manifest, binding.edges, binding.target_annotation_field, value[binding.target_annotation_field ?? '']) },
-          label: copy.label,
-          ariaLabel: `${copy.sourceLabel} → ${copy.targetLabel}${copy.label ? ` · ${copy.label}` : ''}${pending ? ` · ${t('graphPending')}` : ''}`,
-          selected: selected?.section === binding.edges && selected.record === link.id,
-          markerEnd: props.undirectedRecords?.has(link.id) ? undefined : { type: hierarchical ? MarkerType.Arrow : MarkerType.ArrowClosed }, style: { strokeWidth: pending ? 1.7 : 2.4, strokeDasharray: pending || hierarchical ? '7 5' : undefined,
-            stroke: pending ? '#8a91a1' : '#596579' }, labelBgPadding: [5, 4],
+          data: { record: link.id, offset, pending, route, description, ...copy.inline,
+            select: () => select({ section: binding.edges, record: link.id }) },
+          label: copy.label, ariaLabel: description,
+          selected: isSelected,
+          markerEnd: props.undirectedRecords?.has(link.id) ? undefined : { type: hierarchical ? MarkerType.Arrow : MarkerType.ArrowClosed, color: wireframe ? stroke : undefined },
+          style: { stroke, strokeWidth: wireframe && !isSelected ? 1.5 : pending ? 1.7 : 2.4, strokeDasharray: pending || hierarchical ? '7 5' : undefined },
+          labelBgPadding: [5, 4],
         } })}
-        onInit={setFlow} onNodesChange={changes => setNodes(current => applyNodeChanges(changes, current))}
-        onNodeDragStart={() => { epoch.current += 1; layoutBounds.current = undefined }}
+        onInit={setFlow} onNodesChange={changes => {
+          // Drag, multi-select and keyboard moves all invalidate the affected routes.
+          const moved = new Set(changes.flatMap(change => change.type === 'position' && change.position ? [change.id] : []))
+          if (moved.size) {
+            epoch.current += 1
+            layoutBounds.current = undefined
+            setRoutes(previous => {
+              // Preserve ELK's endpoint annotations and self-loops on untouched links.
+              if (links.every(supportsFixedRoute)) return undefined
+              const next = { ...previous }
+              for (const link of projection.valid) {
+                if (moved.has(nodeId(link.source)) || moved.has(nodeId(link.target))) delete next[relationEdgeId(link.id)]
+              }
+              return next
+            })
+          }
+          setNodes(current => applyNodeChanges(changes, current))
+        }}
         onNodeClick={(_event, node) => {
           const record = String(node.data.record)
           if (!connectMode) { select({ section: binding.nodes, record }); return }
@@ -1335,11 +1378,18 @@ function RelationCanvas(props: Props & { createConnection?: (source: string, tar
             sourceSide: connection.sourceHandle as RelationSide, targetSide: connection.targetHandle as RelationSide } }))
         }}>
         <RelationGraphGeometrySync nodes={nodes} active={canvasView ?? true} canvas={canvasElement} />
-        <Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} />
+        <Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} showFitView={false}>
+          <ControlButton className="react-flow__controls-fitview" onClick={fitAll} title={t('fitAll')} aria-label={t('fitAll')}><Maximize /></ControlButton>
+        </Controls>
       </ReactFlow>
       {!nodes.length && <p className="dsh-visual-empty">{t('graphEmpty')}</p>}
     </div>
-    <p className="dsh-visual-hint">{props.node.description ?? t('graphHint')} {binding.edge_pending_values?.length ? t('graphPendingHint') : ''} {editable ? t('graphEditHint') : t('graphReadonlyHint')}</p>
+    <p className="dsh-visual-hint">
+      <span style={{ visibility: activeLink && !connectMode ? 'hidden' : undefined }}>
+        {props.node.description ?? t('graphHint')} {binding.edge_pending_values?.length ? t('graphPendingHint') : ''} {editable ? t('graphEditHint') : t('graphReadonlyHint')}
+      </span>
+      {activeLink && !connectMode ? <strong>{edgeCopy(activeLink).description}</strong> : null}
+    </p>
     {layoutError ? <p role="alert">{t('graphLayoutError', { error: layoutError })}</p> : null}
   </div>
 }

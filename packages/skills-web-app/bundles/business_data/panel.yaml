@@ -134,6 +134,8 @@ ui:
         edge_kind_field: kind
         source_annotation_field: source_count
         target_annotation_field: target_count
+        appearance: wireframe
+        annotation_display: selection
         edge_defaults: {kind: association}
         hierarchy:
           values: [generalization]

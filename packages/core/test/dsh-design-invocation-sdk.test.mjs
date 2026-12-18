@@ -5,7 +5,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadDshTestRuntime } from './dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
 assert.ok(process.env.DSH_TEST_WEB_ANCHOR, 'supply an exact installed SDK graph')
 const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR })
@@ -50,11 +50,9 @@ async function fixture(t, options = {}) {
   t.after(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context()
   t.after(() => ctx.fiber.dispose())
-  for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default, { persona: 'bounded fixture' }],
+  for (const [plugin, config] of [[llm.default], [await sessionPlugin(ctx, sessions)], [prompt.default, { persona: 'bounded fixture' }],
     [tools.default], [projections.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
-  if (typeof ctx.tools.setExecutor === 'function') {
-    await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
-  }
+  await installNativeTools(ctx)
   const requests = [], runs = [], results = []
   class Scripted extends llm.LlmAdapter {
     async resolveModel(provider, model) { return { provider, id: model, name: model } }

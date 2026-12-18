@@ -54,8 +54,10 @@ test('container fitting preserves manual views except on actual geometry changes
     assert.equal(fits, 4, 'a routed graph uses its full node + label bounds')
     assert.equal(viewports.length, 1)
     assert.ok(viewports[0].zoom < 1 && viewports[0].zoom > 0.15)
-    assert.ok(viewports[0].x + bounds.current.width * viewports[0].zoom <= 480)
-    assert.ok(viewports[0].y + bounds.current.height * viewports[0].zoom <= 320)
+    const { x, y, zoom } = viewports[0]
+    assert.ok(zoom * 14 >= 12, 'resizing must preserve a readable scale')
+    assert.equal(x + bounds.current.width * zoom / 2, 240)
+    assert.equal(y + bounds.current.height * zoom / 2, 160)
     resize(480, 320); resize(0, 0); resize(480, 320); flush()
     assert.equal(viewports.length, 1, 'same-size show still preserves a user viewport for routed graphs')
     bounds.current = undefined

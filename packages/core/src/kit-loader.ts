@@ -722,6 +722,7 @@ function assertCrossPanelReferences(skills: readonly DesignSkill[]): void {
     for (const reference of references) {
       const target = panels.get(reference.panel_type)
       if (target === undefined) {
+        if (reference.optional === true && !skills.some(skill => skill.name === reference.panel_type)) continue
         throw new Error(`design kit: skill ${JSON.stringify(skillName)} references unknown panel ${JSON.stringify(reference.panel_type)}`)
       }
       if (!target.sections.some((section) => section.id === reference.section_id)) {

@@ -163,6 +163,21 @@ test('an incomplete HTML invocation reports every missing authority before one c
   }
 })
 
+test('map transport requires Style only for declared sources, assets or patterns', async () => {
+  const f = fixture(), map = structuredClone(state)
+  delete map.common_spec.source
+  const request = { path: 'page-design.mjs', args: ['validate-map-file'], input_file: authorityPaths[0],
+    input_context: { operation: 'validate-map-file' } }
+  for (const variant of [map, { ...map, common_spec: { ...map.common_spec, visual_pattern_refs: ['header'] } },
+    { ...map, pages: { ...map.pages, extra: { style_pattern_refs: ['card'] } } }]) {
+    f.files.set(authorityPaths[0], JSON.stringify(variant))
+    const result = await f.tool.execute(request, exec())
+    assert.equal(result.exit_code, variant === map ? 0 : 2, result.stdout)
+  }
+  assert.deepEqual(f.reads, Array(3).fill(authorityPaths[0]))
+  assert.deepEqual(f.writes, [])
+})
+
 test('map missing-authority diagnostics retain their smaller existing input contract', async () => {
   const f = fixture()
   const result = await f.tool.execute({ path: 'page-design.mjs', args: ['validate-map-file'],

@@ -812,7 +812,8 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-relation-issues { flex: none; padding: 8px 12px; background: var(--ds-warning-1, #fff8e6); font-size: 13px; }
 .dsh-relation-issues p { margin: 0 0 8px; }
 .dsh-relation-issues > div { display: flex; flex-wrap: wrap; gap: 8px; }
-.dsh-business-node-detail { position: absolute; bottom: -12px; right: -4px; z-index: 2; opacity: 0; pointer-events: none; font-size: 12px !important; background: var(--ds-brand-8, #6338cf) !important; color: var(--ds-brand-foreground) !important; }
+/* Keep the bottom handle and the title clear even on a short, narrow card. */
+.dsh-business-node-detail { position: absolute; top: calc(100% - 10px); left: calc(50% + 8px); box-sizing: border-box; width: max-content; max-width: calc(50% + 6px); padding: 4px; line-height: 16px; white-space: normal; z-index: 2; opacity: 0; pointer-events: none; font-size: 12px !important; background: var(--ds-brand-8, #6338cf) !important; color: var(--ds-brand-foreground) !important; }
 .dsh-business-node:hover .dsh-business-node-detail,
 .dsh-business-node:focus-within .dsh-business-node-detail { opacity: 1; pointer-events: auto; }
 .dsh-record-workspace-body > :only-child { grid-column: 1 / -1; border-left: 0; }
@@ -1243,18 +1244,46 @@ html[data-dsh-panel-resizing=true], html[data-dsh-panel-resizing=true] * { curso
 .dsh-visual-canvas .react-flow__edge.selected .react-flow__edge-path { stroke: #7154bf; stroke-width: 3; }
 .dsh-visual-canvas .react-flow__handle { width: 11px; height: 11px; border: 2px solid #fff; background: #6c7594; transition: transform .12s ease, background .12s ease; }
 .dsh-visual-canvas .react-flow__handle:hover { z-index: 2; background: var(--ds-brand-7, #6745e4); }
-.dsh-visual-canvas .react-flow__node-business-record { width: 180px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+.dsh-visual-canvas .react-flow__node-business-record { width: max-content; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .dsh-visual-canvas .react-flow__node-business-record.selected { border: 0; box-shadow: none; }
-.dsh-business-node { position: relative; box-sizing: border-box; width: 180px; min-height: 64px; padding: 10px 12px; border: 1px solid var(--ds-line-3); border-radius: 10px; background: var(--ds-bg-white,light-dark(#fff,#19191c)); color: var(--ds-text-primary); box-shadow: 0 2px 7px rgb(35 47 73 / 7%); }
+.dsh-business-node { position: relative; display: grid; align-content: center; box-sizing: border-box; width: max-content; min-width: 108px; max-width: 180px; min-height: 48px; padding: 10px 12px; border: 1px solid var(--ds-line-3); border-radius: 10px; background: var(--ds-bg-white,light-dark(#fff,#19191c)); color: var(--ds-text-primary); box-shadow: 0 2px 7px rgb(35 47 73 / 7%); }
 .dsh-business-node.is-selected { border-color: #7154bf; box-shadow: 0 0 0 3px #eee9fc, 0 4px 10px rgb(35 47 73 / 10%); }
 .dsh-business-node.is-connection-source { border-color: var(--ds-brand-7, #6745e4); background: var(--ds-brand-1, #f7f4fe); box-shadow: 0 0 0 4px var(--ds-brand-2, #eae5ff); }
 .dsh-business-node-heading { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 1px 7px; }
 .dsh-business-node-symbol { grid-row: 1 / span 2; color: var(--ds-brand-7, #6745e4); font-size: 17px; line-height: 1; }
 .dsh-business-node-title { min-width: 0; white-space: normal; overflow-wrap: anywhere; }
 .dsh-business-node-kind { color: var(--ds-text-tertiary, #6d6d6d); font-size: 10px; line-height: 1.3; }
-.dsh-business-edge-label { box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; max-width: 200px; width: max-content; padding: 4px 8px; border: 1px solid var(--ds-line-1, #dce0e8); border-radius: 6px; background: var(--ds-fill-1, light-dark(#fff, #1e1e21)); color: var(--ds-text-primary, #38445a); white-space: normal; overflow-wrap: anywhere; box-shadow: 0 1px 3px rgb(35 47 73 / 6%); }
-.dsh-business-edge-label strong { font-size: 12px; line-height: 18px; font-weight: 500; }
+button.dsh-business-edge-label { pointer-events: auto; cursor: pointer; font: inherit; text-align: start; box-sizing: border-box; display: flex; flex-direction: column; align-items: flex-start; max-width: 200px; width: max-content; padding: 4px 8px; border: 1px solid var(--ds-line-1, #dce0e8); border-radius: 6px; background: var(--ds-bg-white, light-dark(#fff, #1e1e21)); color: var(--ds-text-primary, #38445a); white-space: normal; overflow-wrap: anywhere; box-shadow: 0 1px 3px rgb(35 47 73 / 6%); }
+.dsh-business-edge-label strong { font-size: 14px; line-height: 20px; font-weight: 500; }
 .dsh-business-edge-label small { font-size: 12px; line-height: 18px; color: var(--ds-text-tertiary, #666); }
+.dsh-business-edge-label:hover, .dsh-business-edge-label[aria-pressed=true], .dsh-business-edge-label:focus-visible { border-color: var(--ds-brand-7, #7154bf); color: var(--ds-brand-7, #7154bf); }
+.dsh-record-workspace-canvas:has(> .dsh-record-workspace-open-detail) .dsh-relation-graph > .dsh-visual-hint { padding-inline-end: 11em; text-wrap: pretty; }
+.dsh-relation-graph > .dsh-visual-hint { display: grid; }
+.dsh-relation-graph > .dsh-visual-hint > * { grid-area: 1 / 1; }
+.dsh-relation-graph > .dsh-visual-hint strong { color: var(--ds-text-primary); font-weight: 500; overflow-wrap: anywhere; }
+/* A declared relation view. Keep the canvas surface and four real hit areas. */
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-node {
+  min-width: 128px; min-height: 50px; border-radius: 8px;
+  border-color: var(--ds-line-3); box-shadow: 0 1px 3px rgb(35 47 73 / 4%);
+}
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-node:is(.is-selected,.is-connection-source) {
+  background: var(--ds-brand-1, #f2f0ff); border-color: var(--ds-brand-7, #7254ca);
+  color: var(--ds-brand-8, #493897); box-shadow: 0 0 0 3px var(--ds-brand-2, #ebe7fb);
+}
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-node-heading:has([data-placeholder]) { display: block; text-align: center; }
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-node-symbol[data-placeholder] { display: none; }
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-node-title { font-size: 15px; font-weight: var(--ygd-panel-heading-weight, 600); }
+.dsh-visual-canvas[data-appearance=wireframe] button.dsh-business-edge-label {
+  box-shadow: none; background: var(--ds-fill-2, light-dark(#fafbfe, #232326));
+}
+.dsh-visual-canvas[data-appearance=wireframe] button.dsh-business-edge-label:not(:hover,:focus-visible,[aria-pressed=true],.is-pending) {
+  border-color: transparent; color: var(--ds-text-secondary, #556579);
+}
+.dsh-visual-canvas[data-appearance=wireframe] .dsh-business-edge-label strong { font-size: 12px; line-height: 18px; font-weight: 400; }
+@media (hover: hover) {
+  .dsh-visual-canvas[data-appearance=wireframe]:not([data-connecting],:has(.react-flow__connection,.react-flow__handle.connectingfrom))
+    .react-flow__node:not(:hover,:focus-within) .react-flow__handle { opacity: 0; }
+}
 .dsh-business-edge-annotation { box-sizing: border-box; max-width: 150px; width: max-content; padding: 2px 4px; border-radius: 3px; background: var(--ds-fill-1, #fff); color: var(--ds-text-primary, #333); font-size: 12px; line-height: 18px; white-space: normal; overflow-wrap: anywhere; }
 .dsh-business-edge-label.is-pending { border-style: dashed; color: var(--ds-text-tertiary, #626a78); }
 .dsh-visual-empty { position: absolute; top: 42%; width: 100%; text-align: center; pointer-events: none; color: #737b8b; }

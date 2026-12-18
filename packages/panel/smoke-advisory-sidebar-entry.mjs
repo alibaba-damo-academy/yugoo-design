@@ -33,38 +33,7 @@ assert.equal(visibility.isExpanded('other-session'), false, 'a different session
 visibility.setExpanded('new-session', false)
 assert.equal(visibility.isExpanded('new-session'), false, 'close/Later keeps the current session collapsed')
 assert.equal(visibility.toggle('new-session'), true, 'the user can reopen a collapsed window')
-// Exercise the production effect's asynchronous snapshot boundary: advice
-// already present when entering is not a newly published notification.
-const observationStart = clientSource.indexOf('    const previous = observedAdvisories.current')
-const observationEnd = clientSource.indexOf('  }, [actionableIdKey', observationStart)
-assert.ok(observationStart >= 0 && observationEnd > observationStart)
-const observationCode = clientSource.slice(observationStart, observationEnd)
-const autoOpened = []
-const observation = {
-  observedAdvisories: { current: { scope: 'entry:project', ids: new Set(), initialized: false } },
-  advisoryScope: 'entry:project', actionableIds: [], entries: [], loaded: false,
-  expanded: false, sessionId: 'entry',
-  selectPendingAdvisories: list => list.map(entry => ({ ...entry.advisory, status: entry.status })),
-  advisoryInboxVisibility: { setExpanded: (...args) => autoOpened.push(args) },
-}
-const observe = () => runInNewContext(`(() => {${observationCode}})()`, observation)
-observe()
-observation.loaded = true
-observation.entries = [{ status: 'pending', advisory: { id: 'existing-advice' } }]
-observation.actionableIds = ['existing-advice']
-observe()
-assert.equal(autoOpened.length, 0, 'the first async snapshot of existing advice must stay collapsed')
-observation.entries.push({ status: 'pending', advisory: { id: 'new-advice' } })
-observation.actionableIds.push('new-advice')
-observe()
-assert.equal(autoOpened.length, 1, 'a genuinely new advice still opens after the initial snapshot')
-assert.equal(autoOpened[0][2], 'new-advice')
-observation.advisoryScope = 'other-entry:project'
-observation.sessionId = 'other-entry'
-observation.actionableIds = ['other-existing-advice']
-observation.entries = [{ status: 'pending', advisory: { id: 'other-existing-advice' } }]
-observe()
-assert.equal(autoOpened.length, 1, 'entering a different scope only establishes its baseline')
+// The async arrival baseline and project changes are exercised with React in smoke-advisory-reading.
 assert.match(
   clientSource,
   /slots\.inject\('sidebar\.footer\.action',[\s\S]*?id: 'design-sidebar-actions',[\s\S]*?order: 90,[\s\S]*?DesignSidebarActionsHost/,

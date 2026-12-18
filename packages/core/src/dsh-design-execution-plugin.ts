@@ -1,5 +1,7 @@
 /** Production DSH composition for the canonical attached Design Producer lifecycle. */
+export { designUnseededChildSessionMeta } from './dsh-child-session-meta.ts'
 export { selectDshChildNativeTools } from './dsh-subagent-backend.ts'
+import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { visibleDesignSummary } from './dsh-runtime-context-projection.ts'
@@ -976,7 +978,7 @@ export function producerEvidenceTools(
 ): ProducerEvidenceTools {
   const required = producer.producerTools
   const optional = producer.optionalProducerTools ?? []
-  const available = (name: string): boolean => agent.ctx.tools.get(name, agent) !== undefined
+  const available = (name: string): boolean => scopedDesignTool(agent, name) !== undefined
   const missingRequired = required.filter(name => !available(name))
   if (missingRequired.length > 0) {
     throw new Error(`design producer: required evidence tools are unavailable: ${missingRequired.join(', ')}`)
@@ -2046,7 +2048,7 @@ export function apply(ctx: Context, config: Config): void {
     if (start?.type !== 'turn/start') return ''
     const owned = progressToolMasks.get(agent)
     if (owned && (owned.session !== agent.session || owned.turn !== start.data.turn)) releaseProgressTools(agent)
-    if (!progressToolMasks.has(agent) && agent.ctx.tools.get('todo_write', agent) !== undefined) {
+    if (!progressToolMasks.has(agent) && scopedDesignTool(agent, 'todo_write') !== undefined) {
       progressToolMasks.set(agent, { session: agent.session, turn: start.data.turn,
         remove: agent.ctx.tools.restrict({ deny: ['todo_write'] }) })
     }

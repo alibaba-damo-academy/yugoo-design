@@ -44,6 +44,21 @@ function expect(result, code, pattern) {
 try {
   mkdirSync(root)
   copyFileSync(source, script) // proves the installed script has no repo/module dependency
+  // Map structure and page references have no Style dependency. Asset references do.
+  const unlinkedMap = structuredClone(state)
+  delete unlinkedMap.common_spec.navigation[0].icon_ref
+  write(pagePath, JSON.stringify(unlinkedMap))
+  const independent = expect(native('validate-map-file', pagePath), 0)
+  assert.deepEqual(expect(stdin('validate-map-file', { operation: 'validate-map-file' }, JSON.stringify(unlinkedMap)), 0), independent)
+  unlinkedMap.common_spec.navigation[0].target_page_id = 'missing'
+  expect(stdin('validate-map-file', {}, JSON.stringify(unlinkedMap)), 1, /unknown page/)
+  unlinkedMap.common_spec.navigation[0].target_page_id = 'home'
+  unlinkedMap.common_spec.logo.mark_ref = 'brand'
+  for (const linked of [unlinkedMap, state]) {
+    write(pagePath, JSON.stringify(linked))
+    expect(native('validate-map-file', pagePath), 2, /design_style/)
+    expect(stdin('validate-map-file', { input_files: {}, style_authority: style.config }, JSON.stringify(linked)), 2, /missing required input_files/)
+  }
   for (const [path, bytes] of Object.entries(files)) write(path, bytes)
   write(htmlPath, html)
   const context = { page_id: 'home', input_files: files }
