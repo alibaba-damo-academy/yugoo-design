@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "b890b51dcbccfbcec63fa0b889875a6e6cb7dcc6",
+  "revision": "084c2b3b1e81b809d90569ba8f55e9645c9fbc35",
   "policySha256": "e35980bd62fed29ff8f7e6c05c221cb81cee1c58484639f2ebbcae4ff205d5eb",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -1396,7 +1396,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "8241c7e9bc38e8c87f737e95604d996067db6fd3a24f0ba82f779572ee1b1f2d",
+      "sha256": "3f589e3367f33a8adf8699d879ecbcea223d27bc9d230a2e3b5aa2ba9c556634",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -1428,7 +1428,7 @@
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "8f89b301f8f42bcd906d340578cc3e2977dfe001be984f09ffd7527c099daf28",
+      "sha256": "2e7538beea4f73b22aece3e22f4275440b7cd8c8a4269198db11643f659db8f9",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -6640,11 +6640,11 @@
       "mode": "100644"
     },
     "packages/panel/smoke-advisory-reading.mjs": {
-      "sha256": "175d92719869abb00e4474644c4dd452fb908b34405b65d590bf5dd7dfbab226",
+      "sha256": "e427531ad0b89a8b492cb2afe83cd41ef55c17ddebe1b6867d03761af1584c85",
       "mode": "100644"
     },
     "packages/panel/smoke-advisory-scroll.mjs": {
-      "sha256": "f338390752f675275fa1b030db7ca86c36069c4ca56504da46ef5de443f04647",
+      "sha256": "d071835a4f96c0af181e863e25f7b9fcef4bdcb094d5de4157b736fb60cb734b",
       "mode": "100644"
     },
     "packages/panel/smoke-advisory-sidebar-entry.mjs": {
@@ -7056,7 +7056,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/ported/design/AdvisoryReviewCard.tsx": {
-      "sha256": "3fb3f0a7afd1daf43306c0db9db7766258e46da648b1cc63eda8013263540e5b",
+      "sha256": "57190b31e26a61209930785a478a636329227f395ffd76f1fe9ca347f8f62334",
       "mode": "100644"
     },
     "packages/panel/src/client/ported/design/DesignTabs.tsx": {
@@ -7132,7 +7132,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/styles.ts": {
-      "sha256": "e1c43589427b61482383a7c9437ed0704852267b01c0a132897b3ca7dd8a1c3c",
+      "sha256": "a51887e2f4a3c86804feb8d1cdf949a7d64e8ffe72d98b13c51cd1ab04809026",
       "mode": "100644"
     },
     "packages/panel/src/client/types.ts": {

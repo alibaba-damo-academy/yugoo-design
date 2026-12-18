@@ -2,6 +2,10 @@
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { chromium } from 'playwright'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { AdvisoryReviewCard } from './lib/index.js'
+import { advisoryEntries } from './fixtures/advisory-review.mjs'
 
 const stylesSource = await readFile(new URL('./src/client/styles.ts', import.meta.url), 'utf8')
 const advisoryCss = stylesSource.match(/export const ADVISORY_CSS = `([^]*?)`/u)?.[1]
@@ -71,6 +75,26 @@ try {
   assert.deepEqual(geometryAfter, geometryBefore, 'detail scrolling must not move the original frame, actions, or pagination')
   assert.equal(geometryAfter[0]?.width, 544, 'expanded advisory keeps its original width')
   assert.equal(await page.evaluate(() => window.scrollY), 0, 'detail scrolling must not scroll the host page')
+
+  // A narrow DSH composer can sit inside a wide host window.
+  const panelCss = await readFile(new URL('./src/visual-components.css', import.meta.url), 'utf8')
+  const reader = renderToStaticMarkup(createElement(AdvisoryReviewCard, {
+    entries: advisoryEntries, onBatchComplete() {},
+  }))
+  await page.setContent(`<!doctype html><style>${panelCss}
+${advisoryCss}</style>
+    <main class="dsh-advisory-inbox dsh-advisory-reading">${reader}</main>`)
+  await pagination.waitFor()
+  for (const width of [318, 406]) {
+    await layer.evaluate((node, w) => { node.style.width = w + 'px' }, width)
+    const [footer, first, pager] = await Promise.all([
+      actions.boundingBox(), actions.locator('button').first().boundingBox(), pagination.boundingBox(),
+    ])
+    assert.equal(Math.round(footer.height), 53, 'one 32px action row, vertical padding and divider')
+    assert.ok(Math.abs((pager.y + pager.height / 2) - (first.y + first.height / 2)) < 1, 'pagination shares the action row')
+    assert.ok(Math.round(footer.x + footer.width - pager.x - pager.width) <= 14, 'pagination stays on the right')
+    assert.ok(await actions.evaluate(node => node.scrollWidth <= node.clientWidth), 'all actions fit')
+  }
 } finally {
   await browser.close()
 }

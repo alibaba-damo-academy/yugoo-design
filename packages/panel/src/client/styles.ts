@@ -340,7 +340,7 @@ export const ADVISORY_CSS = `
 .dsh-advisory-reading .dsh-advisory-strip-label{color:inherit;font-size:13px;font-weight:500}
 .dsh-advisory-reading .dsh-advisory-review{border:1px solid var(--advice-border);border-bottom:0;border-radius:16px 16px 0 0;
   background:linear-gradient(light-dark(#f9f8ff,#211e2c),var(--dsw-alias-bg-base,light-dark(#fff,#19191c)))}
-.dsh-advisory-reading .dsh-advisory-card{border:0;padding:0;background:transparent;max-height:none}
+.dsh-advisory-reading .dsh-advisory-card{border:0;padding:0;background:transparent;max-height:none;container-type:inline-size}
 .dsh-advisory-reading .dsh-advisory-items-scroll,.dsh-advisory-reading .dsh-advisory-summary{
   margin:0;max-height:none;min-height:0;padding:16px 17px;overflow:auto;background:transparent;overscroll-behavior:contain}
 .dsh-advisory-reading .dsh-advisory-items{padding:0;list-style:none}
@@ -353,9 +353,17 @@ export const ADVISORY_CSS = `
 .dsh-advisory-reading .dsh-advisory-error,.dsh-advisory-reading .dsh-advisory-empty{padding:8px 16px}
 .dsh-advisory-reading .dsh-advisory-actions{margin:0;padding:10px 14px;gap:6px}
 .dsh-advisory-reading .dsh-advisory-actions button{font-size:13px;padding:0 10px}
-.dsh-advisory-reading .dsh-advisory-carousel-controls{margin-left:auto;gap:3px;flex-wrap:wrap}
-.dsh-advisory-reading .dsh-advisory-carousel-controls button{height:26px;padding:0;border:0;background:transparent}
+.dsh-advisory-reading .dsh-advisory-carousel-controls{margin-left:auto;gap:2px;padding:0}
+.dsh-advisory-reading .dsh-advisory-position{min-width:34px;white-space:nowrap}
+.dsh-advisory-reading .dsh-advisory-carousel-controls button{width:26px;padding:0;border:0;background:transparent}
+.dsh-advisory-reading .dsh-advisory-carousel-controls button:disabled{cursor:not-allowed}
+.dsh-advisory-reading .dsh-advisory-previous svg{transform:rotate(180deg)}
 .dsh-advisory-reading .dsh-advisory-carousel-controls button:enabled:hover{background:var(--dsw-alias-bg-secondary,light-dark(#efeff5,#32323a))}
+@container (max-width:360px){
+  .dsh-advisory-reading .dsh-advisory-actions{gap:4px;padding-inline:10px}
+  .dsh-advisory-reading .dsh-advisory-actions > button{padding-inline:8px}
+  .dsh-advisory-reading .dsh-advisory-carousel-controls button{width:21px}
+}
 @media(prefers-reduced-motion:no-preference){
   .dsh-advisory-notice>.dsh-advisory-strip:only-child{animation:dsh-advice-show .21s ease-out}
   .dsh-advisory-notice>.dsh-advisory-strip[aria-hidden]{animation:dsh-advice-out .41s cubic-bezier(.3,.1,.24,1)}

@@ -485,12 +485,13 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
       </ul>
     </div>
   )
-  const pagination = (
+  const displayTime = batch ? '' : advisoryDisplayTime(advisory.publishedAt, isZh)
+  const pagination = (!batch || visible.length > 1) && (
     <nav className='dsh-advisory-carousel-controls' aria-label={isZh ? '设计建议翻页' : 'Design advisory pagination'}>
-      {advisoryDisplayTime(advisory.publishedAt, isZh) && <time className='dsh-advisory-time'
+      {displayTime && <time className='dsh-advisory-time'
         dateTime={new Date(advisory.publishedAt!).toISOString()}
         title={new Date(advisory.publishedAt!).toLocaleString(isZh ? 'zh-CN' : 'en-US')}>
-        {advisoryDisplayTime(advisory.publishedAt, isZh)}
+        {displayTime}
       </time>}
       <button
         type='button'
@@ -500,7 +501,7 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
         disabled={selectedIndex === 0}
         onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, -1))}
       >
-        <span aria-hidden='true'>←</span>
+        {batch ? <PanelDisclosureIcon expanded={false} /> : <span aria-hidden='true'>←</span>}
       </button>
       <span className='dsh-advisory-position' aria-live='polite'>
         {selectedIndex + 1} / {visible.length}
@@ -513,7 +514,7 @@ export function AdvisoryReviewCard({ entries, onAccept, onRecordAccepted, onDism
         disabled={selectedIndex === visible.length - 1}
         onClick={() => selectIndex(adjacentAdvisoryIndex(selectedIndex, visible.length, 1))}
       >
-        <span aria-hidden='true'>→</span>
+        {batch ? <PanelDisclosureIcon expanded={false} /> : <span aria-hidden='true'>→</span>}
       </button>
     </nav>
   )
