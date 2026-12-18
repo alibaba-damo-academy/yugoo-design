@@ -209,6 +209,44 @@ test('file counts wait for the current preparation instead of showing stale or r
   assert.match(document.querySelector('.ygd-studio-doc-footer').textContent, /Saved · editable/)
 })
 
+test('a failed base read retries only the read and keeps the prepared human edit until explicit Save', async t => {
+  const f = await fixture(t)
+  let prepares = 0
+  f.client.prepareChanges = request => { prepares++; return f.service.prepareChanges(request) }
+  f.failRead(true)
+  const text = await editFile('SKILL.md', value => value + '\nKeep this edit through reconnect.\n')
+  await until(() => document.body.textContent.includes('Reopen unavailable'))
+  assert.equal(button('Save').disabled, true)
+  const dialogAction = [...document.querySelectorAll('dialog[open] button')].find(b => b.textContent === 'Retry reading')
+  assert.ok(dialogAction)
+  await React.act(async () => dialogAction.click())
+  assert.equal(document.querySelector('dialog[open]'), null)
+  f.failRead(false)
+  await click('Retry reading')
+  await until(() => !button('Save').disabled)
+  assert.equal(prepares, 1)
+  assert.equal(f.manualSaves.length, 0)
+  assert.equal(document.querySelector('textarea[aria-label="SKILL.md"]').value, text)
+  await click('Save')
+  await until(() => f.saved.length === 1)
+  assert.equal(f.manualSaves.length, 1)
+  assert.equal((await f.service.readFile({ id: f.record.id, path: 'SKILL.md' })).content, text)
+})
+
+test('retrying a proposal read still rejects concurrent changes and never retries a conflict', async t => {
+  const f = await fixture(t)
+  f.failRead(true)
+  await f.present()
+  await until(() => button('Retry reading'))
+  await f.service.saveFile({ id: f.record.id, expectedRevision: 0, path: 'SKILL.md', content: '# Other edit' })
+  f.failRead(false)
+  await click('Retry reading')
+  await until(() => document.body.textContent.includes('The working copy changed'))
+  assert.equal(button('Retry reading'), undefined)
+  assert.equal(button('Save').disabled, true)
+  assert.equal(f.saves(), 0)
+})
+
 test('failed preparation retries the unchanged draft and saves only after an explicit Save', async t => {
   const f = await fixture(t), requests = []
   let offline = true

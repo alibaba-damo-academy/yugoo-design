@@ -169,7 +169,8 @@ export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExp
   const candidatePending = !!proposal
   const activeCandidateKey = candidatePending ? candidateKey : undefined
   const displayedProposal = useRef<string>()
-  const candidateBusy = candidateState?.busy === true
+  // Rechecking a base revision only disables its retry action, never the editor.
+  const candidateBusy = candidateState?.busy === true && !candidateState.retryRead
   const fileChange = proposal?.candidate.diff.find(file => file.path === path)
   const filePaths = [...new Set([...(record?.files?.map(file => file.path) ?? []), ...(proposal?.candidate.diff.map(file => file.path) ?? []), ...Object.keys(drafts)])]
 
@@ -408,6 +409,8 @@ export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExp
     const file = matches.length === 1 ? matches[0] : undefined
     return { message: entry.message, file, onOpen: file ? () => { if (openFile(file)) setTab('files') } : undefined }
   })
+  const readRetryMessage = zh ? '修改和输入已保留。连接恢复后可重试读取，成功后再保存。' : 'Your changes and input are retained. Retry reading when the connection recovers, then save.'
+  const readRetryAction = (onClick: () => void) => ({ label: zh ? '重试读取' : 'Retry reading', primary: true, disabled: sourceLocked || candidateState?.busy, onClick })
   const saveBlocker = candidateState?.saveUnverified ? (zh ? '保存结果待核对' : 'Verify the save result')
     : draftError ? (zh ? '未能读取待保存修改' : 'Changes could not be read for saving') : ''
   const saveDetails = candidateState?.saveUnverified
@@ -462,10 +465,10 @@ export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExp
     <StudioErrorDialog open={saveIssuesOpen} onClose={() => setSaveIssuesOpen(false)} locale={locale}
       title={saveBlocker || (zh ? '暂不能保存这次修改' : 'These changes cannot be saved yet')}
       message={draftError
-        ? (zh ? '修改和输入已保留。连接恢复后可重试读取，成功后再保存。' : 'Your changes and input are retained. Retry reading when the connection recovers, then save.')
+        ? readRetryMessage
         : (zh ? '修改和输入已保留。请继续编辑或在原对话中请求修复，然后重新保存。' : 'Your changes and input are retained. Continue editing or request a repair in the existing conversation, then save again.')}
       details={saveDetails} actions={[
-        ...(draftError && !sourceLocked ? [{ label: zh ? '重试读取' : 'Retry reading', primary: true, onClick: () => setPrepareRetry(value => value + 1) }] : []),
+        ...(draftError && !sourceLocked ? [readRetryAction(() => setPrepareRetry(value => value + 1))] : []),
         { label: zh ? '继续编辑' : 'Continue editing', primary: !draftError, onClick: () => { setTab('files'); setTimeout(() => sourceEditor.current?.focus(), 0) } },
       ]} />
     {!readOnly && renderSupplement?.({ record, dirty: dirty || titleDirty || candidatePending, busy: busy || candidateBusy, previewBundle, currentFile: (tab === 'files' || (tab === 'preview' && path === 'panel.yaml')) && path ? path : undefined, intent: authoringIntent, proposalReplacement })}
@@ -476,10 +479,12 @@ export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExp
         : <button type="button" className="ygd-studio-workplane-tab" aria-pressed={tab === 'preview'} disabled={busy || candidateBusy} onClick={() => changeTab('preview')}>{zh ? '面板预览' : 'Panel Preview'}</button>}
     </div>}
     <div className="ygd-studio-instance-feedback">
-      {candidateState?.error && <StudioFeedback feedbackId={`candidate:${candidateState.prepared.candidate.digest}:${candidateState.error}`} tone="error" autoOpen locale={locale}
+      {candidateState?.error && <StudioFeedback feedbackId={`candidate:${candidateState.prepared.candidate.digest}:${candidateState.retryRead ? 'read' : candidateState.error}`} tone="error" autoOpen locale={locale}
         title={candidateState.saveUnverified ? (zh ? '保存结果待核对' : 'Verify the save result') : (zh ? '暂不能保存这次修改' : 'These changes cannot be saved yet')}
-        message={zh ? '输入和修改均已保留。请先核对已保存内容，再继续编辑。' : 'Your input and changes are retained. Verify the saved content before continuing.'}
-        details={[{ message: candidateState.error }]} actions={candidateState.saveUnverified ? [{ label: zh ? '核对保存结果' : 'Verify saved copy', primary: true, onClick: refresh }] : undefined} />}
+        message={candidateState.retryRead ? readRetryMessage : zh ? '输入和修改均已保留。请先核对已保存内容，再继续编辑。' : 'Your input and changes are retained. Verify the saved content before continuing.'}
+        details={[{ message: candidateState.error }]}
+        actions={candidateState.saveUnverified ? [{ label: zh ? '核对保存结果' : 'Verify saved copy', primary: true, onClick: refresh }]
+          : candidateState.retryRead ? [readRetryAction(candidateState.retryRead)] : undefined} />}
       {error && <StudioFeedback feedbackId={`source:${error}`} tone="error" locale={locale}
         title={readingMountedPreview ? (zh ? '面板预览未能读取' : 'Panel preview could not be loaded') : (zh ? '操作未完成' : 'The operation could not be completed')} message={error}
         actions={readingMountedPreview ? [{ label: zh ? '返回挂载内容' : 'Back to Mounted Bundles', onClick: () => changeTab('mounts') }] : undefined} />}

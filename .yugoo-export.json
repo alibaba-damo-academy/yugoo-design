@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "3ccafc3b343a1dac08fb7c655697348cc99baa8e",
+  "revision": "b890b51dcbccfbcec63fa0b889875a6e6cb7dcc6",
   "policySha256": "e35980bd62fed29ff8f7e6c05c221cb81cee1c58484639f2ebbcae4ff205d5eb",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -1396,7 +1396,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "254b6c7bf90a92e61d5c64ab90f0591cb71a80b5fad745424a503d6153348808",
+      "sha256": "8241c7e9bc38e8c87f737e95604d996067db6fd3a24f0ba82f779572ee1b1f2d",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -1428,7 +1428,7 @@
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "f3d6b1d6ba45c2992076a365007b14cdd7e0460b152053ec6833baa12139155a",
+      "sha256": "8f89b301f8f42bcd906d340578cc3e2977dfe001be984f09ffd7527c099daf28",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -10992,7 +10992,7 @@
       "mode": "100644"
     },
     "packages/studio-ui/src/InstanceWorkbench.tsx": {
-      "sha256": "c59fa6a8647b14d7aa7f2c4357ce55b6a707f2c6a964d30004feddc25837312d",
+      "sha256": "ffad7253fe8612fc13ad94f3e781770807b9776d9d98bef158c67fbbbefc6d40",
       "mode": "100644"
     },
     "packages/studio-ui/src/KitFiles.tsx": {
@@ -11068,7 +11068,7 @@
       "mode": "100644"
     },
     "packages/studio-ui/src/source-candidate-state.ts": {
-      "sha256": "b36c6f2093276501d37938f15a2b53926d4cbd9a536651a03ae8989bbc644d25",
+      "sha256": "ed546e88e6a3b96d740e5700b8439d5d3b851e2307d9ee03983151a6d15e20e7",
       "mode": "100644"
     },
     "packages/studio-ui/src/styles.ts": {
@@ -11128,7 +11128,7 @@
       "mode": "100644"
     },
     "packages/studio-ui/tests/instance-source-changes.test.mjs": {
-      "sha256": "a72382ccde9eaee550bc840d0d59ba351ec4ef81778985b724d07c7d3d584cf1",
+      "sha256": "15be9dec8044d39ede2c74647c0fe08acad60a2ccb0511805df399a8f66d7e20",
       "mode": "100644"
     },
     "packages/studio-ui/tests/mount-save.test.mjs": {
