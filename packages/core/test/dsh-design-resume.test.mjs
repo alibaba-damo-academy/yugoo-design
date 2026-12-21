@@ -63,7 +63,7 @@ test('global continuation guidance agrees with the pending visible-tool hint', a
   h.claim('开始调研')
   await h.assemble()
   const guidance = DESIGN_CORE_PROGRESSION_PROMPT.split('\n')
-    .find(line => line.startsWith('When run_design_skill returns a user-continue action'))
+    .find(line => line.includes('design:accepted-resume is a DSH hint'))
   assert.ok(guidance)
   assert.match(guidance, /design:accepted-resume.*NOT started yet/)
   assert.match(guidance, /call run_design_skill with.*exact.*arguments/)

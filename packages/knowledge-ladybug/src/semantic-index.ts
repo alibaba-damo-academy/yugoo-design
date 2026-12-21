@@ -80,6 +80,9 @@ export class DesignSemanticIndex {
     this.identity = semanticDigest(JSON.stringify({ provider: this.config.provider, model: this.config.model, revision: this.config.revision, endpoint: this.config.endpoint, prefix: this.config.prefix, text: SEMANTIC_TEXT_VERSION, pooling: 'mean-token-windows-v1', dtype: 'q8', engine: 'transformers-3.8.1' }))
   }
   read(project: string, graph: DesignGraph, cache?: SemanticCache): { edges: DesignGraphEdge[]; status: SemanticStatus } {
+    return this.readJob(project, graph, cache, false)
+  }
+  private readJob(project: string, graph: DesignGraph, cache: SemanticCache | undefined, retryFailed: boolean): { edges: DesignGraphEdge[]; status: SemanticStatus } {
     // The caller may strip internal fields or reuse its response object after read.
     // Own the queued evidence, including its revision, before yielding.
     const units = (graph.semanticUnits ?? []).map(unit => ({ ...unit, fieldPointers: unit.fieldPointers?.slice() }))
@@ -87,7 +90,9 @@ export class DesignSemanticIndex {
     const key = semanticDigest(graph.checkpoint + (graph.generation ?? '') + this.publicationIdentity + (cache ? 'persistent' : 'memory') + JSON.stringify(units.map(u => [u.id, u.nodeId, u.file, u.pointer, u.fieldPointers, u.digest])))
     if (this.closed || this.config.provider === 'disabled') return { edges: [], status: { state: 'disabled', completed: 0, total: units.length, model: this.config.model } }
     let job = this.jobs.get(project)
-    if (job?.key !== key) {
+    // Only a newly admitted publication can replace a failed job for the same inputs.
+    // Keep partial vector hits and share both in-flight work and complete results.
+    if (job?.key !== key || (retryFailed && job.status.state === 'error')) {
       if (this.jobs.size >= 8 && !job) return { edges: [], status: { state: 'error', completed: 0, total: units.length, model: this.config.model, message: '语义索引同时最多处理8个项目。' } }
       job?.abort.abort()
       clearTimeout(job?.idle)
@@ -117,9 +122,9 @@ export class DesignSemanticIndex {
   }
   /** Await the existing inference job for background persistence; no polling and
    * no project write lock held during model execution. Partial edges never escape. */
-  async compute(project: string, graph: DesignGraph, cache?: SemanticCache, signal?: AbortSignal) {
+  async compute(project: string, graph: DesignGraph, cache?: SemanticCache, signal?: AbortSignal, { retryFailed = false } = {}) {
     signal?.throwIfAborted()
-    const status = this.read(project, graph, cache)
+    const status = this.readJob(project, graph, cache, retryFailed)
     const job = this.jobs.get(project)
     if (!job || status.status.state === 'disabled' || status.status.state === 'error') throw new Error(status.status.message ?? 'Semantic indexing unavailable')
     clearTimeout(job.idle)

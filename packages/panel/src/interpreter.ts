@@ -2268,7 +2268,9 @@ function renderReadingCards(node: ComponentNode, sources: readonly string[], ids
 export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComponentRenderer>> = Object.freeze({
   navigation_workspace: (node, manifest, data, options) => createElement(NavigationWorkspace, { node, manifest, data, options,
     specificationTitle: node.children?.length === 1 ? node.children[0].title : panelText('sharedSpecification', options?.locale),
-    children: (node.children ?? []).map(child => createElement('section', { key: child.id, className: 'dsh-navigation-spec-section' },
+    specificationOwnsWorkspace: node.children?.length === 1 && declarativePanelOwnsWorkspace({ ...manifest, ui: node.children[0] }),
+    children: (node.children ?? []).map(child => node.children?.length === 1 && declarativePanelOwnsWorkspace({ ...manifest, ui: child })
+      ? keyed(renderNode(child, manifest, data, options), child.id) : createElement('section', { key: child.id, className: 'dsh-navigation-spec-section' },
       (node.children?.length ?? 0) > 1 ? createElement('h3', null, child.title ?? child.id) : null,
       renderNode(child.component === 'structured_data' ? { ...child, title: undefined } : child, manifest, data, options))),
     render: (section, id, editOptions, displayData) => renderRecordForm({ component: 'record_form', id: `${node.id}-${section}`, source: section }, manifest, (displayData ?? data) as DesignData, editOptions, id) }),
@@ -2308,7 +2310,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
   canvas_workspace: (node, manifest, data, options) => createElement(CanvasWorkspace, { node, manifest, data, options }),
   preview_workspace: (node, manifest, data, options) => createElement(PreviewWorkspace, { node, data, options,
     children: (node.children ?? []).map(child => createElement(PanelContentGroup, {
-      key: child.id, className: 'dsh-preview-control-group',
+      key: child.id, className: 'dsh-preview-control-group', surface: node.live_preview?.adjustments === 'inline' ? 'plain' : 'group',
       title: createElement(Fragment, null, child.title ?? child.id, child.description
         ? createElement(PanelHelp, { label: child.title ?? child.id, children: child.description }) : null),
     }, createElement('div', { className: 'dsh-design-form-group-content' },

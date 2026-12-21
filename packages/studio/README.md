@@ -8,7 +8,9 @@ Core owns definition loading, schema validation and declarative Panel compilatio
 Preview results keep the captured original `panelSource` separate from the
 renderer input `preview.panelYaml`, which includes loader-resolved translations.
 Source readers show the original text and byte count; rendering uses the compiled
-YAML. An unavailable sample does not discard an already captured source file.
+YAML. The catalog pin in `preview.bundle` identifies the selected source. Render
+with `preview.runtimeName` so a copy can still read its own sample artifacts.
+An unavailable sample does not discard an already captured source file.
 
 ## Edit current content
 
@@ -134,7 +136,7 @@ field-name heuristics, guessed relationships or source rewriting.
 Panel preview uses the same loader and interpreter with isolated sample data:
 explicit input, then `reference/preview.json`, then existing `initial_values`.
 Invalid samples diagnose instead of silently falling back. Bounded synthetic artifact
-mappings may support sample HTML/SVG resources. Preview grants no project file access,
+mappings may support sample HTML/SVG/CSS resources. Preview grants no project file access,
 does not run native validation drivers, and proves neither durable save/reopen nor
 native Agent consumption. Hosts supply the actual installed component vocabulary.
 

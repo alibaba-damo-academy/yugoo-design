@@ -19,7 +19,7 @@
   },
   "scripts": {
     "test:flow-nodes": "node --test test/flow-node-content.test.mjs && node test/smoke-flow-design-script.mjs --node-supplements-only",
-    "test": "node --import tsx --test test/page-script-context.test.mjs && node --test test/test-reading-order.mjs test/test-channel-spacing.mjs test/test-layout-policy.mjs test/smoke-bundle-localization.mjs test/integration-draft-validation.test.mjs test/research-evidence.test.mjs test/page-classic-script-syntax.test.mjs && node test/smoke-page-design-script.mjs && node test/test-page-file-contract.mjs && node test/smoke-flow-design-script.mjs && node test/smoke-bpmn-routing.mjs && node test/smoke-design-style-script.mjs && node test/test-style-file-contract.mjs && node test/test-whiteboard-file-contract.mjs && node test/smoke-prd-script.mjs && node --test test/prd-ai-source-contract.mjs",
+    "test": "node --import tsx --test test/page-script-context.test.mjs && node --test test/test-reading-order.mjs test/test-channel-spacing.mjs test/test-layout-policy.mjs test/smoke-bundle-localization.mjs test/integration-draft-validation.test.mjs test/research-evidence.test.mjs test/page-classic-script-syntax.test.mjs test/page-unified-style.test.mjs && node test/smoke-page-design-script.mjs && node test/test-page-file-contract.mjs && node test/smoke-flow-design-script.mjs && node test/smoke-bpmn-routing.mjs && node test/smoke-design-style-script.mjs && node test/test-style-file-contract.mjs && node test/test-whiteboard-file-contract.mjs && node test/smoke-prd-script.mjs && node --test test/prd-ai-source-contract.mjs",
     "test:localization": "node --test test/smoke-bundle-localization.mjs",
     "test:page-script-syntax": "node --test test/page-classic-script-syntax.test.mjs",
     "test:layout-production": "node test/smoke-layout-production.mjs",
@@ -30,7 +30,8 @@
     "test:prd-runtime": "node --test test/prd-runtime-distribution.mjs",
     "test:bundle-evidence": "node --test test/integration-draft-validation.test.mjs test/research-evidence.test.mjs",
     "test:whiteboard-file-contract": "node test/test-whiteboard-file-contract.mjs",
-    "test:page-script-context": "node --import tsx --test test/page-script-context.test.mjs"
+    "test:page-script-context": "node --import tsx --test test/page-script-context.test.mjs",
+    "test:page-unified-style": "node --test test/page-unified-style.test.mjs"
   },
   "dependencies": {
     "bpmn-js": "^18.24.0",

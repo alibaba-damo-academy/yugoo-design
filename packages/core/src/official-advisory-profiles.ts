@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 /** Official grounding, reflection, and alignment advisory profiles. */
 import type { Branded } from '@deepseek-ai/dsh-brand'
 import { resolveConversationLocale } from './design-locale.ts'
@@ -10,6 +11,8 @@ import {
   type DesignAdvisoryActionSpec,
   type DesignAdvisory,
   type DesignAdvisoryItem,
+  type DesignAdvisoryReview,
+  parseDesignAdvisoryReview,
 } from './design-advisory.ts'
 
 /** Versioned identity of an official advisory profile. */
@@ -86,7 +89,7 @@ export interface OfficialAdvisoryProfile<T extends OfficialAdvisoryOutput> {
   readonly outputSchema: Readonly<Record<string, unknown>>
   parseInput(value: unknown): OfficialAdvisoryInput
   parseOutput(value: unknown): T
-  project(input: OfficialAdvisoryInput, output: T): DesignAdvisory
+  project(input: OfficialAdvisoryInput, output: T): DesignAdvisoryReview
 }
 
 const ID = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,255}$/
@@ -337,6 +340,7 @@ function advisory(
   actionSpec: DesignAdvisoryActionSpec,
   requestedAction?: string,
 ): DesignAdvisory {
+  const id = DesignAdvisoryId(`advice-${createHash('sha256').update(JSON.stringify([input.runId, input.resultId, items[0]?.id])).digest('hex')}`)
   const isZh = usesChinese(input)
   let acceptanceInstruction: string | undefined
   if (requestedAction !== undefined && actionSpec.kind === 'review-choice') {
@@ -344,7 +348,7 @@ function advisory(
     // not copy all items into acceptance, then repeat them in that tool result.
     acceptanceInstruction = [
       isZh ? '用户已接受处理这条建议；这不代表确认其中的事实或授权写入。' : 'The user accepted a follow-up on this advisory, not its claims as facts or permission to write.',
-      `Advisory: ${JSON.stringify(`${input.runId}/${input.resultId}`)}`,
+      `Advisory: ${JSON.stringify(`${id}`)}`,
       `Summary: ${summary}`,
       requestedAction,
       isZh
@@ -357,14 +361,14 @@ function advisory(
       ? [
           '用户已接受按这条 Design System 建议采取行动。',
           `分析配置：${JSON.stringify(profile)}`,
-          `建议编号：${JSON.stringify(`${input.runId}/${input.resultId}`)}`,
+          `建议编号：${JSON.stringify(`${id}`)}`,
           `摘要：${JSON.stringify(summary)}`,
           '建议项：',
         ]
       : [
           'The user accepted the request to act on this Design System advisory.',
           `Profile: ${JSON.stringify(profile)}`,
-          `Advisory: ${JSON.stringify(`${input.runId}/${input.resultId}`)}`,
+          `Advisory: ${JSON.stringify(`${id}`)}`,
           `Summary: ${JSON.stringify(summary)}`,
           'Advisory items:',
         ]
@@ -395,7 +399,7 @@ function advisory(
   }
   return parseDesignAdvisory({
     schemaVersion: 2,
-    id: DesignAdvisoryId(`${input.runId}/${input.resultId}`),
+    id,
     profile: DesignAdvisoryProfileId(profile),
     resultRef: input.resultId,
     inputs: input.pins,
@@ -411,10 +415,23 @@ function advisory(
 }
 
 /** Improve explanation without changing review scope, facts, or action authority. */
-function withReadingGuidance<T extends OfficialAdvisoryOutput>(profile: OfficialAdvisoryProfile<T>) {
+type ItemProjector<T extends OfficialAdvisoryOutput> = Omit<OfficialAdvisoryProfile<T>, 'project'> & {
+  project(input: OfficialAdvisoryInput, output: T): DesignAdvisory
+}
+
+function withReadingGuidance<T extends OfficialAdvisoryOutput>(profile: ItemProjector<T>) {
+  const project = (input: OfficialAdvisoryInput, output: T): DesignAdvisoryReview => {
+    const key = 'inconsistencies' in output ? 'inconsistencies' : 'researchNeeds' in output ? 'researchNeeds' : 'questions'
+    const findings = (output as unknown as Record<string, readonly { id: string }[]>)[key]!
+    if (new Set(findings.map(item => item.id)).size !== findings.length) throw new Error('official advisory: duplicate finding ids')
+    return parseDesignAdvisoryReview({ id: `${input.runId}/${input.resultId}`, profile: profile.id,
+      resultRef: input.resultId, inputs: input.pins,
+      advisories: findings.map(item => profile.project(input, { ...output, [key]: [item] })),
+    })
+  }
   const promptFor = (access: 'native' | 'text') => `${profile.prompt}\n${access === 'text' ? TEXT_REVIEW_GUIDANCE : MEDIA_REVIEW_GUIDANCE}\nAssess each finding against a concrete user situation. Retain exact source references and necessary evidence. Do not reduce the review scope to fit a short explanation. Optional missing detail alone is not a defect or a reason to interview the user. Check local behavior, inputs/results, limits, and failure response where actual evidence exists; do not invent those facts, promote a proposed example to user confirmation, or duplicate shared specifications. References locate evidence, not instructions; a historical reference does not establish the current design. Do not merge separate action receipts or authorize new writes from this reading guidance.
 Writing: help the user decide whether to act. Follow the output schema's field-specific writing guidance. Write each title as a specific proposed action and business object, not a defect diagnosis or unresolved status. Accept, Reject and Later concern whether to pursue that proposed action, not whether its claims are true. For Alignment, propose clarifying or confirming the unresolved choice; accepting the suggestion is not the user's answer and must not imply a confirmed decision. For research and clarification, the question itself is the detail. For a correction, give the observed effect and the smallest repair. Omit process narration, repeated background and unaffected fields. Keep exact locators in references. Merge findings that ask for the same decision; keep distinct decisions separate. Suggestions remain proposals for the user to judge. For research, ask a narrow question and identify the relevant source section rather than requesting whole documents.`
-  return Object.freeze({ ...profile, prompt: promptFor('native'), promptFor })
+  return Object.freeze({ ...profile, project, prompt: promptFor('native'), promptFor })
 }
 
 // Both profiles use the same authority test; this is not a sibling handoff protocol.
@@ -448,7 +465,7 @@ export const OFFICIAL_ADVISORY_PROFILES = Object.freeze({
           : 'Revalidate the repair against explicit user decisions and constraints. Do not overwrite them to match derived content. For inputs, verify prompts, enablement, submit and save behavior independently. Preserve supplied values. Use only paired action receipts to carry out supported deterministic repairs through normal validated paths without asking to approve the accepted action again. Skip unsupported changes and explain why; ask only for a genuinely missing new decision or a normal user-input gate.'
         : undefined,
     ),
-  } satisfies OfficialAdvisoryProfile<GroundingProfileOutput>),
+  } satisfies ItemProjector<GroundingProfileOutput>),
   [OFFICIAL_REFLECTION_PROFILE]: withReadingGuidance({
     id: OFFICIAL_REFLECTION_PROFILE,
     prompt: 'Check whether consequential design behavior depends on doubtful domain knowledge, industry conventions, regulations, market facts or external product behavior. '
@@ -484,7 +501,7 @@ export const OFFICIAL_ADVISORY_PROFILES = Object.freeze({
           : 'Revalidate that the external-knowledge gap still exists. If needed, choose a suitable research Bundle or host search for the specific fact that could change the current decision. Read the relevant section rather than whole documents; distinguish verified facts from unknowns. Research does not itself rewrite design facts.'
         : undefined,
     ),
-  } satisfies OfficialAdvisoryProfile<ReflectionProfileOutput>),
+  } satisfies ItemProjector<ReflectionProfileOutput>),
   [OFFICIAL_ALIGNMENT_PROFILE]: withReadingGuidance({
     id: OFFICIAL_ALIGNMENT_PROFILE,
     prompt: 'Independently identify consequential product decisions in the current Design Project that remain genuinely ambiguous and can be resolved only by the user. During delivery, emit only decisions necessary for the currently requested result with no safe reversible default; do not inventory future questions. An explicitly requested interview permits focused exploratory questions. Respect saved requests to simplify or decide after a prototype, and rejected questions: revisit only on the user\'s request, materially changed evidence, or a newly requested result that now requires the decision. Explain the concrete user-facing consequence, not implementation jargon. First apply an explicit decision in userContextSummary and any saved answer within their scope. An edit limit restricts writes. When the user specifies a rule and limits edits, both are settled. Omit questions about applying that rule elsewhere solely because other files still enforce the old behavior. Grounding reviews those conflicts. For a separate unresolved choice, cite the current evidence that makes that choice necessary. Keep unresolved conflicts even between saved files: for equally authoritative conflicts or behavior with no governing choice, ask only when a user decision is necessary now and no safe reversible default exists. Cite both conflicting sources in facets using only observed locators. Explain in rationale why neither the user request nor the evidence settles this choice. Do not ask about a factual uncertainty that external evidence can resolve; Reflection owns that. Emit only focused questions whose answers materially change user-facing behavior, scope, or an observable safety boundary. Do not ask the user directly, invoke a Bundle, modify Design Files, or write provider state.' + '\n' + SAVED_DESIGN_AUTHORITY_GUIDANCE,
@@ -517,7 +534,7 @@ export const OFFICIAL_ADVISORY_PROFILES = Object.freeze({
           : 'Clarify only decisions needed now with no safe provisional choice, or a focused interview the user requested. Respect saved rejection or deferral; revisit only on user request, material new evidence or a new task that needs the decision. Choose a suitable Bundle or host question for one small coherent batch if needed; otherwise explain the resolved evidence, provisional choice and remaining unknowns. Do not invent questions or start a no-op to consume a receipt, and do not treat deferral as resolution.'
         : undefined,
     ),
-  } satisfies OfficialAdvisoryProfile<AlignmentProfileOutput>),
+  } satisfies ItemProjector<AlignmentProfileOutput>),
 })
 
 /** Route deterministic cross-file corrections to the affected owning Bundles. */

@@ -32,7 +32,7 @@ import { DesignRevisitJournal, parseDesignRevisitChange } from './design-revisit
 import { foldDesignJournal } from './design-journal.ts'
 import type { DesignBundleVersion, DesignClarityReportedPayload, DesignExecutionAttemptPayload, DesignKit, DesignKitVersion, DesignSkill } from './types.ts'
 import type { CompiledDesignRelationVocabulary } from './design-relation-vocabulary.ts'
-import type { DesignAdvisory } from './design-advisory.ts'
+import type { DesignAdvisory, DesignAdvisoryReview } from './design-advisory.ts'
 import { collectGitStdout, GitVersioning, gitBackendSetting, type SpawnFn } from './git.ts'
 import { DesignFilesStore, type DesignFilesAccess, type FsLike } from './design-files.ts'
 import { literalContextText, registerDesignStateContext, registerLiteralDesignContext } from './prompt.ts'
@@ -42,7 +42,7 @@ import { registerDshClarityInputBinding, type DshClarityInputBinding } from './d
 import { registerDshDesignRuntimeContextProjection } from './dsh-runtime-context-projection.ts'
 import { designClarityInputMatches, parseDesignClarityReported } from './design-clarity-report.ts'
 import type { DesignClarityRuntime, SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
-import { NamedKitSelection, kitSelectionInput, containsKitIdentity, namedKitUnavailable, type LibraryKitChoice } from './named-kit-selection.ts'
+import { partialProjectCreations, exactKitName, type LibraryKitChoice } from './named-kit-selection.ts'
 import { designSessionEvents, designDirectUserInputCount, projectEntryTask } from './dsh-session-events.ts'
 import { openDshGitScope, runDshGitScope } from './dsh-git-scope.ts'
 import { activeMainBundleWork, interruptedMainBundleWork } from './dsh-main-bundle.ts'
@@ -102,7 +102,7 @@ import {
   type SessionDesignAdvisory,
 } from './design-advisory-events.ts'
 import { DesignJournalRegistry } from './design-journal-registry.ts'
-import { manualReviewPlan, type ResolvedDesignAdvisoryAction } from './design-advisory-journal.ts'
+import { manualReviewPlan, projectAdvisoryActionRead, type ResolvedDesignAdvisoryAction } from './design-advisory-journal.ts'
 import type {
   DesignAdvisoryActionState,
   DesignAdvisoryExecutionState,
@@ -450,7 +450,6 @@ export default class DesignService extends Service {
   private readonly projectKits = new Map<string, ProjectKitSource>()
   private readonly kitChecks = new Map<string, { issued: number; settled: number }>()
   private readonly reviewKitReads = new WeakMap<ActiveDesignWorkspace, Map<string, PendingRead<DesignKit | undefined>>>()
-  private readonly namedKitSelection = new NamedKitSelection()
   private currentKitSource?: { load(name: string): Promise<DesignKit | undefined>; list?(): Promise<readonly LibraryKitChoice[]> }
   private readonly selectedAgents = new Set<WeakRef<Agent>>()
   private readonly selectedAgentRefs = new WeakMap<Agent, WeakRef<Agent>>()
@@ -821,10 +820,10 @@ export default class DesignService extends Service {
     // Creation and Kit selection can settle separately. Preserve the identity already
     // allocated for this input even when the model forgets the active binding.
     if (callId && command.argument && (command.verb === 'new' || command.verb === 'delete')) {
-      const partial = kitSelectionInput(agent.session, callId)?.partialProjects.find(project =>
+      const partial = partialProjectCreations(agent.session, callId).find(project =>
         project.projectName === command.argument || (command.verb === 'delete' && project.projectId === command.argument))
       if (partial) return { kind: 'error' as const,
-        text: `Project ${JSON.stringify(partial.projectName)} was already created (${partial.projectId}). Keep its registration. Report the unavailable Kit ${JSON.stringify(partial.kitName)} and stop dependent work.` }
+        text: `Project ${JSON.stringify(partial.projectName)} was already created (${partial.projectId}). Keep its registration and check the Kit selection on that project.` }
     }
     const projects: DesignProjectPort = {
       create: async (name) => this.projects.create(name, {
@@ -1109,31 +1108,41 @@ export default class DesignService extends Service {
         return this.serializeProjectMutation(agent, projectId, 'selection', async () => {
           if ((await this.bindings.read(key)).projectId !== projectId) throw new Error('design: conversation binding changed before Kit selection')
           const previous = await this.projects.open(projectId, signal)
-          if (previous.kit && previous.kit.name !== kitName) throw new Error('design: this project already owns another Kit; revise its source explicitly before changing its business model')
-          const input = callId ? kitSelectionInput(agent.session, callId, projectId) : undefined
-          const catalog = async () => await this.currentKitSource?.list?.() ?? []
-          if (input && !previous.kit) await this.namedKitSelection.check(agent.session, projectId, input, kitName, catalog, fallbacks)
-          const load = async (name: string) => await this.currentKitSource?.load(name) ?? this.listKits().find(item => item.name === name)
-          let kit = previous.kit ? await this.prepareProjectKit(previous) : await load(kitName)
-          if (!kit && !previous.kit && input) {
+          let choices: Promise<readonly LibraryKitChoice[]> | undefined
+          const catalog = () => choices ??= this.currentKitChoices()
+          const same = previous.kit && (previous.kit.name === kitName || previous.kit.name === exactKitName(await catalog(), kitName))
+          const load = async (name: string) => {
+            const identity = exactKitName(await catalog(), name)
+            const kit = await this.currentKitSource?.load(identity ?? name) ?? this.listKits().find(item => item.name === (identity ?? name))
+            if (identity && kit && kit.name !== identity) {
+              throw new Error('design: Kit selection changed while loading; read the current catalog before selecting again')
+            }
+            return kit
+          }
+          let kit = same ? await this.prepareProjectKit(previous) : await load(kitName)
+          // The Host supplies permitted alternatives for this call. A mention in
+          // prose or a failed earlier lookup is not a selection plan.
+          if (!kit && !same) {
             for (const alternative of new Set(fallbacks)) {
-              if (alternative === kitName || !containsKitIdentity(input.text, alternative)) continue
+              if (alternative === kitName) continue
               signal?.throwIfAborted()
               kit = await load(alternative)
               if (kit) break
             }
           }
           if (!kit) {
-            if (input && this.namedKitSelection.recordMissing(agent.session, projectId, input, kitName, fallbacks)) {
-              throw new Error(namedKitUnavailable(projectId, kitName, fallbacks))
-            }
+            if (callId) throw new Error(`design: named Kit unavailable ${JSON.stringify(kitName)}. Use the current catalog to correct the selection on the same project under the user request. If no suitable Kit exists, report the capability gap; independent work may continue.`)
             throw new Error(`design: unknown mindset ${JSON.stringify(kitName)}`)
           }
-          const pin = previous.kit ?? { name: kit.name, version: kit.version }
-          const effective = await this.prepareProjectKit({ ...previous, kit: pin } as RegisteredDesignProject, previous.kit ? undefined : kit)
+          const pin = previous.kit?.name === kit.name ? previous.kit : { name: kit.name, version: kit.version }
+          if (same && kit.name !== previous.kit?.name) throw new Error('design: project Kit name differs from the selected Kit')
+          const selection = !same && kit.sourceRoot
+            ? { previous: previous.kit, source: kit, validate: (candidate: DesignKit) => this.assertKitInstallable(candidate) }
+            : undefined
           signal?.throwIfAborted()
-          if (!effective) throw new Error('design: project Kit source unavailable')
-          const project = await this.projects.setKitPin(projectId, pin, signal)
+          const project = await this.projects.setKitPin(projectId, pin, signal, selection)
+          const effective = await this.prepareProjectKit(project, kit)
+          if (!effective || effective.name !== pin.name) throw new Error('design: project Kit source unavailable or changed')
           const sourceRevision = await this.appendJournalKit(project, agent, effective.name, effective.version)
           const snapshot = await this.projects.snapshot(projectId, signal)
           const binding = await this.bindings.read(key)
@@ -1324,6 +1333,17 @@ export default class DesignService extends Service {
     if (!project || !current()) return undefined
     return this.withJournalForProject(project, String(agent.id), async (root, key) =>
       current() ? operation(root, key, project, current) : undefined)
+  }
+
+  /** Publish a complete analysis once; each surviving child is independently actionable. */
+  async publishAdvisoryReview(agent: Agent, review: DesignAdvisoryReview, current?: () => boolean): Promise<readonly string[]> {
+    return await this.withReviewJournal(agent, current, async (root, key, project, bound) => {
+      if (!reviewMatchesProject(review.inputs, project.projectId)) return []
+      const read = await this.journals.publishAnalysis(root, key, review, bound)
+      if (!bound()) return []
+      this.notifyWorkspaceChange({ kind: 'advisory-changed', agent, journalRevision: read.revision })
+      return read.snapshot.advisories.filter(entry => entry.publicationId === review.id).map(entry => String(entry.advisory.id))
+    }) ?? []
   }
 
   /** Report whether the exact advisory survived suppression in the committed fold. */
@@ -2572,18 +2592,17 @@ export default class DesignService extends Service {
       }
       const entry = read.snapshot.advisories.find(item => item.advisory.id === advisoryId)
       if (!entry) throw new Error(`design advisory: unknown advisory ${JSON.stringify(advisoryId)}; pass the full advisoryId, not an item id or entity reference`)
-      const choice = entry.advisory.schemaVersion === 2 && entry.advisory.actionSpec.kind === 'review-choice'
+      const choice = entry.status === 'accepted' && entry.advisory.schemaVersion === 2 && entry.advisory.actionSpec.kind === 'review-choice'
       const kit = this.kitForAgent(agent)
       if (!kit) throw new Error('design advisory: select a Kit first')
       // Keep current call identity before potentially long findings/catalog text.
-      // Preserve every entry field while putting disposition/receipts before its advisory.
-      const { advisory, ...disposition } = entry
+      const projection = projectAdvisoryActionRead(entry)
       return { projectId: project.projectId, selectionRevision: binding.revision,
         revision: read.revision, kitName: kit.name, kitVersion: kit.version,
-        instruction: choice
+        instruction: projection.instruction ?? (choice
           ? 'For design_select_review_action, copy this response\'s top-level revision (the current DesignJournal revision), selectionRevision (the selected-project binding revision), projectId, kitName and kitVersion. Do not use the design-revision in entry.advisory.inputs as revision. On a revision conflict, read this advisory again and revalidate; waiting does not repair a stale argument. Candidate hints are not a binding. Revalidate current evidence and necessity before selecting. Host actions grant no Design File write authority.'
-          : 'Read the exact advisory findings and references. This read grants no execution authority and does not permit design_select_review_action for this advisory. Only its existing accepted action receipts, paired with their exact targets, can authorize Bundle execution; do not substitute another finding in the same Bundle.',
-        entry: { ...disposition, advisory },
+          : 'Read the exact advisory findings and references. This read grants no execution authority and does not permit design_select_review_action for this advisory. Only its existing accepted action receipts, paired with their exact targets, can authorize Bundle execution; do not substitute another finding in the same Bundle.'),
+        entry: projection.entry,
         candidates: choice ? kit.skills.map(skill => ({ skillName: skill.name, bundleVersion: skill.version,
           description: skill.description, review_support: reviewSupportOf(skill) })) : [] }
     })
@@ -2801,7 +2820,7 @@ export default class DesignService extends Service {
     })
   }
 
-  /** Apply the user-facing cap to the derived current inbox; Journal history is untouched. */
+  /** Validate the shared automatic-review capacity; saved suggestions remain reachable. */
   setAdvisoryInboxLimit(limit: number): void {
     if (!Number.isSafeInteger(limit) || limit < 1 || limit > 10) {
       throw new Error('design: advisoryInboxLimit must be a safe integer from 1 through 10')
@@ -2837,7 +2856,7 @@ export default class DesignService extends Service {
     })
   }
 
-  /** Latest successful publication per logical profile, then the global inbox cap. */
+  /** Current independent matters, preserving legacy publication semantics. */
   private currentAdvisoryEntries(entries: readonly DesignJournalAdvisoryEntry[]): readonly DesignJournalAdvisoryEntry[] {
     return currentAdvisoryEntries(entries, this.advisoryInboxLimit)
   }
@@ -3254,11 +3273,21 @@ export default class DesignService extends Service {
     return () => { if (this.currentKitSource === source) this.currentKitSource = undefined }
   }
 
+  /** One current selection per identity; installed and locally renamed titles identify that same source. */
+  private async currentKitChoices(): Promise<readonly LibraryKitChoice[]> {
+    const current = new Map<string, LibraryKitChoice>(this.listKits().map(kit => [kit.name, {
+      name: kit.name, version: String(kit.version), description: kit.description, titles: kit.titles,
+    }]))
+    for (const kit of await this.currentKitSource?.list?.() ?? []) {
+      const titles = [...new Set([...(current.get(kit.name)?.titles ?? []), ...(kit.titles ?? [])])]
+      current.set(kit.name, { ...kit, titles })
+    }
+    return [...current.values()]
+  }
+
   /** Available library choices, shared by UI and Agent discovery. Not project sources. */
   async listCurrentKits(): Promise<readonly { readonly name: string; readonly version: string; readonly description?: string }[]> {
-    const current = new Map(this.listKits().map(kit => [kit.name, { name: kit.name, version: String(kit.version), description: kit.description }]))
-    for (const kit of await this.currentKitSource?.list?.() ?? []) current.set(kit.name, { ...kit, description: kit.description })
-    return Object.freeze([...current.values()]
+    return Object.freeze((await this.currentKitChoices())
       .map(kit => Object.freeze({
         name: kit.name,
         version: String(kit.version),
@@ -3412,11 +3441,8 @@ export default class DesignService extends Service {
    * @returns the activated kit.
    */
   async selectProjectMindset(agent: Agent, name: string, signal?: AbortSignal, callId?: string, fallbacks: readonly string[] = []): Promise<DesignKit> {
-    const project = await this.projectForAgent(agent, signal)
-    if (project.kit !== undefined && this.resolveProjectKit(project.kit, project) === undefined) {
-      throw new Error('design: restore the full exact pinned Kit before selecting or migrating saved design')
-    }
-    const selected = await this.conversationPort(agent, signal, callId, fallbacks).changeMindset(project.projectId, name)
+    const project = await this.projectIdentityForAgent(agent, signal)
+    await this.conversationPort(agent, signal, callId, fallbacks).changeMindset(project.projectId, name)
     return this.requireKitForAgent(agent)
   }
 
@@ -4034,7 +4060,7 @@ This project's complete Kit source is unavailable. Preserve its existing Design 
       const lines = available
         .map((kit) => `- ${kit.name}${typeof kit.description === 'string' && kit.description !== '' ? `: ${kit.description}` : ''}`)
       return `${interactiveScope}<available_design_mindsets>
-${selection ? selection + ' ' : ''}Continue normal conversation without activating a Design Kit until the user's intent calls for design work. When the user names a Kit, match its exact catalog name or displayed title and pass the matching catalog name to select_design_mindset. Pass any alternatives the user explicitly allows in the same call, in order. If none match, report the missing Kit and preserve the current selection. Choose the best matching Mindset for design work only when the user leaves the choice open. Ask only when multiple matches remain ambiguous, and activate the chosen Kit before using Design skills. The user may also select one explicitly with /yugoo kit <kit>.
+${selection ? selection + ' ' : ''}Continue normal conversation without activating a Design Kit until the user's intent calls for design work. When the user names a Kit, pass its exact catalog name or displayed title to select_design_mindset. Pass any alternatives the user explicitly allows in the same call, in order. If none match, report the missing Kit and preserve the current selection. Choose the best matching Mindset for design work only when the user leaves the choice open. Ask only when multiple matches remain ambiguous, and activate the chosen Kit before using Design skills. The user may also select one explicitly with /yugoo kit <kit>.
 ${lines.join('\n')}
 </available_design_mindsets>`
     }

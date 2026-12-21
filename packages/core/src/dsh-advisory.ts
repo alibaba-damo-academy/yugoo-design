@@ -6,6 +6,7 @@ import {
   renderDesignAdvisoryReminder,
   type AdvisoryDeliveryPort,
   type DesignAdvisory,
+  type DesignAdvisoryReview,
 } from './design-advisory.ts'
 
 /** Durable advisory publication surface owned by the Design System seam. */
@@ -18,6 +19,12 @@ export interface AdvisoryPublishPort {
    * @param advisory - trusted bounded advisory.
    */
   publishAdvisory(agent: Agent, advisory: DesignAdvisory, current?: () => boolean): Promise<void | boolean>
+  captureReviewScope?(agent: Agent, signal?: AbortSignal, pins?: DesignAdvisory['inputs']): () => boolean
+}
+
+/** One analysis is durable before any of its independent notices are delivered. */
+export interface AdvisoryReviewPublishPort {
+  publishAdvisoryReview(agent: Agent, review: DesignAdvisoryReview, current?: () => boolean): Promise<readonly string[]>
   captureReviewScope?(agent: Agent, signal?: AbortSignal, pins?: DesignAdvisory['inputs']): () => boolean
 }
 

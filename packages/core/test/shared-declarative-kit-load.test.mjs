@@ -3,7 +3,8 @@ import assert from 'node:assert/strict'
 import { readFile, readdir, stat, realpath } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
-import { loadDesignKit } from '../src/kit-loader.ts'
+import { webAppBundleUrl } from './web-app-content-fixture.mjs'
+import { loadDesignBundle, loadDesignKit } from '../src/kit-loader.ts'
 import { localizePanelManifest, validatePanelManifest } from '../src/panel-dsl.ts'
 import { validateSkillDesign } from '../src/validate-design.ts'
 import { catalogFromListSkills } from '../../panel/src/client/ported/design/skillCatalog.ts'
@@ -60,17 +61,20 @@ test('integration notes stay optional and incomplete essential facts remain save
     for (const note of [undefined, '', 'Existing user-authored note']) {
       assert.deepEqual(await validateSkillDesign(skill, state({ ...record, ...(note === undefined ? {} : { business_rules: note }) }), { scopes }), [])
     }
-    for (const field of ['title', 'description', 'url', 'prompt_content']) {
+    for (const field of ['title', 'description', 'prompt_content']) {
       const issues = await validateSkillDesign(skill, state({ ...record, [field]: '' }), { scopes })
       if (scopes[0] === 'completion') assert.ok(issues.some(issue => issue.code === 'integration_design.incomplete' && issue.message.includes(`\`${field}\``)), `${field}: completion still rejects blank essential facts`)
       else assert.deepEqual(issues, [], `${field}: users can save missing facts without inventing content`)
     }
+    assert.deepEqual(await validateSkillDesign(skill, state({ ...record, url: '' }), { scopes }), [], 'an unknown endpoint is a valid design outcome')
+    assert.deepEqual(await validateSkillDesign(skill, { schema_version: 8, integrations: {}, integration_order: [] }, { scopes }), [], 'no external connection is a valid design outcome')
     assert.ok((await validateSkillDesign(skill, state({ ...record, business_rules: 42 }), { scopes })).some(issue => issue.code === 'schema_violation'), 'provided notes still obey the string schema')
   }
   for (const locale of ['zh-CN', 'en-US']) {
     const panel = localizePanelManifest(skill.metadata.panelManifest, locale)
     assert.equal(panel.fields.find(field => field.key === 'business_rules').required, false)
-    for (const field of ['title', 'description', 'url', 'prompt_content']) assert.equal(panel.fields.find(candidate => candidate.key === field).required, true)
+    for (const field of ['title', 'description', 'prompt_content']) assert.equal(panel.fields.find(candidate => candidate.key === field).required, true)
+    assert.equal(panel.fields.find(field => field.key === 'url').required, false, 'connection readiness is not a design completion gate')
     const credentials = panel.fields.find(field => field.key === 'secrets')
     assert.equal(credentials.columns[0].format, undefined, 'documented credential names keep their supplied casing')
     assert.deepEqual(credentials.columns.map(column => column.key), ['name', 'description'], 'translation never changes canonical credential keys')
@@ -84,7 +88,7 @@ test('integration notes stay optional and incomplete essential facts remain save
 })
 
 test('notes stay optional across public Web App Bundles, including nested and scalar panel declarations', async () => {
-  let noteCount = 0
+  const noteFields = []
   for (const directory of ['skills-web-app']) {
     const root = fileURLToPath(new URL(`../../${directory}/`, import.meta.url))
     const kit = await loadDesignKit(fs, root, { sourceId: `fixture:optional-notes:${directory}` })
@@ -98,7 +102,7 @@ test('notes stay optional across public Web App Bundles, including nested and sc
         const key = (value.key ?? value.path ?? '').split('.').at(-1)
         if (/备注|^Notes$|^Remarks$/i.test(label) || ['notes', 'remarks'].includes(key)) {
           assert.notEqual(value.required, true, `${skill.name}/${key ?? label}: notes must not advertise a requirement`)
-          if (key) { noteKeys.add(key); noteCount++ }
+          if (key) { noteKeys.add(key); noteFields.push(`${skill.name}/${value.key ?? value.path}`) }
         }
         Object.values(value).forEach(walk)
       }
@@ -119,7 +123,10 @@ test('notes stay optional across public Web App Bundles, including nested and sc
       rules.forEach(ruleWalk)
     }
   }
-  assert.equal(noteCount, 5, 'all existing note declarations including the Agent notes are reached')
+  assert.deepEqual(noteFields.sort(), [
+    'ai_agent_capabilities/notes', 'business_rules/notes', 'flow_design/remarks',
+    'function_modules/reason', 'integration_design/business_rules', 'page_design/config.notes',
+  ], 'record and shared-style notes, including the migrated Page notes, are all checked')
 })
 
 test('required field hints follow existing scoped contracts without adding content validation gates', async () => {
@@ -213,8 +220,68 @@ test('round context loader resolves declared metadata independently and rejects 
   await assert.rejects(load(collection, 'nested'), /rounds_source must resolve to a map of title\/description text records/)
 })
 
-test('all 15 Web App bundles load their declarative profiles while preserving execution handoff', async () => {
-  const kit = await checkKit('skills-web-app', 15)
+async function loadStandalone(name, port = fs) {
+  const rootDir = fileURLToPath(webAppBundleUrl(name))
+  return (await loadDesignBundle(port, { rootDir, sourceId: 'fixture:standalone-preview' })).skill
+}
+
+test('selected preview validates record fields, root settings and nullable navigation references at load time', async () => {
+  // Keep the declaration independent of the current Page layout and sample choice.
+  const file = name => fileURLToPath(webAppBundleUrl('page_design/' + name))
+  const panel = parse(await readFile(file('panel.yaml'), 'utf8'))
+  const schema = parse(await readFile(file('schema.yaml'), 'utf8'))
+  const load = edit => {
+    const view = structuredClone(panel), model = structuredClone(schema)
+    const preview = {
+      record: { records_path: 'pages', current_path: 'selection' }, adjustments: 'inline',
+      file_path: 'artifact_file', title_path: 'name', description_path: 'purpose',
+      tokens: [{ variable: '--color', path: 'color' }],
+      restore_paths: ['color'], presets: [{ id: 'blue', title: 'Blue', values: { color: '#acf' } }],
+    }
+    model.properties.selection = { type: 'string', nullable: true }
+    model.properties.color = { type: 'string' }
+    model.properties.flag = { type: 'boolean', nullable: true }
+    view.ui.navigation_map.reference_values = ['selection']
+    view.ui.children = [{ component: 'preview_workspace', id: 'preview', live_preview: preview }]
+    edit(preview, model.properties, view.ui.navigation_map)
+    return loadStandalone('page_design', { ...fs, readText: async path => {
+      if (path === file('panel.yaml')) return JSON.stringify(view)
+      if (path === file('schema.yaml')) return JSON.stringify(model)
+      return fs.readText(path)
+    } })
+  }
+  await load(() => {})
+  await assert.rejects(load(p => { p.record.current_path = '__proto__.id' }), /invalid preview record binding/)
+  await assert.rejects(load(p => { p.adjustments = 'unknown' }), /invalid preview adjustments/)
+  for (const edit of [
+    p => { p.record.records_path = 'page_order' },
+    (p, fields) => { fields.extra = { type: 'map', value: { type: 'map', value: { type: 'string' } } }; p.record.records_path = 'extra' },
+    p => { p.record.current_path = 'pages' },
+    (p, fields) => { fields.choice = { type: 'enum', values: [1, 2] }; p.record.current_path = 'choice' },
+  ]) await assert.rejects(load(edit), /preview record requires/)
+  for (const key of ['file_path', 'title_path', 'description_path']) {
+    await assert.rejects(load(p => { p[key] = 'color' }), /preview binding color must be text/)
+  }
+  await assert.rejects(load((p, fields) => {
+    fields.pages.value.properties.rank = { type: 'enum', values: [1, 2] }
+    p.title_path = 'rank'
+  }), /preview binding rank must be text/)
+  await assert.rejects(load(p => { p.tokens[0].path = 'purpose' }), /preview binding purpose must be text/)
+  await assert.rejects(load(p => { p.restore_paths.push('name') }), /unknown restore binding name/)
+  await assert.rejects(load(p => { p.presets[0].values.name = 'Replaced' }), /invalid preset binding name/)
+  for (const path of ['unknown', 'page_order', 'color', 'flag']) {
+    await assert.rejects(load((p, fields, map) => { map.reference_values = [path] }), /navigation reference .*nullable text/)
+  }
+})
+
+test('14 Web App mounts preserve execution handoff and legacy Style remains independently loadable', async () => {
+  const kit = await checkKit('skills-web-app', 14)
+  assert.ok(!kit.skills.some(skill => skill.name === 'design_style'))
+  const legacyStyle = await loadStandalone('design_style')
+  assert.equal(legacyStyle.name, 'design_style')
+  for (const locale of ['zh-CN', 'en-US']) {
+    assert.deepEqual(validatePanelManifest(localizePanelManifest(legacyStyle.metadata.panelManifest, locale)), [])
+  }
   const page = kit.skills.find(skill => skill.name === 'page_design')
   assert.equal(page.execution.handoff, 'user_continue')
   assert.equal(page.execution.resumeAction.routeId, 'execute_plan')
@@ -236,20 +303,24 @@ test('all 15 Web App bundles load their declarative profiles while preserving ex
   }
 })
 
-test('all 15 public declarations provide exactly one independent guidance and preserve empty-state descriptions', async () => {
+test('public declarations localize optional guidance without duplicates and preserve empty-state descriptions', async () => {
+  const guidanceOwners = new Set(['smart_questions', 'research', 'ai_agent_capabilities', 'business_rules',
+    'integration_design', 'notification_design', 'page_design', 'web_app_prd_assembly'])
   const visit = node => [node, ...(node.children ?? []).flatMap(visit), ...Object.values(node.slots ?? {}).flatMap(visit)]
   let count = 0
   for (const directory of ['skills-web-app']) {
     const root = fileURLToPath(new URL(`../../${directory}/`, import.meta.url))
     const kit = await loadDesignKit(fs, root, { sourceId: 'fixture:independent-panel-guidance' })
-    for (const skill of kit.skills) {
+    for (const skill of [...kit.skills, await loadStandalone('design_style')]) {
       count++
       for (const locale of ['zh-CN', 'en-US']) {
         const panel = localizePanelManifest(skill.metadata.panelManifest, locale)
         const guided = visit(panel.ui).filter(node => node.guidance !== undefined)
-        assert.equal(guided.length, 1, `${skill.name}: one owning guidance only`)
-        assert.ok(guided[0].guidance.trim() && !guided[0].guidance.startsWith('$t:'))
-        assert.notEqual(guided[0].guidance, skill.description, 'action guidance is not capability copy')
+        assert.equal(guided.length, guidanceOwners.has(skill.name) ? 1 : 0, `${skill.name}: preserve the declared optional guidance`)
+        for (const node of guided) {
+          assert.ok(node.guidance.trim() && !node.guidance.startsWith('$t:'))
+          assert.notEqual(node.guidance, skill.description, 'action guidance is not capability copy')
+        }
         if (['research', 'web_app_prd_assembly', 'design_style'].includes(skill.name)) {
           assert.ok(panel.ui.description && panel.ui.description !== panel.ui.guidance, `${skill.name}: empty description is independent`)
         }

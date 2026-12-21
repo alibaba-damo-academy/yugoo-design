@@ -97,7 +97,7 @@ async function copySource(fs: KitFsLike, source: string, target: string, checks:
 }
 
 /** Walk the entire current tree. Only display refreshes can compare file versions instead of contents. */
-async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set(), display = false, signal?: AbortSignal): Promise<string> {
+async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set(), display = false, signal?: AbortSignal, files?: Map<string, Uint8Array>): Promise<string> {
   const hash = createHash('sha256'), budget = { bytes: 0, nodes: 0 }
   const walk = async (path: string, rel: string): Promise<void> => {
     signal?.throwIfAborted()
@@ -116,6 +116,7 @@ async function revisionOf(root: string, skipFiles: ReadonlySet<string> = new Set
         return
       }
       const bytes = await readFile(path)
+      files?.set(`${DESIGN_PROJECT_KIT_DIRECTORY}/${rel}`, bytes)
       hash.update(`file\0${rel}\0${bytes.length}\0`).update(bytes)
     } else throw new Error(`project Kit: unsupported source resource ${rel}`)
   }
@@ -263,4 +264,39 @@ export async function ensureProjectKit(projectRoot: string, options: {
     }
   } finally { await rm(staging, { recursive: true, force: true }) }
   return loadProjectKit(projectRoot)
+}
+
+/** Capture actual bytes, including unmounted resources and project-only edits. */
+export async function projectKitFiles(projectRoot: string, signal?: AbortSignal) {
+  const root = rootOf(projectRoot)
+  if (!await exists(root)) return undefined
+  const files = new Map<string, Uint8Array>()
+  const revision = await revisionOf(root, undefined, false, signal, files)
+  return { files, revision }
+}
+
+/** Preserve edited shared Bundles when switching between Kits using the same
+ * baseline. Different upstream bytes and a local edit need a real merge. */
+export async function retainSharedBundles(projectRoot: string, staging: string) {
+  const old = rootOf(projectRoot), next = rootOf(staging)
+  const selected = await readLayout(next)
+  let current: SourceLayout | undefined, changed = false
+  for (const bundle of selected.bundles) {
+    const name = identity(bundle.name)
+    const source = join(old, 'bundles', name)
+    if (!await exists(source)) continue
+    const target = join(next, 'bundles', name)
+    const actual = await revisionOf(source)
+    if (actual === await revisionOf(target)) continue
+    current ??= await readLayout(old)
+    const baseline = current.format === 2 ? current.baseline.bundleRevisions[name] : undefined
+    if (actual === baseline) continue
+    if (selected.format !== 2 || !baseline || selected.baseline.bundleRevisions[name] !== baseline) {
+      throw new Error(`project Kit: merge local and selected changes to design_kit/bundles/${name} before switching`)
+    }
+    await rm(target, { recursive: true })
+    await copyTree(source, target)
+    changed = true
+  }
+  return changed
 }

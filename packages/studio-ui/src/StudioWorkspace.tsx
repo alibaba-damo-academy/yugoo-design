@@ -23,6 +23,9 @@ import { assertStudioImportRequestSize, downloadStudioContent, formatStudioImpor
 import type { StudioTrialClient } from './trial-controller.ts'
 import type { DesignKitVersionPin, DesignBundleVersionPin, StudioPanelPreviewResult } from 'dsh-design-studio'
 
+/** The host can place actions for its active editor in this workspace's toolbar. */
+type InstancePresentationProps = InstanceWorkbenchProps & { readonly toolbarTarget: HTMLElement | null }
+
 /** Props accepted by embedded and companion Studio presentations. */
 export interface StudioWorkspaceProps {
   /** Explicit host UI language; document/browser remains the fallback. */
@@ -41,7 +44,7 @@ export interface StudioWorkspaceProps {
   /** Open one exact working copy supplied by the host, without selecting a latest revision or first Bundle. */
   readonly initialInstance?: { id: string; expectedRevision: number; bundle?: DesignBundleVersionPin }
   /** Optional host presentation for an existing instance; nullish returns use the standard workbench. */
-  readonly renderInstanceWorkbench?: (props: InstanceWorkbenchProps) => ReactNode
+  readonly renderInstanceWorkbench?: (props: InstancePresentationProps) => ReactNode
   /** Only an explicit editable object enters host authoring; catalog browsing is never wrapped. */
   readonly renderContent?: (content: ReactNode, context: StudioObjectAuthoringContext) => ReactNode
   /** Trusted host-owned catalog and sample-only shared renderer. */
@@ -62,10 +65,10 @@ export interface StudioObjectAuthoringContext {
 }
 
 /** The instance ID owns presentation lifetime; all operations stay on the supplied ports. */
-function presentInstanceWorkbench(props: InstanceWorkbenchProps, render?: StudioWorkspaceProps['renderInstanceWorkbench']): ReactElement {
+function presentInstanceWorkbench(props: InstancePresentationProps, render?: StudioWorkspaceProps['renderInstanceWorkbench']): ReactElement {
   return <InstancePresentation key={`${props.id}:${props.readOnly ? 'read' : 'edit'}`} props={props} render={render} />
 }
-function InstancePresentation({ props, render }: { props: InstanceWorkbenchProps; render?: StudioWorkspaceProps['renderInstanceWorkbench'] }): ReactElement {
+function InstancePresentation({ props, render }: { props: InstancePresentationProps; render?: StudioWorkspaceProps['renderInstanceWorkbench'] }): ReactElement {
   return <>{render?.(props) ?? <InstanceWorkbench {...props} />}</>
 }
 
@@ -303,6 +306,7 @@ export function StudioWorkspace({ client, controller: supplied, authoring, rende
   const [previewMode, setPreviewMode] = useState<'sample' | 'trial'>('sample')
   const [previewOpened, setPreviewOpened] = useState(false)
   const launchTrial = useRef<(() => void) | undefined>()
+  const [toolbarTarget, setToolbarTarget] = useState<HTMLDivElement | null>(null)
   const [trialTarget, setTrialTarget] = useState<HTMLDivElement | null>(null)
   const [fileLocationOpen, setFileLocationOpen] = useState(false)
   const [mountsOpen, setMountsOpen] = useState(false)
@@ -816,7 +820,7 @@ export function StudioWorkspace({ client, controller: supplied, authoring, rende
   const objectAuthoring = instanceMode === 'edit' && !!instanceId && !!instances && !componentsOpen
   const visibleSection = instanceKind === 'bundle' ? 'bundles' : instanceKind === 'kit' ? 'kits' : snapshot.section
   const contentView = componentsOpen && componentLibrary ? <ComponentLibrary library={componentLibrary} locale={locale} /> : <>
-        {snapshot.phase === 'loading' && !instanceId ? <main className="ygd-studio-main"><LoadingIndicator label={t.loading} /></main> : instanceId && instances ? presentInstanceWorkbench({ client: instances, id: instanceId, readOnly: instanceMode === 'read', onEdit: () => setInstanceMode('edit'), initialSelection: !entryRevisionConsumed && entryInstance?.id === instanceId ? entryInstance : undefined, locale, authoringIntent, renderPreview: renderPreview ?? authoring?.renderPreview, onBack: () => leaveDrafts(() => visibleSection === 'bundles' ? controller.setSection('bundles') : controller.backToList()), onExport: contentClient ? exportInstance : undefined, onChanged: record => { if (!record) { setTrashNotice(value => value + 1); controller.setSection(visibleSection) } setEntryRevisionConsumed(true); if (record && record.id !== instanceId) setInstanceMode('read'); setInstanceId(record?.id); void refreshInstances().catch(error => setAuthoringError(String(error))) }, onDirtyChange: (value, state) => { draftDirty.current = value; sourceDirty.current = state?.sourceDirty ?? value; onDraftDirtyChange?.(value || authoringDirty.current) } }, instanceMode === 'edit' ? renderInstanceWorkbench : undefined) : bundleMain !== undefined ? bundleMain : snapshot.section === 'bundles' ? bundlesListMain : kitMain}
+        {snapshot.phase === 'loading' && !instanceId ? <main className="ygd-studio-main"><LoadingIndicator label={t.loading} /></main> : instanceId && instances ? presentInstanceWorkbench({ toolbarTarget, client: instances, id: instanceId, readOnly: instanceMode === 'read', onEdit: () => setInstanceMode('edit'), initialSelection: !entryRevisionConsumed && entryInstance?.id === instanceId ? entryInstance : undefined, locale, authoringIntent, renderPreview: renderPreview ?? authoring?.renderPreview, onBack: () => leaveDrafts(() => visibleSection === 'bundles' ? controller.setSection('bundles') : controller.backToList()), onExport: contentClient ? exportInstance : undefined, onChanged: record => { if (!record) { setTrashNotice(value => value + 1); controller.setSection(visibleSection) } setEntryRevisionConsumed(true); if (record && record.id !== instanceId) setInstanceMode('read'); setInstanceId(record?.id); void refreshInstances().catch(error => setAuthoringError(String(error))) }, onDirtyChange: (value, state) => { draftDirty.current = value; sourceDirty.current = state?.sourceDirty ?? value; onDraftDirtyChange?.(value || authoringDirty.current) } }, instanceMode === 'edit' ? renderInstanceWorkbench : undefined) : bundleMain !== undefined ? bundleMain : snapshot.section === 'bundles' ? bundlesListMain : kitMain}
         </>
 
   return <StudioSelectContext.Provider value={renderSelect}><section className="ygd-studio-workspace" aria-label="Design Studio">
@@ -840,7 +844,7 @@ export function StudioWorkspace({ client, controller: supplied, authoring, rende
           {!componentsOpen && !instanceId && workspace && <><span aria-hidden="true">/</span>{bundleWorkspace ? <button className="ygd-studio-breadcrumb-button" type="button" onClick={() => leaveDrafts(() => controller.closeBundleWorkspace())}>{displayName(workspace.name)}</button> : <span aria-current="page">{displayName(workspace.name)}</span>}</>}
           {!componentsOpen && !instanceId && bundleWorkspace && <><span aria-hidden="true">/</span>{bundleTitle(bundleWorkspace.name, bundleWorkspace.version)}</>}
           {!componentsOpen && instanceId && <><span aria-hidden="true">/</span>{localInstances.find(record => record.id === instanceId)?.title[locale]}</>}
-        </span><div className="ygd-studio-topbar-actions">{!componentsOpen && <button className="ygd-studio-btn-link" type="button" disabled={snapshot.phase === 'loading' || refreshBusy} onClick={() => leaveDrafts(() => { void (async () => {
+        </span><div className="ygd-studio-topbar-actions" ref={renderInstanceWorkbench ? setToolbarTarget : undefined}>{!componentsOpen && <button className="ygd-studio-btn-link" type="button" disabled={snapshot.phase === 'loading' || refreshBusy} onClick={() => leaveDrafts(() => { void (async () => {
           if (!await refreshCatalog(refreshFailure?.imported)) return
           if (workspace) await controller.selectKit(workspace.name, workspace.version)
           if (bundleWorkspace) { await controller.openBundleWorkspace(bundleWorkspace.name, bundleWorkspace.version); if (bundleFile) await controller.openBundleFile(bundleFile.path) }

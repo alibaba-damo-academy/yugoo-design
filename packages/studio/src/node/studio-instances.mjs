@@ -373,8 +373,25 @@ export async function createStudioInstances(options) {
     return kitFiles
   }
   const newTitle = (input, base) => titleOf(input ?? { zh: `${base.zh} 副本`, en: `${base.en} copy` })
-  const prepareFiles = async (current, input) => {
-    const before = await filesOf(current), entries = new Map(before.map(file => [file.path, file.base64])), diff = []
+  const captureKit = async ({ id, expectedRevision } = {}) => repository.transaction(async tx => {
+    const record = modern(await tx.read(id))
+    if (expectedRevision !== undefined) checkRevision(record, expectedRevision)
+    if (record.kind !== 'kit') throw new Error('Select a Kit source.')
+    const captured = new Map(), kitFiles = await filesOf(record), resolveBundle = resolveMounts(record)
+    for (const requested of mountRequests(kitFiles, record.mounts)) captured.set(requested.name, await resolveBundle(requested))
+    return { kit: record.kit, kitFiles, mounts: structuredClone(record.mounts),
+      resolveBundle: async requested => captured.get(requested.name) }
+  })
+  // One atomic record pins a Bundle's immutable base and its overlays. Only Kit
+  // mounts span records, so capture those together before running Core.
+  const readRevision = async (id, expectedRevision) => {
+    const record = modern(await repository.read(id))
+    checkRevision(record, expectedRevision)
+    return record
+  }
+  const prepareFiles = async (current, input, snapshot) => {
+    const resolveBundle = snapshot?.resolveBundle ?? resolveMounts(current)
+    const before = snapshot?.kitFiles ?? await filesOf(current), entries = new Map(before.map(file => [file.path, file.base64])), diff = []
     let diffBytes = 0
     for (const { path, content } of input.changes) {
       const original = entries.get(path)
@@ -398,8 +415,8 @@ export async function createStudioInstances(options) {
     const dependencyRequests = current.kind === 'kit' ? mountRequests(files, current.mounts) : []
     const digest = createHash('sha256').update(JSON.stringify({ id: current.id, baseRevision: current.revision,
       kind: current.kind, pin: current[current.kind], runtimeName: current.runtimeName, sourceId: current.sourceId,
-      mounts: await Promise.all(dependencyRequests.map(async requested => ({ name: requested.name, source: await resolveMounts(current)(requested) }))), before: canonicalFiles(before), after: canonicalFiles(files), bundle: input.bundle, sampleSource: input.sampleSource })).digest('hex')
-    return { files, diff: diff.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), digest }
+      mounts: await Promise.all(dependencyRequests.map(async requested => ({ name: requested.name, source: await resolveBundle(requested) }))), before: canonicalFiles(before), after: canonicalFiles(files), bundle: input.bundle, sampleSource: input.sampleSource })).digest('hex')
+    return { files, resolveBundle, diff: diff.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), digest }
   }
   const previewChanges = async (current, input, prepared) => {
     const revision = current.revision + 1
@@ -415,7 +432,7 @@ export async function createStudioInstances(options) {
         const bundle = pin(input.bundle)
         if (!current.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
         result = await composition.preview({ kind: 'kit', kit: current.kit, kitFiles: prepared.files, mounts: current.mounts,
-          resolveBundle: resolveMounts(current), bundle, revision, sampleSource: input.sampleSource })
+          resolveBundle: prepared.resolveBundle, bundle, revision, sampleSource: input.sampleSource })
       }
       if (!result || !Array.isArray(result.diagnostics)) throw new Error('Core preview did not return a diagnostic result.')
       if (result.preview && result.preview.revision !== revision) throw new Error('Core preview revision does not match this candidate.')
@@ -433,12 +450,12 @@ export async function createStudioInstances(options) {
         && (manifest.presentation === undefined || manifest.presentation?.mode === 'none')
     } catch { return false }
   }
-  const definitionDiagnostics = async (current, input, files) => {
+  const definitionDiagnostics = async (current, input, files, resolveBundle) => {
     const diagnostics = []
     try {
       if (current.kind === 'kit') {
         await composition.validateKit({ kit: current.kit, kitFiles: files, mounts: current.mounts,
-          resolveBundle: resolveMounts(current) })
+          resolveBundle })
       } else {
         if (input.bundle && !same(input.bundle, current.bundle)) throw new Error('Select this exact Bundle instance.')
         diagnostics.push(...identityDiagnostics(current, files))
@@ -453,7 +470,7 @@ export async function createStudioInstances(options) {
   }
   const validateChanges = async (current, input, prepared) => {
     if (!definitionOnly(current, input, prepared.files)) return previewChanges(current, input, prepared)
-    const diagnostics = await definitionDiagnostics(current, input, prepared.files)
+    const diagnostics = await definitionDiagnostics(current, input, prepared.files, prepared.resolveBundle)
     return { id: current.id, baseRevision: current.revision, revision: current.revision + 1,
       digest: prepared.digest, diff: prepared.diff, valid: diagnostics.length === 0, diagnostics: displayDiagnostics(current, diagnostics) }
   }
@@ -488,17 +505,7 @@ export async function createStudioInstances(options) {
           files: selected.map(({ path, file }) => file ? { path, exists: true, content: decode(file.base64) } : { path, exists: false }) }
       })
     },
-    async captureKit({ id, expectedRevision } = {}) {
-      return repository.transaction(async tx => {
-        const record = modern(await tx.read(id))
-        if (expectedRevision !== undefined) checkRevision(record, expectedRevision)
-        if (record.kind !== 'kit') throw new Error('Select a Kit source.')
-        const captured = new Map(), kitFiles = await filesOf(record), resolveBundle = resolveMounts(record)
-        for (const requested of mountRequests(kitFiles, record.mounts)) captured.set(requested.name, await resolveBundle(requested))
-        return { kit: record.kit, kitFiles, mounts: structuredClone(record.mounts),
-          resolveBundle: async requested => captured.get(requested.name) }
-      })
-    },
+    captureKit,
     async loadKit(input) {
       if (typeof composition.loadKit !== 'function') throw new Error('The host has not supplied the Core Kit loader.')
       return composition.loadKit(await this.captureKit(input))
@@ -551,10 +558,9 @@ export async function createStudioInstances(options) {
     },
     async prepareChanges(request) {
       const input = normalizeStudioInstanceChanges(request)
-      return repository.transaction(async tx => {
-        const current = modern(await tx.read(input.id)); checkRevision(current, input.expectedRevision)
-        return validateChanges(current, input, await prepareFiles(current, input))
-      })
+      const current = await readRevision(input.id, input.expectedRevision)
+      const snapshot = current.kind === 'kit' ? await captureKit(input) : undefined
+      return validateChanges(current, input, await prepareFiles(current, input, snapshot))
     },
     /** One snapshot pointer + one existing atomic record CAS, never per-file writes. */
     async saveChanges(request) {
@@ -787,23 +793,21 @@ export async function createStudioInstances(options) {
       return describe(record)
     },
     async preview({ id, expectedRevision, bundle: requested, sampleSource }) {
-      return repository.transaction(async tx => {
-        const record = modern(await tx.read(id)); checkRevision(record, expectedRevision)
-        const files = record.kind === 'bundle' ? await filesOf(record) : undefined
-        if (files && definitionOnly(record, {}, files)) {
-          return { diagnostics: displayDiagnostics(record, await definitionDiagnostics(record, {}, files)) }
-        }
-        if (typeof composition.preview !== 'function') throw new Error('The host has not supplied the Core preview adapter.')
-        if (record.kind === 'bundle') {
-          const diagnostics = identityDiagnostics(record, files)
-          if (diagnostics.length) return { diagnostics }
-          return composition.preview({ kind: 'bundle', bundle: record.bundle, runtimeName: record.runtimeName, bundleFiles: files, sourceId: record.sourceId, revision: record.revision, sampleSource })
-        }
-        const bundle = pin(requested)
-        if (!record.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
-        const result = await composition.preview({ kind: 'kit', ...await kitInput(record), bundle, revision: record.revision, sampleSource })
-        return { ...result, diagnostics: displayDiagnostics(record, result.diagnostics) }
-      })
+      const record = await readRevision(id, expectedRevision)
+      const files = record.kind === 'bundle' ? await filesOf(record) : undefined
+      if (files && definitionOnly(record, {}, files)) {
+        return { diagnostics: displayDiagnostics(record, await definitionDiagnostics(record, {}, files)) }
+      }
+      if (typeof composition.preview !== 'function') throw new Error('The host has not supplied the Core preview adapter.')
+      if (record.kind === 'bundle') {
+        const diagnostics = identityDiagnostics(record, files)
+        if (diagnostics.length) return { diagnostics }
+        return composition.preview({ kind: 'bundle', bundle: record.bundle, runtimeName: record.runtimeName, bundleFiles: files, sourceId: record.sourceId, revision: record.revision, sampleSource })
+      }
+      const bundle = pin(requested)
+      if (!record.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
+      const result = await composition.preview({ kind: 'kit', ...await captureKit({ id, expectedRevision }), bundle, revision: record.revision, sampleSource })
+      return { ...result, diagnostics: displayDiagnostics(record, result.diagnostics) }
     },
     async migrate({ id, expectedRevision }) {
       const migrated = await repository.transaction(async tx => {

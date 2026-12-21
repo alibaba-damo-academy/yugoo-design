@@ -4,7 +4,7 @@ English · [简体中文](README.md)
 
 This Wiki covers using Yugoo Design in your existing Agent application, managing projects and Git history, understanding its capabilities, and creating Kits and Bundles. Start with the shortest path for your task, then follow the relevant reference when you need more detail. Installation and runtime support depend on the release and host you choose.
 
-[Project home](../../README.en.md) · [Documentation overview](../README.md) · [Get started](getting-started.en.md) · [Command reference](commands.md) · [Feedback](support.md)
+[Project home](../../README.md) · [Documentation overview](../README.md) · [Get started](getting-started.en.md) · [Command reference](commands.md) · [Feedback](support.md)
 
 ## Where to start
 
@@ -88,4 +88,4 @@ For problems with entry points, connections, generation, saving or continuing a 
 
 Tutorial interfaces and operations can change with the host, plugin and Kit version. See the [sharing guide](kit-sharing.en.md) for current-content editing, complete project definitions and delivery steps. Check [host compatibility](hosts.en.md) first. Examples retain their capture or use version and scope; [release status](preview-status.md) maintains release and verification records. Source updates do not automatically change an installed product.
 
-To improve documentation, translations or examples, read [Contributing](../../CONTRIBUTING.md) and [terminology](terminology.md). The [English README](../../README.en.md) introduces the project; use the [feedback guide](support.md) for questions and suggestions. Maintenance and public synchronization follow the [document sync contract](../public-document-sync.md).
+To improve documentation, translations or examples, read [Contributing](../../CONTRIBUTING.md) and [terminology](terminology.md). The [English README](../../README.md) introduces the project; use the [feedback guide](support.md) for questions and suggestions. Maintenance and public synchronization follow the [document sync contract](../public-document-sync.md).

@@ -28,8 +28,8 @@ for (const [id, collection, item, title] of cases) test(`new ${collection} findi
 for (const [id, collection, item, title] of cases) test(`business title survives ${collection} projection and historical replay`, () => {
   const profile = officialAdvisoryProfile(id)
   const oldOutput = { schemaVersion: 1, [collection]: [{ ...item, ...legacyFields[collection] }] }, before = structuredClone(item)
-  const old = profile.project(input, profile.parseOutput(oldOutput))
-  const result = profile.project(input, profile.parseOutput({ schemaVersion: 1, [collection]: [{ ...item, title }] }))
+  const old = profile.project(input, profile.parseOutput(oldOutput)).advisories[0]
+  const result = profile.project(input, profile.parseOutput({ schemaVersion: 1, [collection]: [{ ...item, title }] })).advisories[0]
   assert.equal(result.items[0].title, title)
   if (collection === 'inconsistencies') assert.equal(result.items[0].detail, old.items[0].detail)
   else {
@@ -42,7 +42,7 @@ for (const [id, collection, item, title] of cases) test(`business title survives
     const payload = { schemaVersion: 1, [collection]: [replay] }
     assert.ok(validateJsonSchemaValue(profile.outputSchema, payload).length > 0)
     assert.deepEqual(profile.parseOutput(payload), payload)
-    assert.deepEqual(profile.project(input, profile.parseOutput(payload)).items[0], { ...old.items[0], title })
+    assert.deepEqual(profile.project(input, profile.parseOutput(payload)).advisories[0].items[0], { ...old.items[0], title })
     assert.throws(() => profile.parseOutput({ schemaVersion: 1, [collection]: [item] }), /title/)
     if (collection === 'questions') {
       for (const field of ['decision', 'impact']) {
@@ -63,7 +63,7 @@ for (const [id, collection, item, title] of cases.slice(1)) test(`${collection} 
   const field = collection === 'questions' ? 'question' : 'researchQuestion'
   const project = (runId, question) => profile.project({ ...input, runId }, profile.parseOutput({
     schemaVersion: 1, [collection]: [{ ...item, title, [field]: question }],
-  }))
+  })).advisories[0]
   const original = project('original', item[field])
   const other = project('other', collection === 'questions'
     ? 'How long should requests from closed accounts be retained?'
@@ -82,7 +82,7 @@ for (const [id, collection, item, title] of cases) test(`${collection} generatio
   assert.match(profile.prompt, /accepting the suggestion is not the user's answer/)
   const output = profile.parseOutput({ schemaVersion: 1, [collection]: [{ ...item, title }] })
   for (const [userContextSummary, pattern] of [['Review the current design.', /1 .*suggestion to consider\./], ['请检查当前设计。', /1 项.*建议。/]]) {
-    const result = profile.project({ ...input, userContextSummary }, output)
+    const result = profile.project({ ...input, userContextSummary }, output).advisories[0]
     assert.match(result.summary, pattern)
     assert.equal(result.items[0].title, title, 'projection preserves the actual action title')
     assert.equal(result.authorizesDesignWrite, false)
@@ -94,12 +94,12 @@ for (const [id, collection, item, title] of cases) test(`${collection} generatio
     }
   }
   const priorTitle = 'A saved issue-style title'
-  const prior = profile.project(input, profile.parseOutput({ schemaVersion: 1, [collection]: [{ ...item, title: priorTitle }] }))
+  const prior = profile.project(input, profile.parseOutput({ schemaVersion: 1, [collection]: [{ ...item, title: priorTitle }] })).advisories[0]
   assert.equal(prior.items[0].title, priorTitle, 'existing saved wording is never rewritten during projection')
 })
 test('legacy long grounding explanations remain accepted without guessing a short title', () => {
   const profile = officialAdvisoryProfile(OFFICIAL_GROUNDING_PROFILE), item = { ...cases[0][2], summary: 'A'.repeat(600) }
-  const result = profile.project(input, profile.parseOutput({ schemaVersion: 1, inconsistencies: [item] }))
+  const result = profile.project(input, profile.parseOutput({ schemaVersion: 1, inconsistencies: [item] })).advisories[0]
   assert.equal(result.items[0].title, 'Cross-file inconsistency')
   assert.ok(result.items[0].detail.includes(item.summary))
 })

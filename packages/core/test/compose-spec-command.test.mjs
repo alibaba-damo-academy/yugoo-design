@@ -36,7 +36,7 @@ test('compose_spec requires a selected project and allows an omitted brief', asy
 })
 
 test('canonical public documentation exposes composition without promising an automatic export or coding authority', async () => {
-  for (const name of ['README.md', 'README.en.md']) {
+  for (const name of ['README.md', 'README.zh-CN.md']) {
     const readme = await readFile(new URL(`../../../${name}`, import.meta.url), 'utf8')
     assert.match(readme, /docs\/design-development-handoff\.md/)
   }

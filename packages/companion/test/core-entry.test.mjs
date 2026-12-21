@@ -2,13 +2,35 @@ import test from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 
-test('packaged feedback retains the canonical pending-item source comparison', () => {
+test('Companion build-time Core entry retains the disposition-aware advisory read', () => {
   execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
     import assert from 'node:assert/strict';
     const selected = await import(process.argv[1]), canonical = await import(process.argv[2]);
-    assert.equal(selected.changedAdvisoryItems, canonical.changedAdvisoryItems);
+    assert.equal(typeof selected.projectAdvisoryActionRead, 'function');
+    assert.equal(selected.projectAdvisoryActionRead, canonical.projectAdvisoryActionRead);
+    const entry = {status:'pending',advisory:{id:'advice',items:[{title:'Who can see drafts?'}],acceptanceInstruction:'The user accepted this advice.'}};
+    const result = selected.projectAdvisoryActionRead(entry);
+    assert.equal(result.entry.advisory.acceptanceInstruction, undefined);
+    assert.deepEqual(result.entry.advisory.items, entry.advisory.items);
+    assert.ok(entry.advisory.acceptanceInstruction);
+    assert.deepEqual(selected.projectAdvisoryActionRead({...entry,status:'accepted'}).entry.advisory, entry.advisory);
+  `, new URL('../src/core-entry.ts', import.meta.url).href,
+  new URL('../../core/src/design-advisory-journal.ts', import.meta.url).href], {
+    cwd: fileURLToPath(new URL('../../../', import.meta.url)), timeout: 20000,
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+})
+
+test('packaged feedback retains canonical count-based review admission', () => {
+  execFileSync(process.execPath, ['--import', 'tsx', '--input-type=module', '--eval', `
+    import assert from 'node:assert/strict';
+    const selected = await import(process.argv[1]), canonical = await import(process.argv[2]);
+    assert.equal(typeof selected.computeAdvisoryReviewFeedback, 'function');
     assert.equal(selected.computeAdvisoryReviewFeedback, canonical.computeAdvisoryReviewFeedback);
-    assert.deepEqual([...await selected.changedAdvisoryItems({entries:[],checkpoint:()=>undefined,git:{}})],[]);
+    const result=selected.computeAdvisoryReviewFeedback({entries:[],now:1,policy:selected.DEFAULT_DESIGN_REVIEW_POLICY});
+    assert.equal(result.reason,'ready');
+    assert.equal(result.waitForChange,false);
+    assert.equal(result.counts.pendingItems,0);
   `, new URL('../src/core-entry.ts', import.meta.url).href,
   new URL('../../core/src/advisory-review-feedback.ts', import.meta.url).href], {
     cwd: fileURLToPath(new URL('../../../', import.meta.url)), timeout: 20000,

@@ -11,7 +11,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
 import {
   DesignJournalStorage, DesignAdvisoryJournal, DesignProjectManager, GitVersioning,
-  nodeDesignProjectSpawn, designProjectRecordsRoot, officialAdvisoryProfile, OFFICIAL_ALIGNMENT_PROFILE,
+  nodeDesignProjectSpawn, designProjectRecordsRoot, officialAdvisoryProfile, OFFICIAL_ALIGNMENT_PROFILE, OFFICIAL_GROUNDING_PROFILE,
 } from '../../core/lib/index.js'
 const threadId='00000000-0000-4000-8000-000000000001'
 
@@ -32,7 +32,7 @@ test('MCP advertises bounded read and selection tools with strict choice schema'
   } finally {await client.close();await server.close()}
 })
 
-async function setup({supported=false,skills=[]}={}){
+async function setup({supported=false,skills=[],decision='accepted'}={}){
   const root=await mkdtemp(join(tmpdir(),'companion-choice-'))
   let revision='initial'
   const messages=[]
@@ -45,14 +45,46 @@ async function setup({supported=false,skills=[]}={}){
   const profile=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE)
   const question='Who can see an unpublished draft?'
   const advice=profile.project({schemaVersion:1,runId:'run',resultId:'result',pins:[{source:'design-state',revision:'initial'}],facetRefs:['facts']},
-    profile.parseOutput({schemaVersion:1,questions:[{id:'q',title:'Clarify draft access',facets:['facts'],question,rationale:'The choice determines who can preview a draft.'}]}))
+    profile.parseOutput({schemaVersion:1,questions:[{id:'q',title:'Clarify draft access',facets:['facts'],question,rationale:'The choice determines who can preview a draft.'}]})).advisories[0]
   await journal.publish(`project:${projectId}`,advice)
   const api=createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported})
-  const accepted=await api.decideAdvisory({advisoryId:advice.id,decision:'accepted'})
+  const accepted=decision==='pending'?undefined:await api.decideAdvisory({advisoryId:advice.id,decision})
   const options=await api.readReviewAction({advisoryId:advice.id})
-  const request={advisoryId:advice.id,acceptanceReceiptId:accepted.acceptanceReceiptId,revision:options.revision,currency:options.currency,reason:'Current user decision requires clarification'}
-  return {api,request,options,messages,projectId,question,reopen:()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported}),change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
+  const request={advisoryId:advice.id,acceptanceReceiptId:accepted?.acceptanceReceiptId,revision:options.revision,currency:options.currency,reason:'Current user decision requires clarification'}
+  return {api,request,options,messages,projectId,question,advice,journal,reopen:()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported}),change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
 }
+test('Companion reads unaccepted advice without activating its follow-up', async t => {
+  for (const decision of ['pending','deferred','rejected']) await t.test(decision,async()=>{
+    const f=await setup({decision,skills:[{name:'interview',version:'1.0',description:'Clarify',metadata:{}}]})
+    try {
+      const before=await f.journal.list(`project:${f.projectId}`)
+      const options=await f.reopen().readReviewAction({advisoryId:f.advice.id})
+      const {acceptanceInstruction,...facts}=f.advice
+      assert.ok(acceptanceInstruction)
+      assert.deepEqual(options.entry.advisory,facts)
+      assert.equal(options.entry.status,decision)
+      assert.ok(options.instruction.includes(`is ${decision}`))
+      assert.deepEqual(options.candidates,[])
+      assert.deepEqual(f.messages,[],'reading, rejection and deferral never send an acceptance prompt')
+      assert.deepEqual(await f.journal.list(`project:${f.projectId}`),before)
+    } finally {await f.close()}
+  })
+})
+test('Companion can inspect fixed-target findings without selecting a follow-up',async()=>{
+  const f=await setup({decision:'pending'})
+  try {
+    const advice=officialAdvisoryProfile(OFFICIAL_GROUNDING_PROFILE).project(
+      {schemaVersion:1,runId:'ground',resultId:'result',pins:[{source:'design-state',revision:'initial'}],facetRefs:['facts']},
+      {schemaVersion:1,inconsistencies:[{id:'access',facets:['facts'],summary:'Conflicting access',authoritativeReference:'design_files/rules.json',correction:'Align with the saved rule',affectedFacets:['facts']}]}).advisories[0]
+    await f.journal.publish(`project:${f.projectId}`,advice)
+    const options=await f.api.readReviewAction({advisoryId:advice.id})
+    assert.deepEqual(options.entry.advisory.items,advice.items)
+    assert.equal(options.entry.advisory.acceptanceInstruction,undefined)
+    assert.deepEqual(options.candidates,[])
+    await assert.rejects(f.api.readReviewAction({advisoryId:'missing'}),/Unknown advisory/)
+    await assert.rejects(f.api.selectReviewAction({...f.request,advisoryId:advice.id,kind:'host-question'}),/No agentic choice/)
+  } finally {await f.close()}
+})
 test('selected Bundle reaches existing claim/settle path across restart without a second notification',async()=>{
   const f=await setup({supported:true,skills:[{name:'interview',version:'1.0',description:'Ask questions',execution:{mode:'main'},metadata:{}}]})
   try {

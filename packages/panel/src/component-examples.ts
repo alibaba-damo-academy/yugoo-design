@@ -142,7 +142,12 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     case 'diagram_workspace': ui = { id: 'diagram', component: kind, source: 'items', sidebar_icon: 'workflow', diagram: { format: 'bpmn', file_field: 'file', label_field: 'title', artifact_kind: 'process', summary_fields: ['description'],
       inspector: { presentation: 'document', process_sections: ['items'], nodes: { source: 'steps', process_field: 'process', element_field: 'element', label_field: 'activity', sections: ['steps'] }, migration: { message: text('此已有流程尚无节点说明，可根据原图补充。', 'This existing flow has no step details yet. Add them from its saved diagram.'), action_label: text('添加节点详情', 'Add step details'), prompt: text('请根据本 Bundle 补充该流程的节点说明。', 'Use this Bundle to add step details to this flow.') } } } }; break
     case 'canvas_workspace': ui = { id: 'canvas', component: kind, source: 'items', sidebar_icon: 'pen-tool', canvas: { format: 'excalidraw', file_field: 'file', label_field: 'title', id_field: 'id', scene_directory: 'scenes', asset_directory: 'images', new_title: text('阅读计划', 'Reading Plan') } }; break
-    case 'preview_workspace': ui = { id: 'preview', component: kind, live_preview: { file_path: 'preview.file', title_path: 'preview.title', design_width: 640, tokens: [] } }; break
+    case 'preview_workspace': ui = { id: 'preview', component: kind, live_preview: {
+      record: { records_path: 'previews', current_path: 'selected_preview' }, file_path: 'file', title_path: 'title', design_width: 640,
+      adjustments: 'inline', tokens: [{ variable: '--sample-accent', path: 'appearance.accent' }], restore_paths: ['appearance.accent'],
+      presets: [{ id: 'violet', title: text('紫色', 'Violet'), values: { 'appearance.accent': '#7c5af6' } },
+        { id: 'green', title: text('绿色', 'Green'), values: { 'appearance.accent': '#24865e' } }],
+    }, children: [{ id: 'color', component: 'schema_field', path: 'appearance.accent', title: text('强调色', 'Accent color'), control: 'color' }] }; break
     case 'navigation_workspace': ui = { id: 'navigation', component: kind, sidebar_icon: 'map', navigation_map: { nodes: { path: 'items', order: 'item_order', label: 'title', position: 'position' }, edges: { path: 'links', order: 'link_order', source: 'from', target: 'to', label: 'title' }, frames: { path: 'frames', label: 'title', members: 'members', position: 'position', size: 'size' } } }; break
     case 'execution_log': ui = { id: 'log-example', component: 'stack', children: [{ id: 'log-note', component: 'text_block', text: text('静态日志样例，不连接宿主，也不运行 Agent。', 'Static transcript example. No Host connection or Agent execution.') }, { id: 'log', component: kind, title: text('阅读整理过程', 'Reading Activity'), log: { scope: 'producer', max_entries: 20 } }] }; break
     default: return undefined
@@ -292,6 +297,9 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     sample.actions = { complete: { title: text('整理完成', 'Complete Summary'), details: { process_node_ref: text('阅读整理 / 保存笔记', 'Reading / Keep Notes'), axis_effects: { status: text('草稿 → 已完成', 'Draft → Completed') } } } }
   }
   sample.preview = { title: text('阅读卡片', 'Reading Card'), file: 'component_example/card.html' }
+  if (kind === 'preview_workspace') {
+    sample.previews = { card: sample.preview }; sample.selected_preview = 'card'; sample.appearance = { accent: '#7c5af6' }
+  }
   sample.reports = { 'R-001': { title: text('阅读资料整理', 'Reading Review'), file: 'component_example/report.md', directions: {
     'D-001': { title: text('重点摘要', 'Key Summary'), file: 'component_example/summary.md', points: [text('哪些信息有助于再次理解材料？', 'Which information helps readers return to the material?')] },
     'D-002': { title: text('待调研的整理方式', 'Planned organization research'), file: null,
@@ -319,7 +327,7 @@ export function createPanelComponentExample(kind: ComponentKind, locale: Compone
     'component_example/document.html': text('<html><body><h1>阅读笔记</h1><h2>目标</h2><p>理解并试用组件。</p><h2>下一步</h2><p>复制声明，在真实 schema 上验证绑定。</p></body></html>', '<html><body><h1>Reading Notes</h1><h2>Goal</h2><p>Explore the shared component.</p><h2>Next Steps</h2><p>Copy the declaration and validate its bindings against your schema.</p></body></html>'),
     'component_example/report.md': text('# 阅读资料整理\n\n## 整理目标\n\n将阅读材料转化为可回顾的知识。\n\n## 整理结果\n\n- 建立阅读计划\n- 保留重点笔记', '# Reading Review\n\n## Goal\n\nTurn reading material into reusable knowledge.\n\n## Result\n\n- Create a reading plan\n- Keep key notes'),
     'component_example/summary.md': text('# 重点摘要\n\n每天安排十五分钟阅读；读完后记录三个关键观点。', '# Key Summary\n\nRead for fifteen minutes daily and capture three key points.'),
-    'component_example/card.html': `<html><head><style>body{margin:0;padding:36px;font:16px/1.6 system-ui,sans-serif;background:#f6f4fa;color:#292333}article{max-width:480px;margin:auto;background:white;padding:28px;border:1px solid #e6e0ee;border-radius:12px}h1{font-size:24px;margin:0 0 12px}p{margin:0;color:#695f75}small{display:block;margin-top:24px;color:#663ae8}</style></head><body><article><h1>${text('阅读计划', 'Reading Plan')}</h1><p>${text('每天十五分钟，积累可回顾的知识。', 'Fifteen minutes a day to build reusable knowledge.')}</p><small>${text('固定组件样例', 'Fixed Component Example')}</small></article></body></html>`,
+    'component_example/card.html': `<html><head><style>body{margin:0;padding:36px;font:16px/1.6 system-ui,sans-serif;background:#f6f4fa;color:#292333}article{max-width:480px;margin:auto;background:white;padding:28px;border:1px solid #e6e0ee;border-radius:12px}h1{font-size:24px;margin:0 0 12px}p{margin:0;color:#695f75}small{display:block;margin-top:24px;color:var(--sample-accent,#663ae8)}</style></head><body><article><h1>${text('阅读计划', 'Reading Plan')}</h1><p>${text('每天十五分钟，积累可回顾的知识。', 'Fifteen minutes a day to build reusable knowledge.')}</p><small>${text('固定组件样例', 'Fixed Component Example')}</small></article></body></html>`,
     'component_example/reading.bpmn': readingBpmn,
     'component_example/existing-reading.bpmn': readingBpmn,
     ...Object.fromEntries(['WB-002', 'WB-003', 'WB-004'].map(id => [`component_example/scenes/${id}.json`, JSON.stringify({ elements: [], appState: { viewBackgroundColor: '#ffffff' }, files: {} })])),

@@ -34,6 +34,16 @@ When separating Bundles, explain which facts each owns, which existing results i
 
 The authoring Skills divide responsibilities as [Kit Creator](../../.agents/skills/design-kit-creator/SKILL.md) → [Bundle Creator](../../.agents/skills/design-bundle-creator/SKILL.md) → [Skill Creator](../../.agents/skills/design-skill-creator/SKILL.md). This combines authoring methods; it does not require extra Agents. One executor can complete them sequentially. Copy changes alone, successful loading alone, and example previews cannot replace acceptance through real use of a new capability.
 
+### Adapt an existing Skill
+
+You can adapt community Skills such as [grill-me](https://github.com/mattpocock/skills/blob/main/skills/productivity/grill-me/SKILL.md) for requirements or [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill) and [frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md) for UI design.
+
+- [design-skill-creator](../../.agents/skills/design-skill-creator/SKILL.md) helps you write the method, inputs, outputs and revision instructions in `SKILL.md`.
+- Include sample data to preview a Bundle. Define the panel in `panel.yaml` or, in supported apps, let your agent assemble it from shared components with A2UI.
+- See the Web App Kit’s [mindset.md](../../packages/skills-web-app/kits/web_app/mindset.md) and [kit.yaml](../../packages/skills-web-app/kits/web_app/kit.yaml) for the methods and tools behind the feature mind map, workflow and page map.
+
+[Customize a Kit from source](custom-kit-tutorial.en.md) · [Bundle contract](../bundle-contract.md) · [Panel authoring](../../.agents/skills/design-bundle-creator/references/panel-authoring.md)
+
 ## Design the Kit and Bundles together
 
 Mindset authoring is available through the shared [Kit Creator](../../.agents/skills/design-kit-creator/SKILL.md); see the [Mindset authoring standard](../../.agents/skills/design-kit-creator/references/mindset-authoring.md). The automatically mounted catalog already provides ordinary Skill entries. The body adds the expert's identity, personality and thinking style, important cross-Bundle dependencies, special conventions, and professional judgment while keeping persistent context concise. Creators choose the expert's collaboration style; they need not copy the official Kit's consulting-style chapters or repeat descriptions of every capability.
@@ -46,11 +56,19 @@ When changing a Bundle's responsibilities, fields, results, or interactions, als
 
 ## Maintain content with Studio
 
+Create or select a Kit in Studio. Open **Mount management**, add the Bundles you need, and save. You can now choose that Kit for a new project.
+
+You can edit a Kit’s Mindset, add or remove Bundles, and see which Kits use each one. To change a shared Bundle for just one Kit, copy it and point that Kit to the copy.
+
+Studio can import a Skill, Bundle, or Kit. Inspect the source, fill in missing files, preview the panel, and export a Kit with its Bundles to share with your team.
+
 Studio helps authors inspect how their professional methods are actually expressed. Start by viewing existing Bundle methods and examples, operating the relevant views, and recording the specific objects, expected behavior, and actual problems before changing them.
 
 In the current Studio, choose “编辑” (Edit) to open the current files under the same identity; use “复制” (Copy) for an independent alternative. You can save incomplete source and complete it using the actual loading or preview diagnostics. Versions supporting Host-conversation authoring can hand the current object and change request to the original Host Agent, inspect proposals in the same source and preview, and explicitly save them. Without that connection, a development Agent can maintain the complete Bundle's methods, data structure, validation and components in an independent authoring source, then return to Studio for inspection. A native “试运行” (Trial run) checks generation from saved methods; still check saving, reopening and continuation in a Design Project.
 
-In each round, check the identity and source Studio is reading, then inspect saved methods, resources and examples. Changes to Panel declarations supported by existing components are content maintenance; new shared components require a corresponding runtime build and release. Library saves affect future projects. To update an existing project, ask the Agent to compare the library with its `design_kit`, preserve customizations, and use ordinary file editing, validation and Git. Check previews, source saves, project-file updates and npm publication separately; local editing needs no extra publication or adoption step. See the [Studio usage guide](usage.en.md#6-studio-inspect-customize-and-check-kits) for operations and [sharing and project maintenance](kit-sharing.en.md) for delivery.
+In each round, check the identity and source Studio is reading, then inspect saved methods, resources and examples. Changes to Panel declarations supported by existing components are content maintenance; new shared components require a corresponding runtime build and release. Library saves affect future projects. To update an existing project, ask the Agent to compare the library with its `design_kit`, preserve customizations, and use ordinary file editing, validation and Git. Check previews, source saves, project-file updates and npm publication separately; local editing needs no extra publication or adoption step.
+
+[Studio walkthrough](usage.en.md#6-studio-inspect-customize-and-check-kits) · [Import, export and sharing](kit-sharing.en.md) · [Studio version support](preview-status.md#studio-source-capabilities-and-installed-acceptance)
 
 ## Choose an extension type
 
@@ -76,6 +94,8 @@ You can give the following request to an existing Host Agent:
 > Do not change Core, the original Kit, existing project files, fields, stable IDs, or artifact paths.
 > Load the copy through the public Kit loader of the target installed version, read the method's referenced resources,
 > and validate a nonempty synthetic example and invalid inputs. Report actual results, then provide the Host's existing explicit selection entry point.
+
+A Kit can optionally declare `title: {zh: 客服套件, en: Support Kit}` in `mindset.md` for selection by its exact human name. The stable identity is still `name`. DSH also accepts current local Studio titles; an ambiguous title requires the catalog identity. Give an independent copy its own title as well as its own identity. Titles do not replace the method or rename Studio records.
 
 A Kit's identity comes from the frontmatter of `mindset.md`; changing only the directory name or npm package name does not create a new Kit identity. To publish an independent npm package, choose your own package name and version without overwriting the original package. Copying a Kit retains its Bundle identity references; it does not also create an independent identity for every Bundle. To customize the UI copy or methods of a Bundle such as `function_modules`, use the target version's supported independent Bundle-authoring entry point to create a new directory identity (catalog identity), change the copy, and explicitly update the Kit mount. This identity is separate from the runtime `name`: retain the original runtime name, method conventions, and canonical data paths, without bulk-replacing user fields. A new identity does not inherit the original native Provider's trust; runtime bindings within one Kit must still be unique. Retain originals and restorable backups; use copying for an independent identity rather than just renaming a directory.
 
@@ -187,7 +207,7 @@ properties:
 
 - `metadata` excludes the field or subtree from graph nodes, node context, and downstream semantic indexes while retaining the original value. Business names such as `version` are not automatically treated as technical metadata.
 - `reference` declares an explicit reference on a string leaf; array references are declared on `items`. Optional `target` is `#/集合路径` within the current file or `bundle/bundle.json#/集合路径` in another canonical file, where “集合路径” means the collection path. It limits matching scope without granting file access or cross-Bundle write permission. Missing or ambiguous references preserve their literal evidence and produce diagnostics.
-- `content` with `granularity: container | unit | property` expresses a content container, independent content unit, or property of its owning content. An optional `label` supplies a readable title without changing identity or source facts. For example, the [function-detail schema](../../packages/skills-web-app/bundles/function_modules/schema.yaml) divides details into core behavior, inputs, results, and boundaries; the [style schema](../../packages/skills-web-app/bundles/design_style/schema.yaml) distinguishes style containers from specific guidelines.
+- `content` with `granularity: container | unit | property` identifies a content container, an independent unit, or a property of its owning content. An optional `label` supplies a readable title without changing identity or source facts. The [function-detail schema](../../packages/skills-web-app/bundles/function_modules/schema.yaml) divides details into core behavior, inputs, results, and boundaries. The [Page Design schema](../../packages/skills-web-app/bundles/page_design/schema.yaml) treats the visual configuration (`config`) as a container. Layout (`config.layout`) and colors (`config.colors`) are separate units that authors can review independently. The theme (`config.theme`) is a property of the container.
 
 These are optional content-projection declarations, not the responsibility classification `designRoles`. After creation or revision, use the target version's existing schema and Bundle validation entry points, then check that nodes, references, and sources express the original design. Do not change business data to make a graph look attractive. See the [knowledge-source rules](../design-knowledge-source-policy.md) for the distinction between independent sources and assembled outputs, and the [usage guide](usage.en.md#view-kag-and-index-status) for reading the graph.
 
@@ -293,3 +313,47 @@ The official Web App Kit illustrates separating content from Providers:
 
 - [`packages/skills-web-app`](../../packages/skills-web-app/)
 - [`packages/provider-web-app`](../../packages/provider-web-app/)
+
+## Example of a Bundle for board game rules
+
+This board game **Skill** helps your agent spot cases the rules don’t cover, such as a tie for first place. The **Bundle** adds a panel where you can edit the scoring rules and decide how to handle ties.
+
+![Board Game Victory Rules in Design Studio, with the panel definition on the left and editable fields for winning, scoring, and ties on the right](../images/readme-board-game.en.jpg)
+
+### Try it in Design Studio
+
+1. Use the [Board Game Victory Rules Bundle](../../examples/board-game/board_game_victory.json).
+2. Open **Design Studio** in DSH settings. Choose **Bundles → Import** and select the JSON file.
+3. Choose **Edit → Panel Preview**. Change the scoring rule or add a new one.
+
+The sample rule is “Highest score after the final round wins.” You can leave **Tie handling** blank until you decide whether the players share the win or play another round. The JSON file contains Chinese sample text. Edits here affect only the preview.
+
+### Generate this Bundle with your coding assistant
+
+Open the root of the Yugoo repository and try this prompt. We used the Chinese version to create the example.
+
+```text
+Use design-bundle-creator to build a Bundle for defining how players win a board game.
+For each rule, let me specify what counts as a win, how to determine the result, and how to handle ties.
+For the preview, use “Highest score after the final round wins.” Leave ties for me to decide.
+Validate the Bundle and tell me how to preview and test it.
+```
+
+The [example’s nine files](../../examples/board-game/bundles/board_game_victory/) show how the design method, saved data, validation, and panel fit together.
+
+```text
+board_game_victory/
+├── SKILL.md                   How to define and review wins and ties
+├── skill.yaml                 Name, version, execution, and presentation
+├── schema.yaml                Win conditions, how to determine results, and tie handling
+├── validation.yaml            Checks for IDs, order, and required fields
+├── panel.yaml                 Rule list and editing form
+├── locales/
+│   ├── zh-CN.json             Chinese interface text
+│   └── en-US.json             English interface text
+└── reference/
+    ├── artifact-contract.md   How to update rules and preserve edits
+    └── preview.json           Sample rule for the final round
+```
+
+`SKILL.md` leaves ties for you to decide. The schema defines `tie_break`, which the panel labels **Tie handling**. Validation requires a win condition and a way to determine the result. Tie handling stays optional.

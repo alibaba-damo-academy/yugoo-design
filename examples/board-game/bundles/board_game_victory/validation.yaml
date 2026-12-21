@@ -1,0 +1,27 @@
+skill: board_game_victory
+rules:
+  - id: rule_ids
+    scope: [state]
+    code: board_game_victory.id_mismatch
+    message: "规则 {key} 的编号与记录键不一致。"
+    check: {map_keys_match_field: {map: rules, field: id}}
+  - id: rule_order
+    scope: [state]
+    code: board_game_victory.invalid_order
+    message: "每条规则须在列表中出现一次，请检查 {key}。"
+    check: {order_exactly_covers_map: {order: rule_order, map: rules}}
+  - id: has_rules
+    scope: [completion]
+    code: board_game_victory.empty
+    message: 请添加至少一条胜负规则。
+    check: {non_empty_map: rules}
+  - id: win_condition
+    scope: [completion]
+    code: board_game_victory.missing_condition
+    message: "请填写规则 {key} 的获胜条件。"
+    check: {for_each_in_map: rules, non_empty_string: title}
+  - id: settlement
+    scope: [completion]
+    code: board_game_victory.missing_settlement
+    message: "请说明规则 {key} 的结算方式。"
+    check: {for_each_in_map: rules, non_empty_string: settlement}

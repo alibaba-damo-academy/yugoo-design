@@ -96,7 +96,9 @@ regions and writes the transformed bytes back to the same canonical HTML path:
   before the full-page screenshot. Fixed sidebars and viewport-height elements
   therefore use the capture height rather than the initial 900px. Existing
   collapsed content and independently scrolling regions retain their authored state.
-  Its landed `design_style/tokens.css` dependency is injected before rendering.
+  Its owner's landed token projection is injected before rendering:
+  `page_design/tokens.css` for unified Page designs; `design_style/tokens.css`
+  for retained legacy Style previews and legacy Page definitions without `config`.
   For a Page reached by a bound canonical connection with `preview_context`,
   use the first such incoming connection in `connection_order` (then remaining
   saved order). Inject its existing selection through the shared reserved
@@ -212,10 +214,13 @@ returning HTML. The Host writes `output_file` only on exit 0; a dependency,
 browser, source or document failure therefore leaves the existing file intact.
 
 Pass bounded `input_files`: the actual canonical owner JSON and every referenced
-BPMN, completed Page, Design Style preview, Whiteboard scene and required
-`design_style/tokens.css`. Include the corresponding indexes:
+BPMN, completed Page, legacy Design Style preview, Whiteboard scene and their
+required token projection (`page_design/tokens.css` or legacy
+`design_style/tokens.css`). Include the corresponding indexes that exist:
 `flow_design/flow_design.json`, `page_design/page_design.json`,
 `design_style/design_style.json` and `whiteboard/whiteboard.json`.
+Unified Page designs need no separate Style index or duplicate sample image;
+their real sample is one of the Page prototypes.
 Artifacts alone do not establish their active source records. Inspect the saved
 owners before omitting an index; an omitted input does not prove that the
 project has no such designs. If an artifact is supplied without its index, add

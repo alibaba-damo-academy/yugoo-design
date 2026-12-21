@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import { designDirectUserInputCount, designOnlyContinued, designSessionEvents, hasNewDesignDirectUserInput } from './dsh-session-events.ts'
+import { designDirectUserInputCount, designSessionEvents, hasNewDesignDirectUserInput } from './dsh-session-events.ts'
 import { defineTool, ToolArgsError } from '@deepseek-ai/dsh-tools'
 import { DESIGN_CLARITY_FOLLOW_UP_GUIDANCE } from './design-clarity-context.ts'
 import {
@@ -34,6 +34,8 @@ export type RunDesignSkillResult = (
       readonly kind: 'await_user'
       readonly summary: string
       readonly gate?: DesignExecutionGate
+      /** This call only observed an existing handoff; it produced no new wait. */
+      readonly existingWait?: true
       /** Coordinator-supplied input request when no manifest gate applies. */
       readonly instruction?: string
     } & DesignPublicationFollowUp
@@ -62,8 +64,6 @@ export type RunDesignSkillClarity =
 
 /** High-level controller operation injected into the canonical DSH tool. */
 export interface RunDesignSkillPort {
-  /** Direct text parts and matched native answers in the current turn. */
-  currentInputCount?(agent: Agent): number
   /** Observe structured foreground outcomes for automatic-review admission only. */
   observeForegroundExecution?(agent: Agent, directUserInputs: number | undefined, invocationId?: DesignExecutionInvocationId, multipleBundles?: boolean): (result: RunDesignSkillResult) => void
   /** Main execution returns its instructions now; settlement still uses the same controller. */
@@ -245,6 +245,7 @@ const RESULT_SCHEMA = {
         ...FOLLOW_UP_PROPERTIES,
         summary: { type: 'string', required: true },
         gate: GATE_SCHEMA,
+        existingWait: { type: 'boolean', const: true },
         instruction: { type: 'string' },
         execution: DESIGN_EXECUTION_PROVENANCE_SCHEMA,
       },
@@ -279,6 +280,17 @@ const RESULT_SCHEMA = {
     },
   ],
 } as const
+
+// A retry has a fresh Host call but keeps the original journal invocation.
+// Keep only completed retry associations in the active turn. The journal and
+// the corresponding current tool call must still agree on receipt and target.
+const completedRetries = new WeakMap<Agent, { turn: number; calls: Map<string, { receiptId: string; invocationId: string }> }>()
+
+export function completedRetryInvocation(agent: Agent, turn: number, callId: string, receiptId: string): string | undefined {
+  const retry = completedRetries.get(agent)
+  const match = retry?.turn === turn ? retry.calls.get(callId) : undefined
+  return match?.receiptId === receiptId ? match.invocationId : undefined
+}
 
 export function designSkillInvocationId(rootCallId: string): DesignExecutionInvocationId {
   const digest = createHash('sha256')
@@ -317,6 +329,7 @@ type RenderableRunDesignSkillResult = (
   | {
       readonly kind: 'await_user'
       readonly summary: string
+      readonly existingWait?: true
       readonly gate?:
         | { readonly kind: 'must_edit'; readonly pin?: { readonly stateRevision: string } }
         | {
@@ -338,6 +351,7 @@ type RenderableRunDesignSkillResult = (
 ) & { readonly execution?: DesignExecutionProvenance }
 
 const INCOMPLETE_RESULT_GUIDANCE = 'The Design skill is not complete. Report this terminal result and do not count missing evidence as complete.'
+const USER_CONTINUE_HANDOFF_GUIDANCE = 'Briefly report the saved result and finish this turn so the Host can show the existing continuation action. Do not recreate this confirmation with ask_user_question or retry run_design_skill to advance this handoff.'
 
 /** Read only the failure body emitted by this renderer; callers must bind its Host provenance. */
 export function readRenderedRunFailureDiagnostics(body: string): readonly string[] | undefined {
@@ -371,13 +385,19 @@ function renderResultBody(result: RenderableRunDesignSkillResult): string {
       }
       return `${result.summary}\nProject root: ${result.projectRoot}\nState revision: ${result.stateRevision}\nDerived design assessment (not execution evidence):\nDesign clarity ${result.clarity.status}: U=${result.clarity.u.score}, S=${result.clarity.s.score}, T=${result.clarity.t.score}. Assessment observation: ${JSON.stringify(result.clarity.summary)}${result.clarity.nextGap === undefined ? '' : ` Remaining gap observation: ${JSON.stringify(result.clarity.nextGap)}`}\nThe result and its clarity assessment are persisted. ${DESIGN_CLARITY_FOLLOW_UP_GUIDANCE}\nFor an open next move, follow the active Kit's recommendation policy to offer a few concrete actions. Describe the issue to resolve and map the chosen action to its actual entry and scope.`
     case 'await_user':
+      if (result.existingWait) {
+        const continuation = result.gate?.kind === 'user_continue'
+          ? ` To continue the existing plan under the matching current user instruction, use its exact action route ${JSON.stringify(result.gate.action.routeId)}.`
+          : ' A bare “继续” or “continue” is not a Design Panel save.'
+        return `${result.summary}\nNo new execution or save occurred in this call; the existing handoff and saved content are unchanged. If the current user request authorizes revising this Bundle, call run_design_skill for the same name with revise_pending: true and that request's scope. Otherwise answer the current question or acknowledge the pause without starting a revision.${continuation}`
+      }
       if (result.gate === undefined) {
         return `${result.summary}\nWaiting for current user input before this Design skill can continue.`
       }
       if (result.gate.kind === 'must_edit') {
         return `${result.summary}\nWaiting for an authoritative Design Panel save. The save completes this handoff without rerunning the Producer. A bare “继续” or “continue” is not a save. While waiting, reuse the handoff rather than rechecking or scoring unchanged files. This invocation’s read_design_file has expired. Use design_git_read only for missing committed evidence.`
       }
-      return `${result.summary}\nContinue with ${result.gate.action.label.en} / ${result.gate.action.label.zh} (${result.gate.action.routeId}).\nPresent this action and wait before continuing this Bundle. Do not recommend or start another Bundle on your own. A newer direct user instruction may select other work in this same Host turn without consuming this handoff.`
+      return `${result.summary}\nContinue with ${result.gate.action.label.en} / ${result.gate.action.label.zh} (${result.gate.action.routeId}).\n${USER_CONTINUE_HANDOFF_GUIDANCE} Do not recommend or start another Bundle on your own. A newer direct user instruction may select other work in this same Host turn without consuming this handoff.`
     case 'failed':
     case 'cancelled':
       return [
@@ -428,10 +448,12 @@ function snapshotResult(result: RunDesignSkillResult) {
             },
       }
     case 'await_user': {
+      const existingWait = result.existingWait ? { existingWait: true as const } : {}
       if (result.gate === undefined) {
         return {
           kind: result.kind,
           summary: result.summary,
+          ...existingWait,
           ...execution,
           ...(result.instruction === undefined ? {} : { instruction: result.instruction }),
           ...(result.indexMaintenance === undefined ? {} : { indexMaintenance: { ...result.indexMaintenance } }),
@@ -468,7 +490,7 @@ function snapshotResult(result: RunDesignSkillResult) {
               }),
             },
           }
-      return { kind: result.kind, summary: result.summary, gate, ...execution,
+      return { kind: result.kind, summary: result.summary, gate, ...existingWait, ...execution,
         ...(result.indexMaintenance === undefined ? {} : { indexMaintenance: { ...result.indexMaintenance } }),
         ...(result.recovery === undefined ? {} : { recovery: { ...result.recovery } }),
       }
@@ -483,7 +505,7 @@ function snapshotResult(result: RunDesignSkillResult) {
 }
 
 const supplementFields = {
-  earlier_decisions: { type: 'string', description: 'Needed choices or exact values from earlier turns.' },
+  earlier_decisions: { type: 'string', description: 'The still-relevant original goal, necessary decisions, exact values or user limits from earlier turns; preserve their wording and distinguish deferral from exclusion.' },
   coordination: { type: 'string', description: 'Additional division of work, unsaved decisions, dependencies or remaining repairs that the owner cannot infer.' },
   evidence: { type: 'string', description: 'External findings and limits. For reconstruction give shared purpose/users/scope, assigned slice and outputs, focused source paths, facts, saved IDs and material unknowns or contradictions.' },
 } as const
@@ -552,11 +574,6 @@ export const inject = ['tools']
 export function apply(ctx: Context, port: RunDesignSkillPort,
   takeResume?: (agent: Agent, rootCallId: string) => Extract<DesignExecutionGate, { kind: 'user_continue' }> | undefined,
 ): void {
-  // A completed narrow edit cannot turn into an implicit consistency sweep.
-  // Capture the calling scope before execution, including steering during work.
-  const completedLimit = new WeakMap<Agent, {
-    session: Agent['session']; rootCallId: string; turn: number; inputs: number; direct: number; name: string
-  }>()
   const awaitingUserContinue = new WeakMap<Agent, { readonly turn?: number; readonly directUserInputs?: number }>()
   ctx.on('agent/turn-stopping', ({ agent }) => {
     // Stopping may still drain steering. Only hosts with neither recorded turn
@@ -567,7 +584,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
 
   ctx.tools.register(defineTool({
     name: 'run_design_skill',
-    description: 'Run one exact, case-sensitive Design skill from the active Kit, or resume its current user-continue gate by exact action route. Use only for user-authorized results. For known owners delegate before reading. The Host delivers the current human text and answers to the executor. For a self-contained request pass only name and applicable routing parameters. For edits across Bundles, set user_request_scope=multiple_bundles. Each name selects its own part of the original request. Compare requested files and counts with saved receipts. Route saved edits here even outside an active Bundle, including a single note or wording correction. Limit edits to the requested changes and preserve the other saved content. Keep the user oriented through ordinary progress updates naming the localized skill title and intended persistent result; communication wording does not gate an authorized engagement. The Bundle Skill Body decides which design artifacts need work. When this invocation executes an accepted Design advisory action, pass that exact action receipt as advisoryReceiptId; an advisory acceptance receipt is not tool authority. Never omit, invent, reuse for another Bundle, or infer an action receipt from advisory text. The tool remains attached while its native Subagents run; a completed result identifies its saved Design revision; follow its assessment instructions. Failure, cancellation and user-input waits have separate outcomes. Call an execution.mode main Bundle alone. On in_progress execute its installed method here and use design_publish before calling another skill.',
+    description: 'Run one exact, case-sensitive Design skill from the active Kit, or resume its current user-continue gate by exact action route. Use only for user-authorized results. For known owners delegate before reading. The Host delivers current-turn human text and answers, plus bounded prior Design context when available. Earlier context grants no authority. Later corrections take precedence. For a self-contained request pass only name and applicable routing parameters. To resume an unchanged plan, use its exact action without supplement. For a new assignment or revised plan based on earlier work, supply its still-relevant original goal, decisions and limits in supplement.earlier_decisions unless already in saved context or claimed findings. For edits across Bundles, set user_request_scope=multiple_bundles. Each name selects its own part of the original request. Compare requested files and counts with saved receipts. Route saved edits here even outside an active Bundle, including a single note or wording correction. Limit edits to the requested changes and preserve the other saved content. Keep the user oriented through ordinary progress updates naming the localized skill title and intended persistent result; communication wording does not gate an authorized engagement. The Bundle Skill Body decides which design artifacts need work. When this invocation executes an accepted Design advisory action, pass that exact action receipt as advisoryReceiptId; an advisory acceptance receipt is not tool authority. Never omit, invent, reuse for another Bundle, or infer an action receipt from advisory text. The tool remains attached while its native Subagents run; a completed result identifies its saved Design revision; follow its assessment instructions. Failure, cancellation and user-input waits have separate outcomes. Call an execution.mode main Bundle alone. On in_progress execute its installed method here and use design_publish before calling another skill.',
     parameters: {
       name: {
         type: 'string',
@@ -577,11 +594,11 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
       user_request_scope: {
         type: 'string',
         enum: ['multiple_bundles', 'one_bundle_only'],
-        description: 'Scope of the whole user request, not this call. Use multiple_bundles for several owners or required prerequisites, even for one shared correction. Use one_bundle_only only for an explicit limit to one owner through save and continue. Otherwise omit.',
+        description: 'Automatic-review scheduling hint, not authorization. Use multiple_bundles when the task spans several owners or required prerequisites. Otherwise omit. Legacy one_bundle_only remains accepted without restricting later calls.',
       },
       supplement: {
         type: 'object', additionalProperties: false,
-        description: 'Omit by default. Only facts absent from the current human request and answers, saved context and claimed findings. Never restate the task or copy file contents.',
+        description: 'Add only context absent from current-turn human input, saved context and claimed findings. Prior context is bounded. Supply missing decisions and limits. Do not repeat already delivered text or copy full files.',
         properties: supplementFields,
       },
       revise_pending: {
@@ -590,7 +607,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
       },
       file_worker: {
         type: 'object',
-        description: 'Explicitly assign this engagement to one file Worker before the Bundle executor integrates it. Use the saved artifact identity and artifact_file or authorized assignment directly. Leave content inspection to that Worker. Omit for ordinary Bundle work, serial execution or decomposition the executor must choose. The Worker receives the current human request, missing_context and bound Bundle resource entry.',
+        description: 'Explicitly assign this engagement to one file Worker before the Bundle executor integrates it. Use the saved artifact identity and artifact_file or authorized assignment directly. Leave content inspection to that Worker. Omit for ordinary Bundle work, serial execution or decomposition the executor must choose. The Worker receives current-turn human input, the assignment with applicable supplements and the bound Bundle resource entry.',
         additionalProperties: false,
         properties: {
           artifact_kind: { type: 'string', required: true, description: 'The Bundle artifact kind, as in design_delegate.' },
@@ -657,26 +674,12 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
       const turn = invocationTurn(exec.agent, String(exec.rootCallId))
       const claimed = takeResume?.(exec.agent, String(exec.rootCallId))
       const directUserInputs = designDirectUserInputCount(exec.agent.session, String(exec.rootCallId))
-      const limit = completedLimit.get(exec.agent)
-      const captureLimit = args.user_request_scope === 'one_bundle_only' && args.action === undefined
-        && args.advisoryReceiptId === undefined && !args.reconstruct
-      const inputs = (limit || captureLimit) ? port.currentInputCount?.(exec.agent) ?? directUserInputs : undefined
-      if (limit && limit.session === exec.agent.session && limit.name !== args.name
-        && args.action === undefined && args.advisoryReceiptId === undefined
-        && ((limit.turn === turn && limit.direct === directUserInputs && limit.inputs === inputs)
-          || (directUserInputs !== undefined && directUserInputs > limit.direct
-            && designOnlyContinued(exec.agent.session, limit.rootCallId, String(exec.rootCallId))))) {
-        return snapshotResult({ kind: 'invalid', summary:
-          `Not started: ${JSON.stringify(args.name)}. Result: no files changed. The earlier request was limited to ${JSON.stringify(limit.name)}. Do not retry or use other writers. Report any remaining work as unfinished.` })
-      }
-      const scope = captureLimit && turn !== undefined && directUserInputs !== undefined && inputs !== undefined && inputs > 0
-        ? { session: exec.agent.session, rootCallId: String(exec.rootCallId), turn, inputs, direct: directUserInputs, name: args.name } : undefined
       const waiting = awaitingUserContinue.get(exec.agent)
       if (waiting !== undefined && (waiting.turn === undefined
         || turn === undefined || waiting.turn === turn)
         && !(waiting.directUserInputs !== undefined && directUserInputs !== undefined
           && directUserInputs > waiting.directUserInputs)) {
-        throw new Error('run_design_skill is awaiting the current user-continue action and cannot run again in this user turn')
+        throw new Error(`run_design_skill is awaiting the current user-continue action and cannot run again in this user turn. ${USER_CONTINUE_HANDOFF_GUIDANCE}`)
       }
 
       const advisoryReceiptId = args.advisoryReceiptId?.trim()
@@ -749,13 +752,6 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
       }
       const settlementAgent = exec.agent
       const settleResult = async (result: RunDesignSkillResult) => {
-        if (scope && result.kind === 'completed') {
-          const prior = completedLimit.get(settlementAgent)
-          if (!prior || prior.session !== scope.session || prior.turn < scope.turn
-            || (prior.turn === scope.turn && (prior.direct < scope.direct || prior.inputs < scope.inputs))) {
-            completedLimit.set(settlementAgent, scope)
-          }
-        }
         observeForeground?.(result)
         if (advisoryAttempt !== undefined) {
           const state = result.kind === 'completed'
@@ -769,8 +765,16 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
             attemptId: advisoryAttempt.attemptId,
             state,
           })
+          if (state === 'completed' && turn !== undefined && effectiveInvocationId !== proposedInvocationId) {
+            const previous = completedRetries.get(settlementAgent)
+            if (!previous || previous.turn <= turn) {
+              const calls = previous?.turn === turn ? previous.calls : new Map()
+              calls.set(String(exec.rootCallId), { receiptId: advisoryAttempt.receiptId, invocationId: effectiveInvocationId })
+              completedRetries.set(settlementAgent, { turn, calls })
+            }
+          }
         }
-        if (result.kind === 'await_user' && result.gate?.kind === 'user_continue') {
+        if (result.kind === 'await_user' && !result.existingWait && result.gate?.kind === 'user_continue') {
           const prior = awaitingUserContinue.get(settlementAgent)
           // A late main-mode callback belongs to its original invocation; it
           // must neither acquire the current turn nor overwrite a newer wait.
@@ -787,7 +791,7 @@ export function apply(ctx: Context, port: RunDesignSkillPort,
         port.onMainSettlement(exec.agent, settleResult)
       } else {
         await settleResult(result)
-        if (result.kind === 'await_user' && result.gate?.kind !== 'user_continue'
+        if (result.kind === 'await_user' && !result.existingWait && result.gate?.kind !== 'user_continue'
           && !hasNewDesignDirectUserInput(exec.agent.session, directUserInputs)) exec.concludeTurn()
       }
       return snapshotResult(result)

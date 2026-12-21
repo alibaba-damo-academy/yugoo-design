@@ -13,6 +13,10 @@ export const PANEL_SELECT_MENU_CSS = `
 .dsh-panel-select-option { position: relative; display: flex; box-sizing: border-box; align-items: center; min-height: 32px; padding: 6px 28px 6px 8px; border-radius: 4px; font: inherit; line-height: 20px; overflow-wrap: anywhere; cursor: default; user-select: none; outline: none; }
 .dsh-panel-select-option[data-highlighted] { background: var(--ds-brand-light-bg-default, #f7f4fe); color: var(--ds-brand-text-primary, #6849d8); }
 .dsh-panel-select-option[data-disabled] { color: var(--ds-text-disabled, #b5b5b5); }
+.dsh-panel-select-option:has(.dsh-panel-select-swatches) { gap: 12px; }
+.dsh-panel-select-swatches { display: flex; flex: none; align-items: center; gap: 4px; margin-inline-start: auto; }
+.dsh-panel-select-swatches i { flex: 0 0 12px; width: 12px; height: 12px; border-radius: 50%; }
+.dsh-panel-select-swatches i:first-child { flex-basis: 18px; width: 18px; height: 18px; }
 .dsh-panel-select-indicator { position: absolute; inset-inline-end: 8px; display: flex; align-items: center; color: var(--ds-brand-text-primary, #6849d8); }
 .dsh-panel-select-scroll { display: flex; align-items: center; justify-content: center; height: 24px; }
 `

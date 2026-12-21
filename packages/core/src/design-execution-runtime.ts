@@ -74,6 +74,10 @@ export interface DesignExecutionProducerInput {
   readonly acceptedEvidence?: string
   /** Current-turn direct text and native question answers in arrival order; no old history or generated summaries. */
   readonly currentUserInput?: readonly (string | DesignExecutionQuestionAnswer)[]
+  /** Bounded prior human evidence, never a source of tool authorization. */
+  readonly earlierContext?: string
+  /** Invocation-only reader for omitted earlier evidence. */
+  readonly readEarlierContext?: () => string
   /** Optional initial file read. A Host can bind the working copy after engagement. */
   readonly currentDesignState?: string
   readonly userContext: string

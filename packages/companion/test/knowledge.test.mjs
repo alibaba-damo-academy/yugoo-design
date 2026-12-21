@@ -460,9 +460,15 @@ test('companion knowledge orchestration: sampling is pure and refresh is the onl
 test('a failed companion generation stays failed until an explicit request re-admits it once', async () => {
   const f = await fixture({ serverOptions: { host: 'codex' } })
   let attempts = 0
+  const first = Promise.withResolvers(), retry = Promise.withResolvers()
   class FailingIndex {
     publicationIdentity = 'failure:policy-v1'
-    async compute() { attempts += 1; throw new Error('model unavailable') }
+    async compute() {
+      attempts += 1
+      if (attempts === 1) first.resolve()
+      else retry.resolve()
+      throw new Error('model unavailable')
+    }
     async close() {}
   }
   let knowledge
@@ -471,6 +477,8 @@ test('a failed companion generation stays failed until an explicit request re-ad
     knowledge = createCompanionKnowledge({ project: f.server.project, stateRoot: f.options.stateRoot,
       loadRuntime: async () => ({ ...runtime, DesignSemanticIndex: FailingIndex }) })
     assert.equal((await knowledge.requestMaintenance()).outcome, 'accepted')
+    // Start checking the terminal state after the job actually reaches the model.
+    await first.promise
     let status
     for (let i = 0; i < 60; i += 1) { status = await knowledge.status(); if (status.state === 'failed') break; await new Promise(resolve => setTimeout(resolve, 25)) }
     assert.equal(status.state, 'failed')
@@ -482,6 +490,8 @@ test('a failed companion generation stays failed until an explicit request re-ad
     const again = await knowledge.requestMaintenance()
     assert.equal(again.outcome, 'accepted')
     assert.equal(again.reason, 'failed-generation-retry-accepted')
+    await retry.promise
+    assert.equal(attempts, 2)
   } finally { await knowledge?.close(); await f.close() }
 })
 
@@ -489,8 +499,8 @@ test('first embedding failure keeps verified basic context and pinned queries av
   let attempts = 0, fail = true
   class FailingIndex extends runtime.DesignSemanticIndex {
     publicationIdentity = 'unavailable-model:source-context-test'
-    async prepareLocalAssets() {} // Deterministic vectors do not use the real model/cache boundary.
-    async compute(...args) { attempts++; if (fail) throw Error('fixture embedding unavailable'); return super.compute(...args) }
+    // Fail inside the real semantic job so the retry must replace its cached error.
+    async prepareLocalAssets() { attempts++; if (fail) throw Error('fixture embedding unavailable') }
     async localBatch(_child, texts) { return texts.map(() => [1,0,0,0,0,0,0,0]) }
   }
   const f = await fixture({ serverOptions: { host: 'codex', embedding: { localOnly: true },

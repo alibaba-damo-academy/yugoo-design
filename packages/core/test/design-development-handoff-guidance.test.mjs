@@ -40,3 +40,14 @@ test('native host entry skills reach the same handoff method as DSH progression'
     assert.ok(skill.includes(`${reference}#development-handoff-and-existing-specs`), host)
   }
 })
+
+test('direct implementation preserves source obligations beyond a shortened plan', () => {
+  assert.match(guidance, /With or without a brief, carry the agreed outcomes, outcome-changing alternatives and explicit exclusions/)
+  assert.match(guidance, /original in-scope decisions, even if a shorter plan omits one/)
+  assert.match(guidance, /entry through the action to its observable result or handoff/)
+  assert.match(guidance, /excluded effects stay absent/)
+  assert.match(guidance, /API checks alone cannot establish UI behavior/)
+  assert.match(guidance, /identify omitted or unverified behavior/)
+  assert.match(guidance, /Produce the brief before coding when scope needs agreement/)
+  assert.match(guidance, /Implement only the agreed slice/)
+})

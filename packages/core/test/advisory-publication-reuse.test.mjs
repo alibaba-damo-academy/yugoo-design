@@ -293,7 +293,7 @@ async function publicationFixture({ empty, switchAt, evidence }, run) {
   const fact = result.records.at(-1).type
   effects.push(fact)
   if (effects.length === 3) changeScope('raw-committed')
-  if (fact === 'design/advisory-published') changeScope('published')
+  if (fact === 'design/advisory-published' || fact === 'design/advisory-review-published') changeScope('published')
   if (fact === 'design/advisory-review-completed') changeScope('completed')
  })
  // A storage operation may wait behind another reader even after entering
@@ -777,7 +777,7 @@ for (const empty of [false,true]) {
    assert.equal(await request('standard'),'reviews-triggered')
    const first=await drain('standard')
    assert.equal(first.snapshot.reviewCompletions.length,0)
-   assert.equal(first.records.at(-1).type,empty?'design/advisory-evidence-observed':'design/advisory-published')
+   assert.equal(first.records.at(-1).type,empty?'design/advisory-evidence-observed':'design/advisory-review-published')
    design.recordAdvisoryReviewCompletion=record
    assert.equal(await request('light'),'reviews-triggered')
    const next=await drain('light')
@@ -811,7 +811,7 @@ test('advice persisted just before a switch stays in its project without notifyi
   assert.equal(await review(), undefined)
   assert.equal((await read(0)).snapshot.advisories.length,1)
   assert.equal((await read(1)).revision,0)
-  assert.deepEqual(effects,['design/advisory-published'])
+  assert.deepEqual(effects,['design/advisory-review-published'])
   assert.equal(counts().completions,0)
   assert.deepEqual(notices,[])
  })
@@ -820,7 +820,7 @@ test('advice persisted just before a switch stays in its project without notifyi
 test('an already durable completion cannot consume a request in a replacement binding', async () => {
  await publicationFixture({switchAt:'completed'}, async ({review, read, effects, counts}) => {
   assert.equal(await review(), undefined)
-  assert.deepEqual(effects,['design/advisory-published','design/advisory-review-completed'])
+  assert.deepEqual(effects,['design/advisory-review-published','design/advisory-review-completed'])
   assert.equal((await read(1)).revision,0)
   assert.equal(counts().completions,0)
  })
@@ -833,18 +833,18 @@ test('the publication fold distinguishes replay, suppression and an empty review
   assert.deepEqual(await review(),first,'existing identical publication still proves the ID')
   assert.equal(await review('two'),undefined,'another ID with all items suppressed was not published')
   assert.equal((await read(0)).snapshot.advisories.length,1)
-  assert.deepEqual(effects,['design/advisory-published','design/advisory-review-completed','design/advisory-review-completed'])
-  assert.deepEqual(notices,[[projects[0].projectId,1],[projects[0].projectId,2],[projects[0].projectId,2]])
+  assert.deepEqual(effects,['design/advisory-review-published','design/advisory-review-completed','design/advisory-review-published','design/advisory-review-completed'])
+  assert.deepEqual(notices,[[projects[0].projectId,1],[projects[0].projectId,2],[projects[0].projectId,3]])
   assert.equal(counts().explicitReads,3,'one current handling-memory read per attempt')
   assert.equal(counts().refreshes,6,'resolve the Kit at preparation and final validation only')
   assert.equal(counts().completions,3,'a durable replay and an intentionally suppressed result both settle')
  })
  await publicationFixture({empty:true}, async ({review,effects,counts,read,notices,projects}) => {
   assert.equal(await review(), undefined)
-  assert.deepEqual(effects,['design/advisory-review-completed'])
+  assert.deepEqual(effects,['design/advisory-review-published','design/advisory-review-completed'])
   assert.equal((await read(0)).snapshot.reviewCompletions[0].itemCount,0)
-  assert.deepEqual(notices,[[projects[0].projectId,0]])
-  assert.equal(counts().explicitReads,2,'handling memory and current empty-result projection')
+  assert.deepEqual(notices,[[projects[0].projectId,1]])
+  assert.equal(counts().explicitReads,1,'handling memory only; the atomic publication returns the fold')
  })
 })
 
@@ -852,8 +852,8 @@ test('changing selection in response to a workspace notice fences completion eve
  for (const empty of [false,true]) for (const switchAt of ['notified','rebound']) {
   await publicationFixture({empty,switchAt,evidence:true}, async ({review,notices,effects,read,counts,projects}) => {
    assert.equal(await review(),undefined)
-   assert.deepEqual(effects,empty ? [] : ['design/advisory-published'])
-   assert.deepEqual(notices,[[projects[0].projectId,empty ? 0 : 1]])
+   assert.deepEqual(effects,['design/advisory-review-published'])
+   assert.deepEqual(notices,[[projects[0].projectId,1]])
    assert.equal((await read(1)).revision,0)
    assert.equal(counts().completions,0)
   })
@@ -866,15 +866,15 @@ test('source observations stay with the binding that accepted the completed revi
    await review()
    assert.equal((await read(1)).revision,0)
    assert.equal(counts().completions,1)
-   assert.deepEqual(effects,['design/advisory-review-completed',...(switchAt ? [] : ['design/advisory-evidence-observed'])])
+   assert.deepEqual(effects,['design/advisory-review-published','design/advisory-review-completed',...(switchAt ? [] : ['design/advisory-evidence-observed'])])
   })
  }
 })
 
 test('the storage decision ignores results superseded during the final journal read', async () => {
  for (const [empty,switchAt,expected] of [
-  [false,'precommit',[]], [false,'precompletion',['design/advisory-published']],
-  [true,'precompletion',[]], [true,'preobservation',['design/advisory-review-completed']],
+  [false,'precommit',[]], [false,'precompletion',['design/advisory-review-published']],
+  [true,'precompletion',['design/advisory-review-published']], [true,'preobservation',['design/advisory-review-published','design/advisory-review-completed']],
  ]) {
   await publicationFixture({empty,switchAt,evidence:true}, async ({review,effects,read}) => {
    assert.equal(await review(),undefined)

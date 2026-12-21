@@ -41,8 +41,8 @@ assert.match(
 )
 assert.match(client, /id='dsh-advisory-composer-inbox'/, 'the composer inbox must be the sidebar trigger target')
 assert.match(client, /useAdvisoryInboxExpanded\(sessionId\)/, 'sidebar and composer slots must share one controlled visibility state')
-assert.match(client, /if \(!expanded\) \{\s*return <AdvisoryArrivalNotice key=\{advisoryScope\}/, 'only collapsed sessions show an arrival strip')
-assert.match(client, /if \(focus\) revealAdvisoryComposerInbox\(\)/, 'hover must leave the composer focus alone')
+assert.match(client, /if \(!expanded\) \{\s*return <AdvisoryComposerMount key=\{advisoryScope\} sessionId=\{sessionId\}><AdvisoryArrivalNotice/, 'only collapsed sessions show an arrival strip in the same mount')
+assert.match(client, /if \(focus\) revealAdvisoryComposerInbox\(sessionId\)/, 'hover must leave the composer focus alone')
 const advisoryRule = styles.match(/\.dsh-advisory-inbox\{([^}]+)\}/)?.[1]
 assert.notEqual(advisoryRule, undefined, 'advisory inbox CSS rule must exist')
 assert.match(advisoryRule, /box-sizing:border-box/)

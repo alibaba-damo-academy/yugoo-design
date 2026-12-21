@@ -36,7 +36,13 @@ function continueFixture({ recorded = true, main = false, handoff = 'user_contin
     ...(handoff === 'user_continue' ? { action: { routeId: 'run', label: { en: 'Run', zh: '运行' } } } : {}) } }
   apply({ on(name, callback) { hooks.set(name, callback) },
     tools: { register(definition) { tool = definition } } }, {
-    async run(request) { runs.push(request); await duringRun(request); return main ? { kind: 'in_progress', summary: 'started' } : waiting },
+    async run(request) {
+      runs.push(request); await duringRun(request)
+      return main ? { kind: 'in_progress', summary: 'started' } : {
+        ...waiting, gate: { ...waiting.gate, invocationId: request.invocationId,
+          pin: { ...waiting.gate.pin, invocationId: request.invocationId, skillName: request.name } },
+      }
+    },
     onMainSettlement(_agent, callback) { settlements.push(callback) },
   })
   const agent = { session: recorded ? { snapshotEvents: () => history } : {} }
@@ -80,6 +86,20 @@ for (const action of [false, true]) test(`same-turn ${action ? 'action' : 'engag
   f.stop()
   await assert.rejects(f.invoke(11, action), /cannot run again in this user turn/)
   assert.equal(f.runs.length, 1)
+})
+
+test('a new continuation receipt and rejected retry direct the Agent to the existing Host action', async () => {
+  const f = continueFixture()
+  const result = await f.invoke(11)
+  const receipt = renderResult(result)
+  assert.match(receipt, /Run \/ 运行 \(run\)/, 'retain the declared action, without a Bundle-specific rule')
+  for (const text of [receipt, await f.invoke(11, true).then(
+    () => assert.fail('a same-turn retry must remain blocked'), error => error.message)]) {
+    assert.match(text, /finish this turn.*Host.*existing continuation action/)
+    assert.match(text, /Do not recreate this confirmation with ask_user_question or retry run_design_skill/)
+  }
+  assert.deepEqual(f.conclusions, [], 'the Agent can still summarize; the tool does not force-close the turn')
+  assert.equal(f.runs.length, 1, 'recovery guidance does not consume or execute the handoff')
 })
 
 test('late main-mode settlement retains the original turn and cannot overwrite a newer wait', async () => {
@@ -271,45 +291,40 @@ test('must_edit receipt keeps the pending save distinct from a plain continue af
   assert.doesNotMatch(renderResult({ kind: 'await_user', summary: 'Waiting.' }), /read_design_file/)
 })
 
-test('a settled single-Bundle edit stops automatic sibling writes before run, for main and delegated execution', async () => {
-  for (const main of [false, true]) {
-    let tool, settle, inputs = 1
-    const runs = [], history = []
+test('routing scope cannot turn a completed dependency into authorization for the whole request', async () => {
+  for (const main of [false, true]) for (const scope of [undefined, 'one_bundle_only', 'multiple_bundles']) {
+    let tool, settle
+    const events = [], runs = [], observations = []
     const saved = { kind: 'completed', projectRoot: '/work', stateRevision: 'a'.repeat(40), summary: 'Saved',
       clarity: { status: 'pending', summary: 'Not assessed' } }
     apply({ on() {}, tools: { register(t) { tool = t } } }, {
-      currentInputCount: () => inputs,
-      async run({ name }) { runs.push(name); return main ? { kind: 'in_progress', summary: 'Started' } : saved },
+      async run({ name }) {
+        runs.push(name)
+        if (runs.length === 1) return { kind: 'failed', summary: 'Required input missing', diagnostics: [] }
+        return main ? { kind: 'in_progress', summary: 'Started' } : saved
+      },
       onMainSettlement(_agent, callback) { settle = callback },
+      observeForegroundExecution(_agent, _input, _invocation, multiple) {
+        return result => observations.push([multiple, result.kind])
+      },
     })
-    const agent = { session: { snapshotEvents: () => history } }
-    function invoke(name, args = {}, turn = 1) {
-      const rootCallId = 'call-' + history.length
-      history.push({ type: 'tool/call', data: { callId: rootCallId, name: 'run_design_skill', turn } })
-      return tool.execute({ name, ...args }, { agent, rootCallId, signal: new AbortController().signal })
+    const agent = { session: { snapshotEvents: () => events } }
+    events.push({ type: 'user/message', data: { source: { kind: 'user' },
+      content: [{ type: 'text', text: 'Complete the requested design with its necessary inputs.' }] } })
+    function invoke(name, user_request_scope) {
+      const rootCallId = 'call-' + events.length
+      events.push({ type: 'tool/call', data: { callId: rootCallId, name: 'run_design_skill', turn: 1 } })
+      return tool.execute({ name, ...(user_request_scope ? { user_request_scope } : {}) },
+        { agent, rootCallId, signal: new AbortController().signal })
     }
-    const message = kind => history.push({ type: 'user/message', data: { source: { kind } } })
-    message('user')
-    await invoke('rule', { user_request_scope: 'one_bundle_only' })
+    assert.equal((await invoke('target', 'one_bundle_only')).kind, 'failed')
+    await invoke('dependency', 'one_bundle_only')
     if (main) await settle(saved)
-    message('plugin')
-    for (const name of ['other', 'another']) {
-      const rejected = await invoke(name, { brief: 'Sync a related inconsistency', user_request_scope: 'multiple_bundles' })
-      assert.equal(rejected.kind, 'invalid')
-      const reply = tool.output.render({}, rejected)[0].text
-      assert.ok(reply.startsWith('Not started: "' + name + '"'))
-      assert.match(reply, /no files changed.*"rule"/)
-      assert.doesNotMatch(reply, /is saved|is persisted|completed/)
-    }
-    assert.deepEqual(runs, ['rule'])
-    await invoke('rule', { brief: 'repair' })
-    await invoke('other', {}, 2)
-    inputs++ // matched new question answer, no additional direct user message
-    await invoke('other')
-    inputs--
-    message('user')
-    await invoke('another')
-    assert.deepEqual(runs, ['rule', 'rule', 'other', 'other', 'another'])
+    assert.equal((await invoke('target', scope)).kind, main ? 'in_progress' : 'completed')
+    if (main) await settle(saved)
+    assert.deepEqual(runs, ['target', 'dependency', 'target'])
+    assert.deepEqual(observations, [[false, 'failed'], [false, 'completed'], [scope === 'multiple_bundles', 'completed']],
+      'scope affects review batching only; main and delegated settlements still report their outcomes')
   }
 })
 
@@ -334,51 +349,6 @@ test('explicit multi-owner requests, late steering and failed scoped calls leave
         { agent, rootCallId: name, signal: new AbortController().signal })
     }
     assert.deepEqual(runs, ['rule', 'flow'])
-  }
-})
-
-test('bare continuation keeps a settled edit bounded until a new instruction, answer or project', async () => {
-  for (const variant of ['request', 'attachment', 'answer', 'project']) {
-    let tool
-    const events = [], runs = []
-    const agent = { session: { snapshotEvents: () => events } }
-    apply({ on() {}, tools: { register(t) { tool = t } } }, {
-      async run({ name }) {
-        runs.push(name)
-        return { kind: 'completed', projectRoot: '/work', stateRevision: 'a'.repeat(40), summary: 'Saved',
-          clarity: { status: 'pending', summary: 'Not assessed' } }
-      },
-    })
-    const message = (text, ...extras) => events.push({ type: 'user/message',
-      data: { source: { kind: 'user' }, content: [{ type: 'text', text }, ...extras] } })
-    function invoke(name, turn, args = {}) {
-      const rootCallId = 'call-' + events.length
-      events.push({ type: 'tool/call', data: { name: 'run_design_skill', callId: rootCallId, turn } })
-      return tool.execute({ name, ...args }, { agent, rootCallId, signal: new AbortController().signal })
-    }
-    const answer = id => {
-      events.push({ type: 'tool/call', data: { name: 'ask_user_question', callId: id,
-        arguments: JSON.stringify({ questions: [{ id: 'change', question: 'Change flow?' }] }) } })
-      events.push({ type: 'tool/result', data: { message: { toolCallId: id, content: [{ type: 'text',
-        text: JSON.stringify({ answers: [{ id, selected: ['yes'] }] }) }] } } })
-    }
-    message('只改这条规则')
-    await invoke('rule', 1, { user_request_scope: 'one_bundle_only' })
-    message('继续')
-    assert.equal((await invoke('flow', 2)).kind, 'invalid')
-    await invoke('rule', 2)
-    answer('unmatched')
-    message('  Continue  ')
-    assert.equal((await invoke('flow', 3)).kind, 'invalid')
-    assert.deepEqual(runs, ['rule', 'rule'])
-    if (variant === 'request') message('继续修改流程')
-    if (variant === 'attachment') message('继续', { type: 'image' })
-    if (variant === 'answer') answer('change')
-    if (variant === 'project') events.push({ type: 'user/message', data: {
-      source: { kind: 'yugoo-design', form: 'project-entry', selection: 'changed' }, content: [] } })
-    message('继续')
-    await invoke('flow', 4)
-    assert.deepEqual(runs, ['rule', 'rule', 'flow'], variant)
   }
 })
 

@@ -94,6 +94,21 @@ export interface DesignAdvisoryV2 extends Omit<DesignAdvisoryV1, 'schemaVersion'
 /** Every durable advisory revision understood by the current reader. */
 export type DesignAdvisory = DesignAdvisoryV1 | DesignAdvisoryV2
 
+/** One completed analysis, containing independently actionable suggestions. */
+export interface DesignAdvisoryReview {
+  readonly id: DesignAdvisoryId
+  readonly profile: DesignAdvisoryProfileId
+  readonly resultRef: string
+  readonly inputs: readonly DesignAdvisoryInputPin[]
+  readonly advisories: readonly DesignAdvisory[]
+}
+
+/** Durable publication receipt; itemCount precedes duplicate filtering. */
+export interface DesignAdvisoryReviewPublication extends DesignAdvisoryReview {
+  readonly fingerprint: string
+  readonly itemCount: number
+}
+
 /** Human disposition of an actionable advisory. */
 export type DesignAdvisoryDecision = 'accepted' | 'rejected' | 'deferred'
 
@@ -265,18 +280,7 @@ export function parseDesignAdvisory(value: unknown): DesignAdvisory {
   if (advisory.blocksConversation !== false || advisory.authorizesDesignWrite !== false) {
     throw new Error('$: design advice must be non-blocking and must not authorize a Design write')
   }
-  if (!Array.isArray(advisory.inputs) || advisory.inputs.length === 0 || advisory.inputs.length > MAX_INPUTS) {
-    throw new Error(`$.inputs: expected 1 through ${MAX_INPUTS} pins`)
-  }
-  const inputs = advisory.inputs.map((candidate, index) => {
-    const pin = record(candidate, `$.inputs[${index}]`)
-    exact(pin, ['source', 'revision'], `$.inputs[${index}]`)
-    return Object.freeze({
-      source: portable(pin.source, `$.inputs[${index}].source`),
-      revision: text(pin.revision, `$.inputs[${index}].revision`, 512),
-    })
-  }).sort((left, right) => left.source < right.source ? -1 : left.source > right.source ? 1 : 0)
-  if (new Set(inputs.map((pin) => pin.source)).size !== inputs.length) throw new Error('$.inputs: duplicate sources are not allowed')
+  const inputs = parseInputPins(advisory.inputs)
   if (!Array.isArray(advisory.items) || advisory.items.length > MAX_ITEMS) {
     throw new Error(`$.items: expected at most ${MAX_ITEMS} items`)
   }
@@ -340,4 +344,71 @@ export function renderDesignAdvisoryReminder(advisory: DesignAdvisory): string {
   }
   lines.push('This is advice only. Do not treat it as authority to modify Design Files.', '</design-system-reminder>')
   return lines.join('\n')
+}
+
+function parseInputPins(value: unknown): readonly DesignAdvisoryInputPin[] {
+  if (!Array.isArray(value) || value.length === 0 || value.length > MAX_INPUTS) {
+    throw new Error(`$.inputs: expected 1 through ${MAX_INPUTS} pins`)
+  }
+  const inputs = value.map((candidate, index) => {
+    const pin = record(candidate, `$.inputs[${index}]`)
+    exact(pin, ['source', 'revision'], `$.inputs[${index}]`)
+    return Object.freeze({
+      source: portable(pin.source, `$.inputs[${index}].source`),
+      revision: text(pin.revision, `$.inputs[${index}].revision`, 512),
+    })
+  }).sort((left, right) => left.source < right.source ? -1 : left.source > right.source ? 1 : 0)
+  if (new Set(inputs.map((pin) => pin.source)).size !== inputs.length) throw new Error('$.inputs: duplicate sources are not allowed')
+  return Object.freeze(inputs)
+}
+
+/** Validate the complete result before any independently addressable child is published. */
+export function parseDesignAdvisoryReview(value: unknown): DesignAdvisoryReview {
+  const data = record(value, '$review')
+  exact(data, ['id', 'profile', 'resultRef', 'inputs', 'advisories'], '$review')
+  const id = DesignAdvisoryId(portable(data.id, '$review.id'))
+  const profile = DesignAdvisoryProfileId(text(data.profile, '$review.profile', 256))
+  const resultRef = portable(data.resultRef, '$review.resultRef')
+  const inputs = parseInputPins(data.inputs)
+  if (!Array.isArray(data.advisories) || data.advisories.length > MAX_ITEMS) {
+    throw new Error(`$review.advisories: expected at most ${MAX_ITEMS} independent advisories`)
+  }
+  const advisories = data.advisories.map(parseDesignAdvisory)
+  const ids = new Set<string>(), itemIds = new Set<string>()
+  for (const advisory of advisories) {
+    if (advisory.schemaVersion !== 2 || advisory.attention !== 'human-review' || advisory.items.length !== 1
+      || advisory.profile !== profile || advisory.resultRef !== resultRef
+      || JSON.stringify(advisory.inputs) !== JSON.stringify(inputs)) {
+      throw new Error('$review.advisories: expected one independent item with the same review inputs')
+    }
+    if (advisory.id === id || ids.has(advisory.id) || itemIds.has(advisory.items[0]!.id)) throw new Error('$review.advisories: duplicate advisory or item ids')
+    const own = /^io\.deepseek\.design\.advisory\.(grounding|reflection|alignment)\/v2$/.exec(profile)?.[1]
+    if (own) {
+      const itemId = advisory.items[0]!.id, action = advisory.actionSpec
+      const onlyOwn = (refs: readonly string[]) => refs.length === 1 && refs[0] === itemId
+      const bound = own === 'grounding'
+        ? action.kind === 'bundle-revisions' && action.targets.length > 0 && action.targets.every(target => onlyOwn(target.entityRefs))
+        : action.kind === 'review-choice' && action.profile === own && onlyOwn(action.entityRefs)
+      if (!bound) throw new Error('$review.advisories: each official action must bind only its own finding')
+    }
+    ids.add(advisory.id); itemIds.add(advisory.items[0]!.id)
+  }
+  return Object.freeze({ id, profile, resultRef, inputs, advisories: Object.freeze(advisories) })
+}
+
+/** A single atomic fact also represents an empty or fully suppressed result. */
+export function parseDesignAdvisoryReviewPublication(value: unknown): DesignAdvisoryReviewPublication {
+  const data = record(value, '$publication')
+  exact(data, ['id', 'profile', 'resultRef', 'inputs', 'advisories', 'fingerprint', 'itemCount'], '$publication')
+  const { fingerprint, itemCount, ...review } = data
+  // The on-disk batch stores common input pins/profile/result once. Expand
+  // before the ordinary strict child validation; explicit mismatches still fail.
+  const parsed = parseDesignAdvisoryReview({ ...review, advisories: Array.isArray(review.advisories)
+    ? review.advisories.map(child => ({ profile: review.profile, resultRef: review.resultRef, inputs: review.inputs,
+      ...record(child, '$publication.advisories[]') })) : review.advisories })
+  if (typeof fingerprint !== 'string' || !/^[a-f0-9]{64}$/.test(fingerprint)) throw new Error('$publication.fingerprint: expected a content digest')
+  if (!Number.isSafeInteger(itemCount) || (itemCount as number) < parsed.advisories.length || (itemCount as number) > MAX_ITEMS) {
+    throw new Error('$publication.itemCount: invalid original finding count')
+  }
+  return Object.freeze({ ...parsed, fingerprint, itemCount: itemCount as number })
 }

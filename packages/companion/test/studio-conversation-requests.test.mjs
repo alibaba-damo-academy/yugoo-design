@@ -20,20 +20,80 @@ test('correlation never prepares for an unknown request, another copy, or a chan
   assert.equal(prepares, 0)
   assert.equal((await service.read({ requestId: 'one', studio })).prepared, null)
 })
-test('one request cannot be overwritten with another candidate or mutated by a reader', async () => {
-  let digest = 'a'.repeat(64)
-  const service = createStudioConversationRequests({ binding, readInstance, prepareChanges: async () => receipt(digest) })
-  await service.register({ requestId: 'one', studio })
-  await service.prepare({ ...input, authoringRequestId: 'one' })
-  const read = await service.read({ requestId: 'one', studio })
-  read.prepared.request.changes[0].content = 'Overwritten'
-  digest = 'b'.repeat(64)
-  await assert.rejects(service.prepare({ ...input, changes: [{ path: 'SKILL.md', content: 'A different proposal' }], authoringRequestId: 'one' }), /different candidate/)
-  const retained = await service.read({ requestId: 'one', studio })
-  assert.equal(retained.prepared.candidate.digest, 'a'.repeat(64))
-  assert.equal(retained.prepared.request.changes[0].content, 'Proposed method')
-  await assert.rejects(service.register({ requestId: 'one', studio }), /already submitted/)
+test('sequential repairs replace valid or invalid proposals but never mutate an opened snapshot', async () => {
+  const service = nativeService(async request => {
+    const content = request.changes[0].content
+    if (content === 'failure') throw Error('preparation failed')
+    return { ...receipt(content.repeat(64)), valid: content !== 'a' }
+  })
+  const locator = { requestId: 'one', studio: nativeStudio }
+  const prepare = content => service.prepare({ ...input, authoringRequestId: 'one', changes: [{ path: 'SKILL.md', content }] })
+  await service.register(locator)
+  assert.equal((await prepare('a')).valid, false)
+  const opened = await service.read(locator)
+  assert.equal((await prepare('b')).valid, true)
+  assert.equal(opened.prepared.candidate.digest, 'a'.repeat(64))
+  opened.prepared.request.changes[0].content = 'Overwritten'
+  await assert.rejects(prepare('failure'), /preparation failed/)
+  assert.equal((await service.read(locator)).prepared.request.changes[0].content, 'b')
+  await prepare('c')
+  assert.equal((await service.read(locator)).prepared.candidate.digest, 'c'.repeat(64))
+  await assert.rejects(service.register(locator), /already submitted/)
 })
+
+test('a pending replacement excludes competing proposals and updates the native content key on success', async () => {
+  let release
+  const service = nativeService(async request => {
+    if (request.changes[0].content === 'replacement') {
+      await new Promise(resolve => { release = resolve })
+      return receipt('b'.repeat(64))
+    }
+    return receipt('a'.repeat(64))
+  })
+  const original = await service.prepareForConversation(input)
+  const authoringRequestId = original.authoring.requestId
+  const changed = { ...input, changes: [{ path: 'SKILL.md', content: 'replacement' }] }
+  const pending = service.prepare({ ...changed, authoringRequestId })
+  await new Promise(resolve => setImmediate(resolve))
+  await assert.rejects(service.prepare({ ...input, authoringRequestId }), /different candidate/)
+  assert.equal((await service.read(original.authoring)).prepared.candidate.digest, original.digest)
+  release()
+  await pending
+  assert.equal((await service.prepareForConversation(changed)).authoring.requestId, authoringRequestId)
+  assert.equal((await service.prepareForConversation(input)).digest, original.digest)
+})
+
+test('only confirmed obsolete copies release capacity, even when another copy is selected', async () => {
+  let state = 'current'
+  const service = createStudioConversationRequests({ binding, readInstance: async ({ id }) => {
+    if (id === 'other' && state === 'unreadable') throw Error('temporary')
+    return { id, revision: id === 'other' && state === 'newer' ? 1 : 0, kind: 'bundle' }
+  } })
+  await service.register({ requestId: 'old', studio: { ...studio, id: 'other' } })
+  for (let i = 0; i < 15; i++) await service.register({ requestId: 'kept-' + i, studio })
+  state = 'unreadable'
+  await assert.rejects(service.register({ requestId: 'latest', studio }), /limit reached/)
+  state = 'newer'
+  await service.register({ requestId: 'latest', studio })
+  assert.equal((await service.read({ requestId: 'kept-0', studio })).prepared, null)
+  await assert.rejects(service.register({ requestId: 'over', studio }), /limit reached/)
+})
+
+test('failed native preparations leave no unreachable slots and advancing a revision frees the old set', async () => {
+  let revision = 0
+  const service = createStudioConversationRequests({ binding, readInstance: async () => ({ id: studio.id, revision, kind: 'bundle' }),
+    prepareChanges: async request => {
+      if (request.changes[0].content === 'error') throw Error('failed')
+      return { ...receipt('a'.repeat(64)), baseRevision: revision, revision: revision + 1 }
+    } })
+  await assert.rejects(service.prepareForConversation({ ...input, changes: [{ path: 'SKILL.md', content: 'error' }] }), /failed/)
+  for (let i = 0; i < 16; i++) await service.prepareForConversation({ ...input, changes: [{ path: 'SKILL.md', content: String(i) }] })
+  revision++
+  const latest = await service.prepareForConversation({ ...input, expectedRevision: revision })
+  assert.equal(latest.baseRevision, revision)
+  assert.equal((await service.list({ studio: latest.authoring.studio })).candidates.length, 1)
+})
+
 test('capacity rejects rather than evicting an uncertain request; close rejects late candidate completion', async () => {
   let release
   const service = createStudioConversationRequests({ binding, readInstance, prepareChanges: () => new Promise(resolve => { release = resolve }) })

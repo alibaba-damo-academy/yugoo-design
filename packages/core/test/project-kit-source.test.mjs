@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { writeFileSync } from 'node:fs'
-import { mkdtemp, mkdir, readFile, writeFile, rm, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, readdir, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadDesignKit, loadDesignBundle } from '../src/kit-loader.ts'
@@ -10,6 +10,10 @@ import { ensureProjectKit, loadProjectKit, projectKitStatus } from '../src/proje
 import { composeProjectKit, projectKitContentHash } from '../src/project-content.ts'
 import { apply as applyKitLoader } from '../src/kit-loader-plugin.ts'
 import { writeContentCatalog, writeContentBundle } from './fixtures/content-catalog.mjs'
+
+import { DesignProjectRegistry } from '../src/design-project-registry.ts'
+import { GitVersioning } from '../src/git.ts'
+import { nodeDesignProjectSpawn } from '../src/design-project.ts'
 
 async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'project-current-kit-'))
@@ -230,4 +234,142 @@ test('legacy format-1 project sources remain readable and are reported unverifie
   assert.equal(status.origin, undefined)
   assert.equal(status.recorded, undefined)
   assert.equal(status.actual.definitionHash, projectKitContentHash(loaded.kit))
+})
+
+async function switchFixture(t) {
+  const f = await fixture(t)
+  const backend = process.env.YUGOO_GIT_BACKEND
+  process.env.YUGOO_GIT_BACKEND = 'cli'
+  t.after(() => { if (backend) process.env.YUGOO_GIT_BACKEND = backend; else delete process.env.YUGOO_GIT_BACKEND })
+  const options = { projectsRoot: join(f.root, 'projects'), stateRoot: join(f.root, 'state') }
+  const registry = new DesignProjectRegistry(options)
+  const { projectId, root } = await registry.create('Switch', { provider: 'ladybug-wasm' })
+  const other = await writeContentCatalog(join(f.root, 'second'), { name: 'second_kit', version: '2.0',
+    bundles: [{ name: 'alpha', files: { 'reference/a.bin': Buffer.from([0,255,128]) } }, { name: 'beta' }] })
+  const second = await loadDesignKit(contentNodeFs, other.root, f.options)
+  const select = async (source, validate = () => {}) => registry.setKitPin(projectId,
+    { name: source.name, version: source.version }, undefined, { previous: (await registry.open(projectId)).kit, source, validate })
+  return { root, secondRoot: other.root, first: f.kit, second, select, reopen: () => new DesignProjectRegistry(options).open(projectId), git: new GitVersioning(nodeDesignProjectSpawn, root) }
+}
+
+test('switching Kits publishes the real closure and pin, retaining design facts, edits and binary resources', async t => {
+  const { root, first, second, select, reopen, git } = await switchFixture(t)
+  await select(first)
+  const method = join(root, 'design_kit/bundles/alpha/SKILL.md')
+  const edited = (await readFile(method, 'utf8')) + '\nProject-only instruction.\n'
+  await writeFile(method, edited)
+  await writeFile(join(root, 'design_kit/local-note.md'), 'Keep my note')
+  await writeFile(join(root, 'design_files/my-note.txt'), 'Do not publish this')
+  await select(second)
+  const project = await reopen()
+  assert.deepEqual(project.kit, { name: 'second_kit', version: '2.0' })
+  const { kit } = await loadProjectKit(project.root)
+  assert.equal(kit.name, project.kit.name)
+  assert.deepEqual(kit.skills.map(skill => skill.name), ['alpha','beta'])
+  assert.equal(await readFile(method, 'utf8'), edited)
+  assert.deepEqual(await readFile(join(kit.skills[0].resourceRoot, 'reference/a.bin')), Buffer.from([0,255,128]))
+  const head = await git.head()
+  const paths = await git.listPathsAt(head)
+  assert.ok(paths.includes('design_kit/bundles/beta/SKILL.md'))
+  assert.ok(!paths.includes('design_files/my-note.txt'))
+  assert.equal(await readFile(join(root, 'design_files/my-note.txt'), 'utf8'), 'Do not publish this')
+  const { execFileSync } = await import('node:child_process')
+  assert.equal(execFileSync('git', ['show', 'HEAD^:design_kit/local-note.md'], { cwd: root, encoding: 'utf8' }), 'Keep my note')
+  await select(second)
+  assert.equal(await git.head(), head)
+  await select(first)
+  assert.equal((await reopen()).kit.name, first.name)
+  assert.equal((await loadProjectKit(root)).kit.name, first.name)
+  assert.equal(await readFile(method, 'utf8'), edited)
+  assert.ok(!(await git.listPathsAt(await git.head())).includes('design_kit/bundles/beta/SKILL.md'))
+})
+
+test('interrupted initial copy cannot bind B while serving A, and failed publication restores the prior pair', async t => {
+  const { root, first, second, select, reopen } = await switchFixture(t)
+  await ensureProjectKit(root, { loadSource: async () => first })
+  await assert.rejects(select(second, () => { throw Error('unsupported') }), /unsupported/)
+  assert.equal((await reopen()).kit, undefined)
+  assert.equal((await loadProjectKit(root)).kit.name, first.name)
+  await select(second)
+  assert.equal((await reopen()).kit.name, second.name)
+  assert.equal((await loadProjectKit(root)).kit.name, second.name)
+  const before = await readFile(join(root, 'project.json'))
+  const original = GitVersioning.prototype.commitExactReceipt
+  const mock = t.mock.method(GitVersioning.prototype, 'commitExactReceipt', function(message, ...args) {
+    if (message.startsWith('Select Design Kit')) throw Error('CAS failed')
+    return original.call(this, message, ...args)
+  })
+  await assert.rejects(select(first), /CAS failed/)
+  mock.mock.restore()
+  assert.deepEqual(await readFile(join(root, 'project.json')), before)
+  assert.equal((await loadProjectKit(root)).kit.name, second.name)
+})
+
+test('divergent shared Bundle edits report the affected path without replacing either definition', async t => {
+  const { root, first, second, secondRoot, select, reopen, git } = await switchFixture(t)
+  await select(first)
+  const head = await git.head()
+  const note = join(root, 'design_kit/bundles/alpha/project-only.md')
+  await writeFile(note, 'keep')
+  await writeFile(join(second.skills[0].resourceRoot, 'other.md'), 'upstream change')
+  const changed = await loadDesignKit(contentNodeFs, secondRoot, { sourceId: 'trusted:project-source-fixture' })
+  await assert.rejects(select(changed), /design_kit\/bundles\/alpha/)
+  assert.equal(await readFile(note, 'utf8'), 'keep')
+  assert.equal(await git.head(), head)
+  assert.equal((await reopen()).kit.name, first.name)
+})
+
+test('a failed switch restores the old pair and keeps a concurrent edit of the rejected Kit', async t => {
+  const { root, first, second, select, reopen } = await switchFixture(t)
+  await select(first)
+  const original = GitVersioning.prototype.commitExactReceipt
+  t.mock.method(GitVersioning.prototype, 'commitExactReceipt', async function(message, ...args) {
+    if (message.startsWith('Select Design Kit')) {
+      await writeFile(join(root, 'design_kit/new-edit.txt'), 'unpublished work')
+      throw Error('CAS failed')
+    }
+    return original.call(this, message, ...args)
+  })
+  await assert.rejects(select(second), /concurrent edit preserved at/)
+  const retained = (await readdir(root)).find(name => name.startsWith('.project-'))
+  assert.equal(await readFile(join(root, retained, 'design_kit/new-edit.txt'), 'utf8'), 'unpublished work')
+  assert.equal((await reopen()).kit.name, first.name)
+  assert.equal((await loadProjectKit(root)).kit.name, first.name)
+})
+
+for (const sameVersion of [false, true]) test(`unpinned namesake with ${sameVersion ? 'same' : 'older'} version cannot replace selected content`, async t => {
+  const { root, first, select, reopen } = await switchFixture(t)
+  await ensureProjectKit(root, { loadSource: async () => first })
+  const version = sameVersion ? first.version : '3.0'
+  const selected = await writeContentCatalog(join(root, '..', 'third'), {
+    name: first.name, version, bundles: [{ name: 'gamma' }],
+  })
+  await select(await loadDesignKit(contentNodeFs, selected.root, { sourceId: 'trusted:project-source-fixture' }))
+  assert.equal((await reopen()).kit.version, version)
+  const { kit } = await loadProjectKit(root)
+  assert.equal(kit.version, version)
+  assert.deepEqual(kit.skills.map(skill => skill.name), ['gamma'])
+})
+
+test('reselecting a bound Kit keeps its local method even when the library changed', async t => {
+  const { root, first, select } = await switchFixture(t)
+  await select(first)
+  const path = join((await loadProjectKit(root)).kit.skills[0].resourceRoot, 'SKILL.md')
+  const edited = await readFile(path, 'utf8') + '\nLocal method.\n'
+  await writeFile(path, edited)
+  const changed = await writeContentCatalog(join(root, '..', 'third'), {
+    name: first.name, version: first.version, bundles: [{ name: 'gamma' }],
+  })
+  await select(await loadDesignKit(contentNodeFs, changed.root, { sourceId: 'trusted:project-source-fixture' }))
+  assert.equal(await readFile(path, 'utf8'), edited)
+  assert.deepEqual((await loadProjectKit(root)).kit.skills.map(skill => skill.name), ['alpha'])
+})
+
+test('a missing old layout cannot block a switch with identical shared Bundle bytes', async t => {
+  const { root, first, second, select, reopen } = await switchFixture(t)
+  await select(first)
+  await rm(join(root, 'design_kit/source.json'))
+  await select(second)
+  assert.equal((await reopen()).kit.name, second.name)
+  assert.equal((await loadProjectKit(root)).kit.name, second.name)
 })

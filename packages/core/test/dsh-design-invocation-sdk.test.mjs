@@ -7,11 +7,12 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadDshTestRuntime, sessionPlugin, installNativeTools } from './dsh-asar-test-loader.mjs'
 
-assert.ok(process.env.DSH_TEST_WEB_ANCHOR, 'supply an exact installed SDK graph')
-const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR })
+assert.ok(process.env.DSH_TEST_WEB_ANCHOR || process.env.DSH_TEST_ASAR, 'supply an exact installed SDK graph')
+const runtime = loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR })
 const { Context } = await import('@deepseek-ai/cordis')
 const { apply } = await import('../src/dsh-run-design-skill-tool.ts')
 const { installDesignResumeRouting } = await import('../src/dsh-design-resume.ts')
+const { resumeDesignExecution } = await import('../src/design-execution-runtime.ts')
 const [llm, sessions, prompt, tools, agents, loop, projections] = await Promise.all(
   ['dsh-llm', 'dsh-session', 'dsh-system-prompt', 'dsh-tools', 'dsh-agent', 'dsh-agent-loop', 'dsh-session-projection']
     .map(name => import('@deepseek-ai/' + name)))
@@ -95,6 +96,56 @@ test('an invocation without visible assistant text starts once and retains must_
   assert.equal(f.results[0].value.gate.kind, 'must_edit')
   assert.equal(f.results[0].concludesTurn, true)
   assert.equal(f.events().filter(e => e.type === 'turn/end').length, 1)
+})
+
+for (const kind of ['must_edit', 'user_continue']) test(`native existing ${kind} permits same-turn authorized revision`, { timeout: 15000 }, async t => {
+  const f = await fixture(t, {
+    step: n => n === 0 ? response([{ name: 'example' }]) : n === 1
+      ? response([{ name: 'example', revise_pending: true }]) : stop(),
+    run: request => request.revisePending
+      ? handoff(request, kind)
+      : { ...handoff({ ...request, invocationId: 'previous-run' }, kind), existingWait: true },
+  })
+  await f.turn('Revise the invitation rule and preserve the other answers.')
+  assert.equal(f.runs.length, 2)
+  assert.equal(f.runs[1].revisePending, true)
+  assert.equal(f.results[0].value.existingWait, true)
+  assert.notEqual(f.results[0].concludesTurn, true)
+  assert.ok(f.results.every(result => !result.isError), 'the native output schema accepts the outcome metadata')
+  assert.equal(f.results[1].value.existingWait, undefined)
+  assert.equal(f.results[1].concludesTurn === true, kind === 'must_edit')
+})
+
+test('a real resume publishing another wait under the old id retains same-turn protection', { timeout: 15000 }, async t => {
+  const old = handoff({ name: 'example', invocationId: 'previous-run' }, 'user_continue')
+  const skill = { name: 'example', version: '1.0', execution: { mode: 'subagent', handoff: 'user_continue', resumeAction: old.gate.action } }
+  const kit = { name: 'fixture', version: '1.0', skills: [skill] }
+  let resumed = 0
+  const f = await fixture(t, {
+    step: n => n === 0 ? response([{ name: 'example' }]) : n < 3
+      ? response([{ name: 'example', action: { routeId: 'execute_plan' } }]) : stop(),
+    async run(request) {
+      if (!request.action) return { ...old, existingWait: true }
+      const result = await resumeDesignExecution({ kind: 'resume_execution', invocationId: old.gate.invocationId,
+        gate: old.gate, routeId: request.action.routeId }, { ...old.gate.pin, kit }, request.signal, {
+        async run(input) {
+          resumed++
+          assert.equal(input.mode, 'resume')
+          return { kind: 'committed', stateRevision: 'b'.repeat(40), stateStatus: 'pending' }
+        },
+      })
+      assert.equal(result.kind, 'await_user')
+      return { kind: result.kind, summary: 'A new plan now waits.', gate: result.gate }
+    },
+  })
+  await f.turn('Execute plan')
+  assert.equal(resumed, 1)
+  assert.equal(f.runs.length, 2)
+  assert.equal(f.results[1].value.gate.invocationId, 'previous-run')
+  assert.equal(f.results[1].value.gate.pin.stateRevision, 'b'.repeat(40))
+  assert.equal(f.results[1].value.existingWait, undefined)
+  assert.equal(f.results[2].isError, true)
+  assert.match(f.results[2].error.message, /cannot run again in this user turn/)
 })
 
 test('normal in_progress work has no communication correction quota or forced end', { timeout: 15000 }, async t => {

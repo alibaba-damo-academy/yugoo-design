@@ -130,3 +130,19 @@ test('present invalid Kit display copy fails actual loading rather than guessing
     await assert.rejects(load(source), /display_description.*description/)
   }
 })
+
+test('optional declared Kit titles preserve identity and methods without inventing aliases', async () => {
+  const withoutTitle = original.replace(/^title:\n(?:[ \t]+.*\n)+/m, '')
+  const legacy = await load(withoutTitle)
+  assert.equal(legacy.titles, undefined)
+  const declared = await load(withoutTitle.replace(/^name: web_app$/m,
+    'name: custom_support\ntitle: {zh: 客服套件, en: Support Kit}'))
+  assert.equal(declared.name, 'custom_support')
+  assert.deepEqual(declared.titles, ['客服套件', 'Support Kit'])
+  assert.ok(Object.isFrozen(declared.titles))
+  assert.equal(declared.mindset, legacy.mindset)
+  assert.equal(declared.description, legacy.description)
+  for (const value of ['plain text', '{zh: 标题}', '{zh: 标题, en: 12}', '{zh: " ", en: Title}']) {
+    await assert.rejects(load(withoutTitle.replace(/^name: web_app$/m, `name: web_app\ntitle: ${value}`)), /title/)
+  }
+})

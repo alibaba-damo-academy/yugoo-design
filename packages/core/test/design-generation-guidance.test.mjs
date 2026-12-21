@@ -46,7 +46,10 @@ test('real executor prompt preserves evidence guidance in both execution placeme
   for (const mode of ['main', 'subagent']) {
     const prompt = producerSystemPrompt({ ...skill, execution: { ...skill.execution, mode } },
       { allowed: ['design_query_knowledge'], unavailableOptional: [] }, '/app', false, kit.resources, '/project/design_files')
-    assert.ok(prompt.includes(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE))
+    assert.equal(prompt.split(DESIGN_EXECUTOR_EVIDENCE_GUIDANCE).length, 2, 'one shared evidence contract per executor prompt')
+    assert.match(prompt, /When shortening context or deriving behavior, preserve the meaning and scope of key source terms, conditions, exceptions, exclusions and source locators/)
+    assert.match(prompt, /interpretation would change behavior and lacks confirmation, leave it open or label a safe, reversible assumption/)
+    assert.match(prompt, /Check affected behavior against the governing decisions and exclusions and for consistency across outputs/)
     assert.match(prompt, /combined input received by a Bundle executor or Worker.*Host forwards automatically.*only what is missing/)
     assert.match(prompt, /Never assume a child sees other conversation history/)
     assert.match(prompt, /predecessor results and remaining work.*evidence with file\/record locators.*validation\/repair contract/)

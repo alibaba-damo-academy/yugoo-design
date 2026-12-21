@@ -34,6 +34,16 @@
 
 作者 Skill 的分工为 [Kit Creator](../../.agents/skills/design-kit-creator/SKILL.md) → [Bundle Creator](../../.agents/skills/design-bundle-creator/SKILL.md) → [Skill Creator](../../.agents/skills/design-skill-creator/SKILL.md)。这是创作方法的组合，不要求创建额外 Agent；同一执行者可以顺序完成。仅修改文案、仅加载成功或样例预览都不能替代新能力的真实使用验收。
 
+### 改造已有技能
+
+社区里常用的需求澄清技能 [grill-me](https://github.com/mattpocock/skills/blob/main/skills/productivity/grill-me/SKILL.md)，以及界面设计技能 [UI UX Pro Max](https://github.com/nextlevelbuilder/ui-ux-pro-max-skill)、[frontend-design](https://github.com/anthropics/skills/blob/main/skills/frontend-design/SKILL.md)，都可以适配成设计技能包。
+
+- [design-skill-creator](../../.agents/skills/design-skill-creator/SKILL.md) 帮你把专业方法写进 `SKILL.md`，明确输入、输出和修订方式。
+- 生成技能包时，可以附上预览样例。你可以用 `panel.yaml` 定义面板，也可以在支持的客户端中让 AI 用 A2UI 组合共享组件。
+- 想了解功能脑图、流程图和页面地图背后的方法与工具，可以看 Web App Kit 的 [mindset.md](../../packages/skills-web-app/kits/web_app/mindset.md) 和 [kit.yaml](../../packages/skills-web-app/kits/web_app/kit.yaml)。
+
+[从源码定制套件](custom-kit-tutorial.md) · [技能包规范](../bundle-contract.md) · [面板创作指南](../../.agents/skills/design-bundle-creator/references/panel-authoring.md)
+
 ## Kit 与 Bundle 一起设计
 
 Mindset 的创作方法作为可共享的 [Kit Creator](../../.agents/skills/design-kit-creator/SKILL.md) 提供，具体见 [Mindset 写作规范](../../.agents/skills/design-kit-creator/references/mindset-authoring.md)。自动挂载目录已提供普通技能入口；正文补充专家的身份、个性与思考方式、重要的跨 Bundle 依赖、特殊约定与专业判断，并控制常驻上下文的篇幅。创作者决定专家的协作风格，不必照抄官方 Kit 的顾问式章节或为所有能力重复写一遍说明。
@@ -46,11 +56,19 @@ Bundle 提供具体方法与表达工具，领域主提示词（Mindset）组织
 
 ## 结合 Studio 维护内容
 
+在 Studio 里新建或选择一个套件，打开「挂载管理」，加入需要的技能包并保存。新建项目时就可以选用这个套件。
+
+你可以编辑领域主提示词、添加或移除技能包，也可以查看哪些套件正在使用某个技能包。如果只想改其中一个套件，先复制技能包，再让这个套件引用副本。
+
+Studio 支持导入技能、技能包和套件。你可以查看源码、补齐缺少的文件、预览面板，再把套件和挂载的技能包一起导出，分享给团队。
+
 设计工作室（Studio）帮助作者检查专业方法最终被表达成了什么。可以先查看现有 Bundle 的方法和样例，操作相关视图，记录具体对象、预期行为和实际问题，再进行修改。
 
 在当前 Studio 中选择“编辑”，即打开同一身份的当前文件；“复制”用于创建独立方案。文件尚未完整时可以先保存，再根据加载或预览的诊断补全。支持宿主对话创作的版本可将当前对象和修改请求交给原宿主 Agent，在同一源码与预览中检查建议并明确保存。未接入该能力时，可由开发 Agent 在独立作者源维护完整 Bundle 的方法、数据结构、验证与组件，再回到 Studio 检查。原生“试运行”检验已保存方法的实际生成，不代替项目中的保存重开与续作。
 
-每轮修改先核对 Studio 正在读取的内容身份和来源，保存后重新查看方法、资源和样例。已有组件支持的 Panel 声明修改属于内容维护；新增共享组件需要对应运行时构建与发行。库中的保存影响之后创建的项目。更新已有项目时，请 Agent 对比库与项目的 `design_kit`，保留定制后通过普通文件编辑、校验和 Git 记录修改。预览、源码保存、项目文件更新及 npm 发布分别验证；无需额外本地发布或采用步骤。操作见[Studio 使用指南](usage.md#6-studio查看定制和检验套件)，交付见[分享与项目维护](kit-sharing.md)。
+每轮修改先核对 Studio 正在读取的内容身份和来源，保存后重新查看方法、资源和样例。已有组件支持的 Panel 声明修改属于内容维护；新增共享组件需要对应运行时构建与发行。库中的保存影响之后创建的项目。更新已有项目时，请 Agent 对比库与项目的 `design_kit`，保留定制后通过普通文件编辑、校验和 Git 记录修改。预览、源码保存、项目文件更新及 npm 发布分别验证；无需额外本地发布或采用步骤。
+
+[Studio 使用指南](usage.md#6-studio查看定制和检验套件) · [导入、导出与分享](kit-sharing.md) · [Studio 版本支持](preview-status.md#studio-source-capabilities-and-installed-acceptance)
 
 ## 选择扩展类型
 
@@ -78,6 +96,8 @@ Kit 与 Bundle 目录身份使用小写字母开头的字母、数字或下划�
 > 不改 Core、不改原 Kit、不改已有项目的文件，也不改字段、稳定 ID 或产物路径。
 > 用目标安装版本的公开 Kit loader 加载副本，读取方法引用的资源并校验非空
 > 合成样例及错误输入。报告实际结果，然后给出该宿主已有的显式选择入口。
+
+Kit 可在 `mindset.md` 中声明可选的 `title: {zh: 客服套件, en: Support Kit}`，供用户按准确名称选择；稳定身份仍是 `name`。DSH 也接受 Studio 当前本地标题；标题有歧义时使用目录身份。独立副本应同时采用自己的身份和标题。标题不替换方法，也不会改写 Studio 的本地命名。
 
 Kit 的身份来自 `mindset.md` frontmatter；仅改目录名或 npm package name
 不会创建新 Kit 身份。要独立发布 npm 包时另定自己的包名和版本，不覆盖原包。
@@ -195,7 +215,7 @@ properties:
 
 - `metadata` 将该字段或子树排除于图节点、节点上下文及下游语义索引之外，原值仍保留。业务中的 `version` 等名称不会自动被当作技术元数据。
 - `reference` 声明字符串叶子的明确引用；数组引用在 `items` 上声明。可选 `target` 是当前文件的 `#/集合路径`，或其他规范文件的 `bundle/bundle.json#/集合路径`。它限定匹配范围，不授予文件访问或跨 Bundle 写入权限；缺失或歧义引用保留原文证据并产生诊断。
-- `content` 配合 `granularity: container | unit | property`，分别表达内容容器、独立内容单元或所属内容的属性；可选 `label` 提供可读标题，不改变身份或源事实。例如[功能详情 schema](../../packages/skills-web-app/bundles/function_modules/schema.yaml)将详情分为核心行为、输入、结果和边界，[风格 schema](../../packages/skills-web-app/bundles/design_style/schema.yaml)区分风格容器与具体规范。
+- `content` 配合 `granularity: container | unit | property`，分别表达内容容器、独立内容单元或所属内容的属性。可选的 `label` 提供可读标题，不改变身份或源事实。[功能详情 schema](../../packages/skills-web-app/bundles/function_modules/schema.yaml) 将详情分为核心行为、输入、结果和边界。[页面设计（Page Design）schema](../../packages/skills-web-app/bundles/page_design/schema.yaml) 将视觉配置 `config` 作为容器，将布局 `config.layout` 和配色 `config.colors` 作为可分别讨论的单元，将主题 `config.theme` 作为容器的属性。
 
 这些是可选的内容投影声明，不是职责分类 `designRoles`。创建或修订后，使用目标版本已有的 schema 与 Bundle 校验入口，再核对节点、引用和来源是否表达了原设计；不要为了图形好看改变业务数据。独立来源与汇总产物的区别见[知识来源规则](../design-knowledge-source-policy.md)，读图方式见[使用指南](usage.md#查看-kag-与索引状态)。
 
@@ -341,3 +361,47 @@ completion 规则。分别运行中英文样例，并提供能触发实际约束
 
 - [`packages/skills-web-app`](../../packages/skills-web-app/)
 - [`packages/provider-web-app`](../../packages/provider-web-app/)
+
+## 示例：桌游胜负规则技能包
+
+这个桌游**技能（Skill）** 能帮 AI 找出规则没说清楚的地方，比如最高分并列时谁赢。**技能包（Bundle）** 提供了一个面板，你可以直接修改计分规则，决定平局怎么处理。
+
+![设计工作室中的桌游胜负规则面板。左侧是面板定义，右侧可编辑获胜条件、结算方式和平局处理](../images/readme-board-game.zh.jpg)
+
+### 在设计工作室里试用
+
+1. 选用[桌游胜负规则技能包](../../examples/board-game/board_game_victory.json)。
+2. 在 DSH 设置中打开**设计工作室（Studio）**，选择「技能包 → 导入」，选中示例的 JSON 文件。
+3. 选择「编辑 → 面板预览」，修改结算方式或添加一条规则。
+
+示例规则是“最后一轮结束时得分最高者获胜”。并列时共同获胜还是加赛一轮，可以先把「平局处理」留空，想好后再填。预览使用中文样例数据，试填不会改动项目。
+
+### 用编程助手生成这个技能包
+
+用编程助手打开语构仓库根目录。上面的示例就是用这段提示词生成的。
+
+```text
+请用 design-bundle-creator 创建一个桌游胜负规则技能包。
+我想在面板里逐条编辑获胜条件、结算方式和平局处理办法。
+用“最后一轮结束时得分最高者获胜”做预览样例，平局规则留给我决定。
+请校验技能包，并告诉我怎样预览和试用。
+```
+
+从这个[技能包的九个文件](../../examples/board-game/bundles/board_game_victory/)里，可以看到设计方法、数据结构、校验规则和面板如何配合。
+
+```text
+board_game_victory/
+├── SKILL.md                   指导 AI 推演胜负，检查并列等情况
+├── skill.yaml                 声明名称、版本、执行和展示方式
+├── schema.yaml                定义获胜条件、结算方式和平局处理
+├── validation.yaml            检查规则编号、顺序和必填项
+├── panel.yaml                 定义规则列表和编辑表单
+├── locales/
+│   ├── zh-CN.json             中文界面文案
+│   └── en-US.json             英文界面文案
+└── reference/
+    ├── artifact-contract.md   约定如何读写规则、保留手动修改
+    └── preview.json           提供“最后一轮结束时得分最高者获胜”的样例
+```
+
+`SKILL.md` 要求 AI 把平局的决定权留给你。`schema.yaml` 定义的 `tie_break` 字段，在面板里显示为「平局处理」。校验规则要求填好获胜条件和结算方式，允许平局处理留空。

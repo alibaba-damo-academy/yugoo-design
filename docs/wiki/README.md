@@ -4,7 +4,7 @@
 
 本 Wiki 是完整项目手册：从在已有智能体宿主（Agent Host）中开始设计，到项目与 Git 历史、能力原理、Kit 和 Studio、内容创作及源码开发。你可以先走最短使用路径，需要细节时再查对应章节；安装和运行范围以所选版本与宿主指南为准。
 
-[项目首页](../../README.md) · [English README](../../README.en.md) · [文档总览](../README.md) · [开始使用](getting-started.md) · [全部命令](commands.md) · [反馈](support.md)
+[项目首页](../../README.zh-CN.md) · [English README](../../README.md) · [文档总览](../README.md) · [开始使用](getting-started.md) · [全部命令](commands.md) · [反馈](support.md)
 
 ## 从哪里读起
 
@@ -86,4 +86,4 @@
 
 教程中的界面和操作可能随宿主、插件及套件版本变化。当前内容编辑、完整项目定义与分享步骤见[Kit 分享指南](kit-sharing.md)。开始前查[宿主兼容](hosts.md)；示例保留拍摄或使用时的版本与范围，发行和验证记录集中见[预览状态](preview-status.md)。源码更新不会自动改变已安装的产品。
 
-希望改进文档、翻译或例子，可阅读[贡献指南](../../CONTRIBUTING.md)与[命名规范](terminology.md)。[英文 README](../../README.en.md)提供对应的项目介绍；问题和建议见[反馈入口](support.md)，文档维护与公开同步规则见[公共文档同步](../public-document-sync.md)。
+希望改进文档、翻译或例子，可阅读[贡献指南](../../CONTRIBUTING.md)与[命名规范](terminology.md)。[英文 README](../../README.md)提供对应的项目介绍；问题和建议见[反馈入口](support.md)，文档维护与公开同步规则见[公共文档同步](../public-document-sync.md)。

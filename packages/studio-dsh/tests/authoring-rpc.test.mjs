@@ -148,9 +148,19 @@ test('actual copy, full candidate/preview, explicit save and fresh reopen surviv
   const copied = await f.client.instances.copy({ kind: 'bundle', bundle: pin })
   assert.equal(copied.recordVersion, 2); assert.ok(copied.baseSnapshot)
   assert.deepEqual(await f.client.instances.read({ id: copied.id }), await service.read({ id: copied.id }))
-  const request = { id: copied.id, expectedRevision: 0, changes: additions() }
+  assert.notEqual(copied.bundle.name, pin.name)
+  const artifact = pin.name + '/example.html'
+  const resource = 'reference/preview-artifacts/example.html'
+  const changes = [...additions(),
+    { path: 'reference/preview-artifacts.json', content: JSON.stringify({ version: 1, files: { [artifact]: resource } }) },
+    { path: resource, content: '<p>Copied sample</p>' },
+  ]
+  const request = { id: copied.id, expectedRevision: 0, changes }
   const prepared = await f.client.instances.prepareChanges(request)
   assert.equal(prepared.valid, true); assert.equal(prepared.preview.revision, 1)
+  assert.deepEqual(prepared.preview.bundle, copied.bundle)
+  assert.equal(prepared.preview.runtimeName, pin.name)
+  assert.equal(prepared.preview.artifacts[prepared.preview.runtimeName + '/example.html'], '<p>Copied sample</p>')
   assert.equal((await service.read(copied.id)).revision, 0, 'transporting the candidate does not save')
   const saved = await f.client.instances.saveChanges({ ...request, mode: 'validated', digest: prepared.digest })
   assert.equal(saved.changeReceipt.digest, prepared.digest); assert.equal(saved.revision, 1)
@@ -158,6 +168,10 @@ test('actual copy, full candidate/preview, explicit save and fresh reopen surviv
   assert.deepEqual(await reopened.read(copied.id), savedWithoutReceipt(saved))
   const preview = await f.client.instances.preview({ id: saved.id, expectedRevision: 1, bundle: saved.bundle, locale: 'en-US' })
   assert.equal(preview.preview.revision, 1)
+  assert.deepEqual(preview.preview, prepared.preview)
+  const fresh = await reopened.preview({ id: saved.id, expectedRevision: 1 })
+  assert.equal(fresh.preview.runtimeName, pin.name)
+  assert.equal(fresh.preview.artifacts[artifact], '<p>Copied sample</p>')
   assert.equal(preview.panelSource, (await reopened.readFile({ id: saved.id, path: 'panel.yaml' })).content)
   assert.notEqual(preview.panelSource, preview.preview.panelYaml, 'the remote result retains original text separately from compiled translations')
   assert.equal(Object.hasOwn(f.calls.at(-1).request.payload.args.request, 'locale'), false, 'renderer locale is not a new S2 source parameter')

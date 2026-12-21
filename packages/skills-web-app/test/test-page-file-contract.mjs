@@ -20,15 +20,15 @@ const temp = mkdtempSync(join(tmpdir(), 'page-file-contract-'))
 const root = join(temp, 'design_files')
 const script = join(temp, 'installed-page-design.mjs')
 const source = fileURLToPath(new URL('../bundles/page_design/scripts/page-design.mjs', import.meta.url))
-const pagePath = 'page_design/page_design.json', stylePath = 'design_style/design_style.json', cssPath = 'design_style/tokens.css'
+const pagePath = 'page_design/page_design.json', cssPath = 'page_design/tokens.css'
 const htmlPath = 'page_design/pages/home.html'
 const state = { pages: { home: { id: 'home' }, detail: { id: 'detail' } },
   connections: { open: { id: 'open', source_page_id: 'home', target_page_id: 'detail' } },
+  config: { iconography: { library: 'test' }, icons: { search: { label: 'Search', svg: '<svg><circle r="4"/></svg>' } } },
   common_spec: { layout: 'shell', logo: { description: 'wordmark' }, shared_components: ['button'],
     navigation: [{ id: 'home', label: 'Home', target_page_id: 'home', icon_ref: 'search' }] } }
-const style = { config: { icons: { search: { svg: '<svg></svg>' } } } }
 const html = '<html><body><button data-prototype-id="open" data-prototype-label="Open" data-prototype-connection="open" data-prototype-page="detail">Open</button></body></html>'
-const files = { [pagePath]: JSON.stringify(state), [stylePath]: JSON.stringify(style), [cssPath]: ':root{--ds-text:#111;}' }
+const files = { [pagePath]: JSON.stringify(state), [cssPath]: ':root{--ds-text:#111;}' }
 function stdin(operation, context, content = html) {
   return spawnSync(process.execPath, [script, operation], { encoding: 'utf8', input: JSON.stringify(context) + '\n' + content })
 }
@@ -43,9 +43,14 @@ function expect(result, code, pattern) {
 }
 try {
   mkdirSync(root)
-  copyFileSync(source, script) // proves the installed script has no repo/module dependency
-  // Map structure and page references have no Style dependency. Asset references do.
+  // Install the Page scripts together outside the repository, before creating any CSS.
+  copyFileSync(source, script)
+  copyFileSync(new URL('../bundles/page_design/scripts/page-style.mjs', import.meta.url), join(temp, 'page-style.mjs'))
+  write(pagePath, files[pagePath])
+  const map = expect(spawnSync(process.execPath, [script, 'validate-map-file'], { input: files[pagePath], encoding: 'utf8' }), 0)
+  assert.deepEqual(expect(native('validate-map-file', pagePath), 0), map)
   const unlinkedMap = structuredClone(state)
+  delete unlinkedMap.config
   delete unlinkedMap.common_spec.navigation[0].icon_ref
   write(pagePath, JSON.stringify(unlinkedMap))
   const independent = expect(native('validate-map-file', pagePath), 0)
@@ -54,10 +59,11 @@ try {
   expect(stdin('validate-map-file', {}, JSON.stringify(unlinkedMap)), 1, /unknown page/)
   unlinkedMap.common_spec.navigation[0].target_page_id = 'home'
   unlinkedMap.common_spec.logo.mark_ref = 'brand'
-  for (const linked of [unlinkedMap, state]) {
+  // Missing references are map defects. Copies of valid config in the header cannot repair them.
+  for (const [linked, pattern] of [[unlinkedMap, /logo mark_ref.*brand/], [{ ...state, config: {} }, /icon_ref.*search.*no SVG/]]) {
     write(pagePath, JSON.stringify(linked))
-    expect(native('validate-map-file', pagePath), 2, /design_style/)
-    expect(stdin('validate-map-file', { input_files: {}, style_authority: style.config }, JSON.stringify(linked)), 2, /missing required input_files/)
+    const rejected = expect(native('validate-map-file', pagePath), 1, pattern)
+    assert.deepEqual(expect(stdin('validate-map-file', { style_authority: state.config }, JSON.stringify(linked)), 1, pattern), rejected)
   }
   for (const [path, bytes] of Object.entries(files)) write(path, bytes)
   write(htmlPath, html)
@@ -80,8 +86,6 @@ try {
     assert.equal(readFileSync(join(root, htmlPath), 'utf8'), candidate)
   }
   write(htmlPath, html)
-  const map = expect(stdin('validate-map-file', { input_files: { [stylePath]: files[stylePath] } }, files[pagePath]), 0)
-  assert.deepEqual(expect(native('validate-map-file', pagePath), 0), map)
 
   // Source Kit resource loading and actual generic tool transport, not a
   // packaged-Kit acceptance or model-crafted envelope. The copied script above
@@ -98,13 +102,15 @@ try {
     bundlesDir: join(packageRoot, 'bundles'),
   }, { sourceId: 'fixture:page-file-contract' })
   assert.equal(kit.version, '1.3')
-  assert.equal(kit.skills.length, 15)
+  assert.equal(kit.skills.length, 14)
+  assert.ok(!kit.skills.some(skill => skill.name === 'design_style'), 'Page works without a separate Style mount')
   assert.equal(kit.skills.find(skill => skill.name === 'flow_design').version, '1.1')
   assert.equal(kit.skills.find(skill => skill.name === 'research').version, '1.1')
   assert.ok(kit.skills.filter(skill => !['flow_design', 'research'].includes(skill.name)).every(skill => skill.version === '1.0'))
   assert.equal(kit.skills.find(skill => skill.name === 'page_design').version, '1.0')
   const contract = kit.resources['page_design/reference/artifact-contract.md']
   assert.match(contract, /input_files/)
+  assert.ok(kit.resources['page_design/scripts/page-style.mjs'])
   const tools = new Map(), reads = []
   registerDshProducerDesignTools({ tools: { register(definition) { tools.set(definition.name, definition) } } }, {
     async read(path) { reads.push(path); return { encoding: 'utf8', content: readFileSync(join(root, path), 'utf8') } },
@@ -268,17 +274,19 @@ try {
   console.log('PAGE TEST FIXTURE: record, action, state, perspective and local revision checks PASS')
 
   // Real file wins over spoofed/transcription-damaged context (the live SVG failure).
-  expect(stdin('validate-map-file', { input_files: files, style_authority: { icons: {} } }, files[pagePath]), 0)
-  expect(stdin('validate-html-file', { ...context, state: {}, authoritative_tokens: {}, style_authority: {} }), 0)
+  expect(stdin('validate-map-file', { style_authority: { icons: {} } }, files[pagePath]), 0)
+  const iconHtml = html.replace('<button ', '<button data-design-icon="search" ')
+  expect(stdin('validate-html-file', { ...context, state: {}, authoritative_tokens: {}, style_authority: {} }, iconHtml), 0)
+  expect(stdin('validate-html-file', { ...context, style_authority: state.config,
+    input_files: { ...files, [pagePath]: JSON.stringify({ ...state, config: {} }) } }, iconHtml), 1, /data-design-icon.*search.*config\.icons/)
   for (const path of Object.keys(files)) {
     const missing = { ...files }; delete missing[path]
-    const result = expect(stdin('validate-html-file', { ...context, input_files: missing, state, style_authority: style.config }), 2, /missing required input_files/)
+    const result = expect(stdin('validate-html-file', { ...context, input_files: missing, state, authoritative_tokens: { '--ds-text': true } }), 2, /missing required input_files/)
     assert.equal(result.kind, 'input_error')
   }
   expect(stdin('validate-html-file', { input_files: files }), 2, /page_id/)
   expect(stdin('validate-html-file', { ...context, input_files: { ...files, [pagePath]: '{broken' } }), 2)
   expect(stdin('validate-html-file', { ...context, input_files: { ...files, [cssPath]: '/* --ds-text: red; */' } }), 2, /no --ds/)
-  expect(stdin('validate-map-file', { input_files: { [stylePath]: '{"config":{"icons":{}}}' } }, files[pagePath]), 1, /no SVG/)
   const tokenHtml = html.replace('<body>', '<body style="color:var(--ds-text)">')
   expect(stdin('validate-html-file', context, tokenHtml), 0)
   expect(stdin('validate-html-file', context, tokenHtml.replace('--ds-text', '--ds-unknown')), 1, /missing from the published set/)
@@ -304,8 +312,11 @@ try {
   const outside = join(temp, 'outside.html'); writeFileSync(outside, html)
   symlinkSync(outside, join(root, 'page_design/pages/escape.html'))
   expect(native('validate-html-file', 'page_design/pages/escape.html'), 2, /realpath escapes/)
-  rmSync(join(root, stylePath)); symlinkSync(outside, join(root, stylePath))
-  expect(native(), 2, /realpath escapes/)
+  for (const path of [pagePath, cssPath]) {
+    rmSync(join(root, path)); symlinkSync(outside, join(root, path))
+    expect(native(), 2, /realpath escapes/)
+    rmSync(join(root, path)); write(path, files[path])
+  }
 
   // Cross-Kit boundary: no Page semantics were added to transport/delegation.
   for (const name of ['dsh-producer-design-tools.ts', 'dsh-producer-delegation.ts']) {

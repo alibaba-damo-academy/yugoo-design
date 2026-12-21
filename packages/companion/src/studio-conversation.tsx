@@ -37,17 +37,19 @@ function BoundInstanceWorkbench({ workbench, prepared, locator, transport, rpc, 
     read: async (input: { id: string }) => { await transport.connect(); return workbench.client.read(input) },
     readFile: async (input: { id: string; path: string }) => { await transport.connect(); return workbench.client.readFile(input) },
     saveChanges: async (input: Parameters<NonNullable<typeof workbench.client.saveChanges>>[0]) => {
-      if (!locator) throw Error(text('studioProposalNotSelected'))
+      if (!locator || !prepared) throw Error(text('studioProposalNotSelected'))
       await transport.connect()
       const current = await rpc('studioAuthoringCandidateRead', locator)
       if (current.requestId !== locator.requestId || JSON.stringify(current.studio) !== JSON.stringify(locator.studio)
         || !current.prepared || input.id !== locator.studio.id
         || input.expectedRevision !== locator.studio.expectedRevision) throw Error(text('studioProposalConnectionChanged'))
-      if (current.prepared.candidate.digest !== input.digest) {
+      // The locator can receive a revision while the original snapshot is open.
+      // S2 still verifies the exact submitted bytes and working-copy revision.
+      if (prepared.candidate.digest !== input.digest) {
         // A human may refine the proposal in the same editor. Verify that exact
         // replacement through S2 again; never save the old proposal's digest or
         // turn the original native locator into authority for another target.
-        if (!workbench.client.prepareChanges || JSON.stringify(input.bundle ?? null) !== JSON.stringify(current.prepared.request.bundle ?? null)) throw Error(text('studioPreviewScopeChanged'))
+        if (!workbench.client.prepareChanges || JSON.stringify(input.bundle ?? null) !== JSON.stringify(prepared.request.bundle ?? null)) throw Error(text('studioPreviewScopeChanged'))
         const { mode: _mode, digest, ...request } = input
         const checked = await workbench.client.prepareChanges(request)
         if (checked.id !== input.id || checked.baseRevision !== input.expectedRevision || checked.digest !== digest || !checked.valid) throw Error(text('studioDraftDoesNotMatch'))
@@ -56,7 +58,7 @@ function BoundInstanceWorkbench({ workbench, prepared, locator, transport, rpc, 
       if (!workbench.client.saveChanges) throw Error(text('studioSavingUnavailable'))
       return workbench.client.saveChanges(input)
     },
-  }), [workbench.client, transport, rpc, locator])
+  }), [workbench.client, transport, rpc, locator, prepared])
   // The same component and DOM workplane live through proposal, save and reopen.
   return <InstanceWorkbench {...workbench} sourceChanges={prepared && locator ? {
     prepared, client, onDismiss: () => { if (identity) onLeave(identity) }, onSaved,

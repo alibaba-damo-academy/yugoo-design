@@ -505,7 +505,7 @@ A **Design Kit** is a coherent, declarative design method for a domain. A Kit co
 
 A **Design Bundle** owns one design facet. It owns its model instructions, persisted state definition, semantic validation, presentation selection, model-facing summary, and any execution or artifact requirements. Its namespace-qualified identity is independent of every Kit that uses it. The library stores its current saved content; an upstream version, when present, records provenance rather than a local release history.
 
-The Mindset is the design reasoning and Bundle-selection layer. It does not hard-code a mandatory design sequence. The current user request, explicit authorization, available evidence, and active runtime state take precedence over gap-based suggestions. An output may nevertheless declare evidence required by its own completion definition: the Web App Page Design result is high-fidelity HTML, so a Page request without an active visual result also requires the main Agent to establish one unconfirmed Design Style baseline in the same attached request. The owning Producers remain separate, and Core does not encode this Kit-specific relationship.
+The Mindset guides design reasoning and Bundle selection. The current user request, explicit authorization, available evidence, and active runtime state take precedence over gap-based suggestions. Each Bundle defines the evidence its result requires. For example, Web App Page Design needs a visual direction for high-fidelity HTML. When that decision is open, Page Design proposes one from the task and brand evidence for the user to judge on a real page. Core imposes no Kit-specific sequence.
 
 Every active Kit participates in one host-neutral design progression loop. When the user has not selected a concrete result, the main Agent identifies the earliest missing evidence that would make downstream work unreliable, recommends one to three applicable Bundles from the active Kit, explains the different evidence each would add, and waits for selection. A completed Bundle returns its committed result to the main Agent, which states what landed. At the next meaningful checkpoint, the main Agent reuses an applicable saved assessment or reports clarity from current evidence. Pending or failed assessment does not block completion. The Agent may invoke another Bundle in the same turn when the current user request explicitly requires more Design results; each invocation remains attached until terminal settlement. Otherwise it recommends another Bundle only if the next move remains open and the completion result carries current clarity. A real user-input gate ends the turn. Gap assessment never overrides a direct result request, authorization to use reasonable defaults, or a rejected method.
 
@@ -658,12 +658,32 @@ Bundle. DSH supplies current human text and answers in order. A self-contained
 request needs only the owner's name and applicable routing parameters.
 The Bundle name selects its part of the request. The Host supplies accepted
 findings for the claimed target independently of any caller supplement.
-Use `supplement.earlier_decisions` for necessary choices from earlier
-turns, `supplement.coordination` for additional assignments, dependencies
+Resume an unchanged plan with its exact action alone. Keep the current request separate from bounded earlier human evidence.
+An adjacent Design turn with execution or a matched answer can supply background.
+On first creation, the preceding unassigned request can supply the brief even
+without a discovery tool call or an agreed project name. If creation fails on a
+duplicate name, opening the existing project requires its own user intent.
+Keep earlier input separate from the current request. Fit excerpts into the
+6,000-character background budget and reserve current entries in the eight-message
+assessment window. When material is omitted, scoped agents can page through the
+captured original with `read_design_context`. At initial creation this can also
+cover one more completed unassigned turn behind an intervening message. Consult
+it only when the current request continues that work. The source digest tracks
+changes to omitted text without embedding it in every prompt.
+A changed selection cuts off earlier work, even for the same name. Historical
+evidence cannot start work or restore a withdrawn instruction. Use the latest
+correction in execution, review and assessment. Repair a verified omission within
+the original authorized task through its owner. Assessment alone grants no write. For new assignments and plan revisions, use `supplement.earlier_decisions` for the still-relevant
+original goal, choices and limits not already supplied by saved context or claimed
+findings. Preserve their wording without copying unrelated history. Use
+`supplement.coordination` for additional assignments, dependencies
 and remaining repairs, and `supplement.evidence` for external findings or
 a reconstruction brief. Omit material already available to the recipient.
-Preserve exact user values
-and unrelated saved content. Supplementary context alone cannot replace
+Preserve exact user values and unrelated saved content. When deriving a delegated
+task, preserve the meaning and scope of source terms, conditions and exclusions;
+an unconfirmed interpretation remains open or a stated reversible assumption.
+Integration checks the affected behavior against the governing source decisions,
+not only consistency among derived outputs. Supplementary context alone cannot replace
 a pending plan. An authorized revision uses `revise_pending: true`. Continuing
 the existing plan uses its current action route without new instructions.
 An older `missing_context` string only adds context. Older calls with a
@@ -677,12 +697,17 @@ Only current input or a matching claimed action authorizes execution.
 Recover interrupted main work only for the same project selection revision.
 When an accepted action identifies findings, use the matching report and
 target references. Never infer a report from a finding ID alone.
-The optional `user_request_scope` describes the entire user request. An
-explicit `one_bundle_only` limit survives save and continue. A rejected
-sibling call identifies the skipped owner and reports no changes. For
-cross-Bundle revisions the caller selects `multiple_bundles`, gives each
-owner its part and tracks outstanding edits from actual results. A main-mode skill occupies the
-caller until handoff, so its invocation runs separately from other dispatches.
+The original human request owns scope; model-authored routing labels do not
+create authorization or a persistent cross-call restriction. The optional
+`user_request_scope=multiple_bundles` schedules automatic review for work across
+owners, including necessary prerequisites. Legacy `one_bundle_only` calls remain
+accepted without locking later calls. The main Agent preserves explicit user
+limits through save, assessment and continuation. If a new executor needs limits
+from an earlier turn, carry their necessary original wording in the existing
+`supplement.earlier_decisions`; do not replay unrelated history. For cross-Bundle
+work, give each owner its part and track remaining work from actual results.
+A main-mode skill occupies the caller until handoff, so its invocation runs
+separately from other dispatches.
 
 In DSH, an executor that cannot finish uses the existing settlement tool with
 `design_publish({action:"failed", diagnostics:[...]})`. Concrete diagnostics
@@ -734,15 +759,35 @@ The shared runtime supplies the calling Agent’s task plan separately from Host
 
 Ordinary DSH knowledge queries bind the calling Agent to its selected project through native ancestry, including Producers and Workers. A first bounded query does not require the model to copy Host-known project or graph pins. The result supplies pins for pagination or a task intentionally bound to that snapshot. Explicit foreign/stale pins, unpinned continuation, project changes and read races still fail at the query; absent knowledge never blocks unrelated design work.
 
-Page Design fixes one `common_spec` before generating Page artifacts. The persisted spec contains the shared application shell, main Logo, ordered navigation menu with Page targets, and shared component treatments; its source is always the active Design Style result. `design_style` remains the only visual-language authority, and Page Design never copies its palette, typography, spacing, radius, shadow, or motion values into `common_spec`. When no valid Design Style state exists, the main Agent first runs Design Style to publish an adjustable, product-specific baseline and expose its panel, then resumes the already requested Page Design work in the same foreground turn. Page Design cannot publish a provisional map or unstyled HTML.
+In the current Web App Kit, Page Design owns the page map, visual language and prototypes. Before generating HTML, it records the shared shell, logo, ordered navigation targets and component treatments in `common_spec`. The visual values for color, type, spacing, radius, shadow and motion live in `config`. New designs set `common_spec.source` to `page_design`. Unrelated edits preserve legacy provenance. Existing projects and custom Kits can still use the standalone `design_style` Bundle.
+
+For a new design, Page Design publishes the map, visual configuration, generated `tokens.css` and `DESIGN.md` with one validated, high-fidelity page. The user can try this page, adjust its appearance in UI Style or stop there. Only the existing `user_continue` action (`execute_plan`) requests the remaining pages. Saving a style adjustment leaves that choice open. On continuation, Page Design reads the latest saved decisions, reuses the sample identified by `sample_page_id` and completes missing or affected pages. Explicit reconstruction follows the observed product through completion without this planning pause.
 
 Page authors own the page map, evidence references, and which Pages require generation or replacement. Each Page keeps its accepted HTML path in `artifact_file`; one Producer publication versions that reference and its file together. The Producer may delegate independent Page files. Each Worker writes and validates its exact path; the Producer consumes the file receipt and obtains compact hotspot bindings through the file validator rather than reading the complete HTML again. It then updates canonical refs and remains responsible for cross-Page consistency and completion. A failed or running replacement leaves the previous authoritative prototype visible. Queued, running, and cancelled states are Host lifecycle observations projected transiently to the Panel and never form a generic revision ledger.
 
-The Page Producer gives each optional Page Worker the same resolved visual tokens and `common_spec` together with the Page map, assigned functions, and relevant upstream evidence. The Producer can generate the same Pages itself when delegation is unavailable. Each Page is one complete, self-contained HTML document with a single application shell and Page-specific content. The common spec is a cross-Page design input rather than an HTML template or assembly artifact: it fixes navigation items, labels, order, Logo, layout direction, and shared component language without introducing Foundation, fragment, slot, or nested-shell mechanics. The file validator checks document structure and declared hotspot bindings; comments and raw-text elements do not count as interactive markup. Static validation does not certify visual-token fidelity, shared-shell consistency or working interactions; these remain Producer review and browser walkthrough responsibilities.
+The Page Producer gives each optional Page Worker the same resolved visual tokens and `common_spec` together with the Page map, assigned functions, and relevant upstream evidence. The Producer can generate the same Pages itself when delegation is unavailable. Each Page is a complete, self-contained HTML document. Shared-layout pages implement one shell with consistent navigation items, labels, order, logo, layout direction and component treatments. Pages with `uses_shared_layout: false` use their own layout and reuse the visual tokens and assets. The common spec guides each page without requiring templates, fragments, slots or nested shells. The file validator checks document structure and declared hotspot bindings. Comments and raw-text elements do not count as interactive markup. The Producer reviews visual fidelity, shared-shell consistency and working interactions in the browser.
 
 `handoff: must_edit` pauses after persisted production. The authoritative panel save commits the edited state and does not return success until that exact version-pinned handoff is recorded as consumed. An exact retry after a post-commit persistence failure reconciles the existing commit and missing consumption idempotently. The client may open a following main-Agent turn to reassess the saved diff and recommend the next action, but the main Agent does not call the same Bundle again merely to release its gate. `handoff: user_continue` exposes one server-owned action whose Host-owned conversation interaction and accepted conversation command resolve to the same pinned continuation. Bundles declare a handoff only for an actual required interaction, not as a proxy for reviewing a proposal. The Bundle method owns the distinction between pending work and legitimately completed or deferred work; existing completion rules validate their declared output contracts. A new invocation alone is not a reason to force another user action. The workspace projects that real Runtime gate from the current Git publication and DesignJournal authority; the client never infers it from Bundle JSON stages. A Bundle panel never renders a second resume control.
 
+For an ordinary successful publication of a new `user_continue` handoff, the DSH tool receipt directs the Agent to briefly report the saved result and finish its turn so the existing Host action can appear. It does not ask the Agent to recreate that confirmation through a native question. A rejected same-turn retry gives the same recovery guidance; native question answers do not acquire continuation authority, and newer direct user instructions retain their existing handling. Pending publication recovery keeps its specific recovery instructions.
+
 A Panel save updates a pending plan's content pin without settling its explicit continue action. System-record-only commits do not replace the preceding Bundle publication: the store verifies unchanged Design evidence, ancestry and absence of a newer Bundle publication before reusing its authority. Actual content changes, newer executions and completion retain their existing conflict and lifecycle checks.
+
+Returning an existing handoff is an observation, not a new execution or save.
+The controller marks that call's result `existingWait`; the tool leaves the
+current turn open and does not register a new same-turn continuation wait.
+It explains how a currently authorized revision uses `revise_pending`, while
+questions, pauses and bare acknowledgements retain the saved design and handoff.
+This result metadata does not add a Journal state or infer intent from message
+text. A real resume may publish a new wait under its original invocation id;
+that result retains the normal pause and continuation boundary. Prior publication
+evidence cannot certify a new save by a call that only observed the old wait.
+
+A newly claimed advisory action is authorized work, not acknowledgement of a
+prior Panel save. The saved-state acknowledgement shortcut must not complete
+that action or its receipt without execution. This distinction preserves the
+existing exact must-edit consumption check; it does not grant an unclaimed
+notification authority or consume an unfinished gate.
 
 When a recovered repository no longer contains a Journal-pinned publication,
 the missing canonical blob is an unavailable historical fact, not a failed
@@ -861,7 +906,39 @@ owners of possible corrections, not permission to write their files. Each
 Grounding correction names at least one affected owner through the existing
 normal Bundle route.
 
+Each completed profile analysis projects one advisory per independently actionable
+matter. Evidence and multiple owning Bundles for the same matter remain together.
+The result is persisted in one `design/advisory-review-published` Journal fact:
+original result identity and digest, original finding count, shared input pins,
+and independent child advisories. Empty and fully suppressed results still have
+this publication receipt. Replaying the same result preserves existing decisions
+and action receipts; conflicting content for its identity fails. Shared profile,
+result and input fields are stored once and strictly restored before folding.
+The existing record/snapshot bounds and torn-final-line recovery still apply;
+a failed batch never publishes a prefix. This atomicity belongs to one analysis,
+not a transaction across the three independent G/R/A loops.
+
+New publications never implicitly replace earlier unresolved independent matters.
+Legacy aggregate cards retain their last-per-profile selection before status
+filtering, so dismissed successors do not revive old pending cards. Upgrading
+between publication and completion retains an identical legacy card and its
+original disposition rather than splitting history during replay. Exact duplicate
+filtering respects current pending/unfinished accepted work and recorded deferrals
+or rejections. Official item references can identify a finding inside an older
+aggregate; unknown bindings are not guessed. This is not semantic deduplication:
+reviewers still check current evidence, and computation reuse retains its separate
+input/evidence identity. No extra model pass or continuous validity polling is
+introduced. A changed global revision or an empty later review does not prove an
+older matter resolved.
+
 These profiles produce bounded reminders and suggestions. They never silently rewrite authoritative design state. After a human accepts a recommendation, the host submits its acceptance instruction as ordinary user-authorized input to the main Agent, which uses the normal Kit, Bundle, validation, and persistence mechanisms. Inferred relationships remain marked as derived with their method, model or rule version, confidence, sources, and input revisions.
+
+The model-facing advisory read preserves findings, references and the current
+disposition for every action kind. Until the advice is accepted, it omits the
+stored acceptance instruction and follow-up candidate catalog; reading cannot
+assert acceptance or initiate the proposed work. DSH and Companion use the same
+read projection. The stored publication and ordinary user-directed conversation
+remain unchanged; accepted advice retains its existing receipts and execution path.
 
 Acceptance authority is independent of notification transport. In DSH, the
 ordinary execution tool atomically claims the accepted action before starting
@@ -1136,16 +1213,20 @@ All execution modes inspect the current filesystem and Git history, retain lifec
 ### Automatic review feedback
 
 Before consuming or preparing an automatic review target, the Host counts the
-current unhandled human-review items in the full Journal selection, before the
-presentation cap. This count `n` includes pending and deferred items: choosing
+current unhandled human-review items in the full Journal selection. There is no
+presentation cap on saved current matters. This count `n` includes pending and deferred items: choosing
 Later leaves the suggestion unhandled. Accepted, rejected and completed items do
 not enter this count. Recent publication rate, unfinished accepted actions and
 changes to a cited source are not additional frequency dimensions. Acceptance
 still records authority separately from executing an action; it does not prove
 that a design change or a Host question/research has completed.
 
-The existing suggestion limit is the live capacity `M` (default 5, configurable
-from 1 through 10). With base interval `B` from the current project policy, the
+The existing `maxSuggestions` setting is the automatic-review pause threshold
+`M` (default 5, configurable from 1 through 10), not a publication or display
+limit. A completed analysis yielding seven matters saves all seven; every matter
+remains reachable through the existing review navigation. Deferring all five
+matters intentionally keeps automatic reviews paused; manual review and ordinary
+design work remain available. With base interval `B` from the current project policy, the
 automatic interval below capacity is `I = B / (1 - n/M)^2`. At zero unhandled
 items the normal interval is unchanged. For a positive base, the interval grows
 strictly and increasingly quickly as the unhandled count approaches capacity.
@@ -1463,20 +1544,27 @@ For an explicitly requested development task, the receiving Agent:
    diagrams and prototypes do not establish confirmed requirements. If KAG
    is missing or stale, scoped file reads remain available and coverage is
    explicitly limited; development does not wait for an unnecessary rebuild.
-4. Produces a concise task brief: outcome/non-goals, source checkpoint,
+4. When the user requests a brief or scope needs agreement, produces a concise
+   task brief: outcome/non-goals, source checkpoint,
    relevant evidence, explicit decisions, unresolved assumptions and conflicts,
    normal/exceptional behavior, and observable acceptance checks. A schema
    describes structure, not authority; a generated or saved record is not
    automatically a human-confirmed decision. Critical unresolved choices go
    back to the user before implementation; reversible implementation details
    follow the user's actual delegation.
-5. Implements only the authorized slice in the coding workspace and reports
-   code/test evidence against those checks. It does not modify Design Files
+5. With or without a brief, carries the authorized outcomes, meaningful
+   alternatives and exclusions through any plan and delegation into implementation.
+   It checks the result against the original in-scope decisions, not only its
+   shortened plan. Under the relevant conditions, it follows each affected entry
+   through the action to its observable result or handoff, including the absence
+   of excluded effects. UI claims require exercising that user path; API checks
+   alone do not establish UI behavior. It reports checks run and omitted or
+   unverified behavior using the existing delivery report. It does not modify Design Files
    through ordinary coding tools to hide a mismatch. Design changes return to
    the owning Bundle's existing validated publication path after appropriate
    user direction.
 6. Reports a discovered gap with the implicated source, observed behavior and
-   proposed decision. After design revision, it refreshes the relevant brief
+   proposed decision. After design revision, it refreshes the relevant brief, if any,
    against the new checkpoint and identifies which implementation or test
    must change. A persisted brief is a derived snapshot with provenance, not
    a second live authority or an instruction to write inside `design_files/`.
@@ -1517,6 +1605,28 @@ UI and Agent discovery share the current Kit choices, including saved local
 imports. Installed-source inspection remains distinct: its absence cannot make
 a local Kit unavailable. Discovery reads do not update an existing project's
 Kit copy or add another persistent catalog.
+
+Kit `name` is the stable selection identity. Optional bilingual `title` in
+`mindset.md` declares exact human names; it does not rename Studio records.
+DSH selection resolves a catalog identity before a title, and requires a title
+to identify exactly one Kit. Installed declarations and the current local
+record's titles can identify the same Kit, whose saved local content still takes
+precedence. Initial selection and recovery after a missing named Kit use this
+same resolution. A rename does not retain historical local titles, and a
+description or a substring is not an alias. Missing or ambiguous names do not
+authorize substituting another Kit.
+
+The Agent selects from actual catalog capabilities according to the user's task
+and constraints; users need not know catalog identifiers. Failed model arguments
+are not durable user choices or a prohibition on correction. Explicit fallbacks
+belong to that call and must follow the same user intent; a word match in user text
+does not establish permission. An unavailable or ambiguous lookup leaves existing project data
+unchanged. An explicit switch publishes the selected project definitions and pin
+together. Preserve prior project definitions in project history, retain compatible
+shared Bundle edits, and report conflicts at the affected source. A failure after
+publication does not undo the committed selection. If creation already succeeded, its structured project receipt is reused
+for correction rather than creating a replacement project. A real capability gap
+blocks only the work that requires it.
 
 Local Studio working-copy persistence has editor-level guarantees. The filesystem
 adapter writes, syncs and closes a temporary file before atomic replacement. A

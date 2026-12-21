@@ -78,7 +78,7 @@ initialization, user answers or generated Design Files. Keep Studio sample JSON
 within 256 KiB; include no secrets or dependency on a real project. The current
 Studio sample preview receives only the selected Bundle's state and cannot load
 other Bundles' records or real project artifact files. An explicit bounded
-`reference/preview-artifacts.json` may register synthetic HTML/SVG resources from
+`reference/preview-artifacts.json` may register synthetic HTML/SVG/CSS resources from
 the same captured Bundle definition, as described below; it never grants project
 access. Record those limits and verify dependent
 views through the existing isolated project/Panel path; do not claim that a JSON
@@ -433,7 +433,7 @@ The U/S/T clarity gauge is runtime state owned by `dsh-design-core`, not a Bundl
 Isolated Studio demonstrations may provide `reference/preview.json` and the
 optional bounded `reference/preview-artifacts.json` mapping described in the
 [Studio README](../packages/studio/README.md#edit-current-content).
-Mapped HTML/SVG resources are fixed synthetic source bytes, read through the
+Mapped HTML/SVG/CSS resources are fixed synthetic source bytes, read through the
 same readonly Panel sandbox without accessing a project. This does not add a
 required Bundle slot or replace real artifact existence/publication checks.
 

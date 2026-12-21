@@ -13,7 +13,7 @@
 | 计划后展开/多产物 | `packages/skills-web-app/bundles/research` | 计划与报告分离、按当前请求交接、证据来源、Worker 精确产物 |
 | 可视化产物 | `packages/skills-web-app/bundles/page_design`；流程可补 `flow_design` | JSON 与产物分离、真实文件引用、脚本校验与视觉判断分离 |
 | 简洁方法 | `packages/skills-web-app/bundles/whiteboard` | 不必统一正文长度/标题，仍需明确输出、修订、质量检查 |
-| 视觉体系 | `packages/skills-web-app/bundles/design_style` | 共享设计来源和一致性；不要把品牌字段当通用要求 |
+| 视觉体系 | `packages/skills-web-app/bundles/page_design`。维护仍使用旧风格包的项目或自定义 Kit 时参照 `packages/skills-web-app/bundles/design_style` | 用地图中的真实样页推敲视觉方向，其他页面复用同一份视觉配置。按产品需要选用品牌字段 |
 
 ## 每个方法必须回答的问题
 

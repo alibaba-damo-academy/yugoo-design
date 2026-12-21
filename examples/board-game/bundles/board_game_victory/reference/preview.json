@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "rules": {
+    "VR-001": {
+      "id": "VR-001",
+      "title": "最后一轮结束时得分最高者获胜",
+      "settlement": "最后一轮结束后，比较所有玩家的最终得分，找出最高分。",
+      "tie_break": ""
+    }
+  },
+  "rule_order": ["VR-001"]
+}

@@ -111,7 +111,6 @@ function visualPlan(sourceFiles) {
   const diagnostics = []
   const plan = Object.fromEntries(VISUAL_REGIONS.map(name => [name, []]))
   const tokensPath = 'design_style/tokens.css'
-  const tokensCss = sourceFiles[tokensPath]
   const functionsPath = 'function_modules/function_modules.json'
   const functionsState = parseSourceJson(sourceFiles, functionsPath, diagnostics)
   if (functionsState !== undefined) plan.function_scope_map.push({ path: functionsPath, kind: 'function-map', state: functionsState })
@@ -131,6 +130,10 @@ function visualPlan(sourceFiles) {
   const pagesPath = 'page_design/page_design.json'
   const pageState = visualOwnerSource(sourceFiles, pagesPath, /^page_design\/.*\.html$/u, diagnostics)
   if (pageState !== undefined) {
+    // Current Page owns its visual configuration and projection. Legacy project
+    // definitions without config still use their retained Style source.
+    const pageTokensPath = isRecord(pageState.config) ? 'page_design/tokens.css' : tokensPath
+    const tokensCss = sourceFiles[pageTokensPath]
     plan.page_map.push({ path: pagesPath, kind: 'page-map', state: pageState })
     for (const [id, page] of orderedRecords(pageState.pages, pageState.page_order)) {
       if (typeof page.artifact_file !== 'string' || page.artifact_file.trim() === '') continue
@@ -151,15 +154,16 @@ function visualPlan(sourceFiles) {
           catch (error) { diagnostics.push(`connection ${JSON.stringify(arrival[0])}: ${error.message}`); continue }
         }
         const usesDesignTokens = /var\(\s*--ds-|<link\b[^>]*href\s*=\s*(["'])[^"']*tokens\.css\1/iu.test(content)
-        if (usesDesignTokens && typeof tokensCss !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(tokensPath)} required by page prototype ${JSON.stringify(path)} is missing`)
+        if (usesDesignTokens && typeof tokensCss !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(pageTokensPath)} required by page prototype ${JSON.stringify(path)} is missing`)
         else plan.all_page_prototypes.push({
           path,
-          dependencies: [...(typeof tokensCss === 'string' ? [tokensPath] : []), ...(previewContext === undefined ? [] : [pagesPath])],
+          dependencies: [...(typeof tokensCss === 'string' ? [pageTokensPath] : []), ...(previewContext === undefined ? [] : [pagesPath])],
           kind: 'html',
           id,
           title: String(page.name ?? id),
           content,
           tokensCss: typeof tokensCss === 'string' ? tokensCss : undefined,
+          tokensPath: pageTokensPath,
           ...(previewContext === undefined ? {} : { previewContext, contextLabel: String(arrival[1].label ?? '') }),
         })
       }
@@ -183,7 +187,7 @@ function visualPlan(sourceFiles) {
       if (!path.startsWith('design_style/') || path.includes('..') || !path.endsWith('.html')) diagnostics.push(`design style has unsafe preview artifact path ${JSON.stringify(path)}`)
       else if (typeof sourceFiles[path] !== 'string') diagnostics.push(`visual source ${JSON.stringify(path)} referenced by design style is missing`)
       else if (typeof sourceFiles[tokensPath] !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(tokensPath)} required by design style preview ${JSON.stringify(path)} is missing`)
-      else plan.design_preview.push({ path, dependencies: [tokensPath], kind: 'html', id: String(preview.name ?? path), title: String(preview.title ?? preview.name ?? path), content: sourceFiles[path], tokensCss: sourceFiles[tokensPath] })
+      else plan.design_preview.push({ path, dependencies: [tokensPath], kind: 'html', id: String(preview.name ?? path), title: String(preview.title ?? preview.name ?? path), content: sourceFiles[path], tokensCss: sourceFiles[tokensPath], tokensPath })
     }
   }
   const whiteboardState = visualOwnerSource(sourceFiles, 'whiteboard/whiteboard.json', /^whiteboard\/boards\/.*\.json$/u, diagnostics)
@@ -341,17 +345,17 @@ function pageMapSvg(state, copy) {
 
 const OWNER_PREVIEW_CSP = "default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
 
-function confinedOwnerHtml(html, tokensCss, previewContext) {
+function confinedOwnerHtml(html, tokensCss, previewContext, tokensPath) {
   let content = html
   let tokenStyle = ''
   if (typeof tokensCss === 'string') {
-    if (/<\/style/iu.test(tokensCss)) throw new Error('design_style/tokens.css contains an unsafe closing style tag')
-    tokenStyle = `<style data-prd-source-ref="design_style/tokens.css">${tokensCss}</style>`
+    if (/<\/style/iu.test(tokensCss)) throw new Error(`${tokensPath} contains an unsafe closing style tag`)
+    tokenStyle = `<style data-prd-source-ref="${escapeHtml(tokensPath)}">${tokensCss}</style>`
     const link = /<link\b[^>]*href\s*=\s*(["'])[^"']*tokens\.css\1[^>]*>/iu
     if (link.test(content)) content = content.replace(link, tokenStyle)
   }
   const meta = `<meta http-equiv="Content-Security-Policy" content="${OWNER_PREVIEW_CSP}">`
-  const needsTokenStyle = tokenStyle !== '' && !content.includes('data-prd-source-ref="design_style/tokens.css"')
+  const needsTokenStyle = tokenStyle !== '' && !content.includes(`data-prd-source-ref="${escapeHtml(tokensPath)}"`)
   const headContent = `${meta}${needsTokenStyle ? tokenStyle : ''}${previewNavigationContextDataMarkup(previewContext)}`
   if (/<head(?:\s[^>]*)?>/iu.test(content)) return content.replace(/<head(?:\s[^>]*)?>/iu, open => `${open}${headContent}`)
   if (/<html(?:\s[^>]*)?>/iu.test(content)) return content.replace(/<html(?:\s[^>]*)?>/iu, open => `${open}<head>${headContent}</head>`)
@@ -436,7 +440,7 @@ async function materializeVisuals(html, sourceFiles) {
     const rendered = await renderPrdVisuals({
       bpmnItems,
       whiteboardItems,
-      htmlItems: htmlItems.map(item => ({ ...item, ownerHtml: confinedOwnerHtml(item.content, item.tokensCss, item.previewContext) })),
+      htmlItems: htmlItems.map(item => ({ ...item, ownerHtml: confinedOwnerHtml(item.content, item.tokensCss, item.previewContext, item.tokensPath) })),
     })
     bpmnItems.forEach((item, index) => { item.renderedSvg = rendered.bpmnSvgs[index] })
     htmlItems.forEach((item, index) => { item.screenshot = rendered.htmlScreenshots[index] })

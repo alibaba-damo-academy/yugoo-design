@@ -54,7 +54,7 @@ current Studio authoring or visual acceptance.
 `dsh-design-skills-web-app` contains one Mindset plus self-contained Bundle
 files, including optional ordinary Agent-facing scripts. Generic Core confines
 their execution and gives them no Design Files or Git authority.
-The official Web App Kit's 15 Bundles now declare their presentations in
+The official Web App Kit mounts 14 Bundles. Each declares its presentation in
 `panel.yaml`, using shared components supplied by `dsh-design-panel`.
 `dsh-design-provider-web-app` remains in this distribution for explicitly selected
 native presentations and comparison; it is not the default presentation contract
@@ -64,7 +64,7 @@ depend on the Web App Kit or its native provider. A Kit can revise its validated
 panel definition or locale content without rebuilding the Host; introducing a
 new shared runtime component or native UI surface requires a runtime release.
 Installed-package native-equivalence acceptance remains separate from this
-source declaration and is not established by the presence of 15 definitions.
+source declaration.
 
 File Workers negotiate the installed Host's public capabilities. Legacy Hosts
 use their one-shot Subagent Runtime; RC3 uses the public Agent factory, as the

@@ -180,6 +180,7 @@ export interface ProducerProjectWorkspacePort {
 
 /** Immutable reference files owned by the invocation Bundle. */
 export interface DesignProducerSkillResourcePort {
+  readonly readEarlierContext?: () => string
   /** Read one path relative to that skill package, or return undefined. */
   read(path: string, signal: AbortSignal): Promise<string | undefined>
 }
@@ -442,6 +443,24 @@ function resourcePage(content: string, ceiling: number, offset = 0, maxCharacter
   })
 }
 
+// Exists only on invocations whose earlier input did not fit inline.
+export function earlierDesignContextTool(read: () => string): ToolDefinition {
+  return defineTool({
+    name: 'read_design_context',
+    description: 'Read omitted earlier context in order as a JSON array. Questions are Agent context. Follow nextOffset for more. Only the current task authorizes work and later corrections prevail.',
+    parameters: { offset: { type: 'integer', description: 'Unicode offset, initially 0.' },
+      max_chars: { type: 'integer', description: 'Optional page size up to 12000 characters.' } },
+    output: {
+      schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
+      render: (_args, result) => [{ type: 'text', text: result.content }],
+    },
+    async execute(args, exec) {
+      exec.signal.throwIfAborted()
+      return { content: JSON.stringify(pageDesignSkillResource(read(), args.offset, args.max_chars)) }
+    },
+  })
+}
+
 /** Shared script tool; callers may provide a narrower read/write workspace capability. */
 export function createDesignSkillScriptTool(
   workspace: Pick<ProducerProjectWorkspacePort, 'read' | 'write'>,
@@ -579,6 +598,7 @@ export function registerDshProducerDesignTools(
     workspaceTools.add(definition)
     return ctx.tools.register(definition)
   }
+  if (resources.readEarlierContext) register(earlierDesignContextTool(resources.readEarlierContext))
   let finishReceipt: DesignProducerFinishReceipt | undefined
   let explicitAction: DesignProducerPublishAction | undefined
   let failureDiagnostics: readonly string[] = ['Producer explicitly reported that this invocation is incomplete.']

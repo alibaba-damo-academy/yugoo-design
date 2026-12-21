@@ -101,7 +101,7 @@ await inCase(async (root) => {
   assert.equal((await service.listAdvisories(agent)).length, 3, 'Journal history retains every publication')
   assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id, newAlignment.id])
   service.setAdvisoryInboxLimit(1)
-  assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [newAlignment.id])
+  assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id, newAlignment.id])
   await service.decideAdvisory(agent, { advisoryId: newAlignment.id, decision: 'rejected' })
   assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id], 'disposing the latest profile result never resurfaces its older result')
   service.journals.dispose()

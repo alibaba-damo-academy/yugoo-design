@@ -40,9 +40,9 @@ test('Later remains unhandled; accepted and all terminal/execution states are ex
   assert.equal(feedback([entry('later', 5, 'deferred')]).reason, 'backlog')
 })
 
-test('full Journal selection is counted before display cap; superseded and nonhuman entries do not count', () => {
+test('all saved current matters remain reachable; legacy successors and nonhuman entries do not count', () => {
   const entries = Array.from({ length: 12 }, (_, i) => entry(`p${i}`))
-  assert.equal(currentAdvisoryEntries(entries).length, 5)
+  assert.equal(currentAdvisoryEntries(entries).length, 12)
   assert.equal(feedback(entries).counts.pendingItems, 12)
   const old = entry('old', 10), latest = entry('latest', 1)
   old.advisory.profile = 'design.same/v1'; latest.advisory.profile = 'design.same/v2'

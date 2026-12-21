@@ -36,13 +36,15 @@ test('Page methods keep explicit Worker and file-only revision guidance reachabl
   assert.match(prose, /outside that scope, report them to the main conversation/)
   assert.match(prose, /do not add demonstration records/)
   assert.match(prose, /assign the existing HTML by path.*Worker reads the artifact/)
-  // The correction does not replace the single-file Worker's real validation inputs.
-  for (const input of ['page_id', 'page_design/page_design.json', 'design_style/design_style.json', 'design_style/tokens.css']) {
+  // The Producer validates the assigned HTML against the Page map and its published tokens.
+  for (const input of ['page_id', 'page_design/page_design.json', 'page_design/tokens.css']) {
     assert.ok(skill.content.includes(input), input)
+    assert.ok(contract.includes(input), input)
   }
   assert.ok(resources['reference/task-to-page-method.md'])
   assert.ok(resources['reference/canvas-guide.md'])
   assert.ok(resources['scripts/page-design.mjs'])
+  assert.ok(resources['scripts/page-style.mjs'])
 })
 
 for (const name of ['example', 'preview']) {

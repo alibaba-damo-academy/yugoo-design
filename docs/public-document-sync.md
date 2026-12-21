@@ -2,7 +2,7 @@
 
 ## 唯一维护源
 
-开发仓根 `README.md`（中文首页）、`README.en.md`（完整英文对应版）、`CHANGELOG.md` 与 `CHANGELOG.en.md`（对应的主要版本更新日志）、`CONTRIBUTING.md`、`SECURITY.md`、`docs/README.md`（文档总览）和按策略选入的 Wiki、架构与技术参考是正式公共文档。公开目录使用相同相对路径及字节，从一个经过审查的固定提交导出。正式版本沿 `main` 同步；尚未发布的候选沿内外仓库同名特性分支（如 `feat/release-0.4.0`）同步，允许在开发和验证尚未全部结束时公开，并在更新日志或拉取请求中区分已合并、已验证及未完成的内容。特性分支同步不推进正式 `main`，也不代表 npm 发布。产品定位、宿主兼容、安装和贡献说明不维护内部/公开两套正文。
+开发仓根 `README.md`（英文首页）、`README.zh-CN.md`（完整中文对应版）、`CHANGELOG.md` 与 `CHANGELOG.en.md`（对应的主要版本更新日志）、`CONTRIBUTING.md`、`SECURITY.md`、`docs/README.md`（文档总览）和按策略选入的 Wiki、架构与技术参考是正式公共文档。公开目录使用相同相对路径及字节，从一个经过审查的固定提交导出。正式版本沿 `main` 同步；尚未发布的候选沿内外仓库同名特性分支（如 `feat/release-0.4.0`）同步，允许在开发和验证尚未全部结束时公开，并在更新日志或拉取请求中区分已合并、已验证及未完成的内容。特性分支同步不推进正式 `main`，也不代表 npm 发布。产品定位、宿主兼容、安装和贡献说明不维护内部/公开两套正文。
 
 `docs/README.md` 按阅读任务索引原文，`docs/wiki/README.md` 聚焦使用与内容创作；独立架构和契约文档保留稳定路径。入口可以相互链接，不复制正文或为公开目录维护第二套文档。
 
@@ -28,13 +28,13 @@
 
 产品名称与术语遵循 Wiki 的[命名与术语翻译规范](wiki/terminology.md)。中文文档保留“语构设计系统（Yugoo Design）”及中文（英文）对照；翻译不改变命令、包名或协议标识。
 
-中文首页与英文版在顶部互相导航，并使用对应的章节顺序。产品定位、核心能力、具体示例、宿主状态、演进方向、截图及其范围说明、署名和反馈渠道两边同时维护。英文版是完整对应正文；修改一边时核对另一边，避免只保留摘要或造成能力与状态不一致。
+英文首页与中文版在顶部互相导航，并使用对应的章节顺序。产品定位、核心能力、具体示例、宿主状态、演进方向、截图及其范围说明、署名和反馈渠道两边同时维护。修改一边时核对另一边，确保两版内容完整、能力和状态一致。
 
 迁移时逐张核对截图的展示目的、界面上下文和正文位置。展示对话与 Panel 配合的系统截图，不能仅用单个业务产物页面代替并记作完整还原。保留原图，或在有必要的遮挡后保留其交互信息；图像选入仍按既有策略和实际像素审阅。中文与英文 README 分别使用对应界面语言和设计内容的真实截图，按同一用途成对维护；概念图与无语言标识可共用。普通工作区采图时，对话与 Panel 保持 30% / 70% 的宽度比例；有固定导航的 Studio 按正文工作区计算。不要只切换控件语言、却把另一语言的业务内容当作本语言截图。
 
 中英文更新日志对应维护同一组版本与特性，按版本客观概述代码仓库的主要变化。GitHub Release 摘要复用相应版本内容，不另维护一套特性历史。
 
-每种语言的正文都是正式源文件，由同一个固定提交原字节导出，不在公开目录临时翻译。新语言文件仍须逐文件分类；工具检查选入的根 `README.<language>.md` 与中文首页的本地链接及标题锚点。链接检查不证明翻译语义等价，含义和章节对应仍由内容审查确认。
+每种语言的正文都是正式源文件，由同一个固定提交原字节导出，不在公开目录临时翻译。新语言文件仍须逐文件分类；工具检查选入的根 `README.<language>.md` 与英文首页的本地链接及标题锚点。链接检查不证明翻译语义等价，含义和章节对应仍由内容审查确认。
 
 官网直接引用的使用与创作指南在原路径旁维护 `.en.md` 英文对应版；Wiki 的 `README.md` 与 `README.en.md` 分别提供中文和英文入口。语言切换链接保留读者所在主题，不用另一语言的摘要代替完整操作说明。核心概念和官方套件用户指南也在各自的 `.en.md` 路径维护完整英文对应版，并由英文导航直接链接。中文入口及 DSH 社区原有路径继续保留。正文、命令、示例、截图用途和版本边界须成对核对；尚未完成的深层参考翻译不伪装成已有英文版。官网只链接这些正式源文件，未来站内文档也应从经审查的固定源构建，不另行手工维护正文。
 
@@ -128,7 +128,7 @@ node scripts/public-export.mjs apply --preparation /absolute/NEW_PREPARATION --r
 ```
 
 For a documentation-only update, add `--document-baseline /absolute/TARGET`
-and `--document-paths '["README.md","README.en.md","docs/images/concept.png"]'`
+and `--document-paths '["README.md","README.zh-CN.md","docs/images/concept.png"]'`
 to `stage`. List the exact approved Markdown and documentation image paths;
 this mode does not delete files or select runtime code. Each selected file must
 be an included regular blob in the reviewed fixed source. The baseline's managed

@@ -1,0 +1,37 @@
+version: 1
+panel_kind: evidence_workbook
+i18n:
+  default_locale: zh-CN
+  locales: {zh-CN: locales/zh-CN.json, en-US: locales/en-US.json}
+initial_values: {schema_version: 1}
+empty_description: $t:empty
+sections:
+  - id: rules
+    title: $t:rules
+    item_name: $t:rule
+    order: rule_order
+    form:
+      header: {show_id: false, variant: detail, title: {field: title, editable: true}}
+      body:
+        - {kind: field, field: settlement}
+        - {kind: field, field: tie_break}
+    create:
+      id_field: id
+      id_prefix: VR
+      defaults: {title: '', settlement: '', tie_break: ''}
+    confirm_delete: true
+fields:
+  - {key: id, control: text, hidden: true, readonly: true, applies_to: [rules]}
+  - {key: title, label: '$t:condition', control: text, required: true, applies_to: [rules]}
+  - {key: settlement, label: '$t:settlement', control: textarea, required: true, applies_to: [rules]}
+  - {key: tie_break, label: '$t:tie', control: textarea, placeholder: '$t:undecided', applies_to: [rules]}
+ui:
+  component: record_workspace
+  guidance: $t:guidance
+  sidebar_icon: list-checks
+  navigation_layout: list
+  id: victory-rules
+  title: $t:rules
+  sources: [rules]
+  children:
+    - {component: record_inspector, id: rule-editor}

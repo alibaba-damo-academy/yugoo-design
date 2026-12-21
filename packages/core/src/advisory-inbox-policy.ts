@@ -11,19 +11,26 @@ export function resolveMaxSuggestions(value: unknown): number {
   return value
 }
 
-/** Current unresolved advice before applying the existing presentation limit. */
+/** Current unresolved matters, independent of the review admission threshold. */
 export function currentAdvisorySelection(entries: readonly DesignJournalAdvisoryEntry[], includeExecution = false): readonly DesignJournalAdvisoryEntry[] {
-  const latest = new Map<string, DesignJournalAdvisoryEntry>()
+  // Historical publications used one replaceable card per profile. Preserve
+  // that boundary before filtering states, so dismissed successors never revive
+  // their older pending cards. New independent items have no implicit successor.
+  const legacy = new Map<string, DesignJournalAdvisoryEntry>()
   for (const entry of entries) {
-    if (entry.advisory.attention !== 'human-review') continue
-    const profile = String(entry.advisory.profile).replace(/\/v[1-9][0-9]*$/u, '')
-    latest.delete(profile)
-    latest.set(profile, entry)
+    if (entry.publicationId || entry.advisory.attention !== 'human-review') continue
+    legacy.set(String(entry.advisory.profile).replace(/\/v[1-9][0-9]*$/u, ''), entry)
   }
-  return [...latest.values()].filter(entry => entry.status === 'pending' || entry.status === 'deferred'
-    || includeExecution && ['accepted', 'queued', 'running', 'failed', 'needs-user-input'].includes(entry.status))
+  const retainedLegacy = new Set(legacy.values())
+  return entries.filter(entry => entry.advisory.attention === 'human-review'
+    && (entry.publicationId || retainedLegacy.has(entry))
+    && (entry.status === 'pending' || entry.status === 'deferred'
+      || includeExecution && entry.executionStatus !== 'completed' && entry.selection?.kind !== 'no-action'
+        && ['accepted', 'queued', 'running', 'failed', 'needs-user-input'].includes(entry.status)))
 }
 
 export function currentAdvisoryEntries(entries: readonly DesignJournalAdvisoryEntry[], limit?: number): readonly DesignJournalAdvisoryEntry[] {
-  return currentAdvisorySelection(entries).slice(-resolveMaxSuggestions(limit))
+  // The setting controls review admission, never reachability of saved items.
+  if (limit !== undefined) resolveMaxSuggestions(limit)
+  return currentAdvisorySelection(entries)
 }

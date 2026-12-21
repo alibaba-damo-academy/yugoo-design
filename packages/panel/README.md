@@ -10,6 +10,12 @@ semantic border. Table cells, complete record cards and specialist canvases keep
 their existing boundaries. Record headers can place brief read-only metadata at
 the end of their title row; long context retains its separate reading line.
 
+`preview_workspace` can bind its document to one selected record while keeping
+shared style values at the root. Its optional inline controls reuse the existing
+presets, adjustments and restore behavior. A sole workspace in a navigation
+workspace's supporting view keeps its own bounded scrolling region; ordinary
+supporting documents keep the existing reading layout.
+
 Static HTML in record references, document readers and artifact reports resolves
 relative `img src` PNG/JPEG/WebP files through the existing indexed binary reader,
 within the HTML file's own Bundle. The per-file 10 MiB operation limit, CSP and
@@ -361,6 +367,11 @@ submission and connections. Reading-only documents and thumbnails retain their
 existing restrictions. A working local form does not write canonical Design Files.
 The prototype owns its `submit` handling, including cancelling navigation when
 it implements a local-only action; the preview does not cancel every submission.
+Bound navigation follows the artifact's synchronous click/submit validation.
+A cancelled action (`preventDefault()`) stays on its page; a valid native form
+submits before its declared continuation runs once. Let successful actions
+bubble to the preview. Hotspot picking still captures the click without running
+the action. This does not add network routing or persist local form values.
 
 `PreviewWorkspace` and full Page/Scenario `NavigationPreview` readers default to
 Fit width for an overview and offer Actual size (100%) in their existing toolbar,

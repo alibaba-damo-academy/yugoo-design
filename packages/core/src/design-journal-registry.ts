@@ -118,6 +118,11 @@ export class DesignJournalRegistry {
     return this.entryOf(scope).advisories.publishReview(conversation, advisory, current)
   }
 
+  /** Publish all independent suggestions from one analysis in one journal fact. */
+  async publishAnalysis(scope: string, conversation: string, review: unknown, current?: () => boolean): Promise<DesignJournalRead> {
+    return this.entryOf(scope).advisories.publishAnalysis(conversation, review, current)
+  }
+
   /**
    * Atomically record one human disposition for a conversation advisory.
    * @param scope - trusted adapter-provided workspace key.

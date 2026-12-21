@@ -150,7 +150,10 @@ test('content-only handoff applies two native proposals inline in the same durab
   }
   const entry = await prepare(a, 'native-first', additions())
   let conversationReads = 0, saveCalls = 0, candidateUnavailable = true
-  const instances = { ...service, saveChanges: async input => { saveCalls++; return service.saveChanges(input) } }
+  let refinements = 0
+  const instances = { ...service,
+    prepareChanges: async input => { refinements++; return service.prepareChanges(input) },
+    saveChanges: async input => { saveCalls++; return service.saveChanges(input) } }
   const rpc = async (method, params) => {
     if (method === 'studioTrialAvailability') return { status: 'available' }
     if (method === 'info') return { host: 'codex', threadId: binding.threadId, studioConversation: binding }
@@ -204,6 +207,9 @@ test('content-only handoff applies two native proposals inline in the same durab
   await until(() => button('保存') && !button('保存').disabled)
   assert.equal([...document.querySelectorAll('button')].some(node => /审阅修改建议|查看待保存修改/.test(node.textContent)), false)
   assert.equal(document.querySelector('.ygd-studio-instance'), sameWorkbench)
+  // A new Host proposal must not replace or reclassify the open draft as an edit.
+  await prepare(saved, 'native-second', [{ path: 'locales/zh-CN.json', content: JSON.stringify({ records: '修订记录', title: '记录名称', status: '状态', open: '待处理', review: '另一份', closed: '已关闭' }) }])
+  const beforeSave = refinements
   if (button('编辑')) await click(button('编辑'))
   await click(button('保存'))
   await until(() => !document.querySelector('.ygd-studio-inline-diff') && button('保存'))
@@ -212,6 +218,7 @@ test('content-only handoff applies two native proposals inline in the same durab
     assert.equal((await reopened.read({ id: a.id })).revision, 2)
     assert.match((await reopened.readFile({ id: a.id, path: 'locales/zh-CN.json' })).content, /请复核/)
   })
+  assert.equal(refinements, beforeSave, 'the original snapshot saves through its own digest')
   assert.equal(saveCalls, 2)
   assert.equal(conversationReads, 0); assert.equal(probeCalls.get(rpc) ?? 0, 0)
   await React.act(async () => {
@@ -373,7 +380,7 @@ for (const race of ['exit-before-dispatch', 'edit-before-dispatch', 'probe-befor
   })
 }
 
-test('blank Kit create uses the real S2 record, blocks invalid candidate saving with actionable issues, and reopens manual source save', async t => {
+test('blank Kit create uses the real S2 record, keeps the open draft across proposal revisions and reopens manual source save', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'studio-blank-authoring-'))
   const service = await createStudioInstances({ stateRoot: directory, ...adapters() })
   const binding = { bindingId: 'blank-bound', threadId: 'native-main' }, sent = []
@@ -415,14 +422,17 @@ test('blank Kit create uses the real S2 record, blocks invalid candidate saving 
   await click(button('对比'))
   await until(() => document.querySelector('.ygd-studio-inline-diff'))
   await until(() => button('保存')?.disabled === false)
-  assert.equal(button('保存').disabled, false, 'the explicit action explains validation failures')
+  const opened = prepared
+  assert.equal(opened.candidate.valid, false)
+  await assert.rejects(service.saveChanges({ ...opened.request, mode: 'validated', digest: opened.candidate.digest }), /Candidate failed Core/)
+  assert.equal((await service.read({ id: created.id })).revision, 0)
+  const revised = { ...opened.request, changes: [{ path: 'mindset.md', content: opened.request.changes[0].content + 'Another suggestion.' }] }
+  prepared = { request: revised, candidate: await service.prepareChanges(revised) }
   await click(button('保存'))
-  assert.match(document.querySelector('dialog').textContent, /校验通过后可保存/)
-  assert.match(document.querySelector('dialog').textContent, /kit\.yaml/)
-  await React.act(async () => { assert.equal((await service.read({ id: created.id })).revision, 0) })
-  await click(button('继续编辑'))
-  await click(button('还原'))
-  await click(button('编辑'))
+  await until(() => !document.querySelector('.ygd-studio-inline-diff') && button('保存'))
+  assert.equal((await service.read({ id: created.id })).revision, 1)
+  assert.equal((await service.readFile({ id: created.id, path: 'mindset.md' })).content, opened.request.changes[0].content)
+  if (!document.querySelector('textarea[aria-label="mindset.md"]')) await click(button('编辑'))
   await until(() => document.querySelector('textarea[aria-label="mindset.md"]'))
   const source = document.querySelector('textarea[aria-label="mindset.md"]')
   const savedText = source.value + '\nHuman confirmed scope.\n'
@@ -432,7 +442,7 @@ test('blank Kit create uses the real S2 record, blocks invalid candidate saving 
   await until(() => button('保存')?.disabled === true)
   await React.act(async () => {
     const reopened = await createStudioInstances({ stateRoot: directory, ...adapters() })
-    assert.equal((await reopened.read({ id: created.id })).revision, 1)
+    assert.equal((await reopened.read({ id: created.id })).revision, 2)
     assert.equal((await reopened.readFile({ id: created.id, path: 'mindset.md' })).content, savedText)
   })
 })

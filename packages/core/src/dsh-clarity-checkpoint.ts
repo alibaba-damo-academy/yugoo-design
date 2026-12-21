@@ -87,7 +87,7 @@ export async function evaluateDesignClarityCheckpoint(request: {
     // authored content once, not object identity or a later-mutated original.
     const kitHash = projectKitContentHash(kit)
     capturedKitHash = kitHash
-    const { scopeDigest, userContext } = captureDesignClarityScope(designSessionEvents(agent.session))
+    const { scopeDigest, userContext, readEarlierContext } = captureDesignClarityScope(designSessionEvents(agent.session))
     if (!/^[a-f0-9]{64}$/.test(scopeDigest)) throw new Error('design clarity checkpoint: a valid scope digest is required')
     capturedScope = scopeDigest
 
@@ -116,7 +116,7 @@ export async function evaluateDesignClarityCheckpoint(request: {
       kitName: kit.name,
       kitVersion: kit.version,
       kit,
-      ...(userContext === undefined ? {} : { userContext }),
+      ...(userContext === undefined ? {} : { userContext, readEarlierContext }),
       signal,
       timeoutMs: 120_000,
     })

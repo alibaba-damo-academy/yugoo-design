@@ -247,7 +247,7 @@ export function createDesignMcp({ commandOptions = {}, loadAuthoringReference = 
   register('design_submit_review', 'submitReview', 'Submit the typed JSON result for the exact schema from design_read_review. Background requests require their registered nativeRun and unchanged native proof. Only an already prepared explicit manual foreground request permits main to omit nativeRun. The server validates stored execution mode, main session, profile, evidence and result; a submission cannot change mode.', {
     reviewId: z.string().min(1), nativeRun:nativeRun.optional(), result: reviewResult,
   })
-  register('design_read_review_action', 'readReviewAction', 'Read accepted advice, current pins and candidate hints before choosing a response. Grants no execution authority.', { advisoryId:z.string().min(1) }, true)
+  register('design_read_review_action', 'readReviewAction', 'Read exact advice, current disposition and pins. Only accepted advice includes acceptance instructions; only accepted review-choice advice includes candidate hints. Reading does not accept advice or initiate its follow-up.', { advisoryId:z.string().min(1) }, true)
   register('design_select_review_action', 'selectReviewAction', 'Record a revalidated choice for accepted advice: a suitable Bundle, host questioning/research, or no action. Only Bundle selection returns an exact execution receipt. Markers are hints, not bindings; selecting is not executing.', {
     advisoryId:z.string().min(1), acceptanceReceiptId:z.string().min(1),
     kind:z.enum(['bundle','host-question','host-research','no-action']),reason:z.string().min(1).max(2048),

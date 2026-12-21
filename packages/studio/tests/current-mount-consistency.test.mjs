@@ -54,6 +54,28 @@ test('first Kit activation preserves its declared source when the catalog also c
   assert.match(await readFile(join(saved.kit.skills.find(skill => skill.name === 'research').resourceRoot, 'SKILL.md'), 'utf8'), /Research source 1\.1/)
 })
 
+test('Kit preview and preparation release the lock before Core and keep the captured live Bundle bytes', async t => {
+  const f = await fixture(t), selected = await f.service.editCurrent({ kind: 'kit', kit })
+  const local = await f.service.editCurrent({ kind: 'bundle', bundle: pin })
+  const target = { id: selected.id, expectedRevision: selected.revision, bundle: pin }
+  const method = await f.service.readFile({ id: selected.id, path: 'mindset.md' })
+  const request = { ...target, changes: [{ path: method.path, content: method.content + '\nReview the current source.\n' }] }
+  const composition = { ...f.adapters.composition, async preview(input) {
+    const file = await f.service.readFile({ id: local.id, path: 'SKILL.md' })
+    const current = await f.service.read(local.id)
+    await f.service.saveFile({ id: local.id, expectedRevision: current.revision, path: file.path, content: file.content + '\nA newer edit.\n' })
+    const captured = await input.resolveBundle(pin)
+    assert.equal(textOf(captured.files, file.path), file.content)
+    return f.adapters.composition.preview(input)
+  } }
+  const service = await createStudioInstances({ ...f.options, composition })
+  assert.ok((await service.preview(target)).preview)
+  const candidate = await service.prepareChanges(request)
+  assert.equal(candidate.valid, true, JSON.stringify(candidate.diagnostics))
+  await assert.rejects(service.saveChanges({ ...request, mode: 'validated', digest: candidate.digest }), /digest changed/)
+  assert.equal((await service.read(selected.id)).revision, selected.revision)
+})
+
 test('mounted display follows current local title and content without rewriting the Kit', async t => {
   const f = await fixture(t), selected = await f.service.editCurrent({ kind: 'kit', kit })
   let local = await f.service.editCurrent({ kind: 'bundle', bundle: pin })

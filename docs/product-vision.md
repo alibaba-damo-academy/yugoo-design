@@ -191,6 +191,6 @@ Computer use 等能力可以服务于查看设计效果、操作设计表达或�
 
 ## 9. 与现有文档的关系
 
-- 了解产品和开始使用：阅读 [README](../README.md)及[宿主指南](wiki/hosts.md)。
+- 了解产品和开始使用：阅读 [README](../README.zh-CN.md)及[宿主指南](wiki/hosts.md)。
 - 确认当前版本与已提供功能：查看[版本说明](wiki/preview-status.md)及其中的使用记录。
 - 理解实现和扩展约定：阅读[系统架构基线](system-design-baseline.md)、[Bundle 契约](bundle-contract.md)和[声明式面板规范](dsl-spec.md)。

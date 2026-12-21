@@ -1,4 +1,6 @@
 /** Model-facing transport views only. Never feed these back into service logic. */
+import { projectAdvisoryActionRead } from '../../core/lib/index.js'
+
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const without = (value, keys) => Object.fromEntries(Object.entries(value).filter(([key]) => !keys.includes(key)))
 const pick = (value, keys) => Object.fromEntries(keys.filter(key => Object.hasOwn(value, key)).map(key => [key, value[key]]))
@@ -41,6 +43,13 @@ function workspace(value) {
 }
 
 export function modelResponse(method, value, { details = false } = {}) {
+  // Detailed model reads still report current disposition, not a future
+  // acceptance instruction. Raw browser/service objects remain untouched.
+  if (method === 'listAdvisories' && Array.isArray(value)) return value.map(entry => projectAdvisoryActionRead(entry).entry)
+  if (method === 'decideAdvisory' && object(value?.advisory)) return projectAdvisoryActionRead(value).entry
+  if (method === 'readWorkspace' && details && Array.isArray(value?.advisories)) {
+    return { ...value, advisories: value.advisories.map(entry => projectAdvisoryActionRead(entry).entry) }
+  }
   if (details || !object(value)) return value
   if (method === 'readWorkspace') return workspace(value)
   if (method === 'prepareBundle') {

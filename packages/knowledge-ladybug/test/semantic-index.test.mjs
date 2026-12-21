@@ -32,6 +32,28 @@ test('local resource preparation failure prevents inference and keeps a failed g
   } finally { await instance.close() }
 })
 
+test('a re-admitted publication replaces only a failed job and shares the same-input retry', async () => {
+  const instance = index(), input = graph('unchanged')
+  let attempts = 0
+  instance.remoteBatch = async texts => {
+    if (++attempts === 1) throw Error('unavailable')
+    return texts.map(() => JSON.parse(vector))
+  }
+  const publish = signal => instance.compute('p', input, undefined, signal, { retryFailed: true })
+  try {
+    await assert.rejects(publish())
+    assert.equal(instance.read('p', input).status.state, 'error')
+    await assert.rejects(instance.compute('p', input))
+    await assert.rejects(publish(AbortSignal.abort()), { name: 'AbortError' })
+    assert.equal(instance.read('p', input).status.state, 'error')
+    assert.equal(attempts, 1)
+    const results = await Promise.all([publish(), publish()])
+    for (const result of results) assert.equal(result.status.state, 'ready')
+    assert.equal((await publish()).status.state, 'ready')
+    assert.equal(attempts, 2)
+  } finally { await instance.close() }
+})
+
 test('built resource preparation preserves bounded missing, download, integrity and busy reasons in status', async t => {
   const { mkdtemp, mkdir, writeFile, symlink, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')

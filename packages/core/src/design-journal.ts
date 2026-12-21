@@ -11,6 +11,8 @@ import {
   DesignAdvisoryId,
   officialAdvisoryAttemptIds,
   parseDesignAdvisory,
+  parseDesignAdvisoryReviewPublication,
+  type DesignAdvisoryReviewPublication,
   type DesignAdvisory,
   type DesignAdvisoryDecision,
 } from './design-advisory.ts'
@@ -203,6 +205,7 @@ export type DesignJournalFact =
   | { readonly type: 'design/kit-selected'; readonly data: DesignKitSelectedPayload }
   | { readonly type: 'design/changed'; readonly data: DesignChangedPayload }
   | { readonly type: 'design/advisory-published'; readonly data: DesignAdvisory }
+  | { readonly type: 'design/advisory-review-published'; readonly data: DesignAdvisoryReviewPublication }
   | { readonly type: 'design/advisory-set-published'; readonly data: DesignJournalAdvisorySet }
   | { readonly type: 'design/advisory-decided'; readonly data: DesignJournalAdvisoryDecision }
   | { readonly type: 'design/advisory-execution'; readonly data: DesignJournalAdvisoryExecution }
@@ -229,6 +232,8 @@ export interface DesignJournalAdvisoryEntry {
   readonly advisory: DesignAdvisory
   readonly status: 'pending' | DesignAdvisoryDecision | DesignAdvisoryExecutionState | 'invalidated'
   readonly setId?: string
+  /** Independent item from an atomic analysis publication; absent on legacy cards. */
+  readonly publicationId?: string
   readonly acceptanceReceiptId?: string
   readonly selection?: DesignJournalAdvisorySelectionEntry
   readonly actionReceipts?: readonly DesignJournalAdvisoryActionEntry[]
@@ -252,6 +257,7 @@ export interface DesignJournalSnapshot {
   readonly design: Readonly<Record<string, DesignJournalValue>>
   readonly advisories: readonly DesignJournalAdvisoryEntry[]
   readonly latestAdvisorySet?: DesignJournalAdvisorySetEntry
+  readonly advisoryPublications?: readonly (Omit<DesignAdvisoryReviewPublication, 'advisories'> & { readonly journalRevision: number })[]
   readonly consumedExecutionHandoffs: readonly DesignJournalExecutionHandoffConsumption[]
   readonly knowledgeDecisions: readonly DesignJournalKnowledgeDecisionEntry[]
   readonly latestClarity?: DesignJournalClarityEntry
@@ -588,6 +594,8 @@ export function parseDesignJournalFact(value: unknown): DesignJournalFact {
       strictPayload(fact.data, ['kit', 'version', 'skill', 'state', 'origin'], ['commit', 'panelYaml', 'skillManifest', 'execution'])
       return Object.freeze({ type: fact.type, data: Object.freeze(parseDesignChange(fact.data)) })
     }
+    case 'design/advisory-review-published':
+      return Object.freeze({ type: fact.type, data: parseDesignAdvisoryReviewPublication(fact.data) })
     case 'design/advisory-published':
       return Object.freeze({ type: fact.type, data: parseDesignAdvisory(fact.data) })
     case 'design/advisory-set-published':
@@ -628,7 +636,7 @@ export function parseDesignJournalRecord(value: unknown): DesignJournalRecord {
   const record = plainRecord(value, '$')
   exactFields(record, ['schemaVersion', 'revision', 'type', 'data', ...(record.publishedAt === undefined ? [] : ['publishedAt'])], '$')
   if (record.publishedAt !== undefined && (!Number.isSafeInteger(record.publishedAt) || (record.publishedAt as number) < 0 || (record.publishedAt as number) > 8640000000000000
-    || record.type !== 'design/advisory-published')) throw new Error('$.publishedAt: expected an advisory publication timestamp')
+    || !['design/advisory-published', 'design/advisory-review-published'].includes(String(record.type)))) throw new Error('$.publishedAt: expected an advisory publication timestamp')
   if (record.schemaVersion !== DESIGN_JOURNAL_SCHEMA_VERSION) {
     throw new Error(`$.schemaVersion: expected ${DESIGN_JOURNAL_SCHEMA_VERSION}`)
   }
@@ -720,6 +728,8 @@ function requireAcceptedActionsMatchSpec(
 function reviewOrder(state: DesignJournalSnapshot, entry: DesignJournalAdvisoryReviewCompletionEntry): number {
   if (entry.attemptId === undefined || entry.reviewIdentity !== undefined) return entry.journalRevision
   const { advisoryId } = officialAdvisoryAttemptIds(entry.profile, entry.designRevision, entry.attemptId)
+  const publication = state.advisoryPublications?.find(value => value.id === advisoryId && value.profile === entry.profile)
+  if (publication) return publication.journalRevision
   return state.advisories.find(({ advisory }) => advisory.profile === entry.profile && advisory.id === advisoryId)
     ?.publishedRevision ?? entry.journalRevision
 }
@@ -802,6 +812,25 @@ export function applyDesignJournalRecord(
         advisoryIds: Object.freeze(record.data.advisories.map(advisory => advisory.id)),
         journalRevision: record.revision,
       }),
+    })
+  }
+  if (record.type === 'design/advisory-review-published') {
+    const previous = state.advisoryPublications?.find(entry => entry.id === record.data.id)
+    if (previous) {
+      if (previous.fingerprint !== record.data.fingerprint) throw new Error('design journal: review id republished with different content')
+      return Object.freeze({ ...state, revision: record.revision })
+    }
+    if (state.advisories.some(entry => entry.advisory.id === record.data.id)) throw new Error('design journal: review id already published as an advisory')
+    const advisories = [...state.advisories]
+    for (const advisory of record.data.advisories) {
+      if (advisories.some(entry => entry.advisory.id === advisory.id)
+        || state.advisoryPublications?.some(entry => entry.id === advisory.id)) throw new Error('design journal: independent advisory id already published')
+      advisories.push(Object.freeze({ advisory, status: 'pending', publicationId: record.data.id,
+        publishedRevision: record.revision, ...(record.publishedAt === undefined ? {} : { publishedAt: record.publishedAt }) }))
+    }
+    const { advisories: _children, ...receipt } = record.data
+    return Object.freeze({ ...state, revision: record.revision, advisories: Object.freeze(advisories),
+      advisoryPublications: Object.freeze([...(state.advisoryPublications ?? []), Object.freeze({ ...receipt, journalRevision: record.revision })]),
     })
   }
   if (record.type === 'design/advisory-published') {

@@ -66,14 +66,20 @@ export async function runCompanionCommand({ input, host = 'codex', threadId, pro
         const exposed = available.find(kit => kit.name === name)
         if (!exposed) throw new Error(`Available Kits: ${available.map(kit => `${kit.name}@${kit.version}`).join(', ')}`)
         const previous = await registry.open(projectId)
-        if (previous.kit && previous.kit.name !== exposed.name) throw new Error('This project owns its Kit. Edit its project-local definitions or create another project with the selected Kit.')
-        const pin = previous.kit ?? { name: exposed.name, version: exposed.version }
+        const same = previous.kit?.name === exposed.name
+        const pin = same ? previous.kit : { name: exposed.name, version: exposed.version }
+        const installed = await contentLibrary.loadInstalled()
+        if (!same) {
+          const source = await contentLibrary.selectKit(pin)
+          await registry.setKitPin(projectId, pin, undefined, { previous: previous.kit, source,
+            validate: candidate => assertCompanionKitContributions(candidate, installed) })
+        }
         const { kit: effective } = await ensureProjectKit(previous.root, { loadSource: async () => {
-          const selected = previous.kit ? await contentLibrary.resolveExactProject(pin) : await contentLibrary.selectKit(pin)
-          assertCompanionKitContributions(selected, await contentLibrary.loadInstalled())
+          const selected = await contentLibrary.resolveExactProject(pin)
+          assertCompanionKitContributions(selected, installed)
           return selected
         } })
-        await registry.setKitPin(projectId, pin)
+        if (effective.name !== pin.name) throw new Error('Project Kit source differs from the selection.')
         const saved = await persist({ projectId })
         return { kit: effective.name, version: effective.version, sourceRevision: saved.revision }
       },

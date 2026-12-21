@@ -104,6 +104,7 @@ const previewIdentity = z.string().min(1).regex(/^[^\u0000-\u001f\u007f]+$/u)
 const previewPin = z.object({ name: previewIdentity, version: previewIdentity }).strict()
 export const STUDIO_PANEL_PREVIEW_SCHEMA = z.object({
   revision: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), kit: previewPin.optional(), bundle: previewPin,
+  runtimeName: previewIdentity,
   panelYaml: z.string(), sample: z.record(z.string(), z.json()), artifacts: z.record(z.string(), z.string()).optional(),
 } satisfies Record<keyof StudioPanelPreview, z.ZodType>).strict()
 export const STUDIO_INSTALLED_PREVIEW_REQUEST = z.object({

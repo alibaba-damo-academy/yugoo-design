@@ -40,6 +40,51 @@ for (const Component of [PagePreview, PageThumbnail]) {
 }
 console.log('PAGE STYLE FILE PREVIEWS OK')
 
+// Exercise the native iframe script, not just the parent message parser.
+for (const picking of [false, true]) {
+  const html = '<form><input required><button data-prototype-id="save" data-prototype-page="other">Save</button></form><button data-prototype-page="list">Back</button>'
+  const props = { page: { ...page, html }, styleCss: css, bindingConnectionId: picking ? 'pick' : null,
+    connections: [{ id: 'next', source_element_id: 'save' }] }
+  const host = new JSDOM(renderToStaticMarkup(React.createElement(PagePreview, props)))
+  const frame = host.window.document.querySelector('iframe')
+  assert.equal(frame.getAttribute('sandbox'), 'allow-scripts allow-forms')
+  const messages = []
+  const child = new JSDOM(frame.getAttribute('srcdoc'), { runScripts: 'dangerously', beforeParse(win) {
+    win.requestAnimationFrame = () => 0
+    win.postMessage = message => messages.push(message)
+  } })
+  try {
+    const doc = child.window.document
+    await new Promise(resolve => doc.addEventListener('DOMContentLoaded', resolve, { once: true }))
+    const [save, back] = doc.querySelectorAll('button')
+    const input = doc.querySelector('input')
+    let invalid = 0, submits = 0
+    input.oninvalid = () => { invalid++ }
+    doc.querySelector('form').onsubmit = event => { if (++submits === 1) event.preventDefault() }
+    save.click()
+    if (picking) {
+      assert.deepEqual(messages.map(m => m.type), ['bind-hotspot'])
+      assert.equal(invalid, 0)
+      continue
+    }
+    assert.equal(invalid, 1)
+    input.value = 'Ready'
+    save.click()
+    assert.equal(submits, 1)
+    assert.equal(messages.length, 0, 'local cancellation must stay on the form')
+    save.click()
+    assert.equal(submits, 2)
+    assert.deepEqual(messages.map(m => [m.type, m.connectionId]), [['navigate', 'next']])
+    back.onclick = event => event.preventDefault()
+    back.click()
+    assert.equal(messages.length, 1)
+    back.onclick = null
+    back.click()
+    assert.deepEqual(messages.map(m => m.type), ['navigate', 'navigate-page'])
+    assert.equal(messages[1].pageId, 'list')
+  } finally { child.window.close(); host.window.close() }
+}
+
 const contextId = 'dsh-design-preview-context'
 for (const item_id of ['one', 'two', '</script><img src=x>']) {
   const doc = documentFor(PagePreview, css, { arrivalContext: { item_id } })

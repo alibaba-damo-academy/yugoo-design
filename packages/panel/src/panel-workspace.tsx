@@ -1,5 +1,5 @@
 import { PanelContextMenu, type PanelContextAction } from './panel-context-menu.tsx'
-import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent, type PointerEvent, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Info, PanelsTopLeft, Pencil, Trash2, X } from 'lucide-react'
 import { createPortal } from 'react-dom'
 import { panelPopupTheme } from './panel-select.tsx'
@@ -140,12 +140,17 @@ export function PanelDetailDisclosure({ title, className = '', children }: {
 
 /** Semantic groups share one stable disclosure, independent of their size.
  * Native details hides the body without unmounting editors or their drafts. */
-export function PanelContentGroup({ title, defaultOpen = true, preview, className = '', children, ...attributes }: {
+const PanelContentSurface = createContext<'group' | 'plain'>('group')
+
+export function PanelContentGroup({ title, defaultOpen = true, preview, surface, className = '', children, ...attributes }: {
   title: ReactNode; defaultOpen?: boolean; preview?: ReactNode
+  surface?: 'group' | 'plain'
   className?: string; children?: ReactNode; 'aria-label'?: string
 }): ReactElement {
   const [expanded, setExpanded] = useState(defaultOpen)
-  return <details {...attributes} className={`dsh-design-form-group dsh-panel-content-group is-collapsible ${className}`}
+  const inheritedSurface = useContext(PanelContentSurface)
+  const resolvedSurface = surface ?? inheritedSurface
+  return <PanelContentSurface.Provider value={resolvedSurface}><details {...attributes} className={`dsh-design-form-group dsh-panel-content-group is-collapsible${resolvedSurface === 'plain' ? ' is-plain' : ''} ${className}`}
     open={expanded}
     onToggle={event => { if (event.target === event.currentTarget) setExpanded(event.currentTarget.open) }}>
     <summary className='dsh-design-form-group-title dsh-panel-disclosure'>
@@ -154,7 +159,7 @@ export function PanelContentGroup({ title, defaultOpen = true, preview, classNam
       <PanelDisclosureIcon expanded={false} />
     </summary>
     {children}
-  </details>
+  </details></PanelContentSurface.Provider>
 }
 
 /** Shared sidebar-edge entry to an in-workspace canvas, not another editor. */

@@ -45,7 +45,7 @@ test('exact single and multiple Bundle targets preserve their actual evidence re
   for (const affectedFacets of [['flow_design'], ['flow_design', 'business_rules']]) {
     const value = output({ ...finding, affectedFacets })
     assert.deepEqual(validateJsonSchemaValue(profile.outputSchema, value), [])
-    const advisory = profile.project(input, profile.parseOutput(value))
+    const advisory = profile.project(input, profile.parseOutput(value)).advisories[0]
     assert.deepEqual(advisory.actionSpec.targets.map(target => target.skillName).sort(), [...affectedFacets].sort())
     assert.deepEqual(advisory.items[0].references, [finding.authoritativeReference, ...finding.facets])
   }
@@ -192,7 +192,7 @@ for (const knowledgeContext of [undefined, 'Bounded stored KAG context']) {
       },
     })
     assert.equal(outcome.status, 'produced')
-    assert.equal(outcome.advisory.actionSpec.targets[0].skillName, 'flow_design')
+    assert.equal(outcome.advisory.advisories[0].actionSpec.targets[0].skillName, 'flow_design')
     assert.equal(disposed, 1)
   })
 }
@@ -224,7 +224,7 @@ test('an empty project can return no findings without an empty schema enum', asy
     },
   })
   assert.equal(outcome.status, 'produced')
-  assert.deepEqual(outcome.advisory.items, [])
+  assert.deepEqual(outcome.advisory.advisories, [])
 })
 
 // These fixtures check instruction delivery and result projection, not a model's
@@ -235,7 +235,7 @@ test('a governing decision keeps deterministic repair with Grounding, not a new 
   assert.match(profile.prompt, /cite the explicit user decision or established constraint/)
   assert.match(profile.prompt, /not which conflicting claim governs/)
   assert.match(profile.prompt, /existing authoritative reference makes the repair deterministic/)
-  const advisory = profile.project(input, profile.parseOutput(value))
+  const advisory = profile.project(input, profile.parseOutput(value)).advisories[0]
   assert.equal(advisory.actionSpec.kind, 'bundle-revisions')
   assert.deepEqual(advisory.actionSpec.targets, [{ skillName: 'flow_design', entityRefs: ['inconsistency-duplicate'] }])
   assert.deepEqual(advisory.items[0].references, [finding.authoritativeReference, ...finding.facets])
@@ -255,7 +255,7 @@ test('a necessary unresolved authority choice retains both conflicting sources w
   assert.deepEqual(validateJsonSchemaValue(profile.outputSchema, value), [])
   const parsed = profile.parseOutput(value)
   assert.deepEqual(parsed.questions[0], item)
-  const advisory = profile.project(input, parsed)
+  const advisory = profile.project(input, parsed).advisories[0]
   assert.equal(advisory.attention, 'human-review')
   assert.deepEqual(advisory.actionSpec, { kind: 'review-choice', profile: 'alignment', entityRefs: ['question-correction-reason'] })
   assert.deepEqual(advisory.items[0].references, item.facets)
@@ -279,11 +279,8 @@ test('nonessential or safely provisional uncertainty still permits no Alignment 
   assert.match(profile.prompt, /only on the user's request, materially changed evidence, or a newly requested result/)
   const value = { schemaVersion: 1, questions: [] }
   assert.deepEqual(validateJsonSchemaValue(profile.outputSchema, value), [])
-  const advisory = profile.project(input, profile.parseOutput(value))
-  assert.deepEqual(advisory.items, [])
-  assert.equal(advisory.attention, 'next-boundary')
-  assert.equal(advisory.acceptanceInstruction, undefined)
-  assert.equal(advisory.blocksConversation, false)
+  const review = profile.project(input, profile.parseOutput(value))
+  assert.deepEqual(review.advisories, [])
 })
 
 test('only Reflection gets external-uncertainty guidance for empty searches', async () => {
@@ -361,7 +358,7 @@ test('review requests distinguish a verified owner from a reference and a decide
       },
     })
     assert.equal(result.status, 'produced')
-    assert.equal(result.advisory.items.length, grounding ? 1 : 0)
+    assert.equal(result.advisory.advisories.length, grounding ? 1 : 0)
   }
 })
 
@@ -373,7 +370,7 @@ test('grounding carries the outcome and independent enforcement points into the 
     assert.match(writing, /each independent check/)
     assert.doesNotMatch(writing, /under 25 words/)
     const correction = 'The reason may be omitted. Enable confirmation with a description, allow submission without a reason, and retain any reason the user supplied.'
-    const advisory = profile.project(context, profile.parseOutput(output({ ...finding, correction })))
+    const advisory = profile.project(context, profile.parseOutput(output({ ...finding, correction }))).advisories[0]
     assert.equal(advisory.items[0].detail, finding.summary + ' ' + correction)
     assert.equal(advisory.acceptanceInstruction.split(correction).length, 2)
     assert.match(advisory.acceptanceInstruction, expected)
@@ -409,7 +406,7 @@ test('grounding accepts a required effect missing from a responsible path withou
     correction: 'Include the refund required by BR-010 before completing the return.',
   })
   assert.deepEqual(validateJsonSchemaValue(profile.outputSchema, result), [])
-  const projected = profile.project(input, profile.parseOutput(result))
+  const projected = profile.project(input, profile.parseOutput(result)).advisories[0]
   assert.deepEqual(projected.items[0].references, [rule, terminal])
   assert.deepEqual(projected.actionSpec.targets.map(t => t.skillName), ['flow_design'])
   assert.equal(projected.authorizesDesignWrite, false)
@@ -424,7 +421,7 @@ test('grounding distinguishes two conflicting sources from one authorized repair
   const left = 'flow_design/flow_design.json#/flows/P-001'
   const right = 'flow_design/P-001.bpmn#Task_7'
   const detail = { ...finding, facets: [left, right], authoritativeReference: left }
-  const advisory = profile.project(input, profile.parseOutput(output(detail)))
+  const advisory = profile.project(input, profile.parseOutput(output(detail))).advisories[0]
   assert.deepEqual(advisory.items[0].references, [left, right])
   assert.deepEqual(advisory.actionSpec.targets.map(target => target.skillName), ['flow_design'])
   assert.equal(advisory.authorizesDesignWrite, false)
@@ -437,7 +434,7 @@ test('grounding keeps a shared authority first without dropping the finding or e
   const profile = officialAdvisoryProfile(OFFICIAL_GROUNDING_PROFILE, input)
   const facets = ['flow_design/P-001', finding.authoritativeReference]
   const parsed = profile.parseOutput(output({ ...finding, facets }))
-  const advisory = profile.project(input, parsed)
+  const advisory = profile.project(input, parsed).advisories[0]
   assert.deepEqual(advisory.items[0].references, [finding.authoritativeReference, 'flow_design/P-001'])
   assert.deepEqual(advisory.actionSpec.targets.map(t => t.skillName), ['flow_design'])
   assert.equal(advisory.authorizesDesignWrite, false)
@@ -450,7 +447,7 @@ test('reflection preserves the first occurrence when a proposed source also iden
     whyExternalKnowledge: 'Retention affects exports.',
     researchQuestion: 'How long must records be retained?', suggestedSources: ['policy', 'regulator'] }
   const parse = value => profile.parseOutput({ schemaVersion: 1, researchNeeds: [value] })
-  const advisory = profile.project(input, parse(item))
+  const advisory = profile.project(input, parse(item)).advisories[0]
   assert.deepEqual(advisory.items[0].references, ['policy', 'local rule', 'regulator'])
   assert.equal(advisory.authorizesDesignWrite, false)
   assert.throws(() => parse({ ...item, suggestedSources: ['policy', 'policy'] }), /duplicate/)
@@ -481,24 +478,24 @@ test('reflection checks an external premise against supplied originals before wi
     whyExternalKnowledge: 'The provider contract determines retry behavior.',
     researchQuestion: 'Will a duplicate delivery be suppressed?', suggestedSources: ['Provider retry contract'] }
   for (const researchNeeds of [[], [item]]) {
-    const advice = profile.project(input, profile.parseOutput({ schemaVersion: 1, researchNeeds }))
-    assert.equal(advice.items.length, researchNeeds.length)
-    assert.equal(advice.authorizesDesignWrite, false)
+    const review = profile.project(input, profile.parseOutput({ schemaVersion: 1, researchNeeds }))
+    assert.equal(review.advisories.length, researchNeeds.length)
+    for (const advice of review.advisories) assert.equal(advice.authorizesDesignWrite, false)
   }
 })
 
 test('direct review delivery only reports an advisory that survived the durable selection and suppression checks', async () => {
- for (const transition of ['inactive','aborted','switched','rejected','suppressed','published','legacy']) {
+ for (const transition of ['inactive','aborted','switched','rejected','suppressed','published']) {
   const calls = []
   const controller = new AbortController()
   let active = transition !== 'inactive'
   const design = {
    captureReviewScope: (_,signal) => () => active && !signal.aborted,
-   publishAdvisory: async () => {
+   publishAdvisoryReview: async (_, review) => {
     calls.push('persist')
     if (transition === 'switched') active = false
     if (transition === 'rejected') throw new Error('publication failed')
-    if (transition !== 'legacy') return transition !== 'suppressed'
+    return transition === 'suppressed' ? [] : review.advisories.map(advice => advice.id)
    },
   }
   const result = runDshDesignAdvisory(request({
@@ -511,16 +508,16 @@ test('direct review delivery only reports an advisory that survived the durable 
    },
   })
   if (transition === 'rejected') await assert.rejects(result,/publication failed/)
-  else assert.equal((await result).status,['published','legacy'].includes(transition) ? 'published' : 'stale',transition)
+  else assert.equal((await result).status,['published','suppressed'].includes(transition) ? 'published' : 'stale',transition)
   assert.deepEqual(calls,transition === 'inactive' ? [] : transition === 'aborted' ? ['start']
-   : ['published','legacy'].includes(transition) ? ['start','persist','notice'] : ['start','persist'],transition)
+   : transition === 'published' ? ['start','persist','notice'] : ['start','persist'],transition)
  }
 })
 
 test('a review superseded while assembling evidence never dispatches a model turn or delivers its output', async () => {
  for (const stage of ['prepare','dispatch']) {
   let active = true, disposed = 0, starts = 0
-  const design = { captureReviewScope: () => () => active, publishAdvisory: assert.fail }
+  const design = { captureReviewScope: () => () => active, publishAdvisoryReview: assert.fail }
   const outcome = await runDshDesignAdvisory(request({design}),{
    async start(_,child) {
     active = false

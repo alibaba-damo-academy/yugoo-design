@@ -396,8 +396,11 @@ Studio does not create a model, another conversation, or a source repository.
 Candidate review uses the original request ID plus the exact working-copy
 revision and preview pin. The Host prepares it with `design_studio_customize`'s
 top-level `authoringRequestId`; ordinary conversation-side preparation may omit
-that optional locator. The service retains only bounded, temporary correlation
-metadata and the original S2 receipt, not another source or execution history.
+that optional locator. A revised proposal for the same target and base revision
+can reuse its request ID. A failed preparation leaves the previous proposal
+available. An open editor keeps the snapshot being reviewed. Saving checks
+its exact content digest and working-copy revision. The service reclaims
+obsolete revisions when its temporary request store reaches capacity.
 Preparing never saves, and message acceptance is separate from Agent consumption
 and persistence. Unsupported Host submission remains visible; an emitted page or
 registered MCP tool alone does not establish actual native-host acceptance.

@@ -484,6 +484,7 @@ export {
 } from './design-journal-storage.ts'
 export {
   DesignAdvisoryJournal,
+  projectAdvisoryActionRead,
   type ResolvedDesignAdvisoryAction,
   type DesignAdvisorySelectionRequest,
   type DesignAdvisoryActionClaim,

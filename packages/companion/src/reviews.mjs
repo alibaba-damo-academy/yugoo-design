@@ -231,7 +231,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     return skill
   }
   const prepare = async ({profile, userContext='', activeWork=[], exactPublication=host==='workbuddy', manualRequestId, investigationFocus, dispatchSource}, suppliedRevision,
-    { inForeground = false, automaticContext, managedClaim = false, reuseUnchanged } = {}) => {
+    { inForeground = false, automaticContext, managedClaim = false, reuseUnchanged, batch } = {}) => {
       if(profile!=='clarity' && !Object.hasOwn(PROFILE_IDS,profile))throw new Error('Unknown review profile')
       if(inForeground && (!manualRequestId || !Object.hasOwn(PROFILE_IDS,profile)))throw new Error('Foreground GRA requires an explicit manual request')
       const serviceManaged = managedExecution && !inForeground
@@ -239,7 +239,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       activeWork=normalizeWork(activeWork)
       investigationFocus=normalizeReviewInvestigationFocus(investigationFocus,projectId)
       if(investigationFocus && (typeof userContext!=='string' || !userContext.trim()))throw new Error('Current-task investigation focus requires userContext')
-      const state=await read(), revision=suppliedRevision ?? await currency()
+      const state=batch ?? await read(), revision=suppliedRevision ?? await currency()
       const policy = profile === 'clarity' ? undefined : await core.readDesignReviewPolicy(join(recordsRoot, 'reviews'), project.project.root)
       const depth = policy ? core.designReviewDepth(policy.depth) : undefined
       if(manualRequestId!==undefined && !/^[A-Za-z0-9][A-Za-z0-9._:/-]{0,63}$/.test(manualRequestId))throw new Error('Invalid manual review request ID')
@@ -377,7 +377,8 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
         ...(evidenceReuseError ? { evidenceReuseError } : {}),
         schema:graphContext && contract ? core.knowledgeReviewSchema(contract.outputSchema, relationVocabulary) : contract?.outputSchema ?? core.DESIGN_CLARITY_OUTPUT_SCHEMA,
       }
-      const advisoryMemory = profile === 'clarity' ? '' : core.renderAdvisoryReviewMemory((await storage.read(conversation)).snapshot.advisories)
+      const advisoryMemory = profile === 'clarity' ? '' : core.renderAdvisoryReviewMemory((await storage.read(conversation)).snapshot.advisories,
+        { profile: PROFILE_IDS[profile], maxSuggestions: core.resolveMaxSuggestions((await getSettings()).maxSuggestions) })
       // Native/full-response readers receive original ranges as structured data.
       // Managed executors currently consume prompt/schema only, so retain their
       // existing inline representation until that adapter supports this field.
@@ -432,7 +433,9 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       const request = fitReviewRequestContext(requestBase, { promptFor, relatedSources,
         renderRelatedSources: core.renderAdvisoryRelatedSources, reusedEvidence, structuredEvidence })
       if(!request.schema || !request.prompt)throw new Error('Shared review contracts are unavailable')
-      state.requests[reviewId]=request;await write(state);return {request:clone(request),created:true}
+      state.requests[reviewId]=request
+      if(!batch)await write(state)
+      return {request:clone(request),created:true}
   }
   // Both execution adapters enter the same schema/freshness/publication boundary.
   // Managed execution is never exposed through the native-child HTTP methods.
@@ -476,8 +479,10 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
         outcome={reviewId,status:'completed'}
       } else {
         const advisory=core.officialAdvisoryProfile(PROFILE_IDS[request.profile]).project(request.input,parsed)
-        const published = await persistRecords('Record Design advisory', () => journal.publish(conversation,advisory))
-        outcome={reviewId,status:'completed',...(published.some(entry=>entry.advisory.id===advisory.id) ? {advisoryId:advisory.id} : {duplicateSuppressed:true})}
+        const published = await persistRecords('Record Design advisory', () => journal.publishAnalysis(conversation,advisory))
+        const advisoryIds=published.snapshot.advisories.filter(entry=>entry.publicationId===advisory.id).map(entry=>entry.advisory.id)
+        outcome={reviewId,status:'completed',advisoryIds,...(advisoryIds.length===1 ? {advisoryId:advisoryIds[0]} : {}),
+          ...(advisory.advisories.length && !advisoryIds.length ? {duplicateSuppressed:true} : {})}
         if (request.knowledge && (observations.length || retractions.length) && !graphError) {
           try { await knowledge.publishReview({ checkpoint:request.revision.checkpoint,
             sourceCheckpoint:request.knowledge.sourceCheckpoint,
@@ -669,18 +674,22 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       const current=await currency()
       if(revision.kit!==current.kit || revision.version!==current.version
         || revision.relationVocabularyRevision!==current.relationVocabularyRevision)throw new Error('Published review Kit pin changed')
-      const requests=[]
+      // Commit a complete set once under the existing review lock. A failed
+      // later profile must not leave earlier ones looking already dispatched.
+      const requests=[], batch=await read()
+      const atCheckpoint=(await projectRequests()).filter(item=>item.revision.checkpoint===revision.checkpoint)
       for(const profile of Object.keys(PROFILE_IDS)) {
         // Agent initiative may already have admitted this publication before
         // the rule's quiet window expires. Reuse only the same default scope.
-        const prior=latestRequest((await projectRequests()).filter(item=>item.revision.checkpoint===revision.checkpoint),profile)
+        const prior=latestRequest(atCheckpoint,profile)
         if(!cycleId && prior && sameReviewInvestigationFocus(prior.investigationFocus,undefined) && await sameRevision(prior.revision,revision)) {
           requests.push({reviewId:prior.reviewId,profile,status:prior.status,dispatch:false})
           continue
         }
-        const {request,created}=await prepare({profile,userContext:context,exactPublication:true,dispatchSource,...(cycleId?{manualRequestId:cycleId}:{})},revision,{reuseUnchanged})
+        const {request,created}=await prepare({profile,userContext:context,exactPublication:true,dispatchSource,...(cycleId?{manualRequestId:cycleId}:{})},revision,{reuseUnchanged,batch})
         requests.push({reviewId:request.reviewId,profile,status:request.status,dispatch:created})
       }
+      if(requests.some(item=>item.dispatch))await write(batch)
       return {revision,requests,dispatchOwner:'main'}
     }) },
     /** Internal reducer under the existing project-wide review lock. No HTTP mutation surface. */
@@ -930,10 +939,11 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
     readReviewAction({advisoryId}) { return locked(async()=>{
       const snapshot=await storage.read(conversation)
       const entry=snapshot.snapshot.advisories.find(item=>item.advisory.id===advisoryId)
-      if(entry?.advisory.actionSpec?.kind!=='review-choice')throw new Error('No agentic choice for this advisory')
-      return {entry,revision:snapshot.revision,currency:await currency(),
-        candidates:project.kit.skills.map(skill=>({skillName:skill.name,bundleVersion:skill.version,
-          description:skill.description,review_support:core.reviewSupportOf(skill)}))}
+      if(!entry)throw new Error('Unknown advisory; pass the full advisoryId')
+      const choice=entry.status==='accepted' && entry.advisory.actionSpec?.kind==='review-choice'
+      return {...core.projectAdvisoryActionRead(entry),revision:snapshot.revision,currency:await currency(),
+        candidates:choice?project.kit.skills.map(skill=>({skillName:skill.name,bundleVersion:skill.version,
+          description:skill.description,review_support:core.reviewSupportOf(skill)})):[]}
     }) },
     selectReviewAction(params) { return locked(async()=>{
       if(canonical(params.currency)!==canonical(await currency()))throw new Error('Selection context changed; read options and revalidate again')

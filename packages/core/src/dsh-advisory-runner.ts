@@ -6,10 +6,10 @@ import type { AdvisoryEvidenceReadReceipt, reuseAdvisoryEvidence } from './advis
 import type { AdvisoryEvidence } from './advisory-evidence.ts'
 import { renderReviewRelatedSources, type AdvisoryRelatedSources } from './advisory-knowledge.ts'
 import { renderAdvisoryReviewMemory } from './advisory-review-memory.ts'
-import type { DesignAdvisory } from './design-advisory.ts'
+import type { DesignAdvisoryReview } from './design-advisory.ts'
 import { knowledgeReviewSchema, knowledgeReviewGuidance, splitKnowledgeReviewResult, type KnowledgeReviewObservation, type KnowledgeReviewRetraction } from './design-knowledge-review.ts'
 import type { CompiledDesignRelationVocabulary } from './design-relation-vocabulary.ts'
-import { deliverCurrentAdvisory, type AdvisoryPublishPort } from './dsh-advisory.ts'
+import { DSH_ADVISORY_DELIVERY, type AdvisoryReviewPublishPort } from './dsh-advisory.ts'
 import { designReviewDepth, renderDesignReviewDepth, type DesignReviewDepth, type DesignReviewTarget } from './design-review-depth.ts'
 import {
   OFFICIAL_ADVISORY_PROFILES, OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, officialAdvisoryProfile,
@@ -42,6 +42,7 @@ export interface AdvisorySubagentPort {
     readonly agentOptions?: never
     readonly persona?: never
     readonly toolFilter?: ToolRestriction
+    readonly readEarlierContext?: () => string
     readonly reviewCommit: string
     readonly knowledgeContext?: string
     /** Opt in to complete small original facts from the same immutable reader. */
@@ -82,7 +83,7 @@ export interface DshAdvisoryRunRequest {
   readonly reviewDepth?: DesignReviewDepth
   readonly latestChangedSkill?: string
   readonly panelChange?: string
-  readonly design: AdvisoryPublishPort
+  readonly design: AdvisoryReviewPublishPort
   readonly parent: Agent
   readonly provider: string
   readonly profile: OfficialAdvisoryProfileId
@@ -91,6 +92,7 @@ export interface DshAdvisoryRunRequest {
   readonly projectRoot: string
   /** Authoritative current Design Files tree inside the selected project. */
   readonly designFilesRoot: string
+  readonly readEarlierContext?: () => string
   /** Published Git checkpoint matching the pinned DesignJournal revision. */
   readonly reviewCommit: string
   /** Recheck the consumer after assembling pinned evidence. Direct analysis accepts observations by default. */
@@ -121,12 +123,12 @@ export interface DshAdvisoryRunRequest {
 
 /** Outcome of one non-blocking advisory analysis. */
 export type DshAdvisoryRunOutcome =
-  | { readonly status: 'published'; readonly advisory: DesignAdvisory }
+  | { readonly status: 'published'; readonly advisory: DesignAdvisoryReview }
   | { readonly status: 'stale' }
 
 /** Parsed current advice before the caller chooses the current review set. */
 export type DshAdvisoryAnalysisOutcome =
-  | { readonly status: 'produced'; readonly advisory: DesignAdvisory; readonly knowledgeUsed: boolean; readonly evidenceReads?: readonly AdvisoryEvidenceReadReceipt[]; readonly knowledgeRelations?: readonly KnowledgeReviewObservation[]; readonly knowledgeRetractions?: readonly KnowledgeReviewRetraction[]; readonly knowledgeError?: string }
+  | { readonly status: 'produced'; readonly advisory: DesignAdvisoryReview; readonly knowledgeUsed: boolean; readonly evidenceReads?: readonly AdvisoryEvidenceReadReceipt[]; readonly knowledgeRelations?: readonly KnowledgeReviewObservation[]; readonly knowledgeRetractions?: readonly KnowledgeReviewRetraction[]; readonly knowledgeError?: string }
   | { readonly status: 'stale' }
 
 // Scope, visible ranges and the finding threshold come from renderDesignReviewDepth.
@@ -246,6 +248,7 @@ export async function analyzeDshDesignAdvisory(
       ...(request.foregroundDesignWork ? [{ skill: request.foregroundDesignWork.skillName }] : []),
     ],
     reviewCommit: request.reviewCommit,
+    readEarlierContext: request.readEarlierContext,
     ...(initialEvidencePaths === undefined ? {} : { initialEvidencePaths }),
     ...(beforeStart === undefined ? {} : { beforeStart }),
     ...(request.reusedEvidence === undefined ? {} : { reusedEvidence: request.reusedEvidence }),
@@ -336,8 +339,12 @@ export async function runDshDesignAdvisory(
 ): Promise<DshAdvisoryRunOutcome> {
   const current = request.design.captureReviewScope?.(request.parent, request.signal, request.input.pins) ?? (() => !request.signal.aborted)
   const outcome = await analyzeDshDesignAdvisory({ ...request, canReturnKnowledgeObservations: () => false }, subagents, current)
-  if (outcome.status === 'stale' || !await deliverCurrentAdvisory(request.design, request.parent, outcome.advisory, current)) {
-    return { status: 'stale' }
+  if (outcome.status === 'stale' || !current()) return { status: 'stale' }
+  const included = await request.design.publishAdvisoryReview(request.parent, outcome.advisory, current)
+  if (!current()) return { status: 'stale' }
+  for (const advisory of outcome.advisory.advisories) {
+    if (!current()) return { status: 'stale' }
+    if (included.includes(advisory.id)) await DSH_ADVISORY_DELIVERY.injectNextBoundary(request.parent, advisory)
   }
   return { status: 'published', advisory: outcome.advisory }
 }

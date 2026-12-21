@@ -1,5 +1,8 @@
 ---
 name: web_app
+title:
+  zh: Web App Kit
+  en: Web App Kit
 run_mode: interactive
 version: "1.3"
 description: >
@@ -72,7 +75,8 @@ and may reuse applicable behavior evidence.
 - Use `function_modules` to define capabilities for known users and outcomes.
   Use `flow_design` when the sequence, responsibility, decision or exception
   matters. A simple lookup can remain a single capability.
-- Use `design_style` when someone needs to judge a visual direction. Use
+- Use `page_design` to judge visual direction on a real screen or to explore
+  how a task spans pages. Use
   `ai_agent_capabilities` to specify an established AI responsibility. Use
   `integration_design` to explain how a real caller uses an external capability,
   including a local SDK or a remote service.
@@ -86,10 +90,12 @@ Use persisted upstream records as evidence, without copying their authority:
 
 - `business_data`, `business_rules` and `role_access` deepen established
   capabilities and journeys from `function_modules` and `flow_design`.
-- `page_design` expresses the function map through `design_style`.
+- `page_design` owns the page map, visual language and interactive pages.
+  Ground them in the actual tasks and the available functions and flows.
 - `integration_design` connects an in-scope capability to its external provider
   and caller. Reuse relevant findings from `research` when available.
-- `notification_design` deepens moments from `flow_design` using `design_style`.
+- `notification_design` deepens moments from `flow_design` and can use the
+  visual language in `page_design` when available.
 - `quality_acceptance` turns goals from `smart_questions` and situations from
   `flow_design` into verifiable standards.
 
@@ -100,19 +106,15 @@ another Bundle.
 
 ### Visual language and Pages
 
-For Page Design, its result is a set of high-fidelity pages, never unstyled wireframes. An explicit
-Page request with no valid `design_style` result therefore includes a reviewable
-visual baseline: first run `design_style` with a brief to derive a product-appropriate, unconfirmed baseline
-from current evidence and sound defaults in the same attached request, acknowledge
-it visibly, then continue Pages. The Style panel exposes it for adjustment; later
-changes invalidate only the affected Page artifacts.
+Help the user judge structure and appearance together. For a new Page design,
+show the map and a high-fidelity page where the user can try a defining task.
+If visual direction is open, propose a coherent starting point from the task
+and brand evidence. The user can adjust it in place or stop with that sample.
 
-When Page authoring reports a material visual-language gap, judge whether it
-prevents coherent Pages. If so, coordinate a separate Style revision before
-resuming affected Page work. Minor omissions use the accepted visual grammar
-and sound defaults. Dependent executions do not run concurrently or switch
-Bundle ownership. This narrow output dependency is not automatic gap routing
-for other Bundles.
+Use the existing Page continuation to expand the prototype. Carry forward the
+real sample, current visual decisions and user edits. A style change alone
+does not request the remaining pages. Revise the shared design once and
+revisit only the pages whose behavior or presentation it affects.
 
 `web_app_prd_assembly` runs on explicit request to create or revise a PRD from
 available evidence and user material. It is neither a completion gate nor the
@@ -134,7 +136,7 @@ basic Bundle to be complete.
 
 Choose a comparison, diagram, role handoff, before/after view or interactive
 scene to support the user's judgment. HTML is only a presentation medium; an
-experience need not be a page prototype. Reuse Style tokens/assets when present,
+experience need not be a page prototype. Reuse available Page tokens and assets,
 otherwise label a neutral sketch. Keep that sketch distinct from formal Page
 Design's high-fidelity output.
 
@@ -171,7 +173,7 @@ such as history, tenancy or administration. When role ownership or process
 transitions determine feature boundaries, consider making those decisions
 explicit in Flow.
 Use Questions for user-specific approval ownership, escalation and sensitivity;
-Research for external rules/conventions; Style for legible status, accessible
+Research for external rules/conventions and Pages for legible status, accessible
 density and product context. Function cards remain concise user-facing
 responsibilities, not hidden RBAC matrices, audit hooks or integration maps.
 
@@ -197,12 +199,12 @@ Prefill supported answers for review, cite observations and mark inferences or
 unknowns; code does not prove user motivation. Reuse established understanding
 without reopening unrelated questions or copying technical inventories.
 
-Where UI exists, restore its visual language with Style and concrete screens and
-interactions with Pages. Host theme is source evidence, not a substitute for the
-Style artifact. Describe actual plugin surfaces in their host context rather
-than a fictional standalone app. Do not invent visual authority to satisfy a
-schema. A map alone is incomplete when concrete screens exist: continue to
-validated HTML without the ordinary confirmation pause. Name precise evidence
+Where UI exists, use Page Design to restore its visual language, page
+structure, screens and interactions together. Treat the Host theme as source
+evidence and show plugin surfaces in their actual Host context. Preserve
+unknowns where the source does not establish a design decision. When concrete
+screens exist, restore their validated HTML without the ordinary confirmation
+pause. Name precise evidence
 gaps when faithful restoration is impossible, instead of redesigning behavior.
 
 Compare actual files/references with the source-backed coverage plan, including

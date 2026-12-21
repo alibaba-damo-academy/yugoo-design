@@ -1,6 +1,6 @@
 import { isDesignUserSource } from './dsh-session-events.ts'
 import { shareRead, type PendingRead } from './shared-read.ts'
-import { panelChangeContext, recentHumanContext, activeDesignWork, livePublicationSibling, dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
+import { panelChangeContext, recentHumanEvidence, activeDesignWork, livePublicationSibling, dshAdvisoryReviewIdentity } from './dsh-advisory-context.ts'
 import { advisoryEvidenceReuseEnabled } from './advisory-evidence-reuse.ts'
 /** Configurable DSH scheduler for independent background Design advisory profiles. */
 import type { Context } from '@deepseek-ai/cordis'
@@ -11,7 +11,7 @@ import { designLiveConfigField, installDesignSettingsSection, readDesignConfigVa
 export { DESIGN_ADVISORY_SETTINGS_NAMESPACE } from './dsh-settings-consumer.ts'
 import z from '@deepseek-ai/schemastery'
 import type { default as DesignService, ReviewFeedbackReader } from './design-service.ts'
-import type { AdvisoryPublishPort } from './dsh-advisory.ts'
+import type { AdvisoryReviewPublishPort } from './dsh-advisory.ts'
 import { createDshAdvisoryAgent } from './dsh-advisory-agent.ts'
 import { resolveMaxSuggestions, DEFAULT_MAX_SUGGESTIONS } from './advisory-inbox-policy.ts'
 import {
@@ -75,12 +75,12 @@ export const Config: z<Config> = z.object({
 
 interface PreparedReviewInput {
   readonly policy: DesignReviewPolicy
-  readonly context: { readonly userContext: string | undefined; readonly activeWork: ReturnType<typeof activeDesignWork> }
+  readonly context: ReturnType<typeof recentHumanEvidence> & { readonly activeWork: ReturnType<typeof activeDesignWork> }
 }
 
 function captureReviewInput(agent: Agent, policy: DesignReviewPolicy): PreparedReviewInput {
   return Object.freeze({ policy: parseDesignReviewPolicy(policy), context: Object.freeze({
-    userContext: recentHumanContext(agent), activeWork: activeDesignWork(agent),
+    ...recentHumanEvidence(agent), activeWork: activeDesignWork(agent),
   }) })
 }
 
@@ -142,7 +142,7 @@ export interface DshAdvisorySchedulerPorts {
   readonly design: Pick<DesignService,
     'refreshAdvisoryProjection' | 'setAdvisoryInboxLimit' | 'kitForAgent' | 'readDesignJournal' | 'projectForAgent'
     | 'recordAdvisoryReviewCompletion'>
-    & AdvisoryPublishPort
+    & AdvisoryReviewPublishPort
     & Partial<Pick<DesignService, 'advisoryDesignKnowledge' | 'advisoryPublicationChangedText' | 'queryStoredKnowledge' | 'publishReviewKnowledge' | 'readReviewPolicy' | 'reviewPublicationQueue' | 'reusableAdvisoryEvidence' | 'recordAdvisoryEvidence' | 'automaticReviewFeedback' | 'reviewPublicationUnchanged'>>
   readonly subagents: AdvisorySubagentPort
   warn(message: string): void
@@ -762,7 +762,7 @@ export class DshAdvisoryScheduler {
         return undefined
       }
     }
-    const context = preparedInput?.context ?? { userContext: recentHumanContext(agent), activeWork: activeDesignWork(agent) }
+    const context = preparedInput?.context ?? { ...recentHumanEvidence(agent), activeWork: activeDesignWork(agent) }
     const userContextSummary = context.userContext
     const foregroundDesignWork = context.activeWork
     const panelChange = panelChangeContext(journal)
@@ -921,6 +921,7 @@ export class DshAdvisoryScheduler {
           projectRoot: project.root,
           designFilesRoot: project.designFilesRoot,
           reviewCommit: change.commit,
+          readEarlierContext: context.readEarlierContext,
           knowledgeContext,
           canReturnKnowledgeObservations: () => !!publishReviewKnowledge && ownsWarmup(),
           relatedSources,
@@ -951,16 +952,8 @@ export class DshAdvisoryScheduler {
       const knowledgeUsed = reviewedKnowledge !== undefined && outcome.knowledgeUsed
       if (outcome.knowledgeError) this.ports.warn(`Design Knowledge observations discarded: ${outcome.knowledgeError}`)
       let published: DesignAdvisoryRuntimeStatus['lastPublished'] | undefined
-      if (outcome.advisory.items.length === 0) {
-        await this.ports.design.refreshAdvisoryProjection(agent, current)
-      } else {
-        const included = await this.ports.design.publishAdvisory(agent, outcome.advisory, current)
-        // Only older ports that return void need to read back the advisory ID.
-        if (included ?? (current() && (await this.ports.design.readDesignJournal(agent)).snapshot.advisories
-          .some(entry => entry.advisory.id === outcome.advisory.id))) {
-          published = { profile: outcome.advisory.profile, advisoryId: outcome.advisory.id }
-        }
-      }
+      const included = await this.ports.design.publishAdvisoryReview(agent, outcome.advisory, current)
+      if (included.length) published = { profile: outcome.advisory.profile, advisoryId: included.at(-1)! }
       if (!current()) return undefined
       // Durable completion evidence for due / latest-complete derivation, and
       // the only record that a produced empty-findings pass examined this exact
@@ -974,7 +967,7 @@ export class DshAdvisoryScheduler {
           ...(request?.kind === 'manual' ? { attemptId: request.requestId } : {}),
           designRevision: targetRevision,
           commit: change.commit,
-          itemCount: outcome.advisory.items.length,
+          itemCount: outcome.advisory.advisories.length,
           knowledgeUsed,
           ...(knowledgeUsed ? { knowledgeSourceCheckpoint: reviewedKnowledge!.sourceCheckpoint ?? change.commit } : {}),
           ...(knowledgeUsed ? {} : { fallbackReason: reviewedKnowledge === undefined

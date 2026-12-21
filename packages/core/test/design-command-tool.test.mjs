@@ -18,6 +18,7 @@ test('design_command projects entry receipts onto the declared tool output', asy
     executeProjectCommand: async () => results.shift(),
   })
   const tool = definitions.get('design_command')
+  assert.match(tool.description, /Never substitute open for a failed new/)
   const exec = { agent: { session: { header: {} } }, signal: new AbortController().signal }
   for (const [action, expected] of [['new', entry], ['open', entry], ['new', partial]]) {
     const args = { action, argument: 'Project' }
@@ -90,6 +91,19 @@ test('main tool command uses shared project lifecycle without steering a user me
 const { Context } = await import('@deepseek-ai/cordis')
 const { default: CommandRuntime } = await import('@deepseek-ai/dsh-commands')
 const { parseDesignCommand, runDesignProjectCommand } = await import('../src/design-project-adapter.ts')
+
+test('a duplicate name on creation cannot select an existing project implicitly', async () => {
+  const calls = []
+  await assert.rejects(runDesignProjectCommand({ verb: 'new', argument: 'Existing', kit: 'web_app' }, {
+    projects: {
+      async create() { calls.push('create'); throw new Error('duplicate registered name') },
+      async open() { calls.push('open') },
+    },
+    conversation: { async select() { calls.push('select') } },
+  }), /duplicate registered name/)
+  assert.deepEqual(calls, ['create'])
+})
+
 
 test('project migration is the canonical command without a recover alias', async () => {
   const path = 'C:\\Users\\Tester\\Documents\\legacy project /recover notes'
@@ -273,7 +287,7 @@ test('native project entry steers the main agent without becoming a GRA business
 
 test('a native task command retains its literal input and never loans the method to the human', async t => {
   const { recentHumanContext } = await import('../src/dsh-advisory-context.ts')
-  const { designDirectUserInputCount, designOnlyContinued } = await import('../src/dsh-session-events.ts')
+  const { designDirectUserInputCount } = await import('../src/dsh-session-events.ts')
   const { renderDesignClarityUserContext } = await import('../src/design-clarity-context.ts')
   const generated = 'Generated method and project metadata'
   const { ctx, agent, messages } = await nativeCommands(t, { executeProjectCommand: async (_agent, input) => ({
@@ -295,7 +309,7 @@ test('a native task command retains its literal input and never loans the method
       /^(migrate|reconstruct) /.test(command) ? [task] : ['Earlier project', task])
     assert.equal(designDirectUserInputCount(session), 2)
     session.events.push(human('Continue'), call('current'))
-    assert.equal(designOnlyContinued(session, 'previous', 'current'), false)
+    assert.equal(recentHumanContext({ session }), task, 'a bare continuation does not replace the original task command')
   }
 })
 

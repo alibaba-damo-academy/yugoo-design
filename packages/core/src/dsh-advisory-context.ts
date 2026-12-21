@@ -3,7 +3,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { UserMessage } from '@deepseek-ai/dsh-session'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
-import { designProjectEntry, designSessionEvents, isBareDesignContinuation } from './dsh-session-events.ts'
+import { renderDesignBackground, designProjectEntry, designSessionEvents, isBareDesignContinuation } from './dsh-session-events.ts'
 import { designScopeTurns } from './design-clarity-context.ts'
 import { DESIGN_LOCALE_CONTEXT_CHARACTERS } from './design-locale.ts'
 import type { DesignJournalRead } from './design-journal-storage.ts'
@@ -14,24 +14,32 @@ import { officialAdvisoryProfile, type OfficialAdvisoryProfileId } from './offic
 import { designReviewDepth, type DesignReviewDepth } from './design-review-depth.ts'
 
 export function recentHumanContext(agent: Agent, claimed?: readonly UserMessage[]): string | undefined {
+  return recentHumanEvidence(agent, claimed).userContext
+}
+
+export function recentHumanEvidence(agent: Agent, claimed?: readonly UserMessage[]): {
+  userContext: string | undefined; readEarlierContext?: () => string
+} {
   const history = designSessionEvents(agent.session)
   const input = claimed?.length
     ? [...history, ...claimed.map(data => ({ type: 'user/message', data }))]
     : history
   // Bare resumes retain the last substantive scope, including native answers.
   let resume: string | undefined
-  for (const turn of designScopeTurns(input)) {
+  for (const { scope: turn, prior } of designScopeTurns(input, true)) {
+    const prefix = prior && (prior.items.length || prior.reference) ? renderDesignBackground(prior) + '\nCurrent human input:\n' : ''
+    const evidence = (text: string) => ({ userContext: prefix + text, readEarlierContext: prior?.readEarlierContext })
     if (turn.some(entry => typeof entry !== 'string')) {
       const context = turn.map(entry => typeof entry === 'string' ? entry : JSON.stringify(entry)).join('\n')
-      return 'In order. Questions are Agent context. Human answers are selected, custom or an answer excerpt.\n'
-        + context.slice(-DESIGN_LOCALE_CONTEXT_CHARACTERS)
+      return evidence('In order. Questions are Agent context. Human answers are selected, custom or an answer excerpt.\n'
+        + context.slice(-DESIGN_LOCALE_CONTEXT_CHARACTERS))
     }
     const instructions = turn.filter((entry): entry is string => typeof entry === 'string' && !isBareDesignContinuation(entry))
-    if (instructions.length) return instructions.join('\n').slice(-DESIGN_LOCALE_CONTEXT_CHARACTERS)
+    if (instructions.length) return evidence(instructions.join('\n').slice(-DESIGN_LOCALE_CONTEXT_CHARACTERS))
     const last = turn.at(-1)
     if (typeof last === 'string') resume ??= last
   }
-  return resume
+  return { userContext: resume }
 }
 
 /** A second attached writer must be live and belong to the exact published writer's native model step. */

@@ -21,7 +21,8 @@ order: 13
 # FE icon name.
 icon: layout
 
-# The foreground Producer publishes the Page map for confirmation, then owns
+# The foreground Producer publishes the Page map, visual configuration and one
+# reusable real sample for confirmation, then owns
 # serial completion of all Page artifacts; optional delegation only accelerates
 # independent exact-path HTML work.
 execution:
@@ -49,6 +50,12 @@ presentation:
 # 页面、跳转、分区和产物引用保持 canonical 身份。地图坐标不表示导航关系；
 # 执行状态由宿主提供，不写入页面记录。摘要不替代页面产物与实际热点检查。
 summary:
+  fields:
+    - {source: config.theme, title: Visual direction}
+    - {source: config.layout.mode, title: Layout mode}
+    - {source: config.colors.primary, title: Primary color}
+    - {source: config.typography.bodyFont, title: Body font}
+    - {source: sample_page_id, title: Representative page}
   collections:
     - source: pages
       title: 页面

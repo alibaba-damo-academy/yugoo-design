@@ -30,7 +30,7 @@ export { DesignContentStore, contentNodeFs } from '../../core/src/content-store.
 export { deriveCurrentDesignExecutionGate } from '../../core/src/design-execution-derivation.ts'
 export { deriveDesignContinuation } from '../../core/src/design-continuation.ts'
 export { officialAdvisoryProfile, OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_ALIGNMENT_PROFILE } from '../../core/src/official-advisory-profiles.ts'
-export { DesignAdvisoryJournal } from '../../core/src/design-advisory-journal.ts'
+export { DesignAdvisoryJournal, projectAdvisoryActionRead } from '../../core/src/design-advisory-journal.ts'
 export { parseDesignClarityInput, parseDesignClarityReported, designClarityDigest, designClarityInputMatches } from '../../core/src/design-clarity-report.ts'
 export { readDesignClarityAuthority, readCommittedDesignClarityAuthority, writeDesignClarityAuthority } from '../../core/src/design-clarity-authority.ts'
 export { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_INTERACTIVE_GUIDANCE } from '../../core/src/design-core-prompt.ts'

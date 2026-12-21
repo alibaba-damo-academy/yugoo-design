@@ -340,3 +340,65 @@ test('equivalent evidence cannot erase admitted review coverage on scheduler res
     } finally { await f.close() }
   })
 })
+
+test('only a known pre-dispatch failure can resume, with no new publication or timer loop', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const current = { ...policy('auto'), autoMergeWindowMs: 0 }
+  const q = new DesignReviewPublicationQueue(current), state = {}, errors = []
+  let writable = true, preparations = 0, sends = 0
+  const scheduler = createNativeReviewScheduler({
+    getPolicy: async () => current, getConnectionPath: () => '/exact/connection.json',
+    project: { project: { metadata: { name: 'fixture' }, designFilesRoot: '/test/design_files' }, refreshAccess: async () => ({ writable }) },
+    connection: { sendEvent: async () => { sends++; throw Error('ambiguous transport result') } },
+    reviews: { publicationQueue: async fn => fn(q, state), publishedRevision: async checkpoint => ({ checkpoint }),
+      preparePublicationReviews: async target => {
+        assert.equal(target.checkpoint, 'original')
+        if (++preparations === 1) throw Error('preparation failed')
+        return { requests: [{ reviewId: 'original-request', dispatch: true }] }
+      } },
+    onError: error => errors.push(error.message),
+  })
+  const tick = async () => { t.mock.timers.tick(60000); for (let i = 0; i < 100; i++) await Promise.resolve() }
+  try {
+    await scheduler.notify('', { checkpoint: 'original' })
+    writable = false
+    await tick()
+    assert.equal(state.nativeDelivery.status, 'prepared-unavailable')
+    assert.equal(state.nativeDelivery.target.checkpoint, 'original')
+    writable = true
+    await scheduler.resumePending()
+    await tick(); await tick()
+    assert.equal(preparations, 1)
+    assert.equal(sends, 0)
+    assert.equal(state.nativeDelivery.status, 'prepared-unavailable')
+    await scheduler.resumePending()
+    await tick()
+    assert.equal(state.nativeDelivery.status, 'delivery-unknown')
+    await scheduler.resumePending()
+    await tick()
+    assert.equal(sends, 1)
+    assert.equal(preparations, 2)
+    assert.deepEqual(errors, ['Project Kit is not writable', 'preparation failed', 'ambiguous transport result'])
+  } finally { await scheduler.close() }
+})
+
+test('failed second profile does not strand a partial native publication', async () => {
+  const f = await fixture()
+  try {
+    let settingsReads = 0
+    const reviews = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId,
+      getSettings: () => {
+        if (++settingsReads === 2) throw Error('second profile unavailable')
+        return {}
+      } })
+    const first = await f.server.project.savePanel({ skill: 'smart_questions', state: state('batch'), eventId: 'batch' })
+    const revision = await reviews.publishedRevision(first.commit)
+    await assert.rejects(reviews.preparePublicationReviews({ revision }), /second profile unavailable/)
+    assert.ok((await reviews.readReviewStatus()).every(row => row.status === 'due'))
+    const { requests } = await reviews.preparePublicationReviews({ revision })
+    assert.equal(requests.length, 3)
+    assert.ok(requests.every(item => item.dispatch))
+    assert.equal(new Set(requests.map(item => item.reviewId)).size, 3)
+    assert.ok((await reviews.preparePublicationReviews({ revision })).requests.every(item => !item.dispatch))
+  } finally { await f.close() }
+})

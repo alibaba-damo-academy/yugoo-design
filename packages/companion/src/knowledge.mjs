@@ -97,7 +97,7 @@ export function createCompanionKnowledge({ project, stateRoot, loadRuntime = run
       // Observable operational phase only; shared vocabulary with the DSH panel.
       report: phase => { maintenancePhase = phase },
       persist: publication => persistRecords(publication),
-      ...(compute && embedding.provider !== 'disabled' ? { compute: (graph, signal) => index.compute(projectId, graph, service, signal) } : {}),
+      ...(compute && embedding.provider !== 'disabled' ? { compute: (graph, signal) => index.compute(projectId, graph, service, signal, { retryFailed: true }) } : {}),
     })
   }
   const api = {

@@ -44,14 +44,45 @@ page' nor 'export must never be a page' follows from the function name.
   carried context and outcome; hierarchy alone does not imply a jump.
 - `common_spec.layout`, `navigation`, `shared_components`: capture the settled
   cross-page organization, actual global destinations and repeated patterns.
-  Style supplies visual language; product navigation comes from task synthesis.
+  Record the visual treatment in `config`. Derive navigation from user tasks.
 
-Trace representative tasks across the proposed map before the existing map
-handoff. Check lost object context, duplicated responsibilities, dead ends,
+Trace representative tasks across the proposed map before handing over the map
+and sample. Check lost object context, duplicated responsibilities, dead ends,
 feature-only menu entries and rules promoted to permanent UI clutter. Explain
 the principal route and any material tradeoff briefly to the user. Preserve
 confirmed structure on continuation; a newly discovered shared conflict goes
 back to the executor, not into a Worker's private redesign.
+
+## Choose the sample and visual direction
+
+Choose the page where the user can judge the most consequential choice.
+Can a reviewer spot a returned request? Try the queue. Can they correct it?
+Try the form. Either can be the sample, even when users start elsewhere.
+For style exploration, one real page may suffice.
+
+Check the wording against the task. “Where can I find the receiving record?”
+asks where to look in the product. A physical warehouse location answers a
+different question. Carry the visual language to other pages while grounding
+each page's content in its own evidence.
+
+Consider the user's device, environment, time and attention. A phone check
+between visits may warrant placing status beside the next action. It tells
+you little about a preferred palette. Respect explicit brand, device and
+accessibility requirements. Decide how familiar or distinctive the design
+should feel, what density suits the work and whether motion clarifies
+change. Explain consequential tradeoffs in `config.notes`. Leave uncertain
+circumstances provisional.
+
+For a new sample or substantial redesign use the [quality rubric](quality_rubric.md).
+When a visual reference would help, consult the [aesthetic index](aesthetic_index.yaml)
+and the relevant `reference/aesthetics/<id>/DESIGN.md`. Adapt what fits or
+develop an original direction. The accompanying `tokens.css` helps diagnose
+reproduction. Read the [icon index](../assets/icons/_index.md) for packaged
+icons and [motion guidance](motion.md) for choreography.
+
+Show the focal action with realistic content. Use the
+[rendered review](post_check.md) to judge what still needs work. Defer
+image searches and extra polish that would not change the user's decision.
 
 ## Page Worker brief
 
@@ -61,10 +92,10 @@ Brief each Worker from the saved Page decision and its relevant accepted facts:
    Preserve actor, object and state conditions together with failure/recovery;
    action names alone do not convey these predicates. Use the artifact contract's
    **Local actions and contextual results** boundary for prototype behavior.
-2. Settled shared layout/navigation and relevant Style decisions; concrete
-   token/asset locators for exact source reads, not copied validator payloads.
-   Style's representative preview supplies visual language, not this Page's
-   sample identity, business state or permitted actions.
+2. Settled `common_spec`, relevant `config` decisions and exact token/asset
+   locators. Point to the real sample for visual continuity. Derive record
+   identity, business state and permitted actions from this page's own evidence.
+   Keep validator inputs in files.
 3. Relevant neighboring pages and incoming/outgoing transitions, including
    the actual selection keys/values and matching target identity when the map
    uses `preview_context`. The target reads the Host's reserved block as the
@@ -102,10 +133,10 @@ record and state, and the necessary continuation or return. Inspect all relevant
 presentations of that record, including repeated metadata below the heading and
 conditional messages/actions. A correct list badge or destination heading does
 not establish that the rest of the route still represents the same object.
-For a changed form action, check that invalid input stays on the form with its
-values and useful feedback; then check the established valid outcome and any
-continuation. Do not bind the local submit control as an unconditional Host jump
-and expect its ordinary click handler to run first.
+For a changed form action, try invalid input and check that the form keeps its
+values and shows useful feedback. Correct the input and retry the same action.
+Verify the result and, if linked, one jump to the expected target and state.
+Where Enter submits the form, check that it respects the same validation.
 
 With an available supported preview, perform the operation from its real entry
 and inspect the visible result. Opening the destination manually or injecting a

@@ -12,6 +12,15 @@ export function previewValue(data: unknown, path: string): unknown {
   return value
 }
 
+/** Record IDs are opaque own keys, never interpolated into a dotted path. */
+export function previewRecord(data: unknown, config: PreviewConfig): unknown {
+  if (!config.record) return data
+  const records = previewValue(data, config.record.records_path)
+  const id = previewValue(data, config.record.current_path)
+  if (!records || typeof records !== 'object' || Array.isArray(records) || typeof id !== 'string' || forbidden.has(id) || !Object.hasOwn(records, id)) return undefined
+  return (records as Record<string, unknown>)[id]
+}
+
 export function previewVariables(data: unknown, tokens: PreviewConfig['tokens']): Record<string, string> {
   const out: Record<string, string> = {}
   for (const token of tokens) {

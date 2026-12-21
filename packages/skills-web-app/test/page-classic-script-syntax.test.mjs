@@ -49,11 +49,10 @@ test('installed standalone validator parses without executing code or mutating d
     const installed = join(temp, 'page-design.mjs'), root = join(temp, 'design_files')
     const draft = join(root, 'page_design/pages/home.html')
     mkdirSync(join(root, 'page_design/pages'), { recursive: true })
-    mkdirSync(join(root, 'design_style'))
     copyFileSync(script, installed)
+    copyFileSync(new URL('../bundles/page_design/scripts/page-style.mjs', import.meta.url), join(temp, 'page-style.mjs'))
     writeFileSync(join(root, 'page_design/page_design.json'), JSON.stringify(context.state))
-    writeFileSync(join(root, 'design_style/design_style.json'), '{"config":{}}')
-    writeFileSync(join(root, 'design_style/tokens.css'), ':root{--ds-text:#111;}')
+    writeFileSync(join(root, 'page_design/tokens.css'), ':root{--ds-text:#111;}')
     const bytes = '<html><body><script>not valid javascript !!!</script></body></html>'
     writeFileSync(draft, bytes)
     const dangerous = '<script>globalThis.unexpected = true; throw new Error("must not run");</script>'

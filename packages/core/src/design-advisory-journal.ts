@@ -7,8 +7,8 @@
  * Nothing here writes Design Files or grants authority to apply advice.
  */
 import type { DesignKit } from './types.ts'
-import { randomUUID } from 'node:crypto'
-import { DesignAdvisoryId, officialAdvisoryAttemptIds, parseDesignAdvisory, type DesignAdvisoryDecision } from './design-advisory.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { DesignAdvisoryId, officialAdvisoryAttemptIds, parseDesignAdvisory, parseDesignAdvisoryReview, type DesignAdvisoryDecision } from './design-advisory.ts'
 import { DesignExecutionInvocationId } from './design-execution-runtime.ts'
 import {
   parseAdvisoryReviewCompletion,
@@ -24,8 +24,21 @@ import {
   type DesignJournalAdvisoryReviewCompletionEntry,
 } from './design-journal.ts'
 import type { DesignJournalMutator, DesignJournalRead, DesignJournalStorage } from './design-journal-storage.ts'
-import { suppressRepeatedAdvisoryItems } from './advisory-review-memory.ts'
+import { advisoryItemActionKey, suppressRepeatedAdvisoryItems } from './advisory-review-memory.ts'
 import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
+
+/** Model-facing read, not a publication or acceptance. Keep stored advice intact. */
+export function projectAdvisoryActionRead(entry: DesignJournalAdvisoryEntry) {
+  const { advisory, ...disposition } = entry
+  // Legacy v1 entries use their execution state as status after acceptance.
+  if (entry.status !== 'pending' && entry.status !== 'deferred'
+    && entry.status !== 'rejected' && entry.status !== 'invalidated') return { entry: { ...disposition, advisory } }
+  const { acceptanceInstruction: _acceptanceInstruction, ...findings } = advisory
+  return {
+    entry: { ...disposition, advisory: findings },
+    instruction: `This advisory is ${entry.status}. Reading it does not accept it or initiate its proposed follow-up. Respond to the current user request without treating this advisory as an accepted task.`,
+  }
+}
 
 /**
  * Resolve a caller's request from one durable snapshot. Validate the whole
@@ -46,7 +59,7 @@ export function manualReviewPlan(journal: DesignJournalRead, target: { revision:
   }
   // Publication alone binds a request across versions, even after a crash.
   const publications = journal.snapshot.advisories ?? []
-  for (const { advisory } of publications) {
+  for (const advisory of [...publications.map(entry => entry.advisory), ...(journal.snapshot.advisoryPublications ?? [])]) {
     const revision = Number(advisory.inputs.find(pin => pin.source === 'design-revision')?.revision)
     if (revision !== target.revision && Number.isSafeInteger(revision)
       && advisory.id === officialAdvisoryAttemptIds(advisory.profile, revision, requestId).advisoryId) {
@@ -57,7 +70,8 @@ export function manualReviewPlan(journal: DesignJournalRead, target: { revision:
   for (const profile of profiles) {
     if (completed.has(profile)) continue
     const { advisoryId } = officialAdvisoryAttemptIds(profile, target.revision, requestId)
-    const existing = publications.find(entry => entry.advisory.id === advisoryId)?.advisory
+    const batch = journal.snapshot.advisoryPublications?.find(entry => entry.id === advisoryId)
+    const existing = batch ?? publications.find(entry => entry.advisory.id === advisoryId)?.advisory
     if (!existing) {
       pending.push(profile)
       continue
@@ -73,7 +87,7 @@ export function manualReviewPlan(journal: DesignJournalRead, target: { revision:
     }
     repairs.push({
       profile, attemptId: requestId, designRevision: target.revision, commit: target.checkpoint,
-      itemCount: existing.items.length, kit: kit.name, kitVersion: kit.version,
+      itemCount: 'itemCount' in existing ? existing.itemCount : existing.items.length, kit: kit.name, kitVersion: kit.version,
       vocabularyRevision: pin('relation-vocabulary') ?? 'legacy-unavailable',
       // Source pins prove snapshot identity but cannot prove consumption.
       knowledgeUsed: false, fallbackReason: fallback ?? 'usage-not-observed',
@@ -180,6 +194,49 @@ export class DesignAdvisoryJournal {
       const filtered = suppressRepeatedAdvisoryItems(parsed, current.snapshot.advisories)
       if (parsed.items.length > 0 && filtered.items.length === 0) return undefined
       return { type: 'design/advisory-published', data: filtered }
+    })
+    return read
+  }
+
+  /** Publish one complete analysis atomically, including its independent decisions.
+   * Replay compares the original result before filtering, so a changed human
+   * disposition cannot turn a retry into another publication. */
+  async publishAnalysis(conversation: string, value: unknown, scope?: () => boolean): Promise<DesignJournalRead> {
+    const review = parseDesignAdvisoryReview(value)
+    const fingerprint = createHash('sha256').update(canonical(review)).digest('hex')
+    const { read } = await this.mutateReview(conversation, scope, current => {
+      const previous = current.snapshot.advisoryPublications?.find(entry => entry.id === review.id)
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) throw new Error('design advisory journal: review id was republished with different content')
+        return undefined
+      }
+      // An upgrade may retry a result whose old aggregate publication reached
+      // disk before its completion receipt. Preserve that exact old decision;
+      // do not split or re-publish historical cards during recovery.
+      const legacy = current.snapshot.advisories.find(entry => entry.advisory.id === review.id)?.advisory
+      if (legacy) {
+        const same = legacy.schemaVersion === 2 && legacy.profile === review.profile
+          && legacy.resultRef === review.resultRef && canonical(legacy.inputs) === canonical(review.inputs)
+          && legacy.items.length === review.advisories.length && review.advisories.every(child => {
+            const item = legacy.items.find(item => item.id === child.items[0]!.id)
+            return item && child.kind === legacy.kind && canonical(item) === canonical(child.items[0])
+              && advisoryItemActionKey(legacy, item) === advisoryItemActionKey(child, child.items[0]!)
+          })
+        if (!same) throw new Error('design advisory journal: legacy review id was republished with different content')
+        return undefined
+      }
+      const entries = [...current.snapshot.advisories]
+      const advisories = review.advisories.filter(advisory => {
+        if (entries.some(entry => entry.advisory.id === advisory.id)
+          || current.snapshot.advisoryPublications?.some(entry => entry.id === advisory.id)) {
+          throw new Error('design advisory journal: independent advisory id already published')
+        }
+        if (suppressRepeatedAdvisoryItems(advisory, entries).items.length === 0) return false
+        entries.push({ advisory, status: 'pending', publicationId: review.id })
+        return true
+      })
+      return { type: 'design/advisory-review-published', data: { ...review,
+        advisories, fingerprint, itemCount: review.advisories.length } }
     })
     return read
   }
@@ -326,7 +383,10 @@ export class DesignAdvisoryJournal {
         if (canonical(existingCompletion) === canonical(parsed)
           && !current.snapshot.advisories.some(({ advisory, publishedRevision }) =>
             publishedRevision !== undefined && publishedRevision > existing.journalRevision && advisory.profile === parsed.profile
-            && advisory.inputs.some(pin => pin.source === 'design-revision' && pin.revision === String(parsed.designRevision)))) {
+            && advisory.inputs.some(pin => pin.source === 'design-revision' && pin.revision === String(parsed.designRevision)))
+          && !current.snapshot.advisoryPublications?.some(publication => publication.journalRevision > existing.journalRevision
+            && publication.profile === parsed.profile && publication.inputs.some(pin =>
+              pin.source === 'design-revision' && pin.revision === String(parsed.designRevision)))) {
           return undefined
         }
       }

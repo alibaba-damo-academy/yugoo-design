@@ -301,6 +301,8 @@ export interface ComponentNode {
     entry_ids?: string
     /** Explicit ancillary navigation rows removed with their target node. */
     reference_lists?: readonly { path: string; target: string }[]
+    /** Nullable single references cleared only when their target is deleted. */
+    reference_values?: readonly string[]
     /** Read-only group membership rows; absent saved frames are derived from these. */
     grouping?: { path: string; target: string; label: string }
     nodes: { path: string; order: string; label: string; position: string; artifact?: string; artifact_kind?: string; parent?: string; caption_fields?: readonly string[] }
@@ -321,6 +323,10 @@ export interface ComponentNode {
     overview_label?: string
   }
   live_preview?: {
+    /** Optional selected record; file/title/description paths are local to it. */
+    record?: { records_path: string; current_path: string }
+    /** Keep tuning beside the preview instead of opening the default overlay. */
+    adjustments?: 'inline'
     file_path: string
     title_path?: string
     description_path?: string
@@ -1127,6 +1133,7 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
             || grouping.target === grouping.label) errors.push(`${path}: invalid navigation grouping binding`)
         }
         if (config.entry_ids !== undefined && (typeof config.entry_ids !== 'string' || !isSafeDottedPath(config.entry_ids))) errors.push(`${path}: invalid navigation entry binding`)
+        if (config.reference_values !== undefined && (!isStringList(config.reference_values) || config.reference_values.some(value => !isSafeDottedPath(value)))) errors.push(`${path}: invalid navigation reference values`)
         if (config.reference_lists !== undefined && (!Array.isArray(config.reference_lists)
           || config.reference_lists.some(ref => !ref || !isSafeDottedPath(ref.path) || !isSafeDottedPath(ref.target) || ref.target.includes('.')))) errors.push(`${path}: invalid navigation reference list`)
         if (config.nodes.parent !== undefined) {
@@ -1726,6 +1733,8 @@ export function validatePanelManifest(manifest: PanelManifest): string[] {
       const config = component.live_preview
       if (!config || !isSafeDottedPath(config.file_path)) errors.push(`${path}: preview needs a file_path binding`)
       if (config) {
+        if (config.record !== undefined && (!config.record || !isSafeDottedPath(config.record.records_path) || !isSafeDottedPath(config.record.current_path))) errors.push(`${path}: invalid preview record binding`)
+        if (config.adjustments !== undefined && config.adjustments !== 'inline') errors.push(`${path}: invalid preview adjustments`)
         for (const key of ['restore_paths', 'swatch_paths'] as const) if (config[key] !== undefined && !isStringList(config[key])) errors.push(`${path}: invalid preview ${key}`)
         for (const value of [config.title_path, config.description_path, ...(isStringList(config.restore_paths) ? config.restore_paths : []), ...(isStringList(config.swatch_paths) ? config.swatch_paths : [])]) {
           if (value !== undefined && !isSafeDottedPath(value)) errors.push(`${path}: invalid preview data path`)

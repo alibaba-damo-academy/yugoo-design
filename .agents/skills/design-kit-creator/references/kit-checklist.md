@@ -13,6 +13,7 @@
 编写或重组正文时使用 [Mindset 写作规范](mindset-authoring.md)。下面检查装载与职责覆盖；不要求逐个重述自动挂载的技能入口，也不规定所有 Kit 的章节或咨询流程。
 
 - frontmatter name/version/description 与目录装载契约一致。
+- 可选 `title: {zh: 客服套件, en: Support Kit}` 声明供选择使用的准确人类名称，两种语言均非空；`name` 仍是稳定身份，标题不替换方法或 Studio 的本地命名。独立副本应同步调整自己的标题，避免不同身份同标题造成歧义；未声明标题的旧 Kit 仍可按 `name` 选择，不从 description 猜别名。
 - 可选双语展示简介使用 mindset.md frontmatter 的 `display_description: {zh, en}`，两种语言都非空；保留原 description 和完整方法正文。Studio 卡片与文件说明栏共享 loader 投影，不另设页面私有简介或逐文件用途描述。英文文案按 docs/panel-uiux-standard.md 的角色规则编写。
 - `kit.yaml` 挂载声明提供精确成员和顺序，运行时从实际加载的 Bundle 生成模型目录与选择描述；Mindset 不手工重复维护清单。检查当前 `packages/core/src/kit-loader.ts`、`kit-discovery.ts` 的发现规则，不手工修改 Host 白名单。
 - 领域专家的职责与协作风格、设计目标、事实边界、最小有价值闭环和已有内容的修改策略；咨询式不是唯一形式。

@@ -1,0 +1,10 @@
+{
+  "rules": "Victory rules",
+  "rule": "Rule",
+  "empty": "Add a rule to specify who wins and when.",
+  "guidance": "Use the victory condition as the rule title. Select a rule to edit scoring and tie handling.",
+  "condition": "Victory condition",
+  "settlement": "How to determine the result",
+  "tie": "Tie handling",
+  "undecided": "Leave blank if undecided"
+}

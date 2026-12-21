@@ -34,12 +34,6 @@ mounts:
     name: flow_design
     version: "1.1"
 
-  # 视觉风格：定义配色、字体和组件语言，并用代表性界面展示视觉方向。
-  # Define colors, typography and component language, illustrated by a representative UI preview.
-  - bindingKey: design_style
-    name: design_style
-    version: "1.0"
-
   # 业务数据：定义产品需要记住的业务对象、信息字段、状态及对象关系。
   # Define persistent business objects, their information fields, states and relationships.
   - bindingKey: business_data
@@ -76,8 +70,8 @@ mounts:
     name: quality_acceptance
     version: "1.0"
 
-  # 页面设计：组织页面地图与导航关系，并生成已确认页面的可交互 HTML 原型。
-  # Organize the page map and navigation, then generate interactive HTML prototypes for confirmed pages.
+  # 页面设计：先用页面地图和真实样页探索结构与风格，确认后复用样页补齐其余页面。
+  # Explore structure and visual style on a real sample, then reuse it to complete the remaining pages.
   - bindingKey: page_design
     name: page_design
     version: "1.0"

@@ -17,7 +17,7 @@ import type { AdvisorySubagentPort } from './dsh-advisory-runner.ts'
 import { designUnseededChildSessionMeta } from './dsh-child-session-meta.ts'
 import { designSessionEvents } from './dsh-session-events.ts'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
-import { DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS } from './dsh-producer-design-tools.ts'
+import { earlierDesignContextTool, DESIGN_SKILL_RESOURCE_PAGE_CHARACTERS } from './dsh-producer-design-tools.ts'
 import { dshSubagentBackend, scopedDesignTool, selectDshChildNativeTools } from './dsh-subagent-backend.ts'
 import { renderDesignReviewStartingPoints } from './design-review-depth.ts'
 
@@ -760,6 +760,7 @@ async function startReadOnlyReview(
             Object.freeze(definition)
             definitions.set(definition.name, definition); ctx.tools.register(definition)
           }
+          if (request.readEarlierContext) register(earlierDesignContextTool(request.readEarlierContext))
           const paging = {
             offset: { type: 'integer' as const, default: 0,
               description: 'Zero-based Unicode-character offset. Start each new resource at 0. Continue only from the same resource’s nextOffset.' },

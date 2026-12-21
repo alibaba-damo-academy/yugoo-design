@@ -11,14 +11,15 @@ import { createDesignSkillScriptTool, registerDshProducerDesignTools } from '../
 const bundle = new URL('../bundles/page_design/', import.meta.url)
 const cli = fileURLToPath(new URL('scripts/page-design.mjs', bundle))
 const htmlPath = 'page_design/pages/PG-001.html'
-const authorityPaths = ['page_design/page_design.json', 'design_style/design_style.json', 'design_style/tokens.css']
+const pagePath = 'page_design/page_design.json', cssPath = 'page_design/tokens.css'
+const authorityPaths = [pagePath, cssPath]
 const html = '<!doctype html>\n<html><body><main>Saved page evidence.</main></body></html>\n'
 const state = {
   schema_version: 7, stage: 'mapped',
   pages: { 'PG-001': { id: 'PG-001', name: 'Workspace', purpose: 'Review saved work', page_type: 'overview',
     audience: ['Operator'], key_content: ['Saved work'], key_actions: [], function_refs: [], evidence_refs: [], artifact_file: htmlPath } },
   page_order: ['PG-001'], entry_page_ids: ['PG-001'], connections: {}, connection_order: [],
-  common_spec: { layout: 'Workspace', logo: { description: 'Product' }, navigation: [], shared_components: ['Page title'], source: 'design_style' },
+  common_spec: { layout: 'Workspace', logo: { description: 'Product' }, navigation: [], shared_components: ['Page title'], source: 'page_design' },
 }
 const completeCall = {
   path: 'page-design.mjs', args: ['validate-html-file'], input_file: htmlPath,
@@ -35,9 +36,7 @@ function run(args, input) {
 
 function fixture() {
   const files = new Map([
-    [htmlPath, html], [authorityPaths[0], JSON.stringify(state)],
-    [authorityPaths[1], JSON.stringify({ config: { brand: {}, iconography: {}, icons: {} } })],
-    [authorityPaths[2], ':root { --ds-text: #222; }'],
+    [htmlPath, html], [pagePath, JSON.stringify(state)], [cssPath, ':root { --ds-text: #222; }'],
   ])
   const calls = [], writes = [], reads = []
   const workspace = {
@@ -132,17 +131,16 @@ test('a structured HTML call missing page identity names the actual argument rat
 })
 
 test('missing declared authority fails before script execution and never falls back to caller copies', async () => {
-  const f = fixture(); f.files.delete('design_style/tokens.css')
+  const f = fixture(); f.files.delete(cssPath)
   await assert.rejects(f.tool.execute({ ...completeCall,
     input_context: { page_id: 'PG-001', state, authoritative_tokens: { '--ds-text': true } },
-  }, exec()), /artifact not found: design_style\/tokens\.css/)
+  }, exec()), /artifact not found: page_design\/tokens\.css/)
   assert.equal(f.calls.length, 0)
   assert.deepEqual(f.writes, [])
 })
 
 test('an incomplete HTML invocation reports every missing authority before one complete correction', async () => {
-  const style = 'design_style/design_style.json'
-  for (const supplied of [[], [style], [style, 'page_design/page_design.json']]) {
+  for (const supplied of [[], [pagePath], [cssPath]]) {
     const f = fixture()
     const result = await f.tool.execute({ ...completeCall, input_files: supplied,
       input_context: { page_id: 'PG-001', state, authoritative_tokens: { '--ds-text': true } },
@@ -163,31 +161,62 @@ test('an incomplete HTML invocation reports every missing authority before one c
   }
 })
 
-test('map transport requires Style only for declared sources, assets or patterns', async () => {
+const mapRequest = { path: 'page-design.mjs', args: ['validate-map-file'], input_file: pagePath }
+
+test('map transport reads just Page JSON for the shared layout, visual patterns and assets', async () => {
   const f = fixture(), map = structuredClone(state)
-  delete map.common_spec.source
-  const request = { path: 'page-design.mjs', args: ['validate-map-file'], input_file: authorityPaths[0],
-    input_context: { operation: 'validate-map-file' } }
-  for (const variant of [map, { ...map, common_spec: { ...map.common_spec, visual_pattern_refs: ['header'] } },
-    { ...map, pages: { ...map.pages, extra: { style_pattern_refs: ['card'] } } }]) {
-    f.files.set(authorityPaths[0], JSON.stringify(variant))
-    const result = await f.tool.execute(request, exec())
-    assert.equal(result.exit_code, variant === map ? 0 : 2, result.stdout)
+  f.files.delete(cssPath)
+  map.config = {
+    component_patterns: { header: { description: 'Shared header' }, card: { description: 'Work item' } },
+    iconography: { library: 'test' }, icons: { home: { label: 'Home', svg: '<svg><path d="M0 0h8"/></svg>' } },
   }
-  assert.deepEqual(f.reads, Array(3).fill(authorityPaths[0]))
+  map.common_spec.navigation.push({ id: 'home', label: 'Home', icon_ref: 'home', target_page_id: 'PG-001' })
+  map.common_spec.visual_pattern_refs = ['header']
+  map.pages['PG-001'].style_pattern_refs = ['card']
+  for (const variant of [state, map]) {
+    f.files.set(pagePath, JSON.stringify(variant))
+    const result = await f.tool.execute(mapRequest, exec())
+    assert.equal(result.exit_code, 0, result.stdout)
+    assert.equal(JSON.parse(result.stdout).valid, true)
+    assert.equal(f.calls.at(-1).stdin, f.files.get(pagePath), 'the Host sends only the original map bytes')
+  }
+  delete map.config.icons.home
+  f.files.set(pagePath, JSON.stringify(map))
+  const invalid = await f.tool.execute(mapRequest, exec())
+  assert.equal(invalid.exit_code, 1)
+  assert.match(invalid.stdout, /icon_ref.*home.*no SVG/)
+  assert.deepEqual(f.reads, [pagePath, pagePath, pagePath])
   assert.deepEqual(f.writes, [])
 })
 
-test('map missing-authority diagnostics retain their smaller existing input contract', async () => {
+test('raw multiline map and legacy header yield the same result and reject malformed JSON', async () => {
   const f = fixture()
-  const result = await f.tool.execute({ path: 'page-design.mjs', args: ['validate-map-file'],
-    input_file: 'page_design/page_design.json', input_context: { operation: 'validate-map-file' },
-  }, exec())
-  assert.equal(result.exit_code, 2)
-  const message = JSON.parse(result.stdout).diagnostics[0]
-  assert.match(message, /missing required input_files text: design_style\/design_style\.json/)
-  assert.match(message, /Use run_skill_script/)
-  assert.doesNotMatch(message, /tokens\.css/)
+  const legacy = { ...mapRequest, input_context: { operation: 'validate-map-file' } }
+  const pretty = JSON.stringify(state, null, 2) + '\n'
+  f.files.set(pagePath, pretty)
+  const raw = await f.tool.execute(mapRequest, exec())
+  const wrapped = await f.tool.execute(legacy, exec())
+  assert.equal(raw.exit_code, 0, raw.stdout)
+  assert.equal(wrapped.exit_code, 0, wrapped.stdout)
+  assert.deepEqual(JSON.parse(wrapped.stdout), JSON.parse(raw.stdout))
+  assert.equal(f.calls[0].stdin, pretty)
+  assert.equal(f.calls[1].stdin.slice(f.calls[1].stdin.indexOf('\n') + 1), pretty)
+  f.files.set(pagePath, '{"pages":')
+  for (const request of [mapRequest, legacy]) {
+    const result = await f.tool.execute(request, exec())
+    assert.equal(result.exit_code, 2)
+    assert.equal(JSON.parse(result.stdout).kind, 'input_error')
+  }
+  assert.deepEqual(f.writes, [])
+})
+
+test('missing Page JSON fails before map execution even with a caller copy', async () => {
+  const f = fixture()
+  f.files.delete(pagePath)
+  await assert.rejects(f.tool.execute({ ...mapRequest, input_context: { state } }, exec()),
+    /artifact not found: page_design\/page_design\.json/)
+  assert.equal(f.calls.length, 0)
+  assert.deepEqual(f.reads, [pagePath])
   assert.deepEqual(f.writes, [])
 })
 

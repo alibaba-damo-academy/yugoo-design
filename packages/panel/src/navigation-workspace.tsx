@@ -44,10 +44,11 @@ const point = (value: unknown, fallback: { x: number; y: number }) => value && t
   && Number.isFinite((value as { x: number }).x) && Number.isFinite((value as { y: number }).y) ? value as { x: number; y: number } : fallback
 
 /** Host-independent diagram; all canonical ownership comes from explicit bindings. */
-export function NavigationWorkspace({ node, manifest, data, options, render, children, specificationTitle }: {
+export function NavigationWorkspace({ node, manifest, data, options, render, children, specificationTitle, specificationOwnsWorkspace }: {
   node: ComponentNode; manifest: PanelManifest; data: Record<string, unknown>; options?: RenderOptions
   render: (section: string, id: string, options?: RenderOptions, displayData?: Record<string, unknown>) => ReactElement
   children?: ReactNode
+  specificationOwnsWorkspace?: boolean
   /** Localized heading for the shared content view, independent of Page selection. */
   specificationTitle?: string
 }): ReactElement {
@@ -533,6 +534,6 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
       { id: 'map', component: 'text_block', title: node.title ?? t('mindMap') },
       { id: 'specification', component: 'text_block', title: specificationLabel },
     ] }} render={view => view.id === 'map' ? pageWorkspace : <section className="dsh-navigation-spec-page">
-      <div className="dsh-record-inspector dsh-navigation-spec-content">{children}</div>
+      <div className="dsh-record-inspector dsh-navigation-spec-content" data-layout={specificationOwnsWorkspace ? 'workspace' : undefined}>{children}</div>
     </section>} />
 }

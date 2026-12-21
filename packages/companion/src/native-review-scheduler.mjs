@@ -52,7 +52,7 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
     if (closed || draining) return
     draining = true
     let inputUnavailable = false
-    let feedback
+    let feedback, unsent
     try {
       const policy = await getPolicy()
       // Keep the existing queue intact while native background readiness is
@@ -75,28 +75,30 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
         queue.configure(policy)
         const prior = state.nativeDelivery
         const target = periodicTarget ?? (prior?.status === 'prepared-unavailable' ? prior.target : undefined) ?? takeReviewPublication(queue)
-        if (target) state.nativeDelivery = { checkpoint: target.checkpoint, status: 'preparing' }
+        if (target) state.nativeDelivery = { checkpoint: target.checkpoint, target, status: 'preparing' }
         return { target, refs: prior?.status === 'prepared-unavailable' && prior.checkpoint === target?.checkpoint ? prior.requests : undefined }
       })
       const { target } = pendingDelivery
-      if (!target || closed) return
+      if (!target) return
+      unsent = { checkpoint: target.checkpoint, target, status: 'prepared-unavailable', requests: pendingDelivery.refs }
+      if (closed) return
       if (!(await project.refreshAccess()).writable) throw new Error('Project Kit is not writable')
       const refs = pendingDelivery.refs ?? (await reviews.preparePublicationReviews({...target, reuseUnchanged:target.reuseUnchanged===true})).requests.filter(item => item.dispatch)
-      if (!refs.length) return
+      unsent.requests = refs
       const latestPolicy = await getPolicy()
-      if (closed || latestPolicy.mode === 'off' || (periodicTarget && latestPolicy.mode !== 'continuous')) return
-      if (!await canDispatch()) {
-        // No transport attempt occurred. Retain these exact prepared references
-        // for recovery instead of fabricating execution or preparing duplicates.
-        await reduce((queue, state) => {
-          state.nativeDelivery = { checkpoint: target.checkpoint, target, status: 'prepared-unavailable', requests: refs }
-        })
+      if (!refs.length || latestPolicy.mode === 'off' || (target.cycleId && latestPolicy.mode !== 'continuous')) {
+        await reduce((_queue, state) => { delete state.nativeDelivery })
+        unsent = undefined
+        return
+      }
+      if (closed || !await canDispatch()) {
         inputUnavailable = true
         return
       }
       // Persist the attempt BEFORE entering a transport that may accept a
       // message and then throw. Restart cannot safely infer non-delivery.
       await reduce((_queue, state) => { state.nativeDelivery = { checkpoint: target.checkpoint, status: 'delivery-unknown', requests: refs } })
+      unsent = undefined
       const result = await (connection.sendEvent ?? connection.send)([
         `Design Project: ${project.project.metadata.name}\nDesign Files: ${project.project.designFilesRoot}`,
         `Background GRA rule notice; connection: ${getConnectionPath()}. Published checkpoint: ${target.checkpoint}.`,
@@ -113,6 +115,11 @@ export function createNativeReviewScheduler({ reviews, project, connection, getC
     } catch (error) { inputUnavailable=true; onError(error) }
     finally {
       try {
+        // Before the attempt, an access or preparation failure is known not
+        // to have delivered anything. Resume only on a later lifecycle event.
+        if (unsent) await reduce((_queue, state) => {
+          if (state.nativeDelivery?.status === 'preparing' && state.nativeDelivery.checkpoint === unsent.checkpoint) state.nativeDelivery = unsent
+        })
         // The final queue read still owns storage. Keep close() joined until
         // every drain operation is done, not merely the transport callback.
         // A definite setup failure waits for an ordinary later lifecycle trigger;

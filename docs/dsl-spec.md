@@ -1216,6 +1216,20 @@ register icons. Generated A2UI panels reject the field even on an otherwise
 allowed component; static authoring capability does not expand that subset.
 The icon does not alter canonical data, selection, edits, execution or save.
 
+### `preview_workspace` — reuse a selected artifact
+
+The optional `live_preview.record: {records_path, current_path}` reads one own
+record by its exact ID. `file_path`, `title_path` and `description_path` then
+refer to fields within that record. IDs containing dots remain literal IDs.
+Tokens, presets, restore paths and adjustments continue to read and update the
+root state. A missing selection or artifact keeps the existing empty state;
+it does not select another record, copy a file or run an Agent.
+
+`live_preview.adjustments: inline` keeps the preview and tuning controls side
+by side, with a compact preset selector in the controls. Narrow containers stack
+them in the same scrollable view. Omission retains the existing preset sidebar
+and optional tuning overlay. Both use the same draft, restore and save behavior.
+
 ### `artifact_workspace` — plans beside saved reports
 
 An artifact workspace can declare optional `artifacts.fields` and

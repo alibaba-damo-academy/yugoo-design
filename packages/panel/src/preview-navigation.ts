@@ -29,18 +29,42 @@ export function previewNavigation(value: unknown, channel: string, links: readon
   return { id: link.id, target: link.target, ...(link.context === undefined ? {} : { context: validatePreviewNavigationContext(link.context) }) }
 }
 
+/** Trusted iframe code shared by both previews. Local handlers run first.
+ * A submit control navigates only through its validated submit event. */
+export const PREVIEW_NAVIGATION_EVENTS: string = `navigate=>{
+  const hotspot=target=>target instanceof Element?target.closest('[data-prototype-id]'):null;
+  document.addEventListener('DOMContentLoaded',()=>{
+    window.addEventListener('click',event=>{
+      const control=event.target instanceof Element?event.target.closest('button,input'):null;
+      if(control?.matches(':disabled'))return;
+      if(control?.form&&(control.type==='submit'||control.type==='image'))return;
+      if(!event.defaultPrevented)navigate(event,hotspot(event.target));
+    });
+    window.addEventListener('submit',event=>{
+      if(!event.defaultPrevented)navigate(event,hotspot(event.submitter)||hotspot(event.target));
+    });
+  },{once:true});
+}`
+
 /** Host-authored interception; artifact labels/IDs cannot break out of the script. */
 export function previewNavigationMarkup(channel: string, links: readonly PreviewLink[], binding?: string): string {
   const config = JSON.stringify({ channel, links, binding }).replace(/</g, '\\u003c')
-  return `<script>(()=>{const config=${config};document.addEventListener('click',event=>{
-    const element=event.target instanceof Element?event.target.closest('[data-prototype-id]'):null;
-    if(!element)return;
-    if(config.binding){event.preventDefault();event.stopImmediatePropagation();
+  return `<script>(()=>{const config=${config};
+  if(config.binding){
+    document.addEventListener('click',event=>{
+      const element=event.target instanceof Element?event.target.closest('[data-prototype-id]'):null;
+      if(!element)return;
+      event.preventDefault();event.stopImmediatePropagation();
       parent.postMessage({type:'design-preview:bind',channel:config.channel,id:config.binding,
-        element:element.getAttribute('data-prototype-id'),label:(element.getAttribute('data-prototype-label')||element.getAttribute('aria-label')||element.textContent||'').trim().slice(0,512)},'*');return;}
+        element:element.getAttribute('data-prototype-id'),label:(element.getAttribute('data-prototype-label')||element.getAttribute('aria-label')||element.textContent||'').trim().slice(0,512)},'*');
+    },true);return;}
+  const navigate=(event,element)=>{
+    if(!element)return;
     const link=config.links.find(item=>item.element===element.getAttribute('data-prototype-id'));
     if(!link)return;
-    event.preventDefault();event.stopImmediatePropagation();
+    event.preventDefault();
     parent.postMessage({type:'design-preview:navigate',channel:config.channel,id:link.id},'*');
-  },true)})()</script>`
+  };
+  (${PREVIEW_NAVIGATION_EVENTS})(navigate);
+  })()</script>`
 }

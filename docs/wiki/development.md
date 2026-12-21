@@ -117,6 +117,6 @@ Kit 作者与独立接收者的交付检查见[分享指南](kit-sharing.md)。�
 
 ## 文档与公开同步
 
-中文文档遵循[命名与术语翻译](terminology.md)，首次介绍核心术语使用中文（英文）。中文 [README](../../README.md) 与 [English README](../../README.en.md)保持相同章节、能力和状态。
+中文文档遵循[命名与术语翻译](terminology.md)，首次介绍核心术语使用中文（英文）。中文 [README](../../README.zh-CN.md) 与 [English README](../../README.md)保持相同章节、能力和状态。
 
 开发仓正式 README、公共 Wiki、贡献与安全说明是维护源。公开源码从固定提交按[公共文档同步规范](../public-document-sync.md)导出，不作为第二开发源。源码提交、公开同步、npm 打包与发布分别记录；贡献或检查通过不自动授权发布。

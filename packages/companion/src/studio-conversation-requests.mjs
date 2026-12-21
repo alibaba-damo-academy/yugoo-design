@@ -9,12 +9,34 @@ export function createStudioConversationRequests({ binding, readInstance, prepar
   let closed = false
   const requireOpen = () => { if (closed) throw Error('Studio conversation service is closed.') }
   const identity = value => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value)
+  // Only collect unreachable revisions, and only when space is needed.
+  // A failed lookup is not evidence that a working copy was removed.
+  const reclaim = async target => {
+    for (const id of new Set([target.id, ...[...entries.values()].map(entry => entry.studio.id)])) {
+      const record = id === target.id ? { id, revision: target.expectedRevision }
+        : await readInstance({ id }).catch(() => undefined)
+      requireOpen()
+      if (record?.id !== id) continue
+      for (const [key, entry] of entries) {
+        if (!entry.pending && entry.studio.id === id && (record.deletedAt || record.revision > entry.studio.expectedRevision)) entries.delete(key)
+      }
+    }
+  }
+  const insert = (id, entry) => {
+    requireOpen()
+    if (entries.has(id)) throw Error('Studio request already submitted. Check the original conversation; do not resend.')
+    if (entries.size >= maximumRequests) throw Error('Studio request correlation limit reached. No pending or reviewed request was evicted; finish this service lifecycle before opening more requests.')
+    entries.set(id, entry)
+  }
+  const conversationKey = (studio, request) => createHash('sha256').update(JSON.stringify({ studio, request })).digest('hex')
   const requireEntry = async (requestId, target) => {
     requireOpen()
     const selected = studioConversationTarget(target), entry = entries.get(requestId)
     if (!entry) throw Error('Unknown Studio authoring request. Select the working copy and send a new request explicitly.')
     if (JSON.stringify(selected) !== JSON.stringify(entry.studio)) throw Error('Studio request target changed. Reopen the current working copy; do not reuse this request.')
     await readStudioConversationTarget({ target: selected, binding, readInstance })
+    requireOpen()
+    if (entries.get(requestId) !== entry) throw Error('Studio request target changed.')
     return entry
   }
   const service = {
@@ -23,10 +45,8 @@ export function createStudioConversationRequests({ binding, readInstance, prepar
       if (!identity(requestId)) throw Error('An exact Studio request ID is required.')
       const target = studioConversationTarget(studio)
       const record = await readStudioConversationTarget({ target, binding, readInstance, context })
-      requireOpen()
-      if (entries.has(requestId)) throw Error('Studio request already submitted. Check the original conversation; do not resend.')
-      if (entries.size >= maximumRequests) throw Error('Studio request correlation limit reached. No pending or reviewed request was evicted; finish this service lifecycle before opening more requests.')
-      entries.set(requestId, { studio: target, kind: record.kind, prepared: null, bytes: 0 })
+      if (entries.size >= maximumRequests) await reclaim(target)
+      insert(requestId, { studio: target, kind: record.kind, prepared: null, bytes: 0 })
       return record
     },
     async prepare({ authoringRequestId, ...input }) {
@@ -38,21 +58,29 @@ export function createStudioConversationRequests({ binding, readInstance, prepar
       if (request.id !== stored.studio.id || request.expectedRevision !== stored.studio.expectedRevision) throw Error('Candidate does not match the exact Studio request target or base revision.')
       if (stored.studio.bundle && (stored.kind === 'kit' || request.bundle !== undefined)
         && (request.bundle?.name !== stored.studio.bundle.name || request.bundle?.version !== stored.studio.bundle.version)) throw Error('Candidate preview Bundle does not match the exact Studio request pin.')
+      const requestKey = conversationKey(stored.studio, request)
+      const original = stored.prepared
       const entry = await requireEntry(authoringRequestId, stored.studio)
-      if (entry.prepared) {
-        if (JSON.stringify(entry.prepared.request) !== JSON.stringify(request)) throw Error('This Studio request already has a different candidate source request. Send a new explicit request for another proposal.')
-        return structuredClone(entry.prepared.candidate)
+      if (entry.pending) {
+        if (entry.pending.requestKey !== requestKey) throw Error('This Studio request is preparing a different candidate.')
+        return structuredClone(await entry.pending.promise)
       }
-      const requestKey = createHash('sha256').update(JSON.stringify(request)).digest('hex')
-      if (entry.pending && entry.pending.requestKey !== requestKey) throw Error('This Studio request already has a different candidate source request. Send a new explicit request for another proposal.')
-      if (!entry.pending) entry.pending = { requestKey, promise: (async () => {
+      if (entry.prepared && JSON.stringify(entry.prepared.request) === JSON.stringify(request)) return structuredClone(entry.prepared.candidate)
+      if (entry.prepared !== original) throw Error('This Studio request changed during preparation.')
+      entry.pending = { requestKey, promise: (async () => {
         const candidate = await prepareChanges(request)
         await requireEntry(authoringRequestId, entry.studio)
         if (candidate?.id !== request.id || candidate.baseRevision !== request.expectedRevision || candidate.revision !== request.expectedRevision + 1
           || !/^[a-f0-9]{64}$/.test(candidate.digest) || (candidate.preview && candidate.preview.revision !== candidate.revision)) throw Error('S2 returned a mismatched candidate receipt.')
         const prepared = structuredClone({ request, candidate }), bytes = Buffer.byteLength(JSON.stringify(prepared))
-        if (bytes + [...entries.values()].reduce((n, item) => n + (item === entry ? 0 : item.bytes), 0) > maximumBytes) throw Error('Studio candidate correlation exceeds its 24 MiB memory budget.')
+        const overBudget = () => bytes + [...entries.values()].reduce((n, item) => n + (item === entry ? 0 : item.bytes), 0) > maximumBytes
+        if (overBudget()) {
+          await reclaim(entry.studio)
+          await requireEntry(authoringRequestId, entry.studio)
+        }
+        if (overBudget()) throw Error('Studio candidate correlation exceeds its 24 MiB memory budget.')
         entry.prepared = prepared; entry.bytes = bytes
+        if (entry.conversationRequestKey) entry.conversationRequestKey = requestKey
         return candidate
       })() }
       try { return structuredClone(await entry.pending.promise) }
@@ -68,18 +96,27 @@ export function createStudioConversationRequests({ binding, readInstance, prepar
       const studio = studioConversationTarget({ ...binding, id: request.id, expectedRevision: request.expectedRevision, ...(bundle ? { bundle } : {}) })
       await readStudioConversationTarget({ target: studio, binding, readInstance })
       requireOpen()
-      const key = createHash('sha256').update(JSON.stringify({ studio, request })).digest('hex')
-      let pair = [...entries].find(([, entry]) => entry.conversationRequestKey === key)
+      const key = conversationKey(studio, request)
+      const find = () => [...entries].find(([, entry]) => entry.conversationRequestKey === key)
+      let pair = find()
+      if (!pair && entries.size >= maximumRequests) {
+        await reclaim(studio)
+        pair = find()
+      }
       if (!pair) {
-        if (entries.size >= maximumRequests) throw Error('Studio request correlation limit reached. No pending or reviewed request was evicted; finish this service lifecycle before opening more requests.')
         const requestId = `host-${randomUUID()}`
         const entry = { studio, kind: record.kind, prepared: null, bytes: 0, conversationRequestKey: key }
-        entries.set(requestId, entry)
+        insert(requestId, entry)
         pair = [requestId, entry]
       }
       const [requestId, entry] = pair
-      const candidate = await service.prepare({ ...request, authoringRequestId: requestId })
-      return { ...candidate, authoring: { requestId, studio: structuredClone(entry.studio) } }
+      try {
+        const candidate = await service.prepare({ ...request, authoringRequestId: requestId })
+        return { ...candidate, authoring: { requestId, studio: structuredClone(entry.studio) } }
+      } catch (error) {
+        if (!entry.prepared && !entry.pending && entries.get(requestId) === entry) entries.delete(requestId)
+        throw error
+      }
     },
     async list({ studio }) {
       requireOpen()

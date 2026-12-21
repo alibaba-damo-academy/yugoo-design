@@ -148,6 +148,25 @@ async function fixture(t, options = {}) {
   return { ctx, root, parent, port, request, seen, results, children, modelErrors, nativeStarts, nativeEnds, providerChanges }
 }
 
+test('a review child can page only the frozen earlier input bound to that run', { skip: !factoryBackend }, async t => {
+  const text = JSON.stringify(['😀'.repeat(6100) + 'No inspection.' + 'y'.repeat(6500)])
+  let recalled = ''
+  const f = await fixture(t, { step(n, request) {
+    assert.ok(request.tools.some(tool => tool.name === 'read_design_context'))
+    if (!n) return call('read_design_context', {})
+    const result = request.messages.filter(m => m.role === 'tool').at(-1)
+    const page = JSON.parse(result.content[0].text)
+    recalled += page.content
+    if (!page.complete) return call('read_design_context', { offset: page.nextOffset })
+    return call('structured_output', { value: 'checked' })
+  } })
+  const run = await f.port.start('spawn', { ...f.request, readEarlierContext: () => text })
+  try {
+    assert.equal((await run.result).structured.value, 'checked')
+    assert.equal(recalled, text)
+  } finally { await run.dispose() }
+})
+
 test('review grep groups adjacent hits independently of completeness and preserves the entire response', { skip: !factoryBackend }, async t => {
   const checkpoint = 'a'.repeat(40), path = 'design_files/page_design/pages/detail.html'
   const hit = (line, file = path) => ({ path: file, line, offset: line * 4, text: '🔎命中', pointer: '/title' })
@@ -755,7 +774,7 @@ test('native context preserves saved template examples without resolving Host va
   const advisory = parseDesignAdvisory({
     ...officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(
       {schemaVersion:1,runId:'literal',resultId:'literal',pins:[{source:'design-revision',revision:'1'}],facetRefs:['facts']},
-      {schemaVersion:1,questions:[{id:'account',facets:['facts'],decision:'Account template',question:'Which account?',rationale:'Resolve ownership',impact:'Access'}]}),
+      {schemaVersion:1,questions:[{id:'account',facets:['facts'],decision:'Account template',question:'Which account?',rationale:'Resolve ownership',impact:'Access'}]}).advisories[0],
     summary:'Keep {{account_id}}, {{missing_variable}}, and {{ not a variable }} literal.',
   })
   let raw = renderDshDesignAdvisorySetReminder([advisory])
@@ -1662,8 +1681,9 @@ test('Grounding native capture binds saved corrective owners beyond the publishe
     },
   }, f.port).catch(error => { throw f.modelErrors[0] ?? error })
   assert.equal(outcome.status, 'produced')
-  assert.deepEqual(outcome.advisory.actionSpec.targets.map(target => target.skillName).sort(), ['function_modules', 'smart_questions'])
-  assert.equal(outcome.advisory.authorizesDesignWrite, false)
+  assert.deepEqual(outcome.advisory.advisories[0].actionSpec.targets.map(target => target.skillName).sort(), ['function_modules', 'smart_questions'])
+  assert.equal(outcome.advisory.advisories.length, 1)
+  for (const finding of outcome.advisory.advisories) assert.equal(finding.authorizesDesignWrite, false)
   assert.equal(currentChecks, 1); assert.equal(captures, 1); assert.equal(f.children.length, 1)
   assert.deepEqual(saved.calls, [['read', saved.checkpoint, 'project.json'], ['list', saved.checkpoint],
     ['read', saved.checkpoint, 'design_files/function_modules/function_modules.json']])
@@ -1738,7 +1758,7 @@ test('Grounding rejects oversized references before capture and permits the same
       return n > 0 && !repair ? stop() : call('structured_output', output(n === 0 ? 'x'.repeat(length) : reference))
     } })
     const analysis = analyzeDshDesignAdvisory({
-      design: { async publishAdvisory() { assert.fail('analysis must not publish') } },
+      design: { async publishAdvisoryReview() { assert.fail('analysis must not publish') } },
       parent: f.parent.agent, provider: 'spawn', profile: OFFICIAL_GROUNDING_PROFILE,
       input: { schemaVersion: 1, runId: 'grounding-run', resultId: 'grounding-result',
         pins: [{ source: 'design-state', revision: 'revision-1' }], facetRefs: ['prd', 'page_design'] },
@@ -1748,8 +1768,8 @@ test('Grounding rejects oversized references before capture and permits the same
     if (repair) {
       const outcome = await analysis
       assert.equal(outcome.status, 'produced')
-      assert.equal(outcome.advisory.items.length, 1)
-      assert.equal(outcome.advisory.items[0].references[0], reference, 'accepted reference must not be truncated or rewritten')
+      assert.equal(outcome.advisory.advisories[0].items.length, 1)
+      assert.equal(outcome.advisory.advisories[0].items[0].references[0], reference, 'accepted reference must not be truncated or rewritten')
     } else await assert.rejects(analysis, /successful structured result/)
     assert.equal(f.children.length, 1)
     assert.deepEqual(f.results, [{ name: 'structured_output', isError: true }, ...(repair ? [{ name: 'structured_output', isError: false }] : [])])

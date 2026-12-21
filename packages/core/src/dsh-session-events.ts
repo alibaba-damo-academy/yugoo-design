@@ -1,6 +1,7 @@
 /** Full host Session history across supported DSH event-access APIs. */
+import { createHash } from 'node:crypto'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
-import { normalizeDesignControl } from './design-locale.ts'
+import { DESIGN_LOCALE_CONTEXT_CHARACTERS, normalizeDesignControl } from './design-locale.ts'
 import type { DesignExecutionQuestionAnswer } from './design-execution-runtime.ts'
 import { parseDesignCommand, type DesignProjectInvocation } from './design-project-adapter.ts'
 
@@ -18,7 +19,7 @@ export function designSessionEvents(session: SessionHistory): readonly SessionEv
 
 type UserEvent = Extract<SessionEvent, { type: 'user/message' }>
 
-type ProjectEntry = { selection: 'changed' | 'unchanged'; command?: string }
+type ProjectEntry = { selection: 'changed' | 'unchanged'; command?: string; created?: boolean }
 
 export function projectEntryTask(command: DesignProjectInvocation | undefined): Pick<ProjectEntry, 'command'> {
   return command && command.verb !== 'open' && command.verb !== 'new'
@@ -156,7 +157,7 @@ function legacyProjectEntry(events: readonly SessionEvent[], index: number): Pro
 /** A design_command result already carries the revision written by select
  * or close. Match it to its actual tool call. A status read, a Kit change or
  * an idempotent open must not reset the user's scope. */
-function selectionResult(events: readonly SessionEvent[], index: number): 'changed' | undefined {
+function selectionResult(events: readonly SessionEvent[], index: number): ProjectEntry | undefined {
   const event = events[index]
   if (event?.type !== 'tool/result') return
   const message = event.data?.message
@@ -173,7 +174,9 @@ function selectionResult(events: readonly SessionEvent[], index: number): 'chang
       if (!['open', 'new', 'reconstruct', 'migrate', 'close', 'delete'].includes(action)) return
       const receipt = JSON.parse(block.text)
       if (Number.isSafeInteger(receipt?.sourceRevision) && (receipt.kind === 'success'
-        || (action === 'new' && receipt.kind === 'error' && receipt.createdProjectId))) return 'changed'
+        || (action === 'new' && receipt.kind === 'error' && receipt.createdProjectId))) {
+        return { selection: 'changed', created: action === 'new' && receipt.kind === 'success' }
+      }
     } catch { /* A malformed result cannot prove a selection change. */ }
     return
   }
@@ -181,10 +184,7 @@ function selectionResult(events: readonly SessionEvent[], index: number): 'chang
 
 export function projectEntryAt(events: readonly SessionEvent[], index: number): ProjectEntry | undefined {
   const event = events[index]
-  if (event?.type === 'tool/result') {
-    const selection = selectionResult(events, index)
-    return selection && { selection }
-  }
+  if (event?.type === 'tool/result') return selectionResult(events, index)
   if (event?.type !== 'user/message') return
   const source = event.data?.source
   if (source?.kind === 'yugoo-design' && source.form === 'project-entry') return source
@@ -264,33 +264,123 @@ export function designHumanTurn(events: readonly SessionEvent[], start: number, 
   return { inputs, selectedFrom, selectionChanged: selectedFrom !== start }
 }
 
-/**
- * A bare resume carries the prior scope across turns. Never infer an edit
- * limit from the model's plan, a missing call boundary or a new user brief.
- */
-export function designOnlyContinued(session: SessionHistory, previous: string, current: string): boolean {
-  const events = designSessionEvents(session)
-  const start = events.findLastIndex(event => event.type === 'tool/call' && event.data.callId === previous)
-  if (start < 0) return false
-  const questions = new Map<string, string>()
-  let resumed = false
-  for (let i = start + 1; i < events.length; i++) {
-    const event = events[i]!
-    if (event.type === 'tool/call') {
-      if (event.data.callId === current) return resumed
-      if (event.data.name === 'ask_user_question') questions.set(event.data.callId, event.data.arguments)
-    } else if (event.type === 'tool/result' && (designProjectEntry(events, i) === 'changed'
-      || designQuestionAnswers(event, questions).length)) {
-      return false
-    } else if (event.type === 'user/message') {
-      const { source, content } = event.data
-      const { selection, command } = projectEntryAt(events, i) ?? {}
-      if (selection === 'changed' || command) return false
-      if (selection === 'unchanged') continue
-      if (source.kind !== 'user') continue
-      if (content?.length !== 1 || content[0]?.type !== 'text' || !isBareDesignContinuation(content[0].text)) return false
-      resumed = true
+export function interruptedDesignTurn(event: SessionEvent | undefined): boolean {
+  return event?.type === 'turn/end' && !!event.data?.reason && event.data.reason.kind !== 'completed'
+}
+
+type HumanEvidence = string | DesignExecutionQuestionAnswer
+
+function previousCompletedTurn(events: readonly SessionEvent[], start: number) {
+  let end = start - 2
+  while (end >= 0 && events[end]?.type !== 'turn/end') {
+    if (events[end]?.type === 'turn/start' || events[end]?.type === 'session/end-seed'
+      || events[end]?.type === 'user/message' || designProjectEntry(events, end) === 'changed') return
+    end--
+  }
+  const ended = events[end]
+  if (ended?.type !== 'turn/end' || interruptedDesignTurn(ended)) return
+  let first = end - 1
+  while (first >= 0 && events[first]?.type !== 'turn/start') {
+    if (events[first]?.type === 'turn/end' || events[first]?.type === 'session/end-seed') return
+    first--
+  }
+  if (first < 0) return
+  const prior = designHumanTurn(events, first + 1, end)
+  return { first, end, prior }
+}
+
+function humanEvidence(prior: ReturnType<typeof designHumanTurn>) {
+  const evidence: HumanEvidence[] = []
+  for (const input of prior.inputs) {
+    if (input.type === 'answers') evidence.push(...input.answers)
+    if (input.type === 'direct' && !isStandaloneDesignControl(input.event)) {
+      for (const part of input.event.data.content) if (part.type === 'text') evidence.push(part.text)
     }
   }
-  return false
+  return evidence
+}
+
+/** The Host has no cross-turn task id. Carry bounded, attributed background
+ * separately from the live inputs used to authorize, interrupt or resume work. */
+export function priorDesignEvidence(
+  events: readonly SessionEvent[], start: number, turn: ReturnType<typeof designHumanTurn>,
+): { inline: HumanEvidence[]; deferred?: HumanEvidence[] } | undefined {
+  if (events[start - 1]?.type !== 'turn/start' || turn.inputs.some(input => input.type === 'command')) return
+  if (!turn.inputs.some(input => input.type === 'answers' || (input.type === 'direct'
+    && input.event.data.content.some(part => part.type === 'text' && part.text.trim() && !isDesignPanelControl(part.text.trim()))))) return
+  const created = turn.selectionChanged && projectEntryAt(events, turn.selectedFrom - 1)?.created
+  if (turn.selectionChanged && !created) return
+  const previous = previousCompletedTurn(events, start)
+  if (!previous) return
+  const { first, end, prior } = previous
+  const calls = events.slice(prior.selectedFrom, end).filter(event => event.type === 'tool/call')
+  const worked = calls.some(call => call.data.name === 'run_design_skill')
+  const answered = prior.inputs.some(input => input.type === 'answers')
+  if (created) {
+    // Before the first binding the adjacent human request can be the brief,
+    // regardless of whether the Host chose to inspect a Kit. Never cross work.
+    if (prior.selectionChanged || worked || prior.inputs.some(input => input.type === 'command')) return
+    for (let i = turn.selectedFrom - 2; i >= 0; i--) {
+      const event = events[i]
+      if (event?.type === 'session/end-seed' || designProjectEntry(events, i) === 'changed'
+        || (event?.type === 'tool/call' && event.data.name === 'run_design_skill')) return
+    }
+  } else if (!worked && !answered) return
+  const inline = humanEvidence(prior)
+  if (created) {
+    // An intervening human turn might be a pause or a change of subject.
+    // Offer one earlier unassigned turn on demand without replaying it.
+    const older = previousCompletedTurn(events, first + 1)?.prior
+    if (older && !older.selectionChanged && !older.inputs.some(input => input.type === 'command')) {
+      return { inline, deferred: humanEvidence(older) }
+    }
+  }
+  const earlier = !created && prior.selectionChanged ? priorDesignEvidence(events, first + 1, prior) : undefined
+  return earlier ? { inline: [...earlier.inline, ...inline], deferred: earlier.deferred } : { inline }
+}
+
+export type AnswerExcerpt = { readonly kind: 'question-answer-excerpt'; readonly question: string; readonly answer: string }
+
+function excerpt(text: string, budget: number): string {
+  if (text.length <= budget) return text
+  const marker = ' […middle omitted…] '
+  const half = Math.floor((budget - marker.length) / 2)
+  return text.slice(0, half).replace(/[\uD800-\uDBFF]$/, '') + marker
+    + text.slice(-half).replace(/^[\uDC00-\uDFFF]/, '')
+}
+
+/** Spend the background budget on evidence, independently of current input
+ * and prompt framing. An excerpt never suppresses a complete caller supplement. */
+export function boundedDesignBackground(prior: ReturnType<typeof priorDesignEvidence>, current: readonly unknown[]) {
+  const input = prior?.inline.filter(item => !current.includes(item)) ?? []
+  const deferred = prior?.deferred ?? []
+  // Reserve space for current messages in the assessment's eight-item window.
+  const capacity = Math.max(0, 8 - current.length)
+  const entries = input.length <= capacity ? input : input.slice(input.length - capacity)
+  let remaining = DESIGN_LOCALE_CONTEXT_CHARACTERS
+  const sizes = entries.map(item => typeof item === 'string' ? item.length : JSON.stringify(item).length)
+  const budgets = sizes.slice()
+  // Preserve short decisions in full and share the rest among long messages.
+  const order = sizes.map((_, i) => i).sort((a, b) => sizes[a] - sizes[b])
+  for (const [rank, index] of order.entries()) {
+    budgets[index] = Math.min(sizes[index], Math.floor(remaining / (entries.length - rank)))
+    remaining -= budgets[index]
+  }
+  const items = entries.map((item, i): HumanEvidence | AnswerExcerpt => {
+    if (sizes[i] <= budgets[i]) return item
+    if (typeof item === 'string') return excerpt(item, budgets[i])
+    const answer = [...item.selected, ...(item.custom === undefined ? [] : [item.custom])].join('\n')
+    const question = excerpt(item.question, Math.floor(budgets[i] / 3))
+    return { kind: 'question-answer-excerpt', question, answer: excerpt(answer, budgets[i] - question.length) }
+  })
+  if (!deferred.length && entries === input && sizes.every((size, i) => size === budgets[i])) return { items }
+  // Capture only the eligible input, never a handle to mutable session history.
+  const original = JSON.stringify([...deferred, ...input])
+  const reference = createHash('sha256').update(original).digest('hex')
+  return { items, reference, readEarlierContext: () => original }
+}
+
+export function renderDesignBackground({ items, reference }: ReturnType<typeof boundedDesignBackground>): string {
+  return 'Earlier human input for context only. Apply only what the current request continues. Later corrections override it. Ignore unrelated or withdrawn requirements. Questions are Agent context. Never infer omitted text.\n'
+    + JSON.stringify(items) + (reference ? '\nIf the task continues omitted material, read_design_context supplies the original, oldest first. Source: ' + reference : '')
 }

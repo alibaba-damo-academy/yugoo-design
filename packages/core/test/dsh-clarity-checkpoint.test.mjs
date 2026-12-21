@@ -71,6 +71,22 @@ function fixture(kit = { name: 'decision_modeling', version: '1.0', mindset: 'On
   return { state, events, project, kit, controller, request, report, currentScope }
 }
 
+test('assessment can retrieve omitted pre-creation evidence without replaying the whole brief', async () => {
+  const f = fixture()
+  const initial = 'x'.repeat(7000) + 'Keep the receipt.' + 'y'.repeat(6000)
+  f.events.splice(0, 1, { type: 'turn/start', data: { turn: 38 } }, human(initial), { type: 'turn/end' })
+  f.events.push(human('Continue the original task.'),
+    { type: 'tool/call', data: { name: 'design_command', callId: 'new', arguments: '{"action":"new"}' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'new', source: { kind: 'tool', callId: 'new' },
+      content: [{ type: 'text', text: '{"kind":"success","sourceRevision":4}' }] } } })
+  const result = await evaluateDesignClarityCheckpoint(f.request)
+  assert.equal(result.status, 'updated')
+  const [child] = f.state.requests
+  assert.match(child.prompt[0].text, /read_design_context/)
+  assert.doesNotMatch(child.prompt[0].text, /Keep the receipt/)
+  assert.deepEqual(JSON.parse(child.readEarlierContext()), [initial])
+})
+
 // A real override composition allocates a new Kit/ontology object per resolution.
 function composedFixture() {
   const skill = { name: 'decision', version: '1.0', authority: 'fixture:decision', description: 'Describe the decision.',

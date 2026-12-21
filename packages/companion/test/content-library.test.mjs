@@ -330,3 +330,33 @@ test('local freshness follows installed revisions and only rebases an unedited w
   assert.equal(diverged.freshness.state, 'diverged')
   await assert.rejects(replacement.studio.adoptInstanceBaseline({ id: adopted.id, expectedRevision: diverged.revision }), /local changes/)
 })
+
+test('the Companion command switches an existing project to a local Kit and reloads its actual methods', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'companion-switch-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const installed = await contentFixture(root, 'installed_source')
+  const other = await contentFixture(root, 'other_source')
+  const stateRoot = join(root, 'state'), kitRoot = installed.kitRoot
+  const receiver = await studioFixture(kitRoot, stateRoot)
+  await writeFile(join(other.kitRoot, 'bundles', other.bundleName, 'SKILL.md'),
+    other.files[`bundles/${other.bundleName}/SKILL.md`] + '\nMethod from the second Kit.\n')
+  const { instance } = await exportAndImport(await studioFixture(other.kitRoot, join(root, 'author')), receiver)
+  const command = commandFixture(kitRoot, stateRoot, join(root, 'projects'))
+  const created = await command('new Switch')
+  const initial = await command('kit installed_source')
+  const projectRoot = initial.selected.root
+  const open = () => openCompanionProject({ projectRoot, kitRoot, stateRoot,
+    connection: { host: 'codex', threadId: 'isolated-retained-selection', send: async () => ({ accepted: true }) } })
+  const running = await open()
+  const selected = await command('kit ' + instance.kit.name)
+  assert.equal(selected.selected.projectId, created.selected.projectId)
+  assert.equal(selected.selected.kit.name, instance.kit.name)
+  for (const api of [running, await open()]) {
+    assert.equal((await api.listSkills()).mindset, instance.kit.name)
+    assert.match(api.installedKit.skills[0].content, /Method from the second Kit/)
+    assert.equal(api.installedKit.sourceRoot, join(projectRoot, 'design_kit/kit'))
+  }
+  await command('kit installed_source')
+  assert.equal((await running.listSkills()).mindset, 'installed_source')
+  assert.doesNotMatch(running.installedKit.skills[0].content, /Method from the second Kit/)
+})

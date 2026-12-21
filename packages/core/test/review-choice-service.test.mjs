@@ -7,6 +7,7 @@ import { join } from 'node:path'
 const { register } = await import('tsx/esm/api'); register()
 const { default: DesignService } = await import('../src/design-service.ts')
 const { DesignJournalRegistry } = await import('../src/design-journal-registry.ts')
+const { DesignJournalStorage } = await import('../src/design-journal-storage.ts')
 const { parseSessionDesignAdvisories } = await import('../src/design-advisory-events.ts')
 const { registerKnowledgeOrchestrationTools } = await import('../src/dsh-knowledge-orchestration-tools.ts')
 const { officialAdvisoryProfile, OFFICIAL_ALIGNMENT_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_GROUNDING_PROFILE } = await import('../src/official-advisory-profiles.ts')
@@ -49,7 +50,7 @@ test('official Web App loads candidate hints without a unique question capabilit
   assert.equal(kit.skills.find(x=>x.name==='smart_questions').metadata.skillManifest.semantic_capabilities,undefined)
 })
 test('official profiles propose choices, not fixed Question or Research targets', () => {
-  const alignment=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input,output)
+  const alignment=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input,output).advisories[0]
   assert.equal(alignment.actionSpec.kind,'review-choice')
   assert.equal(alignment.actionSpec.profile,'alignment')
   assert.match(alignment.acceptanceInstruction,/design_select_review_action/)
@@ -58,7 +59,7 @@ test('official profiles propose choices, not fixed Question or Research targets'
   assert.equal(alignment.items[0].title, 'Who uses this?', 'the authoritative question remains complete')
   assert.equal(alignment.items[0].rationale, 'Different workflows')
   assert.doesNotMatch(alignment.acceptanceInstruction,/invoke exactly one current Kit question capability/)
-  const reflection=officialAdvisoryProfile(OFFICIAL_REFLECTION_PROFILE).project(input,{schemaVersion:1,researchNeeds:[{id:'r',facets:['facts'],uncertainty:'Unknown API',whyExternalKnowledge:'Published API matters',researchQuestion:'Which API?',suggestedSources:[]}]})
+  const reflection=officialAdvisoryProfile(OFFICIAL_REFLECTION_PROFILE).project(input,{schemaVersion:1,researchNeeds:[{id:'r',facets:['facts'],uncertainty:'Unknown API',whyExternalKnowledge:'Published API matters',researchQuestion:'Which API?',suggestedSources:[]}]}).advisories[0]
   assert.deepEqual(reflection.actionSpec,{kind:'review-choice',profile:'reflection',entityRefs:['research-r']})
 })
 
@@ -82,7 +83,7 @@ test('restored advisory context preserves deferral without repeatedly routing th
   const root = await mkdtemp(join(tmpdir(), 'gra-deferred-context-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   let journals = new DesignJournalRegistry(() => root)
-  const advisory = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input, output)
+  const advisory = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input, output).advisories[0]
   await journals.publish(root, 'project', advisory)
   const render = async (designRevision = 1) => {
     const agent = { inject() { assert.fail('restoration must not inject another inbox message') } }
@@ -108,7 +109,7 @@ test('restored advisory context preserves deferral without repeatedly routing th
   const pending = officialAdvisoryProfile(OFFICIAL_REFLECTION_PROFILE).project(
     { ...input, runId: 'new-review', resultId: 'new-result' },
     { schemaVersion: 1, researchNeeds: [{ id: 'api', facets: ['facts'], uncertainty: 'Unknown API', whyExternalKnowledge: 'Published API matters', researchQuestion: 'Which API?', suggestedSources: [] }] },
-  )
+  ).advisories[0]
   await journals.publish(root, 'project', pending)
   const mixed = await render()
   assert.match(mixed, /count="2" actionable="1"/)
@@ -127,7 +128,7 @@ test('restored advisory context preserves deferral without repeatedly routing th
   const latest = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(
     { ...input, runId: 'latest', resultId: 'updated', pins: [{ source: 'design-revision', revision: '2' }] },
     { ...output, questions: [{ ...output.questions[0], id: 'privacy', decision: 'Privacy', question: 'Who can see submissions?' }] },
-  )
+  ).advisories[0]
   await journals.publish(root, 'project', latest)
   const partial = await render(2)
   assert.match(partial, /count="2" actionable="1" stale="1"/)
@@ -136,11 +137,80 @@ test('restored advisory context preserves deferral without repeatedly routing th
   assert.equal(accepted.find(entry => entry.advisory.id === advisory.id).status, 'accepted', 'explicit later acceptance still works')
 })
 
+test('advisory reads reflect disposition without publishing acceptance instructions early', async t => {
+  const cases = [
+    [OFFICIAL_ALIGNMENT_PROFILE, output],
+    [OFFICIAL_REFLECTION_PROFILE, {schemaVersion:1,researchNeeds:[{id:'api',facets:['facts'],uncertainty:'Unknown API',whyExternalKnowledge:'Published API matters',researchQuestion:'Which API?',suggestedSources:[]}]}],
+    [OFFICIAL_GROUNDING_PROFILE, {schemaVersion:1,inconsistencies:[{id:'conflict',facets:['facts'],summary:'Conflicting access rules',authoritativeReference:'design_files/rules.json',correction:'Align the page with the saved rule.',affectedFacets:['facts']}]}],
+  ]
+  for (const [profile, result] of cases) for (const status of ['pending','deferred','rejected','accepted']) {
+    await t.test(`${profile}: ${status}`, async () => {
+      const root = await mkdtemp(join(tmpdir(),'advisory-read-disposition-'))
+      try {
+        const journals = new DesignJournalRegistry(() => root)
+        const advisory = officialAdvisoryProfile(profile).project(input,result).advisories[0]
+        await journals.publish('scope','main',advisory)
+        const actions=advisory.actionSpec.kind==='bundle-revisions'?advisory.actionSpec.targets.map(target=>({
+          actionId:`bundle:${target.skillName}`,target:{kitName:'custom',kitVersion:'1.0',skillName:target.skillName,bundleVersion:'1.0',entityRefs:target.entityRefs},
+        })):[]
+        if (status !== 'pending') await journals.decide('scope','main',{advisoryId:advisory.id,decision:status},status==='accepted'?actions:[])
+        const service = {journals,kitForAgent:()=>({name:'custom',version:'1.0',skills:[{name:'interview',version:'1.0',description:'Clarify',metadata:{}}]}),
+          selectionForAgent:()=>({projectId:'project',revision:1}),withJournal:(_agent,fn)=>fn('scope','main',{projectId:'project'})}
+        const before = await journals.read('scope','main')
+        const tools = []
+        registerKnowledgeOrchestrationTools({tools:{register:tool=>tools.push(tool)}},{
+          reviewActionOptions: (...args)=>DesignService.prototype.reviewActionOptions.call(service,...args),
+        })
+        const read = tools.find(tool=>tool.name==='design_read_review_action')
+        const options = JSON.parse((await read.execute({advisoryId:advisory.id},{agent:{}})).content)
+        const {acceptanceInstruction, ...facts} = advisory
+        assert.equal(options.entry.status,status)
+        assert.deepEqual(options.entry.advisory,status==='accepted'?advisory:facts)
+        if (status === 'accepted') {
+          assert.equal(options.entry.advisory.acceptanceInstruction,acceptanceInstruction)
+          assert.equal(options.entry.acceptanceReceiptId,before.snapshot.advisories[0].acceptanceReceiptId)
+          assert.equal(options.candidates.length,advisory.actionSpec.kind==='review-choice'?1:0)
+        } else {
+          assert.equal(Object.hasOwn(options.entry.advisory,'acceptanceInstruction'),false)
+          assert.ok(options.instruction.includes(`is ${status}`))
+          assert.doesNotMatch(options.instruction,/For design_select_review_action|Revalidate current evidence and necessity before selecting/)
+          assert.deepEqual(options.candidates,[])
+        }
+        assert.deepEqual(await journals.read('scope','main'),before,'read preserves publication, disposition and receipts')
+      } finally {await rm(root,{recursive:true,force:true})}
+    })
+  }
+})
+
+test('legacy accepted advice retains its instruction through execution and restart', async () => {
+  const root=await mkdtemp(join(tmpdir(),'legacy-advisory-read-'))
+  try {
+    const journals=new DesignJournalRegistry(()=>root)
+    const {actionSpec,...projected}=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input,output).advisories[0]
+    const advisory={...projected,schemaVersion:1}
+    await journals.publish('scope','main',advisory)
+    const [accepted]=await journals.decide('scope','main',{advisoryId:advisory.id,decision:'accepted'},[])
+    for (const state of ['queued','running','failed','queued','running','needs-user-input','queued','running','completed']) {
+      // Historical records remain readable; current callers cannot execute v1 advice.
+      await new DesignJournalStorage(root).append('main',{type:'design/advisory-execution',data:{advisoryId:advisory.id,receiptId:accepted.acceptanceReceiptId,state}})
+      const reopened=new DesignJournalRegistry(()=>root)
+      const service={journals:reopened,kitForAgent:()=>({name:'custom',version:'1.0',skills:[]}),
+        selectionForAgent:()=>({projectId:'project',revision:1}),withJournal:(_agent,fn)=>fn('scope','main',{projectId:'project'})}
+      const options=await DesignService.prototype.reviewActionOptions.call(service,{},advisory.id)
+      assert.equal(options.entry.status,state)
+      assert.equal(options.entry.acceptanceReceiptId,accepted.acceptanceReceiptId)
+      assert.deepEqual(options.entry.advisory,advisory)
+      assert.doesNotMatch(options.instruction,/without treating this advisory as an accepted task/)
+      assert.deepEqual(options.candidates,[],'legacy advice cannot use the v2 choice protocol')
+    }
+  } finally {await rm(root,{recursive:true,force:true})}
+})
+
 async function fixture(questions = output.questions) {
   const root=await mkdtemp(join(tmpdir(),'gra-choice-service-'))
   const journals=new DesignJournalRegistry(()=>root)
   const kit={name:'custom',version:'1.0',skills:[{name:'interview',version:'2.0',description:'Clarify product choices',metadata:{}}]}
-  const advisory=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input,{...output,questions})
+  const advisory=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE).project(input,{...output,questions}).advisories[0]
   await journals.publish('scope','main',advisory)
   const entries=await journals.decide('scope','main',{advisoryId:advisory.id,decision:'accepted'},[])
   let binding={projectId:'project',revision:1}
@@ -153,8 +223,8 @@ async function fixture(questions = output.questions) {
 }
 
 test('current selection identity and receipts stay ahead of long complete findings', async () => {
-  const questions = Array.from({length:10}, (_, i) => ({...output.questions[0], id:`question-${i}`,
-    rationale:`Evidence ${i}: ${'Confirmed user context. '.repeat(40)}`}))
+  const questions = [{ ...output.questions[0], decision: 'Which conditions apply? ' + 'Relevant scope. '.repeat(240),
+    rationale: 'Confirmed user context. '.repeat(250) }]
   const f = await fixture(questions)
   try {
     const before = await f.service.journals.read('scope', 'main')
@@ -249,7 +319,7 @@ test('Grounding details read by exact report id preserves receipts and cannot se
     const advice = (runId, detail) => profile.project({ ...input, runId }, { schemaVersion: 1, inconsistencies: [{
       id: 'GND-004', facets: ['page_design', 'design_style'], summary: detail,
       authoritativeReference: 'design_files/page_design/pages/detail.html', correction: detail, affectedFacets: ['page_design', 'design_style'],
-    }] })
+    }] }).advisories[0]
     const previous = advice('previous', 'Change the sidebar layout.')
     const current = advice('current', 'Fix ../tokens.css to ../../design_style/tokens.css.')
     for (const advisory of [previous, current]) await journals.publish('scope', 'main', advisory)

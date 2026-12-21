@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 const { register } = await import('tsx/esm/api')
 register()
 const { registerDshProducerDesignTools } = await import('../../core/src/dsh-producer-design-tools.ts')
-const { loadDesignKit } = await import('../../core/src/kit-loader.ts')
+const { loadDesignBundle } = await import('../../core/src/kit-loader.ts')
 const { reconstructionContractPrompt } = await import('../../core/src/reconstruction-prompt.ts')
 const { nativeExecutionContract } = await import('../../companion/src/native-execution-contract.mjs')
 const temp = mkdtempSync(join(tmpdir(), 'style-file-contract-'))
@@ -172,19 +172,16 @@ try {
   expect(native(), 2, /realpath escapes/)
   rmSync(join(root, statePath)); write(statePath, JSON.stringify(state))
 
-  // Real source loader and forward/reconstruction resource paths, unchanged
-  // schema/Panel/summary authority. This does not launch a native Agent.
-  const kit = await loadDesignKit({
+  // Legacy projects can still load Style independently of the current Web App mounts.
+  const { skill, resources } = await loadDesignBundle({
     async readText(path) { try { return readFileSync(path, 'utf8') } catch (e) { if (e.code === 'ENOENT') return undefined; throw e } },
     async listDir(path) { return readdirSync(path) }, async isDirectory(path) { return statSync(path).isDirectory() },
-  }, { rootDir: packageRoot, mindsetPath: join(packageRoot, 'kits/web_app/mindset.md'),
-    manifestPath: join(packageRoot, 'kits/web_app/kit.yaml'), relationsPath: join(packageRoot, 'kits/web_app/relations.yaml'),
-    bundlesDir: join(packageRoot, 'bundles') }, { sourceId: 'fixture:style-file-contract' })
-  const skill = kit.skills.find(item => item.name === 'design_style')
+  }, { rootDir: join(packageRoot, 'bundles/design_style'), sourceId: 'fixture:style-file-contract' }, { name: 'design_style', version: '1.0' })
+  const scoped = Object.fromEntries(Object.entries(resources).map(([path, content]) => [skill.name + '/' + path, content]))
   assert.match(skill.content, /reference\/artifact-contract.md/)
-  assert.match(reconstructionContractPrompt(skill, kit.resources), /reference\/artifact-contract.md/)
-  assert.match(kit.resources['design_style/reference/artifact-contract.md'], /input_files/)
-  assert.match(kit.resources['design_style/reference/artifact-contract.md'], /--design-files/)
+  assert.match(reconstructionContractPrompt(skill, scoped), /reference\/artifact-contract.md/)
+  assert.match(resources['reference/artifact-contract.md'], /input_files/)
+  assert.match(resources['reference/artifact-contract.md'], /--design-files/)
   const contract = nativeExecutionContract({ host: 'codex-desktop', mode: 'subagent', skill: 'design_style', projectRoot: temp, designFiles: root })
   assert.match(contract.instructions, /shell calls do not supply the DSH tool's script_io envelope/)
   assert.match(contract.instructions, /authoritative validation/)

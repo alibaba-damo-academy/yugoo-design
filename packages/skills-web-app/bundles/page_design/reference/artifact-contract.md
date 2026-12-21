@@ -2,12 +2,12 @@
 
 ## Record IDs
 
-For new Pages prefer `PG-001` and connections `PC-001`, continuing each type separately. Canvas sections are scene groups, not business numbering targets; preserve their existing scene IDs, including `PS` keys. Derived navigation groups, HTML DOM/hotspot IDs, shared navigation keys and Style references are not renumbered.
+For new Pages prefer `PG-001` and connections `PC-001`, continuing each type separately. Canvas sections are scene groups, not business numbering targets; preserve their existing scene IDs, including `PS` keys. Derived navigation groups, HTML DOM/hotspot IDs, shared navigation keys, pattern IDs and asset references are not renumbered.
 
 Existing IDs, including older formats, remain valid during ordinary edits and reconstruction. If the user explicitly requests business renumbering, revise actual record keys/IDs and current references/orders together through their existing owners; keep technical IDs and history unchanged. Names and titles remain readable content, separate from identity.
 
 For explicitly requested Page or connection renumbering, update the current Page
-references, `artifact_file` and `page_design/pages/<page-id>.html` paths together.
+references (including `sample_page_id` where affected), `artifact_file` and `page_design/pages/<page-id>.html` paths together.
 In those HTML artifacts, synchronize only the business bindings
 `data-prototype-page` and `data-prototype-connection`; preserve DOM/hotspot IDs,
 `data-prototype-id`, page content and layout. Use the existing Page validation
@@ -16,6 +16,8 @@ and publication path.
 For canvas generation or revision, read [the canvas guide](canvas-guide.md).
 It supplements the existing methods and output contract; it applies to both
 new design and reconstruction without replacing domain-specific rules.
+Read the [cooperation guide](cooperation-guide.md) when resolving upstream
+evidence or returning a cross-Bundle discrepancy.
 
 Shared by authoring and reconstruction; this defines representation, not which Pages or design to invent. The installed schema/validation remain authoritative.
 
@@ -25,8 +27,9 @@ DSH binds `read_skill_resource` to this installed Bundle. Read
 `reference/artifact-contract.md` without a `page_design/` prefix. A file
 Worker writes only the assigned HTML and checks its behavior and navigation.
 The Producer owns map and file validation, integration and publication.
-For those checks the Producer invokes `run_skill_script` below the installed
-`scripts/` directory with `path:"page-design.mjs"`, not `scripts/page-design.mjs`.
+In `run_skill_script`, paths start inside the installed `scripts/` directory.
+Use `path:"page-design.mjs"`, not `scripts/page-design.mjs`.
+For visual projections use `path:"page-style.mjs"`.
 `input_file` and `input_files` are Design-Files-relative project artifacts.
 Project `list`/`glob` cannot establish whether a validator is installed.
 Report tool failures and repair them before accepting a Page. Never invent bindings.
@@ -43,7 +46,7 @@ main conversation rather than extending the revision. When the user explicitly
 requests a Worker, use `design_delegate` before serial focus, then validate and
 integrate the returned file within the same scope. For a targeted revision,
 when the current request already defines one page and its acceptance criteria,
-call `design_delegate` with its kind, Page ID and file. Where the Host exposes an
+assign the existing HTML by path and call `design_delegate` with its kind, Page ID and file. Where the Host exposes an
 optional prompt, the Worker inherits the current assignment. Supply a specific
 brief when the Worker owns a narrower task. The Worker reads the artifact. Inspect additional
 sections in the Producer when needed to resolve scope or verify the result.
@@ -52,7 +55,34 @@ optional delegation remain available; report a requested Worker's failure or
 unavailability and use the existing recovery path only within the authorized
 execution and file scope.
 
-`common_spec.source: "design_style"` means the actual saved Style result. Read its JSON and landed tokens before artifact work. The spec contains shared layout description, Logo, ordered navigation with existing Page targets and semantic icon references, and component/pattern decisions; not HTML or a second stylesheet. `logo.mark_ref` resolves to Style's SVG `brand.mark_id`; for raster Logo omit it and use `brand.logo_image.path`. Each navigation `icon_ref` resolves to `config.icons`. `uses_shared_layout: false` preserves a surface with its own layout; menu membership, page hierarchy and shell membership are distinct. Match actual source surfaces during reconstruction, not an invented universal shell.
+For new designs set `sample_page_id` to a real key in `pages`. Its only HTML
+reference is `pages[sample_page_id].artifact_file`. Preserve that ID and the
+user's content across review, generation, rename and revision. Do not store
+duplicate HTML, a separate sample record or a second preview path.
+
+`common_spec` defines shared layout, logo, ordered navigation with actual
+Page targets and shared component decisions. `config` holds the visual
+language. Use `page_design` for new `common_spec.source` values. Preserve
+legacy provenance during unrelated edits. Resolve `visual_pattern_refs`
+and `style_pattern_refs` in `config.component_patterns` and navigation
+`icon_ref` in `config.icons`. A surface with `uses_shared_layout: false`
+has an independent layout. Menu membership, hierarchy and shared-shell
+membership are separate decisions.
+
+For a new design, publish the map with its actual validated sample and both
+projections at `design_publish({action:"handoff"})`. Keep unbuilt pages
+planned. On the existing `user_continue` action (`execute_plan`), use the
+latest saved decisions and files. Retain valid work, including the sample,
+and finish missing or affected pages. An adjustment does not authorize full
+generation. The Host owns continuation, independently of `stage`.
+
+For explicit reconstruction there is no ordinary pause. Derive page
+organization, interactions and visual decisions from actual screens, source
+and assets. Preserve observed product behavior, including shortcomings.
+A screenshot establishes only the viewport and state shown. Identify gaps
+in other sizes, interactions, motion or source coverage. Restore the in-scope
+screens through complete validation without inventing missing facts. Explain
+any concrete limitation that prevents faithful completion.
 
 Connections store `id`, `source_page_id`, `target_page_id`, `label` (not `trigger`). Each `function_ref` and `evidence_ref` must resolve to the same semantic capability, not just an existing ID.
 
@@ -100,12 +130,66 @@ it does not prove that the target JavaScript uses the selection correctly.
 Actually click each materially distinct source choice, inspect the target's
 identity and return path, then repeat the affected route after a revision.
 
-Bind each artifact through `design_delegate` or serial `design_focus_artifact`: kind `page_html`, ID = stable Page ID, file = exact Page path. Supply current Page descriptor, common_spec, incoming/outgoing connections, focused evidence, token map and Style asset authority to a Worker.
+Bind each artifact through `design_delegate` or serial `design_focus_artifact`: kind `page_html`, ID = stable Page ID, file = exact Page path. Supply current Page descriptor, common_spec, incoming/outgoing connections, focused evidence, current Page token and asset locators to a Worker.
 
 For forward-design synthesis and the bounded Worker brief, use
 [task-to-page-method.md](task-to-page-method.md). Keep evidence locators and
 material conditions with excerpts; exact assets and validator inputs remain
 file-backed. Do not require every Worker to reread complete upstream files.
+
+## Visual decisions and projections
+
+Start from [the synthetic state](#minimal-initial-state) for the shape of
+`config`. Choose values from the task or the observed interface. Keep the
+current visual hierarchy, palette and semantic roles, typography, layout,
+component styles and patterns, and icon grammar together. Preserve existing
+values and user constraints even when a particular control is hidden.
+Use `config.notes` for meaningful tradeoffs, unknowns and sample rationale.
+When explicitly migrating earlier work, retain the user's wording, assets
+and source references. Treat unmatched preview content as evidence only.
+Do not change a project's definitions on a routine save.
+
+- `config.theme` names the direction. `colors` and `semantic_colors` supply
+  base and state colors. `typography` holds the type scale and font stacks,
+  with fallbacks for the actual language. `components` sets common treatments.
+- `config.layout` controls mode, density and content width. Keep it coherent
+  with `common_spec.layout`, including scrolling and navigation behavior.
+  `hierarchy` describes visual roles. `component_patterns` names stable
+  reusable anatomy, variants and states. The assembled pages supply the
+  actual behavior. Keep optional `aesthetic`, `motion`, `spacing`, `elevation`,
+  `breakpoints` and `dark_mode` settings when used.
+- `config.iconography` defines family, size and stroke. Map only needed
+  semantic IDs in `config.icons` to labels and exact, complete safe inline
+  SVGs. Retain `asset` provenance such as `assets/icons/search.svg` when
+  actually used. Reuse the [icon catalog](../assets/icons/_index.md) or add
+  matching local SVGs. Avoid emoji, icon fonts, bitmaps and remote libraries
+  as interface icons. Keep the artwork and library choice in JSON and the
+  generated design reference. CSS supplies size and stroke values.
+- For an SVG logo supply `config.brand.mark_id` with the full `mark_svg` and
+  resolve `common_spec.logo.mark_ref` to that ID. For a text wordmark omit
+  these SVG fields. For an original raster logo use `config.brand.logo_image`
+  with `source: "external"`, its exact project-relative path and meaningful
+  `alt`. Use `config.images` for other images with their exact paths and
+  meaningful alt text. Preserve original bytes, attribution and scope. Never transcribe base64 or invent a replacement mark.
+
+The Producer generates the two projections from `page_design/page_design.json`.
+For DSH use `run_skill_script` with `path: "page-style.mjs"` and the following
+file bindings. Omit unused arguments.
+
+| `args` | `input_file` | `output_file` | `input_files` |
+| --- | --- | --- | --- |
+| `["render-tokens-css"]` | `page_design/page_design.json` | `page_design/tokens.css` | — |
+| `["render-design-md"]` | `page_design/page_design.json` | `page_design/DESIGN.md` | — |
+| `["validate-tokens-file"]` | `page_design/tokens.css` | — | `["page_design/page_design.json"]` |
+
+Generate CSS before authoring HTML. Generate the design reference with the
+integrated sample title and path. Refresh projections when their inputs change.
+Verify the actual stylesheet before publishing. On a mismatch regenerate from
+the current configuration. Keep generated files out of manual edits. The
+token check compares CSS to state, and does not certify the design reference,
+page behavior or visual fidelity. Use the [rendered review](post_check.md)
+to inspect the sample and affected screens. Keep the current JSON, both
+projections, referenced assets and HTML in the same WorkingCopy.
 
 ## Validate and integrate each file
 
@@ -126,8 +210,7 @@ integration. Replace the example ID and path with the assigned values in
   "input_context": {"page_id": "PG-001"},
   "input_files": [
     "page_design/page_design.json",
-    "design_style/design_style.json",
-    "design_style/tokens.css"
+    "page_design/tokens.css"
   ]
 }
 ```
@@ -154,13 +237,14 @@ task includes the corresponding map revision. An HTML-only revision with its
 accepted path and unchanged bindings preserves canonical JSON byte-for-byte;
 wording in `key_content` or `key_actions` is not an automatic synchronization
 target. If a binding change needs an out-of-scope map edit, report that specific
-alignment instead of broadening the write. Validate every new or changed Page this way,
-persist each successful Page immediately in the current files without an
-intermediate Git publication, then call `design_publish({action:"complete"})`
-to validate and save the integrated state. On `invalid`, repair and retry. Do not assemble every Page HTML
-into a publication payload.
+alignment instead of broadening the write. Integrate successful files as
+they pass, without an intermediate Git publication per file. Use the
+handoff described above for initial review. For completion, validate the
+integrated state and use `design_publish({action:"complete"})`. Repair named
+defects before retrying. Do not assemble HTML into a publication payload.
 
-The checks establish mechanical integrity, not source fidelity. If shared source-based Style is missing or wrong, report that exact owning-Bundle issue to the main Agent; do not change Style files or invent a Page-private replacement.
+The checks establish mechanical integrity. Resolve a shared visual discrepancy
+in the Page configuration within scope. Otherwise report the specific gap.
 
 When handing off, the Producer separates observed interaction results from source/file-only
 checks and actions that could not be exercised. State the tested entry,
@@ -172,28 +256,35 @@ close-out, not a new runtime gate, status field or approval round.
 
 ## Map file check
 
-Before delegating or serially generating HTML, the Producer runs `page-design.mjs` with
-`args: ["validate-map-file"]`, `input_file: "page_design/page_design.json"`
-and `input_context: {"operation":"validate-map-file"}`. For a Design Style source,
-pattern references, navigation `icon_ref` or logo `mark_ref`, also supply
-`input_files: ["design_style/design_style.json"]`. The script checks the exact
-saved `config` including SVG bytes. Never copy or summarize Style into
-`input_context`. A map with no Style dependency can be checked independently.
-HTML checks still need the saved Style and tokens. This checks map references without
-HTML generation. If an icon or brand reference is missing, fix a wrong Page
-reference using a semantically correct existing asset, or report the precise
-Style gap to the main Agent. Do not invent SVG authority or send every Worker
-into the same missing-asset failure. Rerun after shared references change.
-
+Before writing HTML or briefing Workers, run `page-design.mjs` with
+`args: ["validate-map-file"]`, `input_file: "page_design/page_design.json"`.
+The file contains its own visual configuration; no `input_context` or additional
+`input_files` are needed. The existing context/file envelope remains accepted.
+Correct an unknown sample ID, missing semantic icon
+or inconsistent brand reference in the shared source before fan-out. Check
+pattern references for meaning and rerun the check after relevant edits.
 
 ## HTML and preview bindings
 
-Each Page is a complete standalone HTML document at `page_design/pages/<page-id>.html`; no HTML in JSON, nested page shell, fragments or generated page-map SVG. Use local assets. The panel supplies the landed `design_style/tokens.css`; consume its existing `--ds-*` names, never declare a competing namespace or reference unknown tokens. Original raster brand/images use plain `img src` paths relative to the HTML (PNG/JPEG/WebP); SVG icons use the exact Style authority. Unsupported assets/presentation remain a reported limitation.
+Each Page is a complete standalone HTML document at
+`page_design/pages/<page-id>.html`, without nested shells, fragments, inline
+JSON copies of HTML or a generated map SVG. Keep it as concise as the task
+allows. No fixed byte target applies. The Panel supplies `page_design/tokens.css`.
+Consume its emitted `var(--ds-*)` values for color, type, spacing, radius,
+shadow, density and width. Keep page-specific geometry local. Review spacing
+in context. Avoid competing definitions, guessed aliases or fallback values
+that mask missing tokens.
+
+Use plain `img src` paths relative to the HTML for local PNG/JPEG/WebP, with
+meaningful alt text. For example, a Page under `page_design/pages/` uses
+`../images/mark.png` for `page_design/images/mark.png`. Preserve original raster
+brand assets and exact local SVGs. CSS background assets, font files and responsive picture sets are not
+automatically imported. Report material unsupported presentation.
 
 Default to a compact page suited to the intended device viewport, keeping the
 primary task and action easy to find instead of stacking every secondary
 section. Use a long page when continuous reading, entry or browsing warrants
-it; do not hide necessary content merely to fit one screen. Follow Style's shared
+it; do not hide necessary content merely to fit one screen. Follow the shared
 shell and scrolling decisions, describing material Page differences in existing
 Page fields and the Worker brief. Make whole-page versus content-area scrolling
 and fixed/sticky navigation intentional, then check the actual viewport and
@@ -211,7 +302,7 @@ local revisions; report screenshots do not determine the Page's layout.
   authorized; preserve unchanged ones. The Host resolves
   clicks from these bindings, not from an arbitrary target attribute. Do not
   invent bindings before HTML exists or reuse one connection for multiple hotspots.
-- No remote dependency, navigation URL or cross-page routing script. Optional `data-design-icon` / `data-design-brand` markers resolve to current Style IDs; they are not fidelity tests.
+- No remote dependency, navigation URL or cross-page routing script. Optional `data-design-icon` / `data-design-brand` markers resolve to current `config` IDs; they are not fidelity tests.
 
 ### Local actions and contextual results
 
@@ -266,15 +357,17 @@ authored `display:flex` can override the browser's default `[hidden]` rule.
 Use the artifact's existing state styling consistently, without changing the
 shared Panel or inventing a new workflow condition.
 
-The Host intercepts a bound outgoing hotspot before the artifact's ordinary
-click listener. Do not initialize the next Page through that listener or rely
-on it to validate a form before navigation. Give the canonical connection its
-correct existing-object/intent selection, and let the target read the reserved
-context block. Keep local validation and edits on their current surface; a
-continuation hotspot may become available only after the established local
-conditions succeed. Preserve the confirmed interaction; a genuinely unsupported
-combined action goes back to the executor rather than being simulated with a
-second routing channel or a silently changed control.
+In preview, let a bound `click` bubble to the Host. For a native submit
+button the Host follows `submit` after browser validation. Handle custom
+checks on the control or form. To cancel a bound action or keep it local,
+call `event.preventDefault()` synchronously and keep edits and feedback
+on the current page. `stopPropagation()` alone leaves the browser's default
+action intact. Hotspot picking captures the click without running the action.
+
+Use the canonical connection to select the existing object and intent.
+The target reads the reserved context block. Preserve the confirmed control
+and report unsupported combinations to the executor. Do not initialize the
+target in a local handler or add a second routing channel.
 
 Use the [complete-record review path](task-to-page-method.md#complete-records-and-action-intent)
 to check the source and destination together. During reconstruction, apply it to the
@@ -283,17 +376,24 @@ observed product, preserving its actual objects, roles, states and navigation.
 ## Native CLI equivalent (Codex, Claude Code, Qoder)
 
 When the host uses a native shell, the integrating executor runs the same
-installed script. ROOT is the exact Design Files
-directory returned by the host; SCRIPT is this Bundle's installed script path.
+installed scripts. ROOT is the exact Design Files directory returned by the
+Host. SCRIPT and STYLE are the returned Page Bundle's `scripts/page-design.mjs`
+and `scripts/page-style.mjs` paths respectively. Use the commands at the
+corresponding points above. Save successful render stdout only to the
+corresponding owned projection through the Host's file-writing mechanism.
 
 ```sh
 node "$SCRIPT" validate-map-file --design-files "$ROOT" --input-file page_design/page_design.json
-node "$SCRIPT" validate-html-file --design-files "$ROOT" --input-file page_design/pages/home.html --page-id home
+node "$STYLE" render-tokens-css --design-files "$ROOT" --input-file page_design/page_design.json
+node "$STYLE" validate-tokens-file --design-files "$ROOT" --input-file page_design/tokens.css
+node "$SCRIPT" validate-html-file --design-files "$ROOT" --input-file page_design/pages/order-list.html --page-id order-list
+node "$STYLE" render-design-md --design-files "$ROOT" --input-file page_design/page_design.json
 ```
 
-Replace the example `home` with the assigned stable Page ID and artifact path.
+Replace the example `order-list` with the assigned stable Page ID and artifact path.
 The CLI reads the same fixed authority files, rejects escaping paths/symlinks,
-and writes nothing. Both modes return diagnostics and compact bindings on stdout.
+and writes nothing. Validation stdout carries diagnostics and, for HTML, compact
+bindings. Keep diagnostics out of generated files.
 The old stdin context envelope remains supported for already-loaded callers;
 new work uses file-backed inputs. No inline fallback occurs in file mode.
 
@@ -302,7 +402,7 @@ new work uses file-backed inputs. No inline fallback occurs in file mode.
 - Exit 2 / `kind: input_error`: fix the call or missing/malformed input file.
   Do not interpret missing transport context as a missing design decision.
 - Exit 1 / `valid: false`: the supplied files fail mechanical validation.
-  Repair the named Page defect; a true missing Style asset goes to its owner.
+  Repair the named Page defect or shared visual input within scope.
 - Exit 0: mechanical validation passed, not proof of visual/interaction quality.
 
 At resume, the Producer inspects accepted refs and existing files at planned stable paths.
@@ -311,8 +411,8 @@ it passes, keep an existing accepted ref and unchanged bindings. Restore a
 missing ref or integrate changed bindings through the executor's canonical JSON
 tools when that map edit is in scope; the script never writes JSON. An existing file
 alone is not acceptance. Preserve valid siblings, repair only failed pages, and
-recheck affected artifacts if the shared map or Style changes before publication.
-Do not race map/Style edits with a Worker frontier. Repeated identical diagnostics
+recheck affected artifacts if the shared map or visual configuration changes before publication.
+Do not race map or visual edits with a Worker frontier. Repeated identical diagnostics
 without progress must be reported, not retried indefinitely or bypassed by
 deleting required connections. Cancellation is not permission to start fallback
 work; resume only on a later authorized request. Report unfinished pages honestly.
@@ -332,46 +432,57 @@ the Producer's file validation and canonical integration.
 
 ## Minimal initial state
 
-This is a synthetic shape example, not the current product or confirmed user facts.
+This working-copy example illustrates an order list before its HTML is written.
+Use real sources for product facts and known IDs. After validation set the
+sample's `artifact_file` to `page_design/pages/order-list.html` and refresh
+the design reference before handoff.
 
 ```json
 {
   "schema_version": 7,
   "stage": "mapped",
-  "common_spec": {
-    "layout": "左侧固定主导航，右侧为带顶部标题栏的主内容区。",
-    "logo": {
-      "name": "云帆订单",
-      "description": "侧边栏顶部显示统一主标记和「云帆订单」字标。",
-      "mark_ref": "primary"
+  "sample_page_id": "order-list",
+  "config": {
+    "theme": "Quiet order review with prominent status and next action",
+    "brand": {"name": "云帆订单"},
+    "layout": {"mode": "sidebar", "content_width": "wide", "density": "compact"},
+    "colors": {
+      "primary": "#1748AB", "background": "#F6F8FB", "surface": "#FFFFFF",
+      "text": "#172B4D", "textSecondary": "#45556C", "border": "#CFD8E3"
     },
-    "navigation": [
-      {
-        "id": "orders-nav",
-        "label": "订单",
-        "target_page_id": "order-list",
-        "group": "工作台",
-        "icon_ref": "navigation_orders"
-      }
-    ],
-    "shared_components": ["页面标题栏", "主按钮", "状态标签", "空状态"],
-    "visual_pattern_refs": ["primary_navigation", "page_header", "status_badge"],
-    "source": "design_style"
+    "semantic_colors": {"success": "#176B45", "warning": "#854600", "error": "#B42318", "info": "#1849A9"},
+    "typography": {"headingFont": "system-ui, sans-serif", "bodyFont": "system-ui, sans-serif", "baseFontSize": "14px", "headingWeight": "600", "lineHeight": "1.5"},
+    "hierarchy": {"page_title": "Order queue", "section_title": "Filtered results", "supporting_text": "Last update"},
+    "components": {"borderRadius": "8px", "shadowDepth": "subtle", "buttonStyle": "filled", "inputStyle": "bordered", "cardStyle": "flat"},
+    "component_patterns": {
+      "status_badge": {"description": "Readable order state", "anatomy": ["label"], "variants": ["pending", "completed"], "states": ["default"]}
+    },
+    "iconography": {"library": "Lucide", "style": "outline", "view_box": "0 0 24 24", "stroke_width": "1.5"},
+    "spacing": {"base": "4px", "scale": ["4px", "8px", "12px", "16px"]},
+    "notes": "Use the queue to check whether a salesperson can find pending orders."
+  },
+  "common_spec": {
+    "layout": "左侧固定主导航，右侧为可滚动的订单列表。",
+    "logo": {"name": "云帆订单", "description": "侧边栏顶部显示「云帆订单」字标。"},
+    "navigation": [{"id": "orders-nav", "label": "订单", "target_page_id": "order-list", "group": "工作台"}],
+    "shared_components": ["页面标题栏", "筛选条件", "状态标签", "空状态"],
+    "visual_pattern_refs": ["status_badge"],
+    "source": "page_design"
   },
   "pages": {
     "order-list": {
       "id": "order-list",
       "name": "订单列表",
-      "purpose": "查找并进入需要处理的订单。",
+      "purpose": "按状态查找需要处理的订单。",
       "page_type": "list",
       "uses_shared_layout": true,
       "audience": ["销售代表"],
       "key_content": ["订单筛选", "订单结果与状态"],
-      "key_actions": ["新建订单", "查看订单"],
-      "function_refs": ["list-orders", "create-order"],
+      "key_actions": ["筛选订单", "清空筛选"],
+      "function_refs": ["list-orders"],
       "evidence_refs": ["business_data:orders", "flow_design:P-001"],
-      "style_pattern_refs": ["page_header", "status_badge"],
-      "artifact_file": ""
+      "style_pattern_refs": ["status_badge"],
+      "artifact_file": null
     }
   },
   "page_order": ["order-list"],

@@ -107,9 +107,16 @@ test('native Producer assembly has the complete project Mindset once without mai
   assert.doesNotMatch(prompt, /artifact_file, and a complete prompt/)
   assert.match(prompt, /The Worker inspects the original and chooses the edits/)
   assert.doesNotMatch(prompt, /Read existing state and artifacts before deciding/)
+  const readEarlierContext = () => JSON.stringify(['Only the assigned decision.'])
+  f.beforeCapture(async child => {
+    const tool = child.ctx.tools.get('read_design_context', child)
+    const page = await tool.execute({}, { signal: new AbortController().signal })
+    assert.equal(JSON.parse(page.content).content, readEarlierContext())
+    assert.ok(!f.parent.ctx.tools.get('read_design_context', f.parent))
+  })
   await assert.rejects(runDshProducerAgent({
     mode: 'engage', parent: f.parent, label: 'Context fixture', designFilesRoot: f.root,
-    workspace: {}, resources: {}, activity: { async observeTool() {} },
+    workspace: {}, resources: { readEarlierContext }, activity: { async observeTool() {} },
     allowedInheritedTools: [], systemPrompt: prompt, prompt: 'Continue only the selected Bundle.',
     handoff: 'none', signal: new AbortController().signal,
   }), error => error === stopped)
@@ -510,16 +517,20 @@ test('current Design context routes a selected root without changing Host schema
   assert.deepEqual(scope.enum, ['multiple_bundles', 'one_bundle_only'])
   assert.ok(!('only_this_bundle' in revisionTool.parameters.properties))
   assert.ok(!revisionTool.parameters.required.includes('user_request_scope'))
-  assert.match(scope.description, /whole user request.*not this call/)
+  assert.match(scope.description, /scheduling hint, not authorization/)
   const { supplement, revise_pending: revise } = revisionTool.parameters.properties
   assert.deepEqual(revisionTool.parameters.required, ['name'])
   assert.ok(!('brief' in revisionTool.parameters.properties))
   assert.equal(supplement.type, 'object')
   assert.equal(supplement.additionalProperties, false)
   assert.equal(revise.type, 'boolean')
-  assert.match(revisionTool.description, /Host delivers the current human text and answers.*self-contained.*only name/)
-  assert.match(supplement.description, /Omit by default.*absent from the current human request and answers.*claimed findings/)
-  assert.match(supplement.properties.earlier_decisions.description, /exact values from earlier turns/)
+  assert.match(revisionTool.description, /Host delivers current-turn human text and answers.*bounded prior Design context.*no authority.*self-contained.*only name/)
+  assert.match(revisionTool.description, /unchanged plan.*action without supplement/)
+  assert.match(revisionTool.description, /new assignment or revised plan.*supplement.earlier_decisions/)
+  assert.doesNotMatch(revisionTool.parameters.properties.file_worker.description, /missing_context/)
+  assert.match(supplement.description, /absent from current-turn human input.*claimed findings.*Prior context is bounded/)
+  assert.match(supplement.properties.earlier_decisions.description, /exact values or user limits from earlier turns/)
+  assert.match(supplement.properties.earlier_decisions.description, /preserve their wording.*deferral from exclusion/)
   assert.match(supplement.properties.coordination.description, /division of work.*remaining repairs/)
   assert.match(supplement.properties.evidence.description, /reconstruction.*focused source paths.*unknowns or contradictions/i)
   assert.match(revise.description, /pending user-continue plan.*must_edit.*authorization.*exact action route alone/)

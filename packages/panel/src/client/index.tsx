@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { CanvasFontOwnerProvider, releaseCanvasFontOwner } from '../use-canvas-ui-font.mjs'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactElement } from 'react'
-import { createPortal } from 'react-dom'
+import { AdvisoryComposerMount, revealAdvisoryComposerInbox } from './advisory-composer-mount.tsx'
 import { DOCK_CSS } from './styles.ts'
 import { observeHostDockGeometry, readHostDockGeometry, type HostDockGeometry } from './host-dock-geometry.ts'
 import './owned-styles.ts'
@@ -827,16 +827,6 @@ function useAdvisoryInboxExpanded(sessionId: string | undefined): boolean {
   return advisoryInboxVisibility.isExpanded(sessionId)
 }
 
-/** Reveal the single Design-advisory review UI mounted above the composer. */
-function revealAdvisoryComposerInbox(): void {
-  window.requestAnimationFrame(() => {
-    const inbox = document.querySelector<HTMLElement>('#dsh-advisory-composer-inbox')
-    if (inbox === null) return
-    inbox.scrollIntoView({ block: 'nearest' })
-    inbox.focus({ preventScroll: true })
-  })
-}
-
 /**
  * Native continuation bar above the composer: presents the Runtime's current
  * user-continue choice (Continue / Later / Adjust). Continue sends the exact
@@ -1074,7 +1064,7 @@ function AdvisorySidebarHost({ wide, composer = false }: { readonly wide: boolea
         const next = advisoryInboxVisibility.toggle(sessionId)
         if (next && sessionId !== undefined) {
           bumpAdvisoryClientRevision(sessionId)
-          revealAdvisoryComposerInbox()
+          revealAdvisoryComposerInbox(sessionId)
         }
       }}
     />
@@ -1232,13 +1222,14 @@ function AdvisoryComposerInbox(): ReactElement | null {
   const advisoryScope = JSON.stringify([sessionId, workspace?.projectId, workspace?.projectPath])
   if (runtime === undefined || sessionId === undefined || workspace?.projectId == null) return null
   if (!expanded) {
-    return <AdvisoryArrivalNotice key={advisoryScope} entries={entries} loaded={loaded} onOpen={(id, focus) => {
+    return <AdvisoryComposerMount key={advisoryScope} sessionId={sessionId}><AdvisoryArrivalNotice entries={entries} loaded={loaded} onOpen={(id, focus) => {
       advisoryInboxVisibility.setExpanded(sessionId, true, id)
-      if (focus) revealAdvisoryComposerInbox()
-    }} />
+      if (focus) revealAdvisoryComposerInbox(sessionId)
+    }} /></AdvisoryComposerMount>
   }
   const close = (): void => advisoryInboxVisibility.setExpanded(sessionId, false)
   return (
+    <AdvisoryComposerMount key={advisoryScope} sessionId={sessionId}>
     <section
       id='dsh-advisory-composer-inbox'
       className='dsh-advisory-inbox dsh-advisory-reading'
@@ -1276,5 +1267,6 @@ function AdvisoryComposerInbox(): ReactElement | null {
         settings={runtime.readReviewPolicy && runtime.updateReviewPolicy &&
           <ReviewPolicyControl key={advisoryScope} sessionId={sessionId} runtime={runtime} />} />
     </section>
+    </AdvisoryComposerMount>
   )
 }

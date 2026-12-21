@@ -114,6 +114,8 @@ export interface DesignKit {
   readonly name: string
   /** Published version declared by the Kit's mindset frontmatter. */
   readonly version: DesignKitVersion
+  /** Exact titles declared by the Kit for selection; Studio owns its record's display title. */
+  readonly titles?: readonly string[]
   /** Human description surfaced in the mindset-selection catalog. */
   readonly description?: string
   /** Optional bilingual display copy; never replaces the Mindset or routing description. */

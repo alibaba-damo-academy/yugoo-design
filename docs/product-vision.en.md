@@ -191,6 +191,6 @@ These are evaluation directions, not measured achievements, and they need not be
 
 ## 9. Relationship to existing documentation
 
-- To understand the product and start using it, read the [README](../README.en.md) and [Host guide](wiki/hosts.en.md).
+- To understand the product and start using it, read the [README](../README.md) and [Host guide](wiki/hosts.en.md).
 - To confirm the current version and available capabilities, see the [release notes](wiki/preview-status.md) and their use records.
 - To understand implementation and extension conventions, read the [architecture baseline](system-design-baseline.md), [Bundle contract](bundle-contract.md), and [declarative Panel specification](dsl-spec.md).

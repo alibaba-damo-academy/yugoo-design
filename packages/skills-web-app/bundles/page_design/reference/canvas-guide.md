@@ -12,7 +12,10 @@ running forward task synthesis or choosing a new aesthetic.
 connections and accepted HTML refs. One node is one Page; a directional edge is
 a meaningful jump with a source-owned trigger label. Hierarchy, navigation menu
 membership and shared-shell membership are different and do not imply jumps.
-Generated Page HTML remains a file-backed artifact, not a second map/SVG.
+The sample is the existing node named by `sample_page_id`. Its normal
+`artifact_file` opens the same screen throughout the design. Keep layout and
+navigation in `common_spec` and visual decisions in `config`. A sample change
+does not create a node, edge, new entry or second preview file.
 
 ## Groups, positions, routing and labels
 
@@ -27,17 +30,19 @@ identify the actual Page/jump. Viewport, zoom and selection remain local UI.
 ## Unknowns, interaction and saving
 
 Missing accepted HTML is planned/unavailable, not a completed Page. Missing
-upstream evidence is reported; do not invent function or Style IDs. Canvas and
+upstream evidence is reported; preserve unknown function or asset references as gaps. Canvas and
 form use the same map/save path. A layout-only save changes no Page behavior;
 a connection/semantic revision checks the smallest affected artifact set, as
 specified in the existing contract. Already-persisted diffs are not replayed.
-Keep accepted unrelated artifacts and exact style/source pins. Preview context
+Keep accepted unrelated artifacts and source references. For changes to
+`config` check the [visual projections](artifact-contract.md#visual-decisions-and-projections)
+and their effects on the sample. Moving a node does not change the visual theme. Preview context
 selects existing content; it is not routing, persistence or duplicated entity facts.
 
 ## Existing examples and verification
 
-Use the SKILL's minimal state and existing contract's preview-context example,
-not another preview authority. Run actual map/HTML checks and reject escaping or
+See the [synthetic initial state](artifact-contract.md#minimal-initial-state)
+and the selection example in that contract. Run actual map/HTML checks and reject escaping or
 missing artifacts and invalid bindings. Visually trace a principal route and
 any materially different selection to its real destination/context; inspect
 resize/labels/narrow scrolling and return behavior. Separate map validation,

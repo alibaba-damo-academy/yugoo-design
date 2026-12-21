@@ -6,7 +6,7 @@
  * Hotspot binding: a host-authored script (trusted head markup) is injected
  * into the srcDoc so the user can pick the source element that triggers an
  * outgoing connection, or follow a bound connection to its target page. The
- * iframe stays `sandbox='allow-scripts'` (no `allow-same-origin`, no top
+ * interactive iframe allows scripts and local forms (no `allow-same-origin`, no top
  * navigation); messages are accepted only from this iframe's own
  * `contentWindow` and only when they match the exact prototype schema.
  */
@@ -29,7 +29,7 @@ import {
 } from './pageDesignPrototype.ts';
 import { secureDesignSrcDoc } from '../../../srcdoc-security.ts';
 import { DesignExecutionStatusIcon } from '../OfficialWebAppPanels/DesignExecutionStatusIcon.tsx';
-import { ExecutionRollingLog, previewNavigationContextMarkup, type PreviewNavigationContext, type ExecutionRollingLogProps } from 'dsh-design-panel/client-api';
+import { INTERACTIVE_PREVIEW_SANDBOX, ExecutionRollingLog, previewNavigationContextMarkup, type PreviewNavigationContext, type ExecutionRollingLogProps } from 'dsh-design-panel/client-api';
 import { useLangSwitch } from '../ResearchPanel/useLangSwitch.ts';
 
 export interface IPagePreviewProps {
@@ -201,7 +201,7 @@ export function PagePreview(props: IPagePreviewProps): ReactElement {
         ref={iframeRef}
         title={`${page.name} preview`}
         srcDoc={preview.srcDoc}
-        sandbox='allow-scripts'
+        sandbox={INTERACTIVE_PREVIEW_SANDBOX}
         referrerPolicy='no-referrer'
         className='border-0'
         onLoad={fitScale}

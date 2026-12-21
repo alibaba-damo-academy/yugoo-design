@@ -654,6 +654,24 @@ const missingPageTokens = run('materialize-visuals', visualSkeleton, { input_fil
 assert.equal(missingPageTokens.status, 1)
 assert.match(missingPageTokens.output.diagnostics.join('\n'), /required by page prototype/)
 
+// Unified Page owns its tokens; retained Style data must not replace that source.
+const unifiedPageSources = { ...visualSources,
+  'page_design/page_design.json': JSON.stringify({ ...JSON.parse(visualSources['page_design/page_design.json']), config: { colors: { primary: '#145238' } }, sample_page_id: 'home' }),
+  'page_design/tokens.css': ':root{--ds-primary:#145238}',
+}
+delete unifiedPageSources['design_style/design_style.json']
+delete unifiedPageSources['design_style/preview_home.html']
+delete unifiedPageSources['design_style/tokens.css']
+const unifiedProjection = run('materialize-visuals', visualSkeleton, { input_files: unifiedPageSources })
+assert.equal(unifiedProjection.status, 0, unifiedProjection.stderr || unifiedProjection.stdout)
+assert.match(unifiedProjection.output, /data-prd-source-dependencies="page_design\/tokens.css"/)
+assert.doesNotMatch(unifiedProjection.output, /data-prd-source-dependencies="design_style\/tokens.css/)
+const missingUnifiedTokens = { ...unifiedPageSources, 'design_style/tokens.css': ':root{--ds-primary:#wrong}' }
+delete missingUnifiedTokens['page_design/tokens.css']
+const missingUnifiedProjection = run('materialize-visuals', visualSkeleton, { input_files: missingUnifiedTokens })
+assert.equal(missingUnifiedProjection.status, 1)
+assert.match(missingUnifiedProjection.output.diagnostics.join('\n'), /page_design\/tokens\.css.*required by page prototype/)
+
 const visualValidation = run('validate-html-file', materialized.output, { state, template, input_files: visualSources })
 assert.equal(visualValidation.status, 0, visualValidation.stderr || visualValidation.stdout)
 

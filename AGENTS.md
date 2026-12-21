@@ -36,6 +36,9 @@ For Kit/Bundle work, read [the detailed authoring requirements](docs/contributor
 creator skill under `.agents/skills/`. For Panel, Studio or A2UI/DSL presentation,
 also read the [Panel UIUX standard](docs/panel-uiux-standard.md). Preserve domain
 methods, user-owned facts and project definitions when reorganizing content.
+Create and revise Bundle Panels in Studio's source editor and Panel Preview,
+using the current Bundle and representative sample. Show that actual Studio
+preview for UI review; do not substitute a separate mock page.
 
 Treat the distributed Bundle as the unit of migration. Keep domain policies,
 scripts and resources with their owner. Shared code implements reusable

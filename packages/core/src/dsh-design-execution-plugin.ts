@@ -5,7 +5,7 @@ import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { visibleDesignSummary } from './dsh-runtime-context-projection.ts'
-import { designHumanTurn, designQuestionAnswers, designSessionEvents, isBareDesignContinuation } from './dsh-session-events.ts'
+import { boundedDesignBackground, designHumanTurn, designQuestionAnswers, designSessionEvents, isBareDesignContinuation, priorDesignEvidence, renderDesignBackground } from './dsh-session-events.ts'
 import { snapshotJsonValue, type JsonValue } from './json-value.ts'
 import type { SubagentRun, SubagentStartRequest } from '@deepseek-ai/dsh-subagent'
 import { isDeepStrictEqual } from 'node:util'
@@ -67,7 +67,7 @@ import { landedDesignArtifactSourceNames } from './design-artifact-publication.t
 import {
   apply as registerRunDesignSkillTool,
   designAssignmentBrief,
-  designSkillInvocationId,
+  designSkillInvocationId, completedRetryInvocation,
   type RunDesignSkillPort,
   type RunDesignSkillResult,
 } from './dsh-run-design-skill-tool.ts'
@@ -322,6 +322,7 @@ interface CurrentTurnHumanInput {
   readonly controlText?: string
   /** Direct text and native question answers, in current-turn arrival order. */
   readonly requestInputs: readonly (string | DesignExecutionQuestionAnswer)[]
+  readonly background?: ReturnType<typeof priorDesignEvidence>
   /** Actual accepted-action tool calls in the still-active Host turn. */
   readonly advisoryCalls: ReadonlyMap<string, { readonly receiptId: string; readonly name: string }>
 }
@@ -333,7 +334,8 @@ function currentTurnHumanInput(agent: Agent, reconstructionSourceRoot?: string):
   if (start < 0 || events[start]?.type !== 'turn/start') {
     return { hasTurn: start >= 0, hasHuman: false, requestInputs: [], advisoryCalls }
   }
-  const { inputs, selectedFrom } = designHumanTurn(events, start + 1, events.length)
+  const turn = designHumanTurn(events, start + 1, events.length)
+  const { inputs, selectedFrom } = turn
   const requestInputs: (string | DesignExecutionQuestionAnswer)[] = []
   for (const input of inputs) {
     if (input.type === 'answers') requestInputs.push(...input.answers)
@@ -357,7 +359,9 @@ function currentTurnHumanInput(agent: Agent, reconstructionSourceRoot?: string):
         const args = JSON.parse(event.data.arguments) as { name?: unknown; advisoryReceiptId?: unknown } | null
         if (typeof args?.name === 'string' && typeof args.advisoryReceiptId === 'string'
           && args.advisoryReceiptId.trim() !== '') {
-          advisoryCalls.set(designSkillInvocationId(event.data.callId), { name: args.name, receiptId: args.advisoryReceiptId.trim() })
+          const receiptId = args.advisoryReceiptId.trim()
+          const invocation = completedRetryInvocation(agent, event.data.turn, event.data.callId, receiptId)
+          advisoryCalls.set(invocation ?? designSkillInvocationId(event.data.callId), { name: args.name, receiptId })
         }
       } catch { /* Malformed tool input carries no accepted-action authority. */ }
     }
@@ -365,7 +369,8 @@ function currentTurnHumanInput(agent: Agent, reconstructionSourceRoot?: string):
   const onlyContinuation = inputs.length > 0 && inputs.every(input => input.type === 'direct'
     && input.event.data.content.length === 1 && input.event.data.content[0]?.type === 'text'
     && isBareDesignContinuation(input.event.data.content[0].text))
-  return { hasTurn: true, hasHuman: inputs.length > 0, onlyContinuation, controlText, requestInputs, advisoryCalls }
+  return { hasTurn: true, hasHuman: inputs.length > 0, onlyContinuation, controlText, requestInputs, advisoryCalls,
+    background: priorDesignEvidence(events, start + 1, turn) }
 }
 
 interface AcceptedAssignment {
@@ -1071,8 +1076,9 @@ function visibleAssignment(session: Agent['session'], expected: readonly (string
 }
 
 // The executor and a Worker taking the same task share one source of literal values.
-function engagementAssignment(human: readonly (string | DesignExecutionQuestionAnswer)[] = [], plan?: string, acceptedEvidence?: string): string[] {
+function engagementAssignment(human: readonly (string | DesignExecutionQuestionAnswer)[] = [], plan?: string, acceptedEvidence?: string, background?: string): string[] {
   return [
+    ...background ? ['<earlier_context>', background, '</earlier_context>'] : [],
     ...human.length ? [
       'Current human text and answers in order. In each answer, question context is Agent-authored. The selected and custom fields contain human answers. Later steering can revise earlier requests.',
       '<current_user_request>',
@@ -1089,7 +1095,7 @@ function engagementAssignment(human: readonly (string | DesignExecutionQuestionA
 function singleArtifactAssignment(input: DesignExecutionProducerInput): string | undefined {
   const human = input.currentUserInput ?? []
   const brief = distinctCallerPlan(input.brief, human)
-  return human.length || input.acceptedEvidence ? engagementAssignment(human, brief, input.acceptedEvidence).join('\n') : brief
+  return human.length || input.acceptedEvidence ? engagementAssignment(human, brief, input.acceptedEvidence, input.earlierContext).join('\n') : brief
 }
 
 export function producerPrompt(
@@ -1099,6 +1105,7 @@ export function producerPrompt(
     readonly brief?: string
     readonly acceptedEvidence?: string
     readonly currentUserInput?: readonly (string | DesignExecutionQuestionAnswer)[]
+    readonly earlierContext?: string
     readonly currentDesignState?: string
     readonly userContext?: string
     readonly reconstruct?: true
@@ -1150,7 +1157,7 @@ export function producerPrompt(
         input?.userContext ?? '',
         '</project_design_context>',
       ]),
-    ...engagementAssignment(reuseHuman ? [] : input?.currentUserInput, plan, input?.acceptedEvidence),
+    ...engagementAssignment(reuseHuman ? [] : input?.currentUserInput, plan, input?.acceptedEvidence, input?.earlierContext),
     ...reuseHuman ? ['Use this turn’s original user text and native answers verbatim, including boundary whitespace. Later corrections take precedence.'] : [],
     ...input?.currentUserInput?.length
       ? ['Check saved facts, revising them when the user requests it. Check other owners only for facts needed here.'] : [],
@@ -1432,6 +1439,7 @@ function createProducerPort(input: {
           request.skill,
         )
         const workingCopy = workspace
+        const readEarlierContext = request.mode === 'engage' ? request.input.readEarlierContext : undefined
         const delegationConfig = input.config.delegation
         const startSubagent = input.resolveSubagentStart()
         const startFileWorker = delegationConfig?.provider === 'dsh-design-file-worker'
@@ -1457,7 +1465,8 @@ function createProducerPort(input: {
             startSubagent,
             ...(startFileWorker === undefined ? {} : {
               startFileWorker,
-              workerEvidenceTools: [...new Set([...evidenceTools.allowed, 'read_skill_resource', 'list', 'read'])],
+              workerEvidenceTools: [...new Set([...evidenceTools.allowed, 'read_skill_resource', 'list', 'read',
+                ...readEarlierContext ? ['read_design_context'] : []])],
               scripts: createSkillScriptPort(input.kit, request.skill, input.subprocess),
             }),
             maxDepth: delegationConfig.maxDepth,
@@ -1578,6 +1587,7 @@ function createProducerPort(input: {
           allowedInheritedTools: evidenceTools.allowed,
           activity,
           resources: {
+            readEarlierContext,
             async read(path, signal) {
               signal.throwIfAborted()
               return input.kit.resources[`${request.skill.name}/${path}`]
@@ -1682,7 +1692,6 @@ function createController(
   const bridge = createMainBundleBridge(createDshProducerSkillAgentRuntime())
   const runtime = bridge.runtime
   const controller: RunDesignSkillPort = {
-    currentInputCount: agent => currentTurnHumanInput(agent).requestInputs.length,
     observeForegroundExecution: (...args) => host.design.observeForegroundExecution(...args),
     async claimAdvisoryActionExecution(request) {
       request.signal.throwIfAborted()
@@ -1750,7 +1759,8 @@ function createController(
             parentSessionId: String(request.agent.session.id),
             mode: skill.execution.mode === 'main' ? 'main' : 'subagent',
             observations: host.design.executionAttemptsFor(request.agent, String(project.projectId)),
-            publicationAccepted: result.kind === 'completed' || (result.kind === 'await_user' && result.gate !== undefined),
+            publicationAccepted: result.kind === 'completed'
+              || (result.kind === 'await_user' && result.gate !== undefined && !result.existingWait),
             files: store,
             limits: {
               maxFileCount: config.maxArtifactInputFiles,
@@ -1878,7 +1888,9 @@ function createController(
             })
             if (!consumed) throw new Error('design execution: panel save did not consume its exact must-edit gate')
           }
-          if (!humanInput.hasHuman) {
+          // A claimed action is new authorized work. Acknowledging an earlier
+          // panel save cannot fulfill it or settle its execution receipt.
+          if (!humanInput.hasHuman && !acceptedAction) {
             const title = designText(skill.title, locale)
             return finish(Object.freeze({
               kind: 'completed',
@@ -1934,6 +1946,11 @@ function createController(
             ),
           })
         }
+        if (assignments.some(({ action }) => action.state === 'running' && action.logicalInvocationId !== currentGate.invocationId)) {
+          return Object.freeze({ kind: 'invalid', summary: pickLocalized(locale,
+            'The accepted action belongs to a different invocation. Resume the current plan without that receipt.',
+            '采纳的建议属于另一项执行。继续当前计划时请省略该建议回执。') })
+        }
         return runWithProgress(() => resumeDesignExecution(command, {
           invocationId: currentGate.invocationId,
           projectId: project.projectId,
@@ -1948,7 +1965,14 @@ function createController(
       }
 
       if (currentGate !== undefined && request.reconstruct !== true) {
-        if (!revising) return finish(transitionResult({ kind: 'await_user', gate: currentGate }, project.root, kit, locale), currentGate.pin)
+        if (!revising) return finish(Object.freeze({
+          kind: 'await_user',
+          summary: pickLocalized(locale, 'The existing Design handoff is unchanged.', '现有设计交接等待保持不变。'),
+          gate: currentGate,
+          // Only this no-execution branch reuses a wait. A real resume may
+          // publish another pending result under the old invocation identity.
+          existingWait: true,
+        }), currentGate.pin)
       }
       if (humanInput.hasTurn && !humanInput.hasHuman && !acceptedAction) {
         const title = designText(skill.title, locale)
@@ -1971,7 +1995,9 @@ function createController(
         && ![request.brief, ...Object.values(request.supplement ?? {})].some(text => text?.trim() && !isBareDesignContinuation(text))) {
         return { kind: 'invalid', summary: 'Identify the accepted work for this Bundle in supplement.coordination. The receipts alone do not identify a unique set of findings.' }
       }
+      const prior = boundedDesignBackground(humanInput.background, humanInput.requestInputs)
       const brief = designAssignmentBrief(request, [
+        ...prior.items.filter(item => typeof item === 'string'),
         ...humanInput.requestInputs.filter(item => typeof item === 'string'),
         ...acceptedEvidence?.details ?? [],
       ])
@@ -1985,6 +2011,7 @@ function createController(
         stateRevision,
       }, {
         brief: brief ?? '',
+        ...(prior.items.length || prior.reference ? { earlierContext: renderDesignBackground(prior), readEarlierContext: prior.readEarlierContext } : {}),
         ...(acceptedEvidence ? { acceptedEvidence: acceptedEvidence.prompt } : {}),
         ...(humanInput.requestInputs.length === 0 ? {} : { currentUserInput: humanInput.requestInputs }),
         // Compare the same projection as the receiving conversation. A child

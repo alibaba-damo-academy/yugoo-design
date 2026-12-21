@@ -1,6 +1,10 @@
 # Web App content package
 
-This engineering package ships one Kit and 15 independently identified Bundles.
+This engineering package ships one Kit mounting 14 independently identified
+Bundles, plus the deprecated standalone `design_style` Bundle for existing
+projects and custom Kits. `page_design` owns page structure, shared visual
+configuration and prototypes: first a real reusable sample, then the remaining
+pages through the existing continuation.
 The Kit is `kits/web_app/`: `mindset.md` supplies its method and `kit.yaml`
 mounts exact Bundle name/version pairs in order. Bundle-owned methods, schemas,
 validators, panel declarations and resources live in `bundles/<name>/`.

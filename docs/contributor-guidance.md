@@ -94,6 +94,17 @@ turning every content edit into a UI redesign or full-product audit. Choosing
 useful information and a readable organization remains the Bundle author's duty.
 React 18 is the current UI compatibility boundary.
 
+Create and revise Bundle Panels through Studio's current Bundle editor and
+Panel Preview. Start from the target branch's actual definitions and shared
+components, update a representative sample and its required artifacts, and show
+the resulting Studio preview before UI acceptance. Keep edits in the same source,
+diff and save flow; bring the reviewed saved source back into the owning Bundle
+in Git. Shared component code still belongs in its owning package. An independent
+HTML mock or an older installed Bundle does not replace this authoring path.
+If Studio is unavailable, report the gap and continue independent work without
+claiming the Panel has been reviewed. This is a development practice, not a new
+runtime gate or permission step.
+
 For Panel, Studio or A2UI/DSL presentation work, read the shared
 [Panel UIUX standard](panel-uiux-standard.md). Choose a visual expression
 from the user's decision and real data before selecting components. Reuse

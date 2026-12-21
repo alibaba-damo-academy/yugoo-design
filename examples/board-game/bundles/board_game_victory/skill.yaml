@@ -1,0 +1,15 @@
+identity: board_game_victory
+name: board_game_victory
+version: "0.1"
+title: {zh: 桌游胜负规则, en: Board Game Victory Rules}
+label: {zh: 编辑桌游胜负规则, en: Edit board game victory rules}
+icon: rules
+execution: {mode: main, handoff: none}
+presentation: {mode: declarative}
+summary:
+  collections:
+    - source: rules
+      title: 桌游胜负规则
+      order: rule_order
+      title_fields: [title]
+      fields: [settlement, tie_break]

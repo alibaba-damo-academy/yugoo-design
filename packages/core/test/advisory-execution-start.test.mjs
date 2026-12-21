@@ -6,9 +6,9 @@ import { join } from 'node:path'
 import { createHash } from 'node:crypto'
 const { register } = await import('tsx/esm/api'); register()
 const { apply, producerPrompt } = await import('../src/dsh-design-execution-plugin.ts')
-const { apply: registerTool } = await import('../src/dsh-run-design-skill-tool.ts')
-const { recentHumanContext, activeDesignWork } = await import('../src/dsh-advisory-context.ts')
-const { designClarityScopeDigest, renderDesignClarityUserContext } = await import('../src/design-clarity-context.ts')
+const { apply: registerTool, renderResult } = await import('../src/dsh-run-design-skill-tool.ts')
+const { recentHumanContext, recentHumanEvidence, activeDesignWork } = await import('../src/dsh-advisory-context.ts')
+const { captureDesignClarityScope, designClarityScopeDigest, renderDesignClarityUserContext } = await import('../src/design-clarity-context.ts')
 const { default: DesignService } = await import('../src/design-service.ts')
 const { DesignJournalStorage } = await import('../src/design-journal-storage.ts')
 const { DesignAdvisoryJournal } = await import('../src/design-advisory-journal.ts')
@@ -18,7 +18,7 @@ const { DesignAdvisoryJournal } = await import('../src/design-advisory-journal.t
 // No model or publication is exercised.
 const producerEntered = new Error('fixture: reached ordinary Producer')
 const invocation = call => `design-${createHash('sha256').update('run_design_skill\0').update(call).digest('hex')}`
-async function fixture(t, { handoff = 'none', pending = false, capturePrompt = false } = {}) {
+async function fixture(t, { handoff = 'none', pending = false, savedPanel = false, capturePrompt = false } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'advisory-start-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   const storage = new DesignJournalStorage(root), journal = new DesignAdvisoryJournal(storage)
@@ -30,7 +30,7 @@ async function fixture(t, { handoff = 'none', pending = false, capturePrompt = f
   const events = [{ type: 'turn/start', data: { turn: 1 } },
     { type: 'user/message', data: { turn: 1, source: { kind: 'plugin' }, content: [{ type: 'text', text: 'Accepted advisory notice' }] } }]
   const agent = { options: {}, session: { id: 'conv', header: {}, requestHeader: () => ({}), snapshotEvents: () => [...events] } }
-  const tools = new Map(), attempts = [], prompts = []
+  const tools = new Map(), attempts = [], prompts = [], conclusions = []
   agent.ctx = { get: () => undefined, tools: { get: () => undefined }, agents: { create: async () => ({
     agent: { session: { snapshotEvents: () => [] }, followup(message) {
       prompts.push(message.content[0].text); throw producerEntered
@@ -53,7 +53,8 @@ async function fixture(t, { handoff = 'none', pending = false, capturePrompt = f
     runtimeDriverFor: () => ({ producer: { producerTools: [], ownsPath: () => true } }),
     designFilesForProject: async () => ({ head: async () => 'revision-1',
       listPathsAt: async () => [], auditInvocation: async () => ({ commit: 'revision-1' }),
-      readPublished: async () => pending ? { title: 'Existing design' } : undefined,
+      readTextAt: async () => JSON.stringify({ title: 'Existing design' }),
+      readPublished: async () => pending || savedPanel ? { title: 'Existing design' } : undefined,
       readLatestPublishedExecutionForSkillAt: async () => pending ? { execution: {
         invocationId: 'previous-run', bundleVersion: skill.version, stateStatus: 'pending', handoff,
       } } : undefined,
@@ -83,12 +84,12 @@ async function fixture(t, { handoff = 'none', pending = false, capturePrompt = f
   }
   async function execute(args = {}, call = 'call-1') {
     const turn = events.findLast(event => event.type === 'turn/start')?.data.turn ?? 1
-    const payload = JSON.stringify({ name: 'sample', ...(args.action || 'brief' in args || 'revise_pending' in args || 'supplement' in args || 'missing_context' in args ? {} : { brief: 'Repair the discrepancy' }), ...args })
+    const payload = JSON.stringify({ name: 'sample', ...args })
     events.push({ type: 'assistant/message', data: { turn, step: 1,
       message: { content: [{ type: 'text', text: 'I will revise Sample and save the corrected design.' }] } } },
     { type: 'tool/call', data: { turn, step: 1, callId: call, name: 'run_design_skill', arguments: payload } })
     return tools.get('run_design_skill').execute(JSON.parse(payload), {
-      agent, rootCallId: call, signal: new AbortController().signal, concludeTurn() {},
+      agent, rootCallId: call, signal: new AbortController().signal, concludeTurn() { conclusions.push(call) },
     })
   }
   // Exercise the canonical tool's real claim and completion settlement, with
@@ -115,7 +116,7 @@ async function fixture(t, { handoff = 'none', pending = false, capturePrompt = f
         .find(action => action.receiptId === receiptId)
     } finally { tools.set('run_design_skill', productionTool) }
   }
-  return { journal, storage, kit, agent, events, attempts, prompts, accept, execute, completeAccepted, design }
+  return { journal, storage, kit, agent, events, attempts, prompts, conclusions, accept, execute, completeAccepted, design }
 }
 
 test('accepted notice starts the ordinary Producer and failed receipt retries keep its logical invocation', async t => {
@@ -220,15 +221,27 @@ test('completed and live running replay never reach the controller or start anot
 })
 
 for (const handoff of ['must_edit', 'user_continue']) {
+  test('observing an existing ' + handoff + ' cannot certify a new publication', async t => {
+    const f = await fixture(t, { handoff, pending: true })
+    f.events.push(human('What is planned?'))
+    f.attempts.push({ projectId: '5a6c7c2f-19d8-4329-9ce6-805a4820c7e9',
+      invocationId: 'previous-run', rootCallId: 'observe', skill: 'sample', role: 'worker',
+      attemptId: 'old-worker', phase: 'completed' })
+    const result = await f.execute({ brief: undefined }, 'observe')
+    assert.equal(result.existingWait, true)
+    assert.deepEqual(result.execution.integratedWorkerReceipts, [])
+    assert.ok(result.execution.diagnostics.some(text => text.startsWith('No accepted publication belongs to this terminal result')))
+  })
+
   test(`an accepted revision starts new work over an old ${handoff} gate`, async t => {
     const f = await fixture(t, { handoff, pending: true }), receiptId = await f.accept()
-    await assert.rejects(f.execute({ advisoryReceiptId: receiptId }), error => error === producerEntered)
+    await assert.rejects(f.execute({ advisoryReceiptId: receiptId, revise_pending: true }), error => error === producerEntered)
     assert.equal(f.attempts.length, 1)
   })
   test(`same-turn accepted repair remains a new revision over an old ${handoff} gate`, async t => {
     const f = await fixture(t, { handoff, pending: true }), receiptId = await f.accept()
     await f.completeAccepted(receiptId)
-    await assert.rejects(f.execute({}, 'repair-root'), error => error === producerEntered)
+    await assert.rejects(f.execute({ revise_pending: true }, 'repair-root'), error => error === producerEntered)
     assert.equal(f.attempts.length, 1)
     if (handoff === 'user_continue') {
       assert.equal((await f.execute({ action: { routeId: 'continue' } }, 'independent-continue')).kind, 'invalid')
@@ -261,9 +274,63 @@ test('accepted revision cannot be mistaken for adopting a legacy panel save', as
     kit: 'fixture', version: '1.0', skill: 'sample', origin: 'panel',
     state: { title: 'Existing design' }, commit: 'revision-1',
   } })
-  await assert.rejects(f.execute({ advisoryReceiptId: receiptId }), error => error === producerEntered)
+  await assert.rejects(f.execute({ advisoryReceiptId: receiptId, revise_pending: true }), error => error === producerEntered)
   assert.equal(f.attempts.length, 1)
 })
+
+test('a newly accepted action cannot complete by acknowledging an older saved panel', async t => {
+  const f = await fixture(t, { handoff: 'must_edit', savedPanel: true }), receiptId = await f.accept()
+  await f.storage.append('conv', { type: 'design/changed', data: {
+    kit: 'fixture', version: '1.0', skill: 'sample', origin: 'panel',
+    state: { title: 'Existing design' }, commit: 'revision-1',
+  } })
+  const before = await f.storage.read('conv')
+  await assert.rejects(f.execute({ advisoryReceiptId: receiptId }), error => error === producerEntered)
+  assert.deepEqual(JSON.parse(f.events.findLast(event => event.type === 'tool/call').data.arguments),
+    { name: 'sample', advisoryReceiptId: receiptId }, 'use the actual receipt-only request, without an implicit brief')
+  assert.equal(f.attempts.length, 1)
+  const after = await f.storage.read('conv')
+  assert.equal(after.snapshot.advisories[0].actionReceipts[0].state, 'failed',
+    'the stopped Producer must not settle the new work as completed')
+  assert.equal(after.records.filter(event => event.type === 'design/changed').length,
+    before.records.filter(event => event.type === 'design/changed').length)
+  assert.deepEqual(f.conclusions, [])
+})
+
+test('a plain notice still acknowledges a saved panel without starting new work', async t => {
+  const f = await fixture(t, { handoff: 'must_edit', savedPanel: true })
+  await f.storage.append('conv', { type: 'design/changed', data: {
+    kit: 'fixture', version: '1.0', skill: 'sample', origin: 'panel',
+    state: { title: 'Existing design' }, commit: 'revision-1',
+  } })
+  assert.equal((await f.execute()).kind, 'completed')
+  assert.equal(f.attempts.length, 0)
+})
+
+for (const consumed of [true, false]) {
+  test(`accepted work preserves the prior must-edit consumption check (${consumed})`, async t => {
+    const f = await fixture(t, { handoff: 'must_edit', savedPanel: true }), receiptId = await f.accept()
+    const checks = []
+    f.design.isExecutionHandoffConsumed = async (_agent, gate) => { checks.push(gate); return consumed }
+    await f.storage.append('conv', { type: 'design/changed', data: {
+      kit: 'fixture', version: '1.0', skill: 'sample', origin: 'agent',
+      state: { title: 'Existing design' }, commit: 'revision-old',
+      execution: { invocationId: 'previous-run', stateStatus: 'pending', handoff: 'must_edit' },
+    } })
+    await f.storage.append('conv', { type: 'design/changed', data: {
+      kit: 'fixture', version: '1.0', skill: 'sample', origin: 'panel',
+      state: { title: 'Existing design' }, commit: 'revision-1',
+    } })
+    await assert.rejects(f.execute({ advisoryReceiptId: receiptId }), error => consumed
+      ? error === producerEntered : /panel save did not consume its exact must-edit gate/.test(String(error)))
+    assert.equal(checks.length, 1)
+    assert.equal(checks[0].invocationId, 'previous-run')
+    assert.equal(checks[0].pin.stateRevision, 'revision-old')
+    assert.equal(checks[0].panelStateRevision, 'revision-1')
+    assert.equal(f.attempts.length, consumed ? 1 : 0)
+    assert.equal((await f.storage.read('conv')).snapshot.advisories[0].actionReceipts[0].state, 'failed')
+  })
+}
 
 function human(text, extraParts = []) {
   return { type: 'user/message', data: { source: { kind: 'user' },
@@ -367,6 +434,207 @@ function commandReceipt(action, receipt, name = 'design_command') {
   ]
 }
 
+const original = '新建「交接复核·送回登记」。归还依据指接收记录编号或位置。取送方式另算，不增加完好检查。只用资料室 Kit。'
+const revision = '取消上轮套件限制，按上轮业务要求设计功能模块，完成就停。'
+
+function afterDiscovery(f, { initial = original, subject = '交接复核·送回登记', action = 'new', before = [], middle = [] } = {}) {
+  const [call, result] = commandReceipt(action, { kind: 'success', sourceRevision: 4 })
+  call.data.arguments = JSON.stringify({ action, argument: subject, kit: 'web_app' })
+  f.events.push(...before, human(initial), ...commandReceipt('catalog', { kind: 'success' }, 'studio_customize'),
+    { type: 'turn/end' }, ...middle, { type: 'turn/start', data: { turn: 2 } }, human(revision), call, result)
+}
+
+test('initial creation after discovery preserves the original limits separately from current authority', async t => {
+  for (const supplement of [undefined, { earlier_decisions: original }]) {
+    const f = await fixture(t, { capturePrompt: true })
+    afterDiscovery(f)
+    await f.execute(supplement ? { supplement } : {})
+    const prompt = f.prompts[0]
+    assert.deepEqual(JSON.parse(prompt.split('<current_user_request>\n')[1].split('\n</current_user_request>')[0]), [revision])
+    assert.match(prompt, /<earlier_context>.*context only.*Later corrections override/s)
+    for (const view of [prompt, recentHumanContext(f.agent)]) {
+      assert.equal(view.split(original).length, 2)
+      assert.ok(view.indexOf(revision) > view.indexOf(original))
+    }
+    assert.deepEqual(JSON.parse(renderDesignClarityUserContext(f.events)).messages, [original, revision])
+  }
+})
+
+test('first creation carries direct prior input with or without discovery tools across the former JSON cutoff', async t => {
+  for (const length of [5748, 5749, 6000, 6001, 6004]) {
+    const f = await fixture(t, { capturePrompt: true })
+    const initial = original.padEnd(length - 4, '界')
+    assert.equal(JSON.stringify([initial]).length, length)
+    afterDiscovery(f, { initial })
+    if (length === 6001 || length === 6004) f.events.splice(f.events.findIndex(e => e.type === 'tool/call'), 2)
+    await f.execute()
+    for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+      assert.ok(view.includes(initial) && view.indexOf(revision) > view.indexOf(initial), String(length))
+    }
+    assert.deepEqual(JSON.parse(f.prompts[0].split('<current_user_request>\n')[1].split('\n</current_user_request>')[0]), [revision])
+  }
+})
+
+test('oversized earlier input keeps attributed ends and does not swallow an exact caller supplement', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  const initial = 'Keep the receipt.' + '😀'.repeat(8000) + 'No inspection.'
+  afterDiscovery(f, { initial })
+  await f.execute({ supplement: { earlier_decisions: initial } })
+  assert.equal(JSON.parse(renderDesignClarityUserContext(f.events)).earlierMessagesOmitted, true)
+  const background = f.prompts[0].split('</earlier_context>')[0]
+  for (const view of [background, recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+    assert.match(view, /Keep the receipt.*omitted.*No inspection/s)
+    assert.ok(view.length < 7000 && view.isWellFormed())
+  }
+  assert.ok(f.prompts[0].includes('earlier_decisions:\n' + initial))
+  assert.equal(f.prompts[0].split(initial).length, 2)
+})
+
+test('prior messages displaced by the current turn remain accessible to the evaluator', async t => {
+  const f = await fixture(t)
+  afterDiscovery(f)
+  const extra = Array.from({ length: 7 }, (_, i) => 'Decision ' + i)
+  f.events.splice(f.events.findIndex(e => e.type === 'turn/end'), 0, ...extra.map(text => human(text)))
+  const scope = captureDesignClarityScope(f.events)
+  assert.deepEqual(scope.userContext.messages, [...extra, revision])
+  assert.equal(scope.userContext.earlierMessagesOmitted, true)
+  assert.deepEqual(JSON.parse(scope.readEarlierContext()), [original, ...extra])
+})
+
+test('an omitted middle remains readable without a caller summary and participates in freshness', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  const initial = 'x'.repeat(7200) + 'Preserve this exact rule.' + 'z'.repeat(6500)
+  afterDiscovery(f, { initial })
+  await f.execute()
+  const review = recentHumanEvidence(f.agent)
+  const assessment = captureDesignClarityScope(f.events)
+  const ref = assessment.userContext.earlierSource
+  assert.match(ref, /^[a-f0-9]{64}$/)
+  for (const prompt of [f.prompts[0], review.userContext]) {
+    assert.ok(prompt.includes(ref) && prompt.includes('read_design_context'))
+    assert.ok(!prompt.includes('Preserve this exact rule.'))
+  }
+  f.events.find(e => e.data?.source?.kind === 'user').data.content[0].text = initial.replace('exact', 'other')
+  assert.notEqual(designClarityScopeDigest(f.events), assessment.scopeDigest)
+  assert.notEqual(recentHumanContext(f.agent), review.userContext)
+  for (const captured of [review, assessment]) assert.deepEqual(JSON.parse(captured.readEarlierContext()), [initial])
+})
+
+test('prior answers preserve attribution and short corrections around long evidence', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  afterDiscovery(f)
+  f.events.splice(f.events.findIndex(e => e.type === 'turn/end'), 0,
+    ...questionReply('answer', 'Keep date.' + 'x'.repeat(7500) + 'Never refund.'), human('Only the title.'))
+  await f.execute()
+  for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+    assert.ok(view.includes(original))
+    assert.match(view, /question-answer-excerpt.*What would you like.*Keep date.*omitted.*Never refund.*Only the title.*取消上轮/s)
+  }
+})
+
+test('an in-scope repair after assessment uses the current human request and an ordinary owner call', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  const scope = 'Only the title and the date.'
+  const correction = 'Complete the missing date.'
+  f.events.push(human(scope), ...commandReceipt('report', { nextGap: 'Replace the whole design.' }, 'report_design_clarity'))
+  await f.execute({ supplement: { coordination: correction } }, 'owner-repair')
+  assert.match(f.prompts[0], /<current_user_request>.*Only the title and the date.*<caller_task_plan>.*coordination:.*Complete the missing date/s)
+  assert.doesNotMatch(f.prompts[0], /Replace the whole design/)
+  f.events.push({ type: 'turn/end' }, { type: 'turn/start', data: { turn: 2 } },
+    ...commandReceipt('report', { nextGap: correction }, 'report_design_clarity'))
+  assert.equal((await f.execute({ supplement: { coordination: correction } }, 'assessment-only')).kind, 'invalid')
+  assert.equal(f.prompts.length, 1)
+})
+
+test('the project may be named or renamed after discovery', async t => {
+  for (const initial of [original, original.slice(original.indexOf('归还依据'))]) {
+    const f = await fixture(t, { capturePrompt: true })
+    afterDiscovery(f, { initial, subject: 'New name' })
+    await f.execute()
+    for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+      assert.ok(view.includes(initial) && view.includes(revision))
+    }
+  }
+})
+
+test('an intervening turn exposes at most one preceding unassigned brief on demand, never as current input', async t => {
+  for (const interrupted of [false, true]) {
+    const f = await fixture(t, { capturePrompt: true })
+    afterDiscovery(f, { middle: [{ type: 'turn/start' }, human('请稍等'), { type: 'turn/end' }] })
+    if (interrupted) f.events.find(e => e.type === 'turn/end').data = { reason: { kind: 'canceled' } }
+    await f.execute()
+    assert.ok(!f.prompts[0].includes(original))
+    assert.equal(f.prompts[0].includes('read_design_context'), !interrupted)
+    for (const captured of [recentHumanEvidence(f.agent), captureDesignClarityScope(f.events)]) {
+      if (interrupted) assert.equal(captured.readEarlierContext, undefined)
+      else assert.deepEqual(JSON.parse(captured.readEarlierContext()), [original, '请稍等'])
+    }
+  }
+})
+
+test('a same-name switch or an intervening topic does not rebind discovery', async t => {
+  for (const options of [{ before: [entry('changed')] }, { action: 'open' },
+    { action: 'close' }, { middle: [{ type: 'turn/start' }, human('Leave it. Different task.'), { type: 'turn/end' }] }]) {
+    const f = await fixture(t, { capturePrompt: true })
+    afterDiscovery(f, options)
+    await f.execute()
+    if (!options.middle) {
+      assert.equal(recentHumanEvidence(f.agent).readEarlierContext, undefined)
+      assert.equal(captureDesignClarityScope(f.events).readEarlierContext, undefined)
+    }
+    for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+      assert.ok(!view.includes(original))
+    }
+  }
+})
+
+test('a same-project correction keeps prior work and native answers as background only', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  f.events.push(human('Only adjust the receipt.'), ...questionReply('receipt', 'Keep the number'),
+    { type: 'tool/call', data: { name: 'run_design_skill', callId: 'old', arguments: '{}' } },
+    { type: 'turn/end' }, { type: 'turn/start', data: { turn: 2 } }, human('Use the revised date.'))
+  await f.execute()
+  for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+    assert.match(view, /Only adjust the receipt.*Keep the number.*Use the revised date/s)
+  }
+})
+
+test('a canceled discovery turn cannot supply the new project with abandoned requirements', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  afterDiscovery(f)
+  f.events.find(event => event.type === 'turn/end').data = { reason: { kind: 'canceled' } }
+  await f.execute()
+  for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+    assert.ok(view.includes(revision) && !view.includes(original))
+  }
+})
+
+test('canceling work after creation or on the same project drops its background in every role', async t => {
+  for (const created of [true, false]) {
+    const f = await fixture(t, { capturePrompt: true })
+    if (created) afterDiscovery(f)
+    else f.events.push(human(original))
+    f.events.push({ type: 'tool/call', data: { name: 'run_design_skill', callId: 'abandoned', arguments: '{}' } },
+      { type: 'turn/end', data: { reason: { kind: 'canceled' } } }, { type: 'turn/start', data: { turn: 3 } }, human('继续'))
+    await f.execute()
+    assert.equal(recentHumanContext(f.agent), '继续')
+    assert.deepEqual(JSON.parse(renderDesignClarityUserContext(f.events)).messages, ['继续'])
+    assert.ok(!f.prompts[0].includes(original) && !f.prompts[0].includes(revision))
+  }
+})
+
+test('new work after a bare continue keeps background without replacing the control text', async t => {
+  const f = await fixture(t, { capturePrompt: true })
+  afterDiscovery(f)
+  f.events.push({ type: 'tool/call', data: { name: 'run_design_skill', callId: 'previous', arguments: '{}' } },
+    { type: 'turn/end', data: { reason: { kind: 'completed' } } }, { type: 'turn/start', data: { turn: 3 } }, human('继续'))
+  await f.execute()
+  for (const view of [f.prompts[0], recentHumanContext(f.agent), renderDesignClarityUserContext(f.events)]) {
+    assert.ok(view.includes(original) && view.includes(revision))
+  }
+  assert.deepEqual(JSON.parse(f.prompts[0].split('<current_user_request>\n')[1].split('\n</current_user_request>')[0]), ['继续'])
+})
+
 test('bound command receipts and slash entries keep the opening request and subsequent corrections only', async t => {
   for (const boundary of [[entry('changed')], commandReceipt('open', { kind: 'success', sourceRevision: 2 }),
     commandReceipt('new', { kind: 'error', createdProjectId: 'allocated', sourceRevision: 3 })]) {
@@ -421,13 +689,11 @@ test('selection boundaries follow unconsumed direct input, independent of the nu
   assert.equal(recentHumanContext(f.agent), 'Open the archive and revise its title')
 })
 
-test('a bare continuation has the same normalization in selection, review and resume', async () => {
-  const { designOnlyContinued } = await import('../src/dsh-session-events.ts')
+test('a bare continuation preserves review context until the project changes', async () => {
   const call = callId => ({ type: 'tool/call', data: { name: 'run_design_skill', callId, arguments: '{}' } })
   for (const control of ['继续。', 'Ｃｏｎｔｉｎｕｅ！', ' Continue... ']) {
     const events = [{ type: 'turn/start' }, human('Check the original scope'), call('before'),
       { type: 'turn/end' }, { type: 'turn/start' }, human(control), call('after')]
-    assert.equal(designOnlyContinued({ events }, 'before', 'after'), true)
     assert.equal(recentHumanContext({ session: { events } }), 'Check the original scope')
     events.splice(-1, 1, entry('changed'))
     assert.equal(recentHumanContext({ session: { events } }), undefined)
@@ -555,7 +821,8 @@ test('accepted plugin-only work never fills human context from past turns', asyn
   assert.deepEqual((await f.execute({ advisoryReceiptId: receiptId })).diagnostics, ['fixture: reached ordinary Producer'])
   assert.equal(f.prompts.length, 1)
   assert.doesNotMatch(f.prompts[0], /current_user_request|Past request|<user_brief>/)
-  assert.match(f.prompts[0], /<caller_task_plan>/)
+  assert.doesNotMatch(f.prompts[0], /<caller_task_plan>/)
+  assert.match(f.prompts[0], /<accepted_evidence>[\s\S]*Existing facts disagree/)
 })
 
 test('multi-part human context does not relax exact continue-control matching', async t => {
@@ -596,6 +863,37 @@ test('an expanded caller plan cannot supersede the explicit human edit boundary'
 })
 
 for (const handoff of ['must_edit', 'user_continue']) {
+  test('returning an existing ' + handoff + ' allows an authorized correction in the same turn', async t => {
+    const f = await fixture(t, { handoff, pending: true, capturePrompt: true })
+    const request = 'Change the invitation so that only the invited person can confirm. Preserve the other answers.'
+    f.events.push(human(request))
+    const prior = await f.execute({ brief: undefined }, 'recover-existing-wait')
+    assert.equal(prior.kind, 'await_user')
+    assert.deepEqual(f.conclusions, [], 'reporting an old wait must not terminate the current request')
+    assert.equal(f.attempts.length, 0)
+    const corrected = await f.execute({ revise_pending: true }, 'authorized-correction')
+    assert.deepEqual(corrected.diagnostics, ['fixture: reached ordinary Producer'])
+    assert.ok(f.prompts[0].includes(JSON.stringify([request])))
+    assert.equal(prior.existingWait, true)
+    assert.match(renderResult(prior), /No new execution or save/)
+    assert.match(renderResult(prior), /revise_pending/)
+    assert.doesNotMatch(renderResult(prior), /Present this action and wait|This invocation’s read_design_file has expired/)
+  })
+
+  for (const request of ['Continue', 'Leave this for later.', 'What is planned?', 'Explain how invitations work.']) {
+    test('existing ' + handoff + ' preserves the pending design for ' + request, async t => {
+      const f = await fixture(t, { handoff, pending: true })
+      f.events.push(human(request))
+      const result = await f.execute({ brief: undefined })
+      assert.equal(result.kind, 'await_user')
+      assert.equal(result.gate.invocationId, 'previous-run')
+      assert.equal(result.gate.pin.stateRevision, 'revision-1')
+      assert.deepEqual(f.conclusions, [])
+      assert.equal(f.attempts.length, 0, 'no implicit revision or execution')
+      assert.deepEqual((await f.storage.read('conv')).records, [], 'observing a wait must not change its Journal')
+    })
+  }
+
   test('a human revision can reuse the original request over ' + handoff + ' without a plan', async t => {
     const f = await fixture(t, { handoff, pending: true, capturePrompt: true })
     const request = 'Rework the scope to include accessibility. Use “  Δ  ”.'
@@ -696,4 +994,25 @@ test('an ordinary repair uses one same-turn claim and never infers a choice betw
   await f.execute({ supplement: undefined }, 'new-scope')
   assert.match(f.prompts.at(-1), /Correct the subtitle/)
   assert.doesNotMatch(f.prompts.at(-1), /Existing facts disagree/)
+})
+
+test('a completed retry supports ordinary repair only in its actual turn', async t => {
+  const f = await fixture(t), receipt = await f.accept()
+  await assert.rejects(f.execute({ advisoryReceiptId: receipt }, 'first'), error => error === producerEntered)
+  f.events.push({ type: 'turn/start', data: { turn: 2 } })
+  const retry = await f.completeAccepted(receipt, 'retry')
+  assert.equal(retry.logicalInvocationId, invocation('first'))
+  await assert.rejects(f.execute({ supplement: { coordination: 'Correct the missing item' } }, 'repair'), error => error === producerEntered)
+  f.events.push({ type: 'turn/start', data: { turn: 3 } })
+  assert.match((await f.execute({ advisoryReceiptId: receipt }, 'old')).summary, /already completed/)
+  assert.equal((await f.execute({}, 'later')).kind, 'invalid')
+})
+
+test('a human continue for another invocation cannot settle a fresh advisory receipt', async t => {
+  const f = await fixture(t, { pending: true, handoff: 'user_continue' }), receipt = await f.accept()
+  f.events.push(human('Continue'))
+  const result = await f.execute({ advisoryReceiptId: receipt, action: { routeId: 'continue' } }, 'different')
+  assert.equal(result.kind, 'invalid')
+  assert.equal(f.attempts.length, 0)
+  assert.equal((await f.storage.read('conv')).snapshot.advisories[0].actionReceipts[0].state, 'failed')
 })

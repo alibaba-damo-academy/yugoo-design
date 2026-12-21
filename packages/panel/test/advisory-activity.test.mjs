@@ -453,7 +453,7 @@ test('visibility observation retargets mounted ancestors and stops after disposa
 test('composer fallback mounts only while sidebar unavailable and keeps the same toggle, status and focus', async () => {
   const source = await readFile(new URL('../src/client/index.tsx', import.meta.url), 'utf8')
   const visibilityStart = source.indexOf('let advisoryInboxVisibilityRevision = 0')
-  const visibilityEnd = source.indexOf('/** Reveal the single Design-advisory', visibilityStart)
+  const visibilityEnd = source.indexOf('function DesignContinuationHost', visibilityStart)
   const hostStart = source.indexOf('function AdvisorySidebarHost(')
   const hostEnd = source.indexOf('/** Keep the two independent Design sidebar', hostStart)
   assert.ok(visibilityStart >= 0 && visibilityEnd > visibilityStart && hostEnd > hostStart)
@@ -467,6 +467,7 @@ test('composer fallback mounts only while sidebar unavailable and keeps the same
     runtime: { sessions: { currentProvideInfo: {} } },
     useAdvisoryEntries: () => { reads++; return { entries: advisoryEntries } },
     bumpAdvisoryClientRevision: () => { refreshes++ },
+    revealAdvisoryComposerInbox: () => {},
     advisoryReviewEntries: entries => entries,
     usePanelWorkspace: () => ({ projectId: 'same-project', advisoryRuntime: snapshot }),
     usePanelWorkspaceFailure: () => failure,

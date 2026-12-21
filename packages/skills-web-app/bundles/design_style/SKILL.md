@@ -1,6 +1,7 @@
 ---
 name: design_style
 description: |-
+  Deprecated: retained for existing projects and custom Kits. New Web App designs use Page Design for visual exploration and complete page prototypes.
   - **Capability**: visual direction for a web/mobile product — palette, typography, component language, and one representative UI preview.
   - **Resolves**: S/T gaps in visual hierarchy, component language, and reviewable interface direction; visible feedback may also add U evidence.
   - **Candidate when**: the user explicitly asks for visual direction, one representative screen is the smallest useful way to settle a material product decision, or the user has explicitly requested high-fidelity pages and the project has no visual baseline.
@@ -9,6 +10,11 @@ description: |-
 ---
 
 # Visual Style
+
+Deprecated for new Web App designs. Page Design now owns visual exploration,
+shared tokens and the real sample that becomes part of the complete prototype.
+This Bundle remains available for projects and custom Kits that already use it;
+their saved definitions and visual decisions are not replaced automatically.
 
 See the [record ID guidance](reference/artifact-contract.md#record-ids) for this Bundle's numbering suggestions and existing identity boundaries.
 
@@ -24,7 +30,10 @@ shell treatment, reusable component patterns and states, the selected icon
 library and semantic icon mapping, and the exact brand assets. It does not
 decide which product Pages exist or which business content belongs on them.
 
-When the main Agent invokes this Bundle to satisfy an explicit Page Design request that has no active visual result, create a complete product-appropriate baseline from current Design evidence and sound defaults. Publish the ordinary Design Style artifacts and panel, and describe the baseline as adjustable. Do not emit a generic wireframe theme, ask the user to choose among arbitrary aesthetics before making progress, or claim user approval without evidence. The main Agent may then continue the already requested Page Design work in the same attached turn.
+For an existing project whose retained Page definition explicitly consumes this
+Bundle, maintain its visual baseline and ordinary artifacts in place. New Page
+definitions own their visual configuration and need no preliminary Style call.
+Do not replace a user's existing visual decisions or claim approval without evidence.
 
 
 

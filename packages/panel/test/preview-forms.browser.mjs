@@ -98,6 +98,62 @@ try {
   assert.equal(await frame.locator('#schedule').evaluate(dialog => dialog.open), false, 'submitter formmethod=dialog overrides its form without network submission')
   assert.equal(await frame.locator('#schedule').evaluate(dialog => dialog.returnValue), 'local-choice')
 
+  // Declared navigation must wait for the prototype's own click/submit behavior.
+  const navigationHtml = `<label>Approval<input id="approval"></label>
+    <button type="button" data-prototype-id="action"><svg width="16" height="16"><rect width="16" height="16"/></svg>Continue</button>
+    <form id="navigate"><label>Name<input id="name" required></label><button data-prototype-id="submit">Next page</button></form>
+    <a href="${action}" data-prototype-id="anchor">Bound link</a><a href="${action}">Unbound link</a>
+    <output id="validation">Waiting</output><output id="submissions">0</output>
+    <script>
+      window.localOnly=false;
+      document.querySelector('[data-prototype-id="action"]').addEventListener('click',event=>{
+        if(!document.getElementById('approval').value){event.preventDefault();document.getElementById('validation').textContent='Approval required';}
+      });
+      document.getElementById('name').addEventListener('invalid',()=>document.getElementById('validation').textContent='Name required');
+      document.getElementById('navigate').addEventListener('submit',event=>{
+        document.getElementById('submissions').textContent=String(Number(document.getElementById('submissions').textContent)+1);
+      });
+      window.addEventListener('submit',event=>{if(window.localOnly)event.preventDefault();});
+      window.addEventListener('click',event=>{if(event.target.closest('[data-prototype-id="anchor"]')&&!document.getElementById('approval').value)event.preventDefault();});
+    </script>`
+  const bound = renderToStaticMarkup(React.createElement(LivePreview, {
+    html: navigationHtml, variables: {}, title: 'Navigation prototype',
+    links: ['action', 'submit', 'anchor'].map(element => ({ id: element, element, target: 'next' })),
+  }))
+  await page.setContent(bound)
+  await page.evaluate(() => {
+    window.previewNavigations = []
+    window.addEventListener('message', event => {
+      if(event.source === document.querySelector('iframe').contentWindow && event.data?.type === 'design-preview:navigate') window.previewNavigations.push(event.data.id)
+    })
+  })
+  const navigation = page.frameLocator('iframe[title="Navigation prototype"]')
+  await navigation.locator('[data-prototype-id="action"] svg').click()
+  assert.equal(await navigation.locator('#validation').textContent(), 'Approval required')
+  assert.deepEqual(await page.evaluate(() => window.previewNavigations), [])
+  await navigation.getByRole('link', { name: 'Bound link', exact: true }).click()
+  assert.deepEqual(await page.evaluate(() => window.previewNavigations), [], 'authored window validation cancels a bound anchor')
+  await navigation.getByLabel('Approval', { exact: true }).fill('confirmed')
+  await navigation.locator('[data-prototype-id="action"] svg').click()
+  await page.waitForFunction(() => window.previewNavigations.length === 1)
+  await navigation.getByRole('link', { name: 'Bound link', exact: true }).click()
+  await page.waitForFunction(() => window.previewNavigations.length === 2)
+  await navigation.getByRole('link', { name: 'Unbound link', exact: true }).click()
+  assert.equal(await navigation.locator('#submissions').textContent(), '0', 'ordinary links do not leave the preview')
+  await navigation.getByRole('button', { name: 'Next page', exact: true }).click()
+  assert.equal(await navigation.locator('#validation').textContent(), 'Name required')
+  assert.equal(await navigation.locator('#submissions').textContent(), '0')
+  assert.equal(await page.evaluate(() => window.previewNavigations.length), 2)
+  await navigation.getByLabel('Name', { exact: true }).fill('Reviewer')
+  await navigation.getByLabel('Name', { exact: true }).press('Enter')
+  await page.waitForFunction(() => window.previewNavigations.length === 3)
+  assert.equal(await navigation.locator('#submissions').textContent(), '1', 'native submit handler runs before the edge')
+  await navigation.locator('#navigate').evaluate(() => { window.localOnly = true })
+  await navigation.getByRole('button', { name: 'Next page', exact: true }).click()
+  assert.equal(await navigation.locator('#submissions').textContent(), '2')
+  assert.deepEqual(await page.evaluate(() => window.previewNavigations), ['action', 'anchor', 'submit'], 'local-only submit does not navigate')
+  assert.deepEqual(requests, [], 'bound and unbound links keep the preview without HTTP navigation')
+
   // No LivePreview submit guard here: prove CSP itself blocks native navigation,
   // including form.submit(), which bypasses validation and submit listeners.
   const confined = secureDesignSrcDoc(`<form id="get" action="${action}" method="get"><input name="value" value="private"><button>Native network submit</button></form>

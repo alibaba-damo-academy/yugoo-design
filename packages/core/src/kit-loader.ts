@@ -498,10 +498,33 @@ function assertDeclarativeConsistency(
       if (!field || !controlAcceptsSchema(node.control ?? '', field)) throw new Error(`design kit: ${path}/panel.yaml scalar binding ${node.path} is incompatible with schema.yaml`)
       assertOptionsMatchEnum(node.options, field, `design kit: ${path}/panel.yaml ${node.path}`)
     }
+    if (node.component === 'navigation_workspace') {
+      // Deleting the target writes null into each declared single reference.
+      for (const binding of node.navigation_map?.reference_values ?? []) {
+        const field = schemaAt(schema, binding)
+        if (!field?.nullable || !controlAcceptsSchema('text', field)) {
+          throw new Error(`design kit: ${path}/panel.yaml navigation reference ${binding} must be nullable text`)
+        }
+      }
+    }
     if (node.component === 'preview_workspace' && node.live_preview) {
       const config = node.live_preview
-      for (const binding of [config.file_path, config.title_path, config.description_path,
-        ...(config.swatch_paths ?? []), ...config.tokens.flatMap(token => [token.path, token.fallback_path])]) {
+      let record = schema
+      if (config.record) {
+        const collection = schemaAt(schema, config.record.records_path)
+        const selection = schemaAt(schema, config.record.current_path)
+        if (collection?.type !== 'map' || collection.value?.type !== 'object' || !selection || !controlAcceptsSchema('text', selection)) {
+          throw new Error(`design kit: ${path}/panel.yaml preview record requires an object collection and a text selection`)
+        }
+        record = collection.value
+      }
+      for (const binding of [config.file_path, config.title_path, config.description_path]) {
+        if (!binding) continue
+        const field = schemaAt(record, binding)
+        const text = config.record ? field && controlAcceptsSchema('text', field) : ['string', 'enum'].includes(field?.type ?? '')
+        if (!text) throw new Error(`design kit: ${path}/panel.yaml preview binding ${binding} must be text`)
+      }
+      for (const binding of [...(config.swatch_paths ?? []), ...config.tokens.flatMap(token => [token.path, token.fallback_path])]) {
         if (binding && !['string', 'enum'].includes(schemaAt(schema, binding)?.type ?? '')) throw new Error(`design kit: ${path}/panel.yaml preview binding ${binding} must be text`)
       }
       for (const binding of config.restore_paths ?? []) if (!schemaAt(schema, binding)) throw new Error(`design kit: ${path}/panel.yaml unknown restore binding ${binding}`)
@@ -1135,6 +1158,8 @@ export async function loadDesignKit(
   }
   const pickerDescription = meta.display_description === undefined ? undefined
     : parseBilingualManifestField({ description: meta.display_description }, 'description', `${paths.mindsetPath} display_description`)
+  const titles = meta.title === undefined ? undefined
+    : Object.freeze([...new Set(Object.values(parseBilingualManifestField(meta, 'title', paths.mindsetPath)))])
 
   const manifestPath = paths.manifestPath ?? resolve(paths.rootDir, 'kit.yaml')
   let manifestText: string | undefined
@@ -1195,6 +1220,7 @@ export async function loadDesignKit(
     sourceRoot: paths.rootDir, sourceLocation: paths, sourceId: options.sourceId, sourceFs: fs,
     name,
     version,
+    ...(titles === undefined ? {} : { titles }),
     ...(typeof meta.description === 'string' ? { description: meta.description } : {}),
     ...(pickerDescription === undefined ? {} : { pickerDescription }),
     runMode,

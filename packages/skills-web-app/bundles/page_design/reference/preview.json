@@ -2,14 +2,174 @@
   "schema_version": 7,
   "stage": "mapped",
   "pages": {
-    "PG-001": {"id": "PG-001", "name": "合成阅读列表", "purpose": "合成预览示例：查找已保存材料并进入详情；没有生成页面 HTML。", "page_type": "list", "uses_shared_layout": false, "audience": ["读者"], "key_content": ["材料标题", "材料链接"], "key_actions": ["查看材料"], "function_refs": [], "artifact_file": null},
-    "PG-002": {"id": "PG-002", "name": "合成材料详情", "purpose": "合成预览示例：查看材料链接和笔记；不是用户已确认页面。", "page_type": "detail", "uses_shared_layout": false, "parent_id": "PG-001", "audience": ["读者"], "key_content": ["材料说明", "阅读笔记"], "key_actions": ["返回材料列表"], "function_refs": [], "artifact_file": null}
+    "PG-001": {
+      "id": "PG-001",
+      "name": "阅读列表",
+      "purpose": "查找已保存材料并进入详情。",
+      "page_type": "list",
+      "uses_shared_layout": false,
+      "audience": [
+        "读者"
+      ],
+      "key_content": [
+        "材料标题",
+        "材料链接"
+      ],
+      "key_actions": [
+        "查看材料"
+      ],
+      "function_refs": [],
+      "artifact_file": "page_design/pages/PG-001.html"
+    },
+    "PG-002": {
+      "id": "PG-002",
+      "name": "材料详情",
+      "purpose": "查看材料链接和阅读笔记。",
+      "page_type": "detail",
+      "uses_shared_layout": false,
+      "parent_id": "PG-001",
+      "audience": [
+        "读者"
+      ],
+      "key_content": [
+        "材料说明",
+        "阅读笔记"
+      ],
+      "key_actions": [
+        "返回材料列表"
+      ],
+      "function_refs": [],
+      "artifact_file": null
+    }
   },
-  "page_order": ["PG-001", "PG-002"],
-  "entry_page_ids": ["PG-001"],
+  "page_order": [
+    "PG-001",
+    "PG-002"
+  ],
+  "entry_page_ids": [
+    "PG-001"
+  ],
   "connections": {
-    "PC-001": {"id": "PC-001", "source_page_id": "PG-001", "target_page_id": "PG-002", "label": "查看材料"},
-    "PC-002": {"id": "PC-002", "source_page_id": "PG-002", "target_page_id": "PG-001", "label": "返回列表"}
+    "PC-001": {
+      "id": "PC-001",
+      "source_page_id": "PG-001",
+      "target_page_id": "PG-002",
+      "label": "查看材料",
+      "source_element_id": "open-material",
+      "source_element_label": "查看材料"
+    },
+    "PC-002": {
+      "id": "PC-002",
+      "source_page_id": "PG-002",
+      "target_page_id": "PG-001",
+      "label": "返回列表"
+    }
   },
-  "connection_order": ["PC-001", "PC-002"]
+  "connection_order": [
+    "PC-001",
+    "PC-002"
+  ],
+  "config": {
+    "theme": "合成预览示例：清晰、安静的阅读界面",
+    "layout": {
+      "mode": "minimal",
+      "content_width": "medium",
+      "density": "comfortable"
+    },
+    "colors": {
+      "primary": "#7c5af6",
+      "background": "#f8f7fc",
+      "surface": "#ffffff",
+      "text": "#24212e",
+      "textSecondary": "#696374",
+      "border": "#e4dfed"
+    },
+    "semantic_colors": {
+      "success": "#24865e",
+      "warning": "#a76b12",
+      "error": "#bc3f4a",
+      "info": "#4166b0"
+    },
+    "typography": {
+      "headingFont": "system-ui, sans-serif",
+      "bodyFont": "system-ui, sans-serif",
+      "baseFontSize": "14px",
+      "headingWeight": "600",
+      "lineHeight": "1.6"
+    },
+    "hierarchy": {
+      "page_title": "阅读材料列表的标题",
+      "section_title": "材料分组标题",
+      "supporting_text": "链接与保存时间等辅助信息"
+    },
+    "components": {
+      "borderRadius": "8px",
+      "shadowDepth": "subtle",
+      "buttonStyle": "filled",
+      "inputStyle": "bordered",
+      "cardStyle": "flat"
+    },
+    "component_patterns": {
+      "reading_card": {
+        "description": "合成示例中承载材料标题与阅读入口的卡片",
+        "anatomy": [
+          "标题",
+          "链接",
+          "阅读操作"
+        ],
+        "variants": [
+          "默认",
+          "紧凑"
+        ],
+        "states": [
+          "default",
+          "hover",
+          "focus"
+        ]
+      }
+    },
+    "iconography": {
+      "library": "Lucide",
+      "style": "outline",
+      "view_box": "0 0 24 24",
+      "stroke_width": "2",
+      "size_sm": "16px",
+      "size_md": "20px",
+      "size_lg": "24px"
+    },
+    "spacing": {
+      "base": "4px",
+      "scale": [
+        "4px",
+        "8px",
+        "12px",
+        "16px",
+        "24px",
+        "32px"
+      ]
+    },
+    "notes": "Studio 合成样例，用阅读列表展示排版、配色和卡片；不代表用户已确认的设计。"
+  },
+  "sample_page_id": "PG-001",
+  "common_spec": {
+    "layout": "以阅读内容为中心的单栏布局，内容宽度随窗口调整。",
+    "logo": {
+      "name": "阅读空间",
+      "description": "以产品名称作为文字标识。"
+    },
+    "navigation": [
+      {
+        "id": "reading",
+        "label": "阅读列表",
+        "target_page_id": "PG-001"
+      }
+    ],
+    "shared_components": [
+      "材料卡片",
+      "主操作按钮"
+    ],
+    "visual_pattern_refs": [
+      "reading_card"
+    ]
+  }
 }

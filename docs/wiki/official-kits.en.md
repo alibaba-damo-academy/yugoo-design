@@ -28,7 +28,7 @@ Start with the facts you know: who uses it, where work goes wrong, and what you 
 | Who can see, change or commit to what | Roles and Access `role_access` | Operations and visibility for clients, designers and project leads |
 | How AI participates in the application | AI Capabilities `ai_agent_capabilities` | Responsibilities, inputs and outputs, full prompts, Skills, tools and cooperation; which decisions remain human |
 | How external services connect and people receive notices | System Integration `integration_design`, Notification Design `notification_design` | Connections, exchanged information, failure handling, notification moments and recipients |
-| What users see and operate | Design Style `design_style`, Page Design `page_design` | Visual direction, page relationships, controls and prototype paths that fit the work |
+| Whether users can complete a key task | Page Design `page_design` | Try a real sample page alongside the page map to judge the navigation, controls and visual style. Adjust the sample before deciding whether to generate the remaining pages |
 | How to check and hand off the design | Acceptance Criteria `quality_acceptance`, Assembled PRD `web_app_prd_assembly` | Observable acceptance conditions and an assembly faithful to the source design |
 | How to explore an idea together | Whiteboards `whiteboard` | Whether shapes, text and connections help explain and examine the question |
 

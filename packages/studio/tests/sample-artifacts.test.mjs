@@ -25,6 +25,24 @@ test('unsafe mappings fail before a resource read and never grant project access
  ]){const {result,reads}=run({version:1,files});assert.equal(result.preview,undefined);assert.equal(result.diagnostics[0].code,'preview.sample_artifacts');assert.deepEqual(reads,['reference/preview-artifacts.json'])}
 })
 
+test('a sample uses the Bundle own page and stylesheet paths without a second artifact identity',()=>{
+ const resources={
+  'reference/preview-artifacts/page.html':'<html><head><link rel="stylesheet" href="../tokens.css"></head><body>Sample</body></html>',
+  'reference/preview-artifacts/tokens.css':':root { --ds-primary: #345678; }',
+ }
+ const files={'example/pages/PG-001.html':'reference/preview-artifacts/page.html','example/tokens.css':'reference/preview-artifacts/tokens.css'}
+ const reads=[]
+ const result=finalizeStudioPanelPreview({compiled,bundle:{name:'example',version:'0.1'},revision:4,sampleSource:'{}',readSampleResource:path=>{
+  reads.push(path);return path==='reference/preview-artifacts.json'?JSON.stringify({version:1,files}):resources[path]
+ }})
+ assert.deepEqual(result.diagnostics,[])
+ assert.deepEqual({...result.preview.artifacts},Object.fromEntries(Object.entries(files).map(([path,resource])=>[path,resources[resource]])))
+ assert.deepEqual(reads,['reference/preview-artifacts.json',...Object.values(files)])
+ for(const path of ['example/../private.css','other/tokens.css','example/pages/private.js']){
+  assert.equal(run({version:1,files:{[path]:resource}}).result.diagnostics[0].code,'preview.sample_artifacts')
+ }
+})
+
 test('missing, malformed and oversized registered resources are explicit diagnostics',()=>{
  for(const [mapping,content] of [[map,''],[map,undefined],[map,'x'.repeat(262145)],['{','x'],[{version:2,files:{}},'x'],[{version:1,files:{},unexpected:true},'x'],[{version:1,files:Object.fromEntries(Array.from({length:9},(_,i)=>[`example/artifacts/${i}.html`,resource]))},'x'],[' '.repeat(16385),'x']]){
   // Explicit absent contents, without the helper default.
