@@ -7,6 +7,23 @@ import { join } from 'node:path'
 import { fixture, threadId } from './fixture.mjs'
 import { callCompanion } from '../src/connection-file.mjs'
 import { startCompanion } from '../src/server.mjs'
+import { advisoryPublicationOutcome } from '../src/reviews.mjs'
+
+test('the publication receipt distinguishes historical findings, duplicate suppression and empty results', () => {
+  const review = { id: 'pass', advisories: [{ id: 'old' }] }
+  const snapshot = { advisories: [], advisoryPublications: [
+    { id: 'other', historicalOnlyIds: ['unrelated'] }, { id: 'pass', historicalOnlyIds: ['old'] },
+  ] }
+  const empty = { reviewId: 'run', status: 'completed', advisoryIds: [] }
+  assert.deepEqual(advisoryPublicationOutcome('run', review, snapshot), { ...empty, historicalOnlyIds: ['old'] })
+  const current = { id: 'current' }
+  assert.deepEqual(advisoryPublicationOutcome('run', { ...review, advisories: [...review.advisories, current] },
+    { ...snapshot, advisories: [{ publicationId: review.id, advisory: current }] }),
+    { ...empty, historicalOnlyIds: ['old'], advisoryIds: ['current'], advisoryId: 'current' })
+  const legacy = { advisories: [] }
+  assert.deepEqual(advisoryPublicationOutcome('run', review, legacy), { ...empty, duplicateSuppressed: true })
+  assert.deepEqual(advisoryPublicationOutcome('run', { ...review, advisories: [] }, legacy), empty)
+})
 
 test('one review publishes all independent matters and replay preserves separate decisions after restart', async () => {
   const f = await fixture({ withTranscript: true })

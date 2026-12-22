@@ -229,3 +229,84 @@ for (const manualCount of [0, 1]) test(`empty completion after an interrupted ${
   const reopened = await new DesignJournalStorage(f.root).read('conv')
   assert.deepEqual(reopened.snapshot.reviewCompletions, [last.entry], 'late recovery cannot supersede a later completed review')
 })
+
+const change = (storage, skill, state, commit) => storage.append('conv', { type: 'design/changed',
+  data: { kit: 'sample', version: '1.0', skill, state, origin: 'agent', commit } })
+
+function lateReview(runId, references, revision = '1', commit = 'checkpoint') {
+  const source = { ...input(runId), runId, resultId: 'result', pins: [
+    {source:'design-revision', revision}, {source:'design-commit', revision:commit}, ...pins.slice(2),
+  ] }
+  return officialAdvisoryProfile(G).project(source, {schemaVersion:1, inconsistencies: references.map((ref, i) => ({
+    id: 'check-' + i, title: 'Check ' + i, facets: [ref, 'rules/rules.json#/condition'],
+    authoritativeReference: 'rules/rules.json#/condition', affectedFacets: ['flow'],
+    summary: 'One missing binding', correction: 'Restore the missing binding.',
+  }))})
+}
+
+test('late review keeps changed cited evidence in history, without hiding other matters or blocking a fresh review', async t => {
+  const f = await fixture(t)
+  const nodes = { a: {task: 'verify'} }
+  await change(f.storage, 'flow', {nodes, order:['a']}, 'first')
+  await change(f.storage, 'rules', {condition:true}, 'pinned')
+  const ref = 'design_files/flow/flow.json#/nodes 与 #/order：待补记录'
+  const batch = lateReview('late', [ref, 'flow/flow.json#/nodes/a/task', 'flow/flow.json#/order/0',
+    'flow/flow.json', 'flow/flow.json#/unknown', 'flow/flow.json#/bad~3'], '2', 'pinned')
+  await change(f.storage, 'flow', {nodes:{...nodes,b:{task:'supplement'}},order:['b','a']}, 'repaired')
+  await change(f.storage, 'other', {value:42}, 'latest')
+  const read = await f.journal.publishAnalysis('conv', batch)
+  const [late, ...live] = batch.advisories
+  const receipt = read.snapshot.advisoryPublications.at(-1)
+  assert.deepEqual(receipt.historicalOnlyIds, [late.id])
+  assert.equal(receipt.itemCount, batch.advisories.length)
+  assert.deepEqual(read.records.at(-1).data.advisories, batch.advisories)
+  assert.deepEqual(read.snapshot.advisories.map(e => e.advisory.id), live.map(e => e.id))
+  assert.deepEqual(currentAdvisoryEntries(read.snapshot.advisories).map(e => e.advisory.id), live.map(e => e.id))
+  await assert.rejects(f.journal.decide('conv', {advisoryId:late.id,decision:'accepted'}), /unknown advisory/)
+  const restarted = new DesignAdvisoryJournal(new DesignJournalStorage(f.root))
+  const replay = await restarted.publishAnalysis('conv', batch)
+  assert.deepEqual(replay.snapshot, read.snapshot)
+  await assert.rejects(restarted.publish('conv', late), /historical advisory id/)
+  await assert.rejects(restarted.publishAnalysis('conv', {...review('other-batch', 1), id:late.id}), /historical advisory id/)
+  await assert.rejects(restarted.publishAnalysis('conv', {...batch, id:'different-run'}), /independent advisory id/)
+  const conflict = structuredClone(batch)
+  conflict.advisories[0].items[0].detail = 'Conflicting historical content'
+  await assert.rejects(restarted.publishAnalysis('conv', conflict), /different content/)
+  const fresh = lateReview('fresh', [ref], '4', 'latest')
+  const verified = await restarted.publishAnalysis('conv', fresh)
+  assert.equal(verified.snapshot.advisories.at(-1).advisory.id, fresh.advisories[0].id)
+  assert.equal(verified.snapshot.advisoryPublications.at(-1).historicalOnlyIds, undefined)
+})
+
+test('a changed exact source also affects a late question, but a restored value or uncertain pin does not', async t => {
+  for (const scenario of ['changed','restored','wrong-pin','other-record','uncommitted']) {
+    const f = await fixture(t)
+    const state = {rule: {0:'original',1:'other'}}
+    await change(f.storage, 'rules', state, 'checkpoint')
+    const batch = review('alignment-' + scenario, 1)
+    await change(f.storage, 'rules', {rule:{0:scenario === 'other-record' ? 'original' : 'different',1:'modified'}},
+      scenario === 'uncommitted' ? undefined : 'edited')
+    if (scenario === 'restored') await change(f.storage, 'rules', state, 'restored')
+    const result = structuredClone(batch)
+    result.advisories[0].items[0].references = ['rules/rules.json#/rule/0']
+    if (scenario === 'wrong-pin') for (const record of [result,...result.advisories]) {
+      record.inputs.find(pin => pin.source === 'design-commit').revision = 'unverified'
+    }
+    const read = await f.journal.publishAnalysis('conv', result)
+    assert.equal(read.snapshot.advisories.length, scenario === 'changed' ? 0 : 1, scenario)
+    assert.deepEqual(read.records.at(-1).data.advisories, result.advisories)
+    assert.equal((await f.storage.read('conv')).snapshot.advisories.length, read.snapshot.advisories.length)
+  }
+})
+
+test('historical IDs must belong to the stored child identities, optional on old records', async t => {
+  const {parseDesignAdvisoryReviewPublication: parse} = await import('../src/design-advisory.ts')
+  const f = await fixture(t)
+  const read = await f.journal.publishAnalysis('conv', review('legacy-receipt', 2))
+  const old = read.records.at(-1).data
+  assert.deepEqual(parse(old), old)
+  const id = old.advisories[0].id
+  for (const ids of [[], [id,id], ['unknown'], [old.id], [42]]) {
+    assert.throws(() => parse({...old, historicalOnlyIds:ids}), /historicalOnlyIds/)
+  }
+})

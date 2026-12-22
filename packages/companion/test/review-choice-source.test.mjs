@@ -1,5 +1,5 @@
-// Built Core supplies the Git worker used by the project journal. Companion uses
-// fake project currency/notification. Does not claim installed/native execution.
+// Real project Git checkpoints and journal with synthetic live fingerprints
+// and notifications. Does not claim installed/native execution.
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, rm } from 'node:fs/promises'
@@ -32,7 +32,7 @@ test('MCP advertises bounded read and selection tools with strict choice schema'
   } finally {await client.close();await server.close()}
 })
 
-async function setup({supported=false,skills=[],decision='accepted'}={}){
+async function setup({supported=false,skills=[],decision='accepted',managedExecution=false}={}){
   const root=await mkdtemp(join(tmpdir(),'companion-choice-'))
   let revision='initial'
   const messages=[]
@@ -40,19 +40,63 @@ async function setup({supported=false,skills=[],decision='accepted'}={}){
   const projectId=opened.metadata.id
   const project={project:opened,kit:{name:'custom',version:'1.0',skills},
     store:new GitVersioning(nodeDesignProjectSpawn,opened.root,'design_files'),mutateAssessment:operation=>operation(),
-    readWorkspace:async()=>({checkpoint:'commit',worktreeRevision:revision}),sendPrompt:async({text})=>{messages.push(text);return {accepted:true}}}
+    readWorkspace:async()=>({checkpoint:await project.store.head(),worktreeRevision:revision}),sendPrompt:async({text})=>{messages.push(text);return {accepted:true}}}
   const journal=new DesignAdvisoryJournal(new DesignJournalStorage(join(designProjectRecordsRoot(opened.root),'reviews'),{},{projectRoot:opened.root}))
   const profile=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE)
   const question='Who can see an unpublished draft?'
   const advice=profile.project({schemaVersion:1,runId:'run',resultId:'result',pins:[{source:'design-state',revision:'initial'}],facetRefs:['facts']},
     profile.parseOutput({schemaVersion:1,questions:[{id:'q',title:'Clarify draft access',facets:['facts'],question,rationale:'The choice determines who can preview a draft.'}]})).advisories[0]
   await journal.publish(`project:${projectId}`,advice)
-  const api=createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported})
+  const reopen=()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported,managedExecution})
+  const api=reopen()
   const accepted=decision==='pending'?undefined:await api.decideAdvisory({advisoryId:advice.id,decision})
   const options=await api.readReviewAction({advisoryId:advice.id})
   const request={advisoryId:advice.id,acceptanceReceiptId:accepted?.acceptanceReceiptId,revision:options.revision,currency:options.currency,reason:'Current user decision requires clarification'}
-  return {api,request,options,messages,projectId,question,advice,journal,reopen:()=>createCompanionReviews({project,stateRoot:root,threadId,actionExecutionSupported:supported}),change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
+  const git=new GitVersioning(nodeDesignProjectSpawn,opened.root)
+  return {api,request,options,messages,projectId,question,advice,journal,git,reopen,change:()=>{revision='changed'},close:()=>rm(root,{recursive:true,force:true})}
 }
+test('selection survives only records advancing HEAD, including a replay after restart',async t=>{
+  for(const managedExecution of [false,true]) await t.test(managedExecution?'managed':'native',async t=>{
+    const f=await setup({managedExecution,supported:true,skills:[{name:'interview',version:'1.0',description:'Clarify',metadata:{}}]})
+    t.after(f.close)
+    const request={...f.request,kind:'bundle',skillName:'interview'}
+    const checkpoint=request.currency.checkpoint
+    const recorded=await f.git.commitExact('Save assessment',new Map([['design_records/clarity.json','{}']]),checkpoint)
+    assert.notEqual(recorded,checkpoint)
+    assert.equal((await f.api.readReviewAction(request)).currency.checkpoint,recorded)
+    assert.equal(f.options.candidates.length,1)
+    if(managedExecution) await assert.rejects(f.api.selectReviewAction({...request,
+      currency:{...request.currency,worktreeRevision:`checkpoint:${recorded}`}}),/context changed/)
+    await assert.rejects(f.api.selectReviewAction({...request,revision:request.revision+1}),/journal revision changed/)
+    const selected=await f.api.selectReviewAction(request)
+    assert.equal(selected.actionReceipts.length,1)
+    const head=await f.git.head()
+    assert.notEqual(head,recorded)
+    const reopened=f.reopen()
+    assert.deepEqual(await reopened.selectReviewAction(request),selected)
+    assert.equal(await f.git.head(),head)
+    assert.deepEqual((await reopened.readReviewAction(request)).candidates,[])
+    await assert.rejects(reopened.selectReviewAction({...request,reason:'Replace the decision'}),/cannot change choice/)
+    assert.equal(f.messages.length,1)
+  })
+})
+test('selection still requires the same committed Design, live worktree, Kit and vocabulary',async t=>{
+  const f=await setup()
+  t.after(f.close)
+  const request={...f.request,kind:'host-question'}
+  for(const change of [{checkpoint:'f'.repeat(40)},{kit:'foreign'},{version:'2.0'},{relationVocabularyRevision:'other'}]){
+    await assert.rejects(f.api.selectReviewAction({...request,currency:{...request.currency,...change}}),/context changed/)
+  }
+  const changed=await f.git.commitExact('Save Design',new Map([['design_files/facts/facts.json','{"owner":"team"}']]),request.currency.checkpoint)
+  assert.notEqual(changed,request.currency.checkpoint)
+  await assert.rejects(f.api.selectReviewAction(request),/context changed/)
+  const fresh=await f.api.readReviewAction(request)
+  assert.equal(fresh.entry.selection,undefined)
+  assert.equal(fresh.currency.checkpoint,changed)
+  f.change()
+  await assert.rejects(f.api.selectReviewAction({...request,currency:fresh.currency}),/context changed/)
+  assert.equal(await f.git.head(),changed)
+})
 test('Companion reads unaccepted advice without activating its follow-up', async t => {
   for (const decision of ['pending','deferred','rejected']) await t.test(decision,async()=>{
     const f=await setup({decision,skills:[{name:'interview',version:'1.0',description:'Clarify',metadata:{}}]})
@@ -107,6 +151,7 @@ test('selected Bundle reaches existing claim/settle path across restart without 
     assert.ok(!f.messages[0].includes(f.question), 'the authoritative question is read once from the saved advisory')
     assert.equal(restored.entry.actionReceipts[0].state,'completed')
     assert.equal(restored.entry.selection.kind,'bundle')
+    assert.deepEqual(restored.candidates,[])
     await api.decideAdvisory({advisoryId:f.request.advisoryId,decision:'accepted'})
     assert.equal(f.messages.length,1,'selection, settlement and repeated acceptance do not wake the Agent again')
   } finally {await f.close()}

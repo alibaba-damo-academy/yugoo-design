@@ -34,7 +34,8 @@ test('official Web App keeps ordered membership while mounted descriptions suppl
   assert.equal(kit.runMode, 'interactive')
   const mounts = parse(await readFile(`${sourceLocation.rootDir}/kit.yaml`, 'utf8')).mounts
   const names = mounts.map(mount => mount.bindingKey)
-  assert.equal(names.length, 15)
+  assert.equal(names.length, 14)
+  assert.ok(!names.includes('design_style'), 'visual exploration is part of Page Design')
   assert.ok(!kit.mindset.includes('<design_skills>'), 'official Mindset does not duplicate runtime membership')
   assert.deepEqual(kit.skills.map(skill => skill.name), names)
   assert.equal(kit.mindsetSource, original, 'loading preserves the complete saved source')
@@ -53,7 +54,8 @@ test('official Web App keeps ordered membership while mounted descriptions suppl
   for (const pattern of [/same canonical records/, /execute tools/, /configure the coding host/, /confirmation choices/]) {
     assert.match(descriptions.ai_agent_capabilities, pattern)
   }
-  for (const pattern of [/URL/, /API Secret requirements/, /usage Prompt/, /optional product-side remarks/, /recovery/]) {
+  assert.match(descriptions.page_design, /page map and visual language/)
+  for (const pattern of [/URL/, /evidenced credential requirements/, /usage instructions/, /product-side notes/, /optional remarks describe success, failure and recovery/]) {
     assert.match(descriptions.integration_design, pattern)
   }
   for (const pattern of [/observable functional scenarios/, /grounded, measurable targets/, /material quality concerns/]) {

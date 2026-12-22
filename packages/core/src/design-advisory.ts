@@ -107,6 +107,8 @@ export interface DesignAdvisoryReview {
 export interface DesignAdvisoryReviewPublication extends DesignAdvisoryReview {
   readonly fingerprint: string
   readonly itemCount: number
+  /** Evidence changed before publication. Keep the finding without offering it as current. */
+  readonly historicalOnlyIds?: readonly string[]
 }
 
 /** Human disposition of an actionable advisory. */
@@ -399,8 +401,9 @@ export function parseDesignAdvisoryReview(value: unknown): DesignAdvisoryReview 
 /** A single atomic fact also represents an empty or fully suppressed result. */
 export function parseDesignAdvisoryReviewPublication(value: unknown): DesignAdvisoryReviewPublication {
   const data = record(value, '$publication')
-  exact(data, ['id', 'profile', 'resultRef', 'inputs', 'advisories', 'fingerprint', 'itemCount'], '$publication')
-  const { fingerprint, itemCount, ...review } = data
+  exact(data, ['id', 'profile', 'resultRef', 'inputs', 'advisories', 'fingerprint', 'itemCount',
+    ...(Object.hasOwn(data, 'historicalOnlyIds') ? ['historicalOnlyIds'] : [])], '$publication')
+  const { fingerprint, itemCount, historicalOnlyIds, ...review } = data
   // The on-disk batch stores common input pins/profile/result once. Expand
   // before the ordinary strict child validation; explicit mismatches still fail.
   const parsed = parseDesignAdvisoryReview({ ...review, advisories: Array.isArray(review.advisories)
@@ -410,5 +413,10 @@ export function parseDesignAdvisoryReviewPublication(value: unknown): DesignAdvi
   if (!Number.isSafeInteger(itemCount) || (itemCount as number) < parsed.advisories.length || (itemCount as number) > MAX_ITEMS) {
     throw new Error('$publication.itemCount: invalid original finding count')
   }
-  return Object.freeze({ ...parsed, fingerprint, itemCount: itemCount as number })
+  if (historicalOnlyIds === undefined) return Object.freeze({ ...parsed, fingerprint, itemCount: itemCount as number })
+  const ids = stringList(historicalOnlyIds, '$publication.historicalOnlyIds', parsed.advisories.length)
+  if (!ids.length || ids.some(id => !parsed.advisories.some(child => child.id === id))) {
+    throw new Error('$publication.historicalOnlyIds: expected IDs of published children')
+  }
+  return Object.freeze({ ...parsed, fingerprint, itemCount: itemCount as number, historicalOnlyIds: ids })
 }

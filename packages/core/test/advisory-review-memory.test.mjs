@@ -60,7 +60,7 @@ test('shared history pins reconstruct each selected record in order, including d
   assert.doesNotMatch(renderAdvisoryReviewMemory([entries[0], { ...entries[1], advisory: oversized }]), /Shared input pins applying/)
 })
 
-test('automatic review identifies only the pending card still offered for this profile', () => {
+test('automatic review identifies current pending cards across profiles without reviving superseded cards', () => {
   const profile = String(OFFICIAL_ALIGNMENT_PROFILE)
   const pending = (id, role = profile) => {
     const entry = memoryEntry(id)
@@ -71,9 +71,9 @@ test('automatic review identifies only the pending card still offered for this p
   const render = (rows, limit) => renderAdvisoryReviewMemory(rows, {profile, maxSuggestions: limit})
   const markers = text => JSON.parse(text.split('\n')[1]).filter(r => r.currentPendingCard).map(r => r.id)
   const text = render(entries, 2)
-  assert.deepEqual(markers(text), [current.advisory.id])
+  assert.deepEqual(markers(text), [current.advisory.id, other.advisory.id])
   const rows = historyRows(text)
-  assert.deepEqual(rows.map(r => r.currentPendingCard), [false, true, undefined])
+  assert.deepEqual(rows.map(r => r.currentPendingCard), [false, true, true])
   assert.deepEqual(rows.map(r => r.status), ['pending', 'pending', 'pending'])
   assert.deepEqual(rows[0].items[0].references, old.advisory.items[0].references)
   assert.match(text, /pending.*not a user decision/i)
@@ -81,12 +81,16 @@ test('automatic review identifies only the pending card still offered for this p
   assert.doesNotMatch(text, /deferral postpones|still-valid rejection|accepted suggestion is not/)
   assert.match(text, /repeat those same unresolved choices/)
   assert.match(text, /correct an earlier mistake or raise a distinct decision/)
-  assert.deepEqual(markers(render(entries, 1)), [current.advisory.id])
+  assert.deepEqual(markers(render(entries, 1)), [current.advisory.id, other.advisory.id])
   assert.equal(historyRows(render(entries, 1))[1].currentPendingCard, true)
   assert.match(render(entries, 1), /repeat those same unresolved choices/)
   assert.deepEqual(markers(render([old, {...current, status: 'accepted'}], 5)), [])
   assert.deepEqual(markers(renderAdvisoryReviewMemory(entries)), [current.advisory.id, other.advisory.id])
   assert.match(renderAdvisoryReviewMemory(entries), /currentPendingCard/)
+  const grounding = renderAdvisoryReviewMemory(entries, {profile: other.advisory.profile, maxSuggestions: 1})
+  assert.deepEqual(markers(grounding), [current.advisory.id, other.advisory.id])
+  assert.match(grounding, /Across profiles.*repair that depends on its answer/)
+  assert.match(grounding, /newly documented answer.*keep independent issues/)
   const oversized = pending(4)
   oversized.advisory.items = [{...oversized.advisory.items[0], references: ['x'.repeat(50_000)]}]
   const clipped = render([oversized], 5)
@@ -274,6 +278,10 @@ test('review memory retains a persisted follow-up choice and its reason after re
       assert.equal(record.status, 'accepted', 'Acceptance is distinct from the follow-up choice')
       assert.deepEqual(record.selection, { kind, reason, journalRevision: selected.selection.journalRevision })
       assert.equal(record.executionStatus, selected.executionStatus)
+      const noise = Array.from({length: 65}, (_, i) => ({...memoryEntry(i), publicationId: 'independent-' + i}))
+      const bounded = renderAdvisoryReviewMemory([...restored, ...noise], {profile: OFFICIAL_GROUNDING_PROFILE, maxSuggestions: 1})
+      assert.equal(historyRows(bounded).some(row => row.id === value.id), kind === 'host-question')
+      if (kind === 'host-question') assert.match(bounded, /accepted unanswered question/)
       assert.doesNotMatch(prompt, new RegExp(accepted.acceptanceReceiptId), 'Review memory must not transport executable receipts')
     }
     const prompt = renderAdvisoryReviewMemory([])

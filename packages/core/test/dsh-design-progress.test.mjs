@@ -81,7 +81,7 @@ test('capability inspection reads the native projection without acquiring owners
   assert.deepEqual(f.session.snapshotEvents(), before)
 })
 
-test('native progress masks standing-ancestor todo and restores the inherited definition on disposal', async t => {
+test('native progress preserves standing-ancestor todo throughout its lifetime', async t => {
   const f = await fixture(t, { ancestorTodo: true }), sibling = { id: sessions.SessionId(randomUUID()) }
   const siblingScope = scope.createScope(f.ctx, sibling, { parent: f.standing })
   t.after(() => siblingScope.dispose())
@@ -96,8 +96,8 @@ test('native progress masks standing-ancestor todo and restores the inherited de
   const input = options(), handle = begin(f.agent, input)
   assert.equal(handle.active, true)
   assert.deepEqual(f.current(), [...foreign, { content: input.content, status: 'in_progress' }])
-  assert.equal(f.todoVisible(), false)
-  assert.equal(f.ctx.tools.get('todo_write', f.agent), undefined)
+  assert.equal(f.todoVisible(), true)
+  assert.equal(f.ctx.tools.get('todo_write', f.agent), native)
   assert.equal(f.ctx.tools.get('todo_write', sibling), native, 'a sibling keeps the standing Host capability')
   assert.equal(f.ctx.tools.get('todo_write', f.standing), native, 'the parent definition is unchanged')
   handle.settle({ kind: 'completed' })
@@ -108,7 +108,7 @@ test('native progress masks standing-ancestor todo and restores the inherited de
   assert.equal(f.todoVisible(), true)
 })
 
-test('native progress updates the existing todo projection, preserves foreign work, and masks only its root scope', async t => {
+test('native progress updates its projection and preserves foreign work and native tools', async t => {
   const f = await fixture(t)
   const foreign = [{ content: 'Keep the user-owned plan', status: 'pending' },
     { content: 'Watch an unrelated background task', status: 'in_progress' }]
@@ -126,13 +126,13 @@ test('native progress updates the existing todo projection, preserves foreign wo
     'native projection preserves unrelated active work without changing the model-tool configuration')
   assert.deepEqual(foreign, [{ content: 'Keep the user-owned plan', status: 'pending' },
     { content: 'Watch an unrelated background task', status: 'in_progress' }])
-  assert.equal(f.todoVisible(), false, 'a managed Design turn must not ask the model to maintain the same list')
+  assert.equal(f.todoVisible(), true, 'a Design invocation does not remove native planning capabilities')
   assert.equal(nativeSchemas(tools, f.ctx.tools, other).some(tool => tool.name === 'todo_write'), true,
     'another native root keeps its ordinary Host todo capability')
   handle.settle({ kind: 'completed' })
   assert.deepEqual(f.current(), [...foreign, { content: input.content, status: 'completed' }])
   assert.equal(has(f.agent), true, 'completion retains the current-turn progress marker')
-  assert.equal(f.todoVisible(), false)
+  assert.equal(f.todoVisible(), true)
   const after = f.nativeWrites().length
   handle.settle({ kind: 'completed' }); handle.settle({ kind: 'failed' })
   assert.equal(f.nativeWrites().length, after, 'terminal callbacks cannot duplicate or downgrade the saved completion')
@@ -150,7 +150,7 @@ for (const kind of ['failed', 'cancelled', 'await_user']) test(`${kind} preserve
   handle.settle({ kind })
   assert.deepEqual(f.current(), [{ content: input.content, status: 'pending' }])
   assert.equal(has(f.agent), true)
-  assert.equal(f.todoVisible(), false)
+  assert.equal(f.todoVisible(), true)
   const after = f.nativeWrites().length
   handle.settle({ kind })
   assert.equal(f.nativeWrites().length, after)
@@ -285,7 +285,7 @@ test('a prior turn callback cannot write into the next turn or retire its curren
   current.dispose()
 })
 
-test('project change and explicit disposal prevent later native writes and release the mask', async t => {
+test('project change and explicit disposal prevent later native writes', async t => {
   const f = await fixture(t)
   let selected = true
   const old = begin(f.agent, options({ isCurrentProject: () => selected }))
@@ -400,15 +400,15 @@ test('progress failure after a successful publication fixture preserves that res
   restore()
 })
 
-test('progress failure during partial hook setup removes the real installed mask and observer', async t => {
+test('progress failure during partial hook setup removes its observer and retains native tools', async t => {
   const f = await fixture(t)
   const foreign = [{ content: 'Preserve this user task', status: 'pending' }]
   f.write(foreign)
   const failure = Error('native progress hook registration failed')
-  let installedSessionObserver = 0, removedSessionObserver = 0, maskWasInstalled = false
+  let installedSessionObserver = 0, removedSessionObserver = 0, toolStayedAvailable = false
   const restore = replaceMethod(t, f.agent.ctx, 'on', original => function (name, ...args) {
     if (name === 'agent/turn-stopping') {
-      maskWasInstalled = !f.todoVisible()
+      toolStayedAvailable = f.todoVisible()
       throw failure
     }
     const remove = original.call(this, name, ...args)
@@ -418,7 +418,7 @@ test('progress failure during partial hook setup removes the real installed mask
   })
   const input = options()
   assert.throws(() => begin(f.agent, input), error => error === failure)
-  assert.equal(maskWasInstalled, true, 'failure follows installation of the actual scoped SDK restriction')
+  assert.equal(toolStayedAvailable, true, 'native tools stay available even during partial initialization')
   assert.equal(installedSessionObserver, 1)
   assert.equal(removedSessionObserver, 1, 'partial initialization disposes the real previously registered observer')
   assert.equal(has(f.agent), false)
@@ -449,10 +449,10 @@ test('progress failure in capability snapshot remains read-only and returns unsu
 
 test('progress failure boundary disposal directly releases ownership without writing a list', async t => {
   const f = await fixture(t), handle = begin(f.agent, options())
-  assert.equal(f.todoVisible(), false)
+  assert.equal(f.todoVisible(), true)
   const before = f.session.snapshotEvents(), view = f.current()
   disposeProgress(f.agent)
-  assert.equal(f.todoVisible(), true, 'explicit project-change cleanup releases the mask before any lazy marker read')
+  assert.equal(f.todoVisible(), true, 'explicit project-change cleanup preserves the native tool')
   assert.equal(has(f.agent), false)
   assert.deepEqual(f.session.snapshotEvents(), before)
   assert.deepEqual(f.current(), view)
@@ -504,7 +504,7 @@ test('progress stopping ignores closed and stale-turn notifications without touc
   old.settle({ kind: 'cancelled' })
   assert.deepEqual(f.current(), before)
   assert.equal(current.active, true)
-  assert.equal(f.todoVisible(), false)
+  assert.equal(f.todoVisible(), true)
   current.dispose()
 })
 

@@ -642,11 +642,14 @@ does not call a model, inject a message, create another task store, or replace
 the existing execution/Panel authority. Only a completed publication marks the
 owned item complete; main-mode preparation, a user handoff, failure and
 cancellation retain an unfinished state. Other owners' todo items are preserved.
-When a selected Design context has this native projection, its root scope
-restricts the inherited model todo tool before the first schema snapshot, including before
-the first Bundle invocation. Native progress still begins only with actual
-work. Unselected contexts, other Agents and Hosts without the projection keep
-their ordinary tool presentation; existing todo contents are not removed.
+Selecting a Kit and updating its native progress projection do not restrict the
+Host's todo tool. Ordinary planning and development retain their native tools
+and permissions. An active Bundle keeps its declared execution tool scope;
+settlement or cancellation releases that scope. Progress projection adds no
+further restriction or model call merely to mirror Bundle progress.
+Progress updates reread the current list, preserve unrelated work and manual
+changes, and do not restore a removed item. Progress projection does not change tool availability
+between the Host's schema capture and execution.
 The invocation's native progress ownership is also released at a new turn,
 direct user input or changed project.
 
@@ -922,6 +925,17 @@ The existing record/snapshot bounds and torn-final-line recovery still apply;
 a failed batch never publishes a prefix. This atomicity belongs to one analysis,
 not a transaction across the three independent G/R/A loops.
 
+For late results, the publisher compares explicitly cited JSON Pointer values
+in committed Design records at the pinned revision and at publication. A changed
+value makes that finding historical. A citation of a complete collection depends
+on the entire collection. An unrelated edit outside the cited value, an array
+position or an unverifiable locator cannot establish this change. No meaning is
+inferred from notes following a locator. The same publication keeps the original
+finding, fingerprint and count. Its optional `historicalOnlyIds` excludes those
+children from the inbox and duplicate matching without recording a decision.
+A normal later review may report the matter again. Current readers accept old
+records. Older strict readers cannot open records containing this field.
+
 New publications never implicitly replace earlier unresolved independent matters.
 Legacy aggregate cards retain their last-per-profile selection before status
 filtering, so dismissed successors do not revive old pending cards. Upgrading
@@ -942,7 +956,13 @@ disposition for every action kind. Until the advice is accepted, it omits the
 stored acceptance instruction and follow-up candidate catalog; reading cannot
 assert acceptance or initiate the proposed work. DSH and Companion use the same
 read projection. The stored publication and ordinary user-directed conversation
-remain unchanged; accepted advice retains its existing receipts and execution path.
+remain unchanged. Accepted advice retains its existing receipts and execution path.
+Before selecting an Alignment follow-up, combine the current evidence, honor
+settled answers unless explicitly reopened, and check each option and
+recommendation against the remaining constraints. A recorded choice is final.
+The selection uses the read revision to detect changes to the same acceptance,
+Design or Kit. Unrelated decisions and review receipts may advance the Journal
+without invalidating that read. An identical retry returns the original result.
 
 Acceptance authority is independent of notification transport. In DSH, the
 ordinary execution tool atomically claims the accepted action before starting
@@ -965,6 +985,9 @@ Independent review history contains advisory/item locators, source pins, recorde
 status, follow-up choice/reason and execution status. It omits past machine
 findings, rationales and proposed repairs; the complete advice remains in the
 Journal and available to the main Agent through the existing review-action read.
+All profiles see which pending matters are still offered. When a user decision
+is pending or a Host question remains unanswered, omit repeats and repairs that
+depend on that answer. Keep independent findings and recheck newly saved answers.
 Locators are not verified findings, and a recorded Agent choice is not necessarily
 a direct user statement. Reviewers derive findings from current pinned sources,
 not a judgment that an old result already covers an issue. Acceptance proves

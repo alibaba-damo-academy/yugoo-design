@@ -782,6 +782,11 @@ export function applyDesignJournalRecord(
       }),
     })
   }
+  // Historical children are absent from the inbox but still own their IDs.
+  if ((record.type === 'design/advisory-review-published' || record.type === 'design/advisory-published')
+    && state.advisoryPublications?.some(entry => entry.historicalOnlyIds?.includes(record.data.id))) {
+    throw new Error('design journal: historical advisory id already published')
+  }
   if (record.type === 'design/advisory-set-published') {
     const advisories = [...state.advisories]
     for (const published of record.data.advisories) {
@@ -824,7 +829,10 @@ export function applyDesignJournalRecord(
     const advisories = [...state.advisories]
     for (const advisory of record.data.advisories) {
       if (advisories.some(entry => entry.advisory.id === advisory.id)
-        || state.advisoryPublications?.some(entry => entry.id === advisory.id)) throw new Error('design journal: independent advisory id already published')
+        || state.advisoryPublications?.some(entry => entry.id === advisory.id || entry.historicalOnlyIds?.includes(advisory.id))) {
+        throw new Error('design journal: independent advisory id already published')
+      }
+      if (record.data.historicalOnlyIds?.includes(advisory.id)) continue
       advisories.push(Object.freeze({ advisory, status: 'pending', publicationId: record.data.id,
         publishedRevision: record.revision, ...(record.publishedAt === undefined ? {} : { publishedAt: record.publishedAt }) }))
     }

@@ -2056,31 +2056,6 @@ export function apply(ctx: Context, config: Config): void {
   const hasNativeProgressPresentation = (agent: Agent | undefined): agent is Agent => agent !== undefined
     && agent.session.header.origin !== 'subagent' && host.design.kitForAgent(agent) !== undefined
     && supportsDshDesignProgress(agent)
-  const progressToolMasks = new Map<Agent, { session: Agent['session']; turn: number; remove: () => void }>()
-  const releaseProgressTools = (agent: Agent) => {
-    const owned = progressToolMasks.get(agent)
-    if (!owned) return
-    progressToolMasks.delete(agent)
-    try { owned.remove() }
-    catch (error) { ctx.logger?.warn(`design: native progress tool scope could not release: ${String(error)}`) }
-  }
-  // Both supported SDK graphs evaluate variable providers before taking the
-  // tool-schema snapshot. The newer SDK's presentation waterfall intentionally
-  // excludes tools. Use the public native restriction, never rewrite an already
-  // admitted request or replace the Host executor.
-  ctx.systemPrompt.variable('design_native_progress_tools', ({ agent }) => {
-    if (agent === undefined) return ''
-    if (!hasNativeProgressPresentation(agent)) { releaseProgressTools(agent); return '' }
-    const start = designSessionEvents(agent.session).findLast(event => event.type === 'turn/start')
-    if (start?.type !== 'turn/start') return ''
-    const owned = progressToolMasks.get(agent)
-    if (owned && (owned.session !== agent.session || owned.turn !== start.data.turn)) releaseProgressTools(agent)
-    if (!progressToolMasks.has(agent) && scopedDesignTool(agent, 'todo_write') !== undefined) {
-      progressToolMasks.set(agent, { session: agent.session, turn: start.data.turn,
-        remove: agent.ctx.tools.restrict({ deny: ['todo_write'] }) })
-    }
-    return ''
-  })
   ctx.systemPrompt.section({
     name: 'design:native-progress',
     order: 576,
@@ -2088,15 +2063,10 @@ export function apply(ctx: Context, config: Config): void {
       ? '<design_native_progress>\nThe Host updates visible Design progress from real Bundle admission and publication. Begin the authorized owning Bundle directly; do not add standalone todo_write requests before, between or after Design operations merely to mirror their status. Keep useful task explanations alongside the real work. Main-mode preparation and waiting for the user are unfinished work; only the actual publication receipt completes an item. This native progress projection does not authorize another Bundle or change ordinary file-editing permissions.\n</design_native_progress>'
       : '',
   })
-  ctx.on('agent/turn-stopping', ({ agent, turn }) => {
-    const owned = progressToolMasks.get(agent)
-    if (owned?.session === agent.session && owned.turn === turn) releaseProgressTools(agent)
-  })
   const clarity = new DshClarityLifecycle(host.design)
   const unregisterClarity = host.design.registerClarityRuntime(clarity)
-  ctx.on('agent/disposed', ({ agent }) => { clarity.reset(agent); releaseProgressTools(agent) })
+  ctx.on('agent/disposed', ({ agent }) => { clarity.reset(agent) })
   const unregisterSelection = host.design.registerWorkspaceChangeListener(change => {
-    if (change.kind === 'selection-changed' || change.kind === 'workspace-restored') releaseProgressTools(change.agent)
     if (change.kind === 'selection-changed') {
       clarity.reset(change.agent)
       try { disposeDshDesignProgress(change.agent) }
@@ -2104,7 +2074,6 @@ export function apply(ctx: Context, config: Config): void {
     }
   })
   ctx.effect(() => () => {
-    for (const agent of progressToolMasks.keys()) releaseProgressTools(agent)
     clarity.dispose(); unregisterClarity(); unregisterSelection()
   })
   const controller = createController(ctx, host, resolvedConfig, () => subagentStart, () => fileWorkerStart)

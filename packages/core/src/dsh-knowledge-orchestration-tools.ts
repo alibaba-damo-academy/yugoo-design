@@ -35,7 +35,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
       projectId: { type: 'string', required: true },
       selectionRevision: { type: 'number', required: true, description: 'Copy selectionRevision from the same design_read_review_action response: the selected-project binding revision, not the Design or Journal revision.' },
       kitName: { type: 'string', required: true }, kitVersion: { type: 'string', required: true },
-      skillName: { type: 'string' },
+      skillName: { type: 'string', description: 'Required only for kind=bundle. Omit for host-question, host-research and no-action.' },
     },
     output: { schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
       render: (_args, result) => [{ type: 'text', text: result.content }] },

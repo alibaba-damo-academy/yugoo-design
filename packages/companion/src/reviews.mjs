@@ -15,6 +15,18 @@ export function takeReviewPublication(queue) {
   return entry && { ...entry.target, reuseUnchanged: entry.reuseUnchanged }
 }
 
+// Only actionable children are folded into advisories. A historical finding
+// still belongs to its publication, even when no new action is offered.
+export function advisoryPublicationOutcome(reviewId, review, snapshot) {
+  const advisoryIds = snapshot.advisories.filter(entry => entry.publicationId === review.id).map(entry => entry.advisory.id)
+  const historicalOnlyIds = snapshot.advisoryPublications?.find(entry => entry.id === review.id)?.historicalOnlyIds
+  return { reviewId, status: 'completed', advisoryIds,
+    ...(advisoryIds.length === 1 ? { advisoryId: advisoryIds[0] } : {}),
+    ...(historicalOnlyIds?.length ? { historicalOnlyIds } : {}),
+    ...(review.advisories.length && !advisoryIds.length && !historicalOnlyIds?.length ? { duplicateSuppressed: true } : {}),
+  }
+}
+
 const queues = new Map()
 const canonical = value => {
   if (value === null || typeof value !== 'object') {
@@ -480,9 +492,7 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       } else {
         const advisory=core.officialAdvisoryProfile(PROFILE_IDS[request.profile]).project(request.input,parsed)
         const published = await persistRecords('Record Design advisory', () => journal.publishAnalysis(conversation,advisory))
-        const advisoryIds=published.snapshot.advisories.filter(entry=>entry.publicationId===advisory.id).map(entry=>entry.advisory.id)
-        outcome={reviewId,status:'completed',advisoryIds,...(advisoryIds.length===1 ? {advisoryId:advisoryIds[0]} : {}),
-          ...(advisory.advisories.length && !advisoryIds.length ? {duplicateSuppressed:true} : {})}
+        outcome=advisoryPublicationOutcome(reviewId,advisory,published.snapshot)
         if (request.knowledge && (observations.length || retractions.length) && !graphError) {
           try { await knowledge.publishReview({ checkpoint:request.revision.checkpoint,
             sourceCheckpoint:request.knowledge.sourceCheckpoint,
@@ -940,24 +950,28 @@ export function createCompanionReviews({ project, stateRoot, threadId, host = 'c
       const snapshot=await storage.read(conversation)
       const entry=snapshot.snapshot.advisories.find(item=>item.advisory.id===advisoryId)
       if(!entry)throw new Error('Unknown advisory; pass the full advisoryId')
-      const choice=entry.status==='accepted' && entry.advisory.actionSpec?.kind==='review-choice'
+      const choice=entry.status==='accepted' && !entry.selection && entry.advisory.actionSpec?.kind==='review-choice'
       return {...core.projectAdvisoryActionRead(entry),revision:snapshot.revision,currency:await currency(),
         candidates:choice?project.kit.skills.map(skill=>({skillName:skill.name,bundleVersion:skill.version,
           description:skill.description,review_support:core.reviewSupportOf(skill)})):[]}
     }) },
-    selectReviewAction(params) { return locked(async()=>{
-      if(canonical(params.currency)!==canonical(await currency()))throw new Error('Selection context changed; read options and revalidate again')
+    selectReviewAction(params) { return locked(()=>persistRecords('Record Design advisory follow-up',async()=>{
+      // A records-only commit (including this selection's own receipt) can
+      // advance HEAD. Compare Design evidence inside the project mutation lane.
+      const current=await currency()
+      const live=managedExecution ? `checkpoint:${params.currency.checkpoint}` : current.worktreeRevision
+      if(params.currency.worktreeRevision!==live || !await sameRevision(params.currency,current))throw new Error('Selection context changed; read options and revalidate again')
       const entry=(await journal.list(conversation)).find(item=>item.advisory.id===params.advisoryId)
       if(entry?.advisory.actionSpec?.kind!=='review-choice')throw new Error('No agentic choice for this advisory')
       const skill=params.kind==='bundle'?project.kit.skills.find(item=>item.name===params.skillName):undefined
       if(params.kind==='bundle' && (!skill || !supported(skill)))throw new Error('Selected Bundle execution is unavailable')
       if(params.kind!=='bundle' && params.skillName!==undefined)throw new Error('Host choice cannot carry a Bundle target')
-      return persistRecords('Record Design advisory follow-up', () => journal.selectReviewAction(conversation,{
+      return journal.selectReviewAction(conversation,{
         advisoryId:params.advisoryId,acceptanceReceiptId:params.acceptanceReceiptId,
         kind:params.kind,reason:params.reason,expectedJournalRevision:params.revision,
       },skill?{actionId:`bundle:${skill.name}`,target:{kitName:project.kit.name,kitVersion:project.kit.version,
-        skillName:skill.name,bundleVersion:skill.version,entityRefs:entry.advisory.actionSpec.entityRefs}}:undefined))
-    }) },
+        skillName:skill.name,bundleVersion:skill.version,entityRefs:entry.advisory.actionSpec.entityRefs}}:undefined)
+    })) },
     claimReviewAction({receiptId,nativeBinding}) { return locked(async()=>{
       const entry=(await journal.list(conversation)).flatMap(entry=>entry.actionReceipts ?? []).find(action=>action.receiptId===receiptId)
       if(!entry)throw new Error('Unknown action receipt')

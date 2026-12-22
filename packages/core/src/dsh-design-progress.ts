@@ -1,9 +1,7 @@
 /** Host-native progress is a projection of actual Design execution, not Design state. */
-import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Session } from '@deepseek-ai/dsh-session'
 import type {} from '@deepseek-ai/dsh-session-projection'
-import type {} from '@deepseek-ai/dsh-tools'
 import { designSessionEvents, isDesignUserSource } from './dsh-session-events.ts'
 
 type Todo = { content: string; status: 'pending' | 'in_progress' | 'completed' }
@@ -173,7 +171,7 @@ export function disposeDshDesignProgress(agent: Agent): void {
   if (scope) release(scope)
 }
 
-/** Read capability only: this does not append progress or acquire a todo mask. */
+/** Read capability only: this does not append progress or acquire ownership. */
 export function supportsDshDesignProgress(agent: Agent): boolean {
   try {
     if (typeof agent.session?.append !== 'function' || inputBoundary(agent.session).turn === undefined) return false
@@ -189,8 +187,9 @@ export function supportsDshDesignProgress(agent: Agent): boolean {
 /**
  * Reflect one authorized invocation in the existing native todo list. Only a
  * registered projection and an open captured turn enable this adapter. A
- * settled item keeps its turn's model todo mask until the turn/input/project
- * boundary, so publication does not introduce a bookkeeping-only model step.
+ * settled item keeps its ownership until the turn/input/project boundary.
+ * Projection changes require no bookkeeping-only model step and never remove
+ * native planning tools.
  */
 function beginProgress(agent: Agent, options: DshDesignProgressOptions): DshDesignProgressHandle {
   const content = options.content.trim()
@@ -267,10 +266,6 @@ function beginProgress(agent: Agent, options: DshDesignProgressOptions): DshDesi
   scope.entries.set(options.invocationId, entry)
   if (created) {
     scopes.set(agent, scope)
-    const tools = agent.ctx.get('tools')
-    if (typeof tools?.restrict === 'function' && scopedDesignTool(agent, 'todo_write', tools) !== undefined) {
-      scope.remove.push(tools.restrict({ deny: ['todo_write'] }))
-    }
     scope.remove.push(agent.ctx.on('session/event', (changed, event) => {
       if (changed !== session) return
       // Never append reentrantly from session/event. Removing our own scope is

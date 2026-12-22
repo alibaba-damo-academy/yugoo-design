@@ -53,25 +53,25 @@ async function fixture(t, { nativeTodo = true, ancestorTodo = false } = {}) {
     selectionChanged(agent) { for (const listener of workspaceListeners) listener({ kind: 'selection-changed', agent }) } }
 }
 
-test('initial Design progress assembly omits inherited todo without claiming progress or changing file tools', async t => {
+test('selected Kit preserves inherited todo without claiming progress or changing file tools', async t => {
   const f = await fixture(t), agent = await f.makeAgent({ isSelected: true })
   const foreign = [{ content: 'Existing user task', status: 'in_progress' }]
   agent.session.append('todo/write', { todos: foreign })
   const events = agent.session.snapshotEvents(), registry = nativeSchemas(tools, f.ctx.tools, agent)
   const global = f.ctx.tools.get('todo_write')
   const actual = await f.assemble(agent)
-  assert.equal(f.names(actual).includes('todo_write'), false)
+  assert.equal(f.names(actual).includes('todo_write'), true)
   for (const name of ['edit', 'write', 'apply_patch', 'read']) {
     assert.deepEqual(actual.tools.find(tool => tool.name === name), registry.find(tool => tool.name === name))
   }
-  assert.equal(f.ctx.tools.get('todo_write', agent), undefined, 'public scoped restriction precedes the schema snapshot')
+  assert.equal(f.ctx.tools.get('todo_write', agent), global, 'selection keeps the live native tool available')
   assert.equal(f.ctx.tools.get('todo_write'), global, 'the original global definition remains intact')
-  assert.deepEqual(nativeSchemas(tools, f.ctx.tools, agent), registry.filter(tool => tool.name !== 'todo_write'))
+  assert.deepEqual(nativeSchemas(tools, f.ctx.tools, agent), registry)
   assert.deepEqual(agent.session.snapshotEvents(), events, 'assembly does not append initial progress')
   assert.deepEqual(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, foreign)
 })
 
-test('initial Design progress assembly masks standing-ancestor todo while preserving siblings and own overrides', async t => {
+test('selected Kit preserves standing-ancestor todo, siblings and own overrides', async t => {
   const f = await fixture(t, { ancestorTodo: true }), agent = await f.makeAgent({ isSelected: true })
   const sibling = await f.makeAgent(), ownedAgent = await f.makeAgent({ isSelected: true })
   const native = f.ctx.tools.get('todo_write', f.standing), owned = f.definition('todo_write')
@@ -86,8 +86,8 @@ test('initial Design progress assembly masks standing-ancestor todo while preser
   agent.session.append('todo/write', { todos: foreign })
   const before = agent.session.snapshotEvents(), registry = nativeSchemas(tools, f.ctx.tools, agent)
   const actual = await f.assemble(agent)
-  assert.equal(f.names(actual).includes('todo_write'), false)
-  assert.equal(f.ctx.tools.get('todo_write', agent), undefined)
+  assert.equal(f.names(actual).includes('todo_write'), true)
+  assert.equal(f.ctx.tools.get('todo_write', agent), native)
   for (const name of ['edit', 'write', 'apply_patch', 'read']) {
     assert.deepEqual(actual.tools.find(tool => tool.name === name), registry.find(tool => tool.name === name))
   }
@@ -100,15 +100,15 @@ test('initial Design progress assembly masks standing-ancestor todo while preser
   assert.equal(f.ctx.tools.get('todo_write', ownedAgent), owned, 'the SDK keeps exact-scope registrations visible')
   assert.equal(overridden.tools.find(tool => tool.name === 'todo_write').description, owned.description)
   f.selected.delete(agent); f.selectionChanged(agent)
-  assert.equal(f.ctx.tools.get('todo_write', agent), native, 'selection exit restores inherited native todo')
+  assert.equal(f.ctx.tools.get('todo_write', agent), native, 'selection exit keeps inherited native todo')
 })
 
-test('initial Design progress assembly restores on Kit exit and leaves other native scopes unchanged', async t => {
+test('Kit selection and exit leave all native tool scopes unchanged', async t => {
   const f = await fixture(t), selected = await f.makeAgent({ isSelected: true })
-  assert.equal(f.names(await f.assemble(selected)).includes('todo_write'), false)
+  assert.equal(f.names(await f.assemble(selected)).includes('todo_write'), true)
   f.selected.delete(selected)
   f.selectionChanged(selected)
-  assert.ok(f.ctx.tools.get('todo_write', selected), 'selection exit restores before the next tool activation')
+  assert.ok(f.ctx.tools.get('todo_write', selected), 'selection exit retains the native tool')
   assert.equal(f.names(await f.assemble(selected)).includes('todo_write'), true)
   const other = await f.makeAgent(), child = await f.makeAgent({ isSelected: true, origin: 'subagent' })
   assert.equal(child.session.header.origin, 'subagent')
@@ -135,18 +135,108 @@ test('initial Design progress assembly preserves an Agent-owned todo override', 
   assert.equal(actual.tools.find(tool => tool.name === 'todo_write').description, owned.description)
 })
 
-test('initial Design progress masks release before turn close and ignore a prior turn stopping', async t => {
+test('Kit selection retains the native tool across turn closure and late stopping events', async t => {
   const f = await fixture(t), agent = await f.makeAgent({ isSelected: true })
+  const native = f.ctx.tools.get('todo_write', agent)
   await f.assemble(agent)
-  assert.equal(f.ctx.tools.get('todo_write', agent), undefined)
   const signal = new AbortController().signal
   await agent.ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
-  assert.ok(f.ctx.tools.get('todo_write', agent))
+  assert.equal(f.ctx.tools.get('todo_write', agent), native)
   agent.session.append('turn/end', { turn: 1, reason: { kind: 'completed' } })
   agent.session.append('turn/start', { turn: 2 })
   await f.assemble(agent)
   await agent.ctx.serial('agent/turn-stopping', { agent, turn: 1, signal })
-  assert.equal(f.ctx.tools.get('todo_write', agent), undefined, 'late prior-turn stop cannot release current ownership')
+  assert.equal(f.ctx.tools.get('todo_write', agent), native)
   f.selected.delete(agent); f.selectionChanged(agent)
-  assert.ok(f.ctx.tools.get('todo_write', agent))
+  assert.equal(f.ctx.tools.get('todo_write', agent), native)
 })
+
+// rc.4 captures tool schemas before prompt variables run. Exercise the public
+// capture -> assemble -> execute order, rather than only inspecting assembly.
+const supportsToolStep = Object.hasOwn(JSON.parse(runtime.readPackageFile('@deepseek-ai/dsh-tools', 'package.json')).exports, './pipeline')
+for (const state of ['ordinary', 'selected-kit', 'progress-projection']) {
+  test(`native todo executes after schema capture and prompt assembly: ${state}`, { skip: !supportsToolStep }, async t => {
+    const { ToolStep } = await import('@deepseek-ai/dsh-tools/pipeline')
+    const { beginDshDesignProgress } = await import(process.env.DSH_TEST_PROGRESS_ENTRY ?? '../src/dsh-design-progress.ts')
+    const f = await fixture(t), agent = await f.makeAgent({ isSelected: state !== 'ordinary' })
+    const step = ToolStep.capture(agent.ctx.tools, agent)
+    const actual = await agent.ctx.systemPrompt.assemble({ scope: agent, agent, session: agent.session, toolStep: step })
+    assert.equal(f.names(actual).includes('todo_write'), true)
+    // Bundle admission can also happen after a tool step was captured.
+    const handle = state === 'progress-projection' ? beginDshDesignProgress(agent, {
+      invocationId: randomUUID(), projectId: 'project-one', content: 'Actual Bundle work',
+    }) : undefined
+    if (handle) assert.equal(handle.active, true)
+    const todos = [{ content: 'Implement the saved design', status: 'in_progress' }]
+    const result = await agent.ctx.tools.execute({ agent, toolStep: step, signal: new AbortController().signal,
+      calls: [{ type: 'tool-call', id: 'native-plan', name: 'todo_write', arguments: JSON.stringify({ todos }) }] })
+    assert.equal(result.results[0].result.isError, false, JSON.stringify(result))
+    assert.deepEqual(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, todos)
+    handle?.settle({ kind: 'completed' })
+    assert.deepEqual(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, todos,
+      'late Design settlement cannot replace the native Agent plan')
+    const nextStep = ToolStep.capture(agent.ctx.tools, agent)
+    const next = await agent.ctx.systemPrompt.assemble({ scope: agent, agent, session: agent.session, toolStep: nextStep })
+    assert.equal(f.names(next).includes('todo_write'), true)
+    handle?.dispose()
+  })
+}
+
+for (const outcome of ['complete', 'failed', 'cancelled']) {
+  test(`main Bundle scope releases native planning after ${outcome}`, { skip: !supportsToolStep }, async t => {
+    const { ToolStep } = await import('@deepseek-ai/dsh-tools/pipeline')
+    const { beginDshDesignProgress } = await import(process.env.DSH_TEST_PROGRESS_ENTRY ?? '../src/dsh-design-progress.ts')
+    const { createMainBundleBridge, activeMainBundleWork } = await import(process.env.DSH_TEST_MAIN_BUNDLE_ENTRY ?? '../src/dsh-main-bundle.ts')
+    const f = await fixture(t), agent = await f.makeAgent({ isSelected: true })
+    const original = f.ctx.tools.get('todo_write', agent)
+    const initial = [{ content: 'Keep the development plan', status: 'pending' }]
+    agent.session.append('todo/write', { todos: initial })
+    const handle = beginDshDesignProgress(agent, { invocationId: randomUUID(), projectId: 'project-one', content: 'Scoped Bundle' })
+    const bridge = createMainBundleBridge({ async run() { assert.fail('main execution cannot start a child') } })
+    let terminal, settle
+    const settled = new Promise(resolve => { settle = resolve })
+    const port = bridge.wrap({ async run(request) {
+      try {
+        const receipt = await bridge.runtime.run({ parent: agent, signal: request.signal,
+          workspace: { async publish() { return { kind: 'published', stateRevision: 'fixture-revision', diff: '' } } },
+          resources: {}, activity: { async observeTool() {} }, allowedInheritedTools: ['read'], handoff: 'must_edit',
+          systemPrompt: 'Scoped test method', prompt: 'Scoped test task',
+        })
+        return receipt.kind === 'failed' ? { kind: 'failed', summary: 'Fixture failure', diagnostics: receipt.diagnostics }
+          : { kind: 'completed', summary: 'Fixture settlement', projectRoot: '/fixture', stateRevision: receipt.stateRevision,
+            clarity: { status: 'pending', summary: 'Native assessment remains separate.' } }
+      } catch (error) { return { kind: 'cancelled', summary: String(error), diagnostics: [] } }
+    } }, () => true)
+    const request = { agent, name: 'fixture-bundle', rootCallId: 'fixture-main', signal: new AbortController().signal }
+    assert.equal((await port.run(request)).kind, 'in_progress')
+    port.onMainSettlement(agent, async result => { terminal = result; handle.settle(result); settle() })
+    const during = ToolStep.capture(agent.ctx.tools, agent)
+    const active = await agent.ctx.systemPrompt.assemble({ scope: agent, agent, session: agent.session, toolStep: during })
+    assert.equal(f.names(active).includes('todo_write'), false, 'the Bundle retains its own declared execution tools')
+    assert.equal(f.names(active).includes('design_publish'), true)
+    if (outcome === 'cancelled') {
+      await agent.ctx.serial('agent/turn-stopping', { agent, turn: 1, signal: new AbortController().signal })
+      await settled
+      await new Promise(resolve => setImmediate(resolve))
+    } else {
+      const result = await agent.ctx.tools.execute({ agent, toolStep: during, signal: new AbortController().signal,
+        calls: [{ type: 'tool-call', id: 'finish-main', name: 'design_publish', arguments: JSON.stringify({ action: outcome,
+          ...(outcome === 'failed' ? { diagnostics: ['Explicit fixture failure'] } : {}) }) }] })
+      assert.equal(result.results[0].result.isError, false, JSON.stringify(result))
+      await settled
+    }
+    assert.equal(terminal.kind, outcome === 'complete' ? 'completed' : outcome)
+    assert.equal(activeMainBundleWork(agent), undefined)
+    assert.equal(f.ctx.tools.get('todo_write', agent), original)
+    const step = ToolStep.capture(agent.ctx.tools, agent)
+    const after = await agent.ctx.systemPrompt.assemble({ scope: agent, agent, session: agent.session, toolStep: step })
+    assert.equal(f.names(after).includes('todo_write'), true)
+    const replacement = [{ content: 'Continue normal development', status: 'in_progress' }]
+    const result = await agent.ctx.tools.execute({ agent, toolStep: step, signal: new AbortController().signal,
+      calls: [{ type: 'tool-call', id: 'restored-plan', name: 'todo_write', arguments: JSON.stringify({ todos: replacement }) }] })
+    assert.equal(result.results[0].result.isError, false, JSON.stringify(result))
+    handle.settle({ kind: 'completed' })
+    assert.deepEqual(f.ctx.sessionProjections.snapshot(agent.session, ['todos']).values.todos, replacement)
+    handle.dispose()
+  })
+}

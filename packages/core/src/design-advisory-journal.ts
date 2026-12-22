@@ -6,9 +6,11 @@
  * set facts remain readable through the journal fold but have no live writer.
  * Nothing here writes Design Files or grants authority to apply advice.
  */
-import type { DesignKit } from './types.ts'
+import type { DesignChangedPayload, DesignKit } from './types.ts'
+import { isDeepStrictEqual } from 'node:util'
+import { locateDesignSourceValue } from './design-source-reference.ts'
 import { createHash, randomUUID } from 'node:crypto'
-import { DesignAdvisoryId, officialAdvisoryAttemptIds, parseDesignAdvisory, parseDesignAdvisoryReview, type DesignAdvisoryDecision } from './design-advisory.ts'
+import { DesignAdvisoryId, officialAdvisoryAttemptIds, parseDesignAdvisory, parseDesignAdvisoryReview, type DesignAdvisoryDecision, type DesignAdvisoryReview } from './design-advisory.ts'
 import { DesignExecutionInvocationId } from './design-execution-runtime.ts'
 import {
   parseAdvisoryReviewCompletion,
@@ -30,6 +32,17 @@ import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './adviso
 /** Model-facing read, not a publication or acceptance. Keep stored advice intact. */
 export function projectAdvisoryActionRead(entry: DesignJournalAdvisoryEntry) {
   const { advisory, ...disposition } = entry
+  if (entry.status === 'accepted' && advisory.schemaVersion === 2
+    && advisory.actionSpec.kind === 'review-choice' && advisory.actionSpec.profile === 'alignment') {
+    return {
+      entry: { ...disposition, advisory },
+      instruction: 'Combine current evidence to rule out apparent conflicts. '
+        + (entry.selection
+          ? 'Keep the recorded selection. Do not select again or repeat an answered question. '
+          : 'If already answered, choose no-action unless the user explicitly reopens the decision. ')
+        + 'Ask only about the remaining trade-off. Check every option and recommendation against all settled constraints.',
+    }
+  }
   // Legacy v1 entries use their execution state as status after acceptance.
   if (entry.status !== 'pending' && entry.status !== 'deferred'
     && entry.status !== 'rejected' && entry.status !== 'invalidated') return { entry: { ...disposition, advisory } }
@@ -94,6 +107,50 @@ export function manualReviewPlan(journal: DesignJournalRead, target: { revision:
     })
   }
   return { repairs, pending }
+}
+
+/** Compare the cited evidence inside the same atomic publication read. A change
+ * retires this late result from the inbox, never an earlier human disposition. */
+function historicalFindings(review: DesignAdvisoryReview, current: DesignJournalRead): Set<string> {
+  const ids = new Set<string>()
+  const pin = (source: string) => review.inputs.find(item => item.source === source)?.revision
+  const revision = Number(pin('design-revision'))
+  const anchor = current.records[revision - 1]
+  if (!review.advisories.length
+    || !anchor || anchor.type !== 'design/changed' || String(anchor.revision) !== pin('design-revision')
+    || !anchor.data.commit || anchor.data.commit !== pin('design-commit')
+    || pin('kit:' + anchor.data.kit) !== anchor.data.version
+    || revision === current.snapshot.latestDesignChange?.journalRevision) return ids
+
+  const before = new Map<string, DesignChangedPayload>(), after = new Map<string, DesignChangedPayload>()
+  for (const record of current.records) {
+    if (record.type === 'design/kit-selected') {
+      if (record.revision > revision) return ids
+      before.clear()
+    }
+    if (record.type !== 'design/changed') continue
+    const target = record.revision <= revision ? before : after
+    target.set(record.data.skill, record.data)
+  }
+  const committed = (change?: DesignChangedPayload) => change?.commit && change.execution?.stateStatus !== 'pending'
+    && change.kit === anchor.data.kit && change.version === anchor.data.version
+  const changed = (reference: string) => {
+    // A leading source locator may be followed by notes. Never interpret the
+    // notes, a file name alone or an array position as a record identity.
+    const match = /^(?:design_files\/)?([^/\s]+)\/\1\.json#(\/[^\s]+)(?:\s|$)/u.exec(reference)
+    if (!match) return false
+    const old = before.get(match[1]!), latest = after.get(match[1]!)
+    if (!old || !latest || !committed(old) || !committed(latest) || old.commit === latest.commit) return false
+    try {
+      const a = locateDesignSourceValue(old.state, match[2]!)
+      const b = locateDesignSourceValue(latest.state, match[2]!)
+      return a.found && b.found && !a.positional && !b.positional && !isDeepStrictEqual(a.value, b.value)
+    } catch { return false } // An unresolvable locator cannot prove change.
+  }
+  for (const child of review.advisories) {
+    if (child.items[0]!.references.some(changed)) ids.add(child.id)
+  }
+  return ids
 }
 
 /** Canonical advisory JSON used to detect conflicting republishes. */
@@ -225,18 +282,21 @@ export class DesignAdvisoryJournal {
         if (!same) throw new Error('design advisory journal: legacy review id was republished with different content')
         return undefined
       }
+      const historical = historicalFindings(review, current)
       const entries = [...current.snapshot.advisories]
       const advisories = review.advisories.filter(advisory => {
         if (entries.some(entry => entry.advisory.id === advisory.id)
-          || current.snapshot.advisoryPublications?.some(entry => entry.id === advisory.id)) {
+          || current.snapshot.advisoryPublications?.some(entry => entry.id === advisory.id || entry.historicalOnlyIds?.includes(advisory.id))) {
           throw new Error('design advisory journal: independent advisory id already published')
         }
+        if (historical.has(advisory.id)) return true
         if (suppressRepeatedAdvisoryItems(advisory, entries).items.length === 0) return false
         entries.push({ advisory, status: 'pending', publicationId: review.id })
         return true
       })
       return { type: 'design/advisory-review-published', data: { ...review,
-        advisories, fingerprint, itemCount: review.advisories.length } }
+        advisories, fingerprint, itemCount: review.advisories.length,
+        ...(historical.size ? { historicalOnlyIds: [...historical] } : {}) } }
     })
     return read
   }
@@ -329,7 +389,14 @@ export class DesignAdvisoryJournal {
         }
         return undefined
       }
-      if (expectedJournalRevision !== undefined && current.snapshot.revision !== expectedJournalRevision) {
+      // The read binds this acceptance and the Design inputs. Other cards and
+      // background review receipts can advance the log without changing either.
+      if (expectedJournalRevision !== undefined && (expectedJournalRevision > current.revision
+        || current.records.slice(expectedJournalRevision).some(record =>
+          record.type === 'design/changed' || record.type === 'design/kit-selected'
+          || ('advisoryId' in record.data && record.data.advisoryId === parsed.advisoryId)
+          || (record.type === 'design/advisory-set-published'
+            && record.data.invalidations.some(item => item.advisoryId === parsed.advisoryId))))) {
         throw new Error(`design advisory journal: journal revision changed before selection (expected ${expectedJournalRevision}, current ${current.snapshot.revision}). Call design_read_review_action for this advisory again, revalidate, and copy its top-level revision (DesignJournal), not the advisory's design-revision; waiting or retrying the same stale value cannot resolve this conflict.`)
       }
       return { type: 'design/advisory-action-selected', data: parsed }

@@ -31,6 +31,7 @@ test('DSH registers callable read/select tools and forwards exact selection argu
   })
   const read=tools.find(t=>t.name==='design_read_review_action'),select=tools.find(t=>t.name==='design_select_review_action')
   assert.ok(read && select)
+  assert.match(select.parameters.properties.skillName.description, /Omit for host-question, host-research and no-action/)
   assert.match(select.parameters.properties.revision.description, /DesignJournal revision, not the design-revision/)
   assert.match(select.parameters.properties.selectionRevision.description, /selected-project binding revision/)
   const agent={id:'a'},args={advisoryId:'advice',acceptanceReceiptId:'accepted',kitName:'custom',kitVersion:'1.0',kind:'no-action',projectId:'project',selectionRevision:1,revision:2,reason:'Resolved'}
@@ -166,6 +167,11 @@ test('advisory reads reflect disposition without publishing acceptance instructi
         const {acceptanceInstruction, ...facts} = advisory
         assert.equal(options.entry.status,status)
         assert.deepEqual(options.entry.advisory,status==='accepted'?advisory:facts)
+        if (status === 'accepted' && profile === OFFICIAL_ALIGNMENT_PROFILE) {
+          assert.match(options.instruction, /top-level revision.*Host actions grant no Design File write authority/)
+          assert.match(options.instruction, /already answered, choose no-action unless the user explicitly reopens/)
+          assert.match(options.instruction, /every option and recommendation against all settled constraints/)
+        } else assert.doesNotMatch(options.instruction, /remaining trade-off/)
         if (status === 'accepted') {
           assert.equal(options.entry.advisory.acceptanceInstruction,acceptanceInstruction)
           assert.equal(options.entry.acceptanceReceiptId,before.snapshot.advisories[0].acceptanceReceiptId)
@@ -294,6 +300,11 @@ test('host fallback mints no write receipt and wrong Kit, revision, or target is
     const selected=await f.select({...f.request,kind:'host-question'})
     assert.equal(selected.actionReceipts.length,0)
     assert.notEqual(selected.status,'completed','selection is not evidence of execution')
+    const restored = await f.read()
+    assert.deepEqual(restored.entry.selection, selected.selection)
+    assert.deepEqual(restored.candidates, [])
+    assert.match(restored.instruction, /Do not select again or repeat an answered question/)
+    assert.doesNotMatch(restored.instruction, /choose no-action|For design_select_review_action/)
     const wire={advisory:selected.advisory,status:selected.status,stale:false,acceptanceReceiptId:selected.acceptanceReceiptId,
       actionReceipts:selected.actionReceipts,executionStatus:selected.executionStatus,selection:{...selected.selection,kind:'host-research'}}
     assert.throws(()=>parseSessionDesignAdvisories([wire]),/profile mismatch/)

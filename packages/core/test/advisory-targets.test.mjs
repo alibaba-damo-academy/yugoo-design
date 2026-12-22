@@ -273,6 +273,7 @@ test('a necessary unresolved authority choice retains both conflicting sources w
 test('nonessential or safely provisional uncertainty still permits no Alignment advice', () => {
   const profile = officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE)
   assert.match(profile.prompt, /user decision is necessary now and no safe reversible default exists/)
+  assert.match(profile.prompt, /blocked user can finish, recover or hand off when that matters now/)
   assert.match(profile.prompt, /saved answer together with its explanatory detail/)
   assert.match(profile.prompt, /cite the current evidence that makes that choice necessary/)
   assert.match(profile.prompt, /Respect saved requests to simplify or decide after a prototype, and rejected questions/)

@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "a52213dbf9eb4c42a1e3571d5cfc8e8c9bcbf39d",
+  "revision": "55a71585b1407fc7d1a2d827e125a86486bd6476",
   "policySha256": "8809e0ff967439eabde21ab7670f23b292b7daf7b74b3be0b953a15c544ff076",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -124,11 +124,11 @@
       "mode": "100644"
     },
     "README.md": {
-      "sha256": "43f59f8d1466c1ab68d063dc5f4d796f8d8911bfe6cbe05484b0ff08a260334d",
+      "sha256": "8557077ebec294e1eeaa7e849b4304ae9de7158ee1ddcfb4b3b7a89c4b49c3aa",
       "mode": "100644"
     },
     "README.zh-CN.md": {
-      "sha256": "98a4c6738a7a44bfc5fc4d499b5b01117dee69ef3c90ce7ebbba0b10481fdc5d",
+      "sha256": "b10ec0a6d168f06911278bf06ddd8b7a3d9cb4a1501868777254fb0acfb7c675",
       "mode": "100644"
     },
     "SECURITY.md": {
@@ -1480,11 +1480,11 @@
       "mode": "100644"
     },
     "docs/system-design-baseline.md": {
-      "sha256": "4adfeb930a93a8ff7268752b725631cbb3888e7b42d15b23e1bacbc6d7cdb894",
+      "sha256": "0b5cfd26e6a3962a9b4e63886f7facb1fc87aab0bf14eae27e25560aa00c13b5",
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "b7152b0f6c28c7f75f8631de4269b02e9beb3cb8a3e30badef05280f41ce3dff",
+      "sha256": "9c543cdb9f928c24cd81a68efd8be49007946d51bc38ccde7425536cc266905b",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -2860,7 +2860,7 @@
       "mode": "100644"
     },
     "packages/companion/src/reviews.mjs": {
-      "sha256": "a51ebcb0e7553ecba0091f025659ccc9d948e5e76aca9f607f87a45b8bede3f6",
+      "sha256": "28717f0e182defb6ac537bcc455823c493b574acde6a11b53a607058ce16e330",
       "mode": "100644"
     },
     "packages/companion/src/saved-continuation.mjs": {
@@ -3264,7 +3264,7 @@
       "mode": "100644"
     },
     "packages/companion/test/independent-review-publication.test.mjs": {
-      "sha256": "644d865ea5cac8f1f5ae31ffb95cc2244bbe1827482abdd47f59efd3b13f6dd2",
+      "sha256": "3df55a7054986705a342c039c7b120652b1e760c797a3086bec93041d05d31ff",
       "mode": "100644"
     },
     "packages/companion/test/input-readiness-server.test.mjs": {
@@ -3588,7 +3588,7 @@
       "mode": "100644"
     },
     "packages/companion/test/review-choice-source.test.mjs": {
-      "sha256": "8b3d1f12b087a8a896389995f3418601a90cc2ef426b85787a440d1710ef6412",
+      "sha256": "f32cbd5703e82f6c3b2f48dbf29b780cc872725ba95fe7070ae7fad8683e940a",
       "mode": "100644"
     },
     "packages/companion/test/review-evidence-reuse.test.mjs": {
@@ -3940,7 +3940,7 @@
       "mode": "100644"
     },
     "packages/core/src/advisory-review-memory.ts": {
-      "sha256": "72e946702bdc4be98c34ba1ef4406f70f6b372f5182e9dca29bb5953a0daa982",
+      "sha256": "6a2e38f8b17910094c8553f0fab478710255b73a59c09a70f6bb9f70b608689a",
       "mode": "100644"
     },
     "packages/core/src/advisory-runtime-status.ts": {
@@ -4012,11 +4012,11 @@
       "mode": "100644"
     },
     "packages/core/src/design-advisory-journal.ts": {
-      "sha256": "a0f0e07a9d02dd12cb15ac34b0df0c9266f201835ed287e203c2493caccc5d1a",
+      "sha256": "54a1b6cd7793bef56a78316db60d3cdd64566344450771ded474773e2ba7e29e",
       "mode": "100644"
     },
     "packages/core/src/design-advisory.ts": {
-      "sha256": "60f57418c0080f7c598a9f36722b9f99c2cc9a7c83e201b021dea95f03894ffe",
+      "sha256": "bdc9b99359d7a6cc126575ab6f71074c15fd1356b49ed8ebf8191a88f3b7f13a",
       "mode": "100644"
     },
     "packages/core/src/design-artifact-publication.ts": {
@@ -4120,7 +4120,7 @@
       "mode": "100644"
     },
     "packages/core/src/design-journal.ts": {
-      "sha256": "f984dd1dd94d41647a251b9b2b822c73d2ac6d094ebe9fb0ba4dc3cfbb8ff9f5",
+      "sha256": "2c17f064e7a9638878cd7032d77d8fd969e5a222ef773d352f522cb98ed5d50b",
       "mode": "100644"
     },
     "packages/core/src/design-knowledge-artifacts.ts": {
@@ -4260,7 +4260,7 @@
       "mode": "100644"
     },
     "packages/core/src/design-service.ts": {
-      "sha256": "6c2bfdfcf184c2d1b25801a0ccf4a3471411037422d1531d6e78e57296a66fd4",
+      "sha256": "75288535d7bd01c879d6d41d4141cebaaed9e6c8a6cd8ef968d354d4c2bee7ea",
       "mode": "100644"
     },
     "packages/core/src/design-source-projection.ts": {
@@ -4268,7 +4268,7 @@
       "mode": "100644"
     },
     "packages/core/src/design-source-reference.ts": {
-      "sha256": "56f82d81e107d24e25ec6d1c5836dc5f58ec4a19723ba6ec1ea64c2786ca8d2e",
+      "sha256": "fd26a1a41c85e2da19e14717fc560c2274c6d8bbba541a9f4ba6b44f09791e14",
       "mode": "100644"
     },
     "packages/core/src/design-validation-phases.ts": {
@@ -4340,11 +4340,11 @@
       "mode": "100644"
     },
     "packages/core/src/dsh-design-execution-plugin.ts": {
-      "sha256": "3726fd9f739756e2ac100e42dff75036b5e2f15ad83ad8c312422263f20ed6ce",
+      "sha256": "4e07f318d7c51b0510fa4fd32818d878d6c33ff79d3f8c3c58b021825593fdcd",
       "mode": "100644"
     },
     "packages/core/src/dsh-design-progress.ts": {
-      "sha256": "8d71f3c26e173b2e8ff6850bebfa9693b776dd0cb6bd009ba3832cbcf48b754a",
+      "sha256": "8252db79fa6007ea60b450fdb066fa23058b4c8cb9a45fff03c513f35bb34954",
       "mode": "100644"
     },
     "packages/core/src/dsh-design-resume.ts": {
@@ -4380,7 +4380,7 @@
       "mode": "100644"
     },
     "packages/core/src/dsh-knowledge-orchestration-tools.ts": {
-      "sha256": "65b38068998e44041113e7d41dcf71b7cd3e77cff1e866f44243af3b58a4c9eb",
+      "sha256": "757890de133afdc18b21f15e2bd3eb4818cc6f0360cdaf452da47df4d9b0338e",
       "mode": "100644"
     },
     "packages/core/src/dsh-knowledge-query-tool.ts": {
@@ -4552,7 +4552,7 @@
       "mode": "100644"
     },
     "packages/core/src/official-advisory-profiles.ts": {
-      "sha256": "2fad76136d275b0a6a9c213490f118fcea750ba57f2611e08ea674ac47d543ad",
+      "sha256": "c48e45fe8688fa08998b460fccfd66faea0560458516ef83189ffd81f3d865ea",
       "mode": "100644"
     },
     "packages/core/src/panel-authoring-reference.ts": {
@@ -4708,11 +4708,11 @@
       "mode": "100644"
     },
     "packages/core/test/advisory-independent-publication.test.mjs": {
-      "sha256": "3a85d321cd69574a1baf4e4409ffa9d9fe11da5850f0bfe4011766bd082319d0",
+      "sha256": "a6a382f53882d32551959432ac40467b6bab0d3caf6ecd0dc5a05f6718131cca",
       "mode": "100644"
     },
     "packages/core/test/advisory-knowledge-warmup.test.mjs": {
-      "sha256": "4c6ecab05ec647259f436f4a8e5aaefae871633620bd076cfdce64e281d937e0",
+      "sha256": "79f93e856c8e815cc41a5f8a5e041c2f59777f8d74a96b4f530b3a2739c81fac",
       "mode": "100644"
     },
     "packages/core/test/advisory-publication-changed-text.test.mjs": {
@@ -4732,11 +4732,11 @@
       "mode": "100644"
     },
     "packages/core/test/advisory-review-memory.test.mjs": {
-      "sha256": "0d4ae29f4f6b102f21e8b4950bd626a29b7d355a5a1e70be0002df53b881bca3",
+      "sha256": "3a01e2b42cc1e73cb8f32b4ed7f728710f8ca22e1a58f05023e9a46bdf9c49e2",
       "mode": "100644"
     },
     "packages/core/test/advisory-selection.test.mjs": {
-      "sha256": "94b5f67e11da4f5f20c2d306ae1e0a54d3bbc84d763a026ca202be25c6e58992",
+      "sha256": "0eb86b7dba40fed9c5a1882148add035d7679620bad15bbee9ba12ac519bf6cd",
       "mode": "100644"
     },
     "packages/core/test/advisory-small-snapshot.test.mjs": {
@@ -4744,7 +4744,7 @@
       "mode": "100644"
     },
     "packages/core/test/advisory-targets.test.mjs": {
-      "sha256": "b9f2fa4a83c8261d3ad1f1a3ece7ce89583d6db31709faf3ded88250f6a19675",
+      "sha256": "c571c8da1e298642469d7330312a2adc36baf7a14dfb790d0e9460c87b8fc9b6",
       "mode": "100644"
     },
     "packages/core/test/advisory-titles.test.mjs": {
@@ -5016,11 +5016,11 @@
       "mode": "100644"
     },
     "packages/core/test/dsh-design-progress-entry.test.mjs": {
-      "sha256": "1e9fec699ad05e195c5316a5cd52174d189a7e72bd34163176f25272f9d22940",
+      "sha256": "97381b204c1aee60de8aa239c2d6cbd54358e7e110d9f0d0b97474f4e68c1416",
       "mode": "100644"
     },
     "packages/core/test/dsh-design-progress.test.mjs": {
-      "sha256": "b1438ea78296b9349c531aa3fbfbbe437a9c8fc6d594ffed193e028125025874",
+      "sha256": "20ff2e8bc0a809aac5c59df159cdb492173baebd87f02e6f4ef0d0b226523f2a",
       "mode": "100644"
     },
     "packages/core/test/dsh-design-resume.test.mjs": {
@@ -5248,7 +5248,7 @@
       "mode": "100644"
     },
     "packages/core/test/kit-display-description.test.mjs": {
-      "sha256": "61b19657b15fa4ebda850a8c6dd87621aafe6ba72ec2c7c041fc3157bd69c6d5",
+      "sha256": "eff851811cfc8455a078cb74c0c1cacb58bd3f8dbd9ab10ff5863ed0c86ad329",
       "mode": "100644"
     },
     "packages/core/test/knowledge-artifacts.test.mjs": {
@@ -5460,7 +5460,7 @@
       "mode": "100644"
     },
     "packages/core/test/review-choice-service.test.mjs": {
-      "sha256": "3c33b0e890e0ec84e4a7bdbe816ef689b9b2921399c4bf32f457410873685571",
+      "sha256": "ff91962ca2314a0da21d6d96922e419c3dd704fb082015d8fa8787510a97f4ce",
       "mode": "100644"
     },
     "packages/core/test/review-support.test.mjs": {

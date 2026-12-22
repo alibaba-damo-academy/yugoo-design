@@ -6,6 +6,12 @@ const installedRuntime = process.env.DSH_TEST_WEB_ANCHOR || process.env.DSH_TEST
   ? loadDshTestRuntime({ webAnchor: process.env.DSH_TEST_WEB_ANCHOR, asar: process.env.DSH_TEST_ASAR }) : undefined
 test.after(() => installedRuntime?.close())
 
+// Empty results still pass through the publication port before completion.
+async function publishAdvisoryReview(_agent, review) {
+  assert.deepEqual(review.advisories, [])
+  return []
+}
+
 const { register } = await import('tsx/esm/api')
 register()
 const { DshAdvisoryScheduler } = await import('../src/dsh-advisory-plugin.ts')
@@ -91,7 +97,7 @@ function controlledReviewPreparation({ mode = 'auto', blockPreparation = true, b
       }
       return undefined
     },
-    refreshAdvisoryProjection: async () => {},
+    publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
     recordAdvisoryReviewCompletion: async (_agent, completion) => {
       completions.push(completion)
       if (completion.commit === checkpoint(2)) latestCompleted.resolve()
@@ -222,7 +228,7 @@ test('oversized KAG pin metadata falls back explicitly without counting the capt
       kitForAgent: () => ({ name: 'fixture', version: '1.0' }),
       readDesignJournal: async () => ({ snapshot: { latestDesignChange: change, design: {}, advisories: [] } }),
       projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
-      refreshAdvisoryProjection: async () => {},
+      publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
       recordAdvisoryReviewCompletion: async (_agent, completion) => { completions.push(completion) },
     },
     subagents: { start: async (_provider, request) => {
@@ -257,7 +263,7 @@ for (const observed of [false, true, undefined]) test(`KAG completion follows th
       kitForAgent: () => ({ name: 'fixture', version: '1.0' }),
       readDesignJournal: async () => ({ snapshot: { latestDesignChange: change, design: {}, advisories: [] } }),
       projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
-      refreshAdvisoryProjection: async () => {},
+      publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
       recordAdvisoryReviewCompletion: async (_agent, completion) => { completions.push(completion) },
     },
     subagents: { start: async (_provider, request) => {
@@ -343,7 +349,7 @@ for (const scenario of ['none', 'add', 'retract', 'stale', 'reset', 'read error'
       publishReviewKnowledge: scenario === 'no publisher' ? undefined : async (_agent, _graph, _role, added, _signal, removed) => {
         writes.push([added.length, removed?.length ?? 0])
       },
-      refreshAdvisoryProjection: async () => {},
+      publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
       recordAdvisoryReviewCompletion: async () => { completions++ },
     }, subagents: { start: async (_provider, request) => {
       submitted = request
@@ -434,7 +440,7 @@ for (const initial of ['unavailable', 'error', 'ready']) test(`later same-revisi
       kitForAgent: () => ({ name: 'fixture', version: '1.0' }),
       readDesignJournal: async () => ({ snapshot: { latestDesignChange: change, design: {}, advisories: [] } }),
       projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
-      refreshAdvisoryProjection: async () => {},
+      publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
       recordAdvisoryReviewCompletion: async (_agent, completion) => { completions.push(completion) },
     },
     subagents: { start: async (_provider, request) => {
@@ -490,7 +496,7 @@ for (const initial of ['settled miss', 'recovered queue', 'in-flight error', 'in
           if (initial === 'in-flight mismatch') return { ...knowledge, checkpoint: 'b'.repeat(40) }
           return knowledge
         },
-        refreshAdvisoryProjection: async () => {},
+        publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
         recordAdvisoryReviewCompletion: async (_agent, completion) => { receipts.push(completion) },
       },
       subagents: { start: async (_provider, request) => {
@@ -824,7 +830,7 @@ test('DSH related-source discovery uses its existing pinned query port, independ
       kitForAgent:()=>({name:'fixture',version:'1.0'}),
       readDesignJournal:async()=>({snapshot:{latestDesignChange:change,design:{},advisories:[]}}),
       projectForAgent:async()=>({projectId,root:'/tmp/project',designFilesRoot:'/tmp/project/design_files'}),
-      refreshAdvisoryProjection:async()=>{},recordAdvisoryReviewCompletion:async(_agent,value)=>{completions.push(value)},
+      publishAdvisoryReview, refreshAdvisoryProjection:async()=>{},recordAdvisoryReviewCompletion:async(_agent,value)=>{completions.push(value)},
     },subagents:{start:async(_provider,request)=>{prompt=request.prompt[0].text;return {result:Promise.resolve({stopReason:'completed',structured:{schemaVersion:1,inconsistencies:[]}}),dispose:async()=>{}}}},warn:message=>assert.fail(message)}, {profiles:[OFFICIAL_GROUNDING_PROFILE]})
     try {
       await scheduler.runProfile(agent,OFFICIAL_GROUNDING_PROFILE,5,new AbortController().signal,()=>{})
@@ -878,7 +884,7 @@ async function publicationDiscoveryFixture({ depth = 'standard', mode = 'auto', 
     readReviewPolicy: async () => ({ mode, depth, autoMergeWindowMs: 30000 }),
     kitForAgent: () => ({ name: 'fixture', version: '1.0' }), readDesignJournal: async () => journal,
     projectForAgent: async () => ({ projectId, root: '/tmp/project', designFilesRoot: '/tmp/project/design_files' }),
-    refreshAdvisoryProjection: async () => {}, recordAdvisoryReviewCompletion: async () => {},
+    publishAdvisoryReview, refreshAdvisoryProjection: async () => {}, recordAdvisoryReviewCompletion: async () => {},
   }, subagents: { start: async (_provider, request) => { prompts.push(request.prompt[0].text)
     initial.push(request.initialEvidencePaths)
     const key = ['inconsistencies', 'questions', 'researchNeeds'].find(k => k in request.outputSchema.properties)
@@ -1083,7 +1089,7 @@ function systemicManualScopeFixture(initialDepth = 'light') {
     kitForAgent: () => ({ name: 'sample', version: '1.0' }), readReviewPolicy: async () => policy,
     readDesignJournal: async () => journal,
     projectForAgent: async () => ({ projectId: 'systemic-project', root: '/tmp/systemic-project', designFilesRoot: '/tmp/systemic-project/design_files' }),
-    refreshAdvisoryProjection: async () => {},
+    publishAdvisoryReview, refreshAdvisoryProjection: async () => {},
     recordAdvisoryReviewCompletion: async (_agent, result) => {
       completions.push(result); if (completions.length === 1) firstCompleted.resolve(); else secondCompleted.resolve()
     },

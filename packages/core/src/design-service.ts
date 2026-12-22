@@ -2592,16 +2592,17 @@ export default class DesignService extends Service {
       }
       const entry = read.snapshot.advisories.find(item => item.advisory.id === advisoryId)
       if (!entry) throw new Error(`design advisory: unknown advisory ${JSON.stringify(advisoryId)}; pass the full advisoryId, not an item id or entity reference`)
-      const choice = entry.status === 'accepted' && entry.advisory.schemaVersion === 2 && entry.advisory.actionSpec.kind === 'review-choice'
+      const choice = entry.status === 'accepted' && !entry.selection && entry.advisory.schemaVersion === 2 && entry.advisory.actionSpec.kind === 'review-choice'
       const kit = this.kitForAgent(agent)
       if (!kit) throw new Error('design advisory: select a Kit first')
       // Keep current call identity before potentially long findings/catalog text.
       const projection = projectAdvisoryActionRead(entry)
       return { projectId: project.projectId, selectionRevision: binding.revision,
         revision: read.revision, kitName: kit.name, kitVersion: kit.version,
-        instruction: projection.instruction ?? (choice
+        instruction: choice
           ? 'For design_select_review_action, copy this response\'s top-level revision (the current DesignJournal revision), selectionRevision (the selected-project binding revision), projectId, kitName and kitVersion. Do not use the design-revision in entry.advisory.inputs as revision. On a revision conflict, read this advisory again and revalidate; waiting does not repair a stale argument. Candidate hints are not a binding. Revalidate current evidence and necessity before selecting. Host actions grant no Design File write authority.'
-          : 'Read the exact advisory findings and references. This read grants no execution authority and does not permit design_select_review_action for this advisory. Only its existing accepted action receipts, paired with their exact targets, can authorize Bundle execution; do not substitute another finding in the same Bundle.'),
+            + (projection.instruction ? ' ' + projection.instruction : '')
+          : projection.instruction ?? 'Read the exact advisory findings and references. This read grants no execution authority and does not permit design_select_review_action for this advisory. Only its existing accepted action receipts, paired with their exact targets, can authorize Bundle execution; do not substitute another finding in the same Bundle.',
         entry: projection.entry,
         candidates: choice ? kit.skills.map(skill => ({ skillName: skill.name, bundleVersion: skill.version,
           description: skill.description, review_support: reviewSupportOf(skill) })) : [] }

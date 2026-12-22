@@ -20,22 +20,23 @@ If you’re tired of “Wish Coding/Working” with AI and fixing the results ov
 
 ## What is Yugoo Design?
 
-Yugoo is an ideation and design system that runs as a plugin in your AI agent app. Before production begins, you and your agent shape the design together so the result better reflects your intent.
+Yugoo is an ideation and design system that runs as a plugin in your AI agent app. It helps you clarify your needs and shape a design that reflects your intent.
 
-- **More than a collection of skills.** Its gap-driven agent loop guides you through a systematic design process, orchestrating extensible skill bundles as needed. A persistent workspace lets you maintain your design projects over time. You can keep using your favorite skills alongside Yugoo.
-- **Beyond chat-based requirements gathering and UI/UX design.** Yugoo’s interactive panels let you see and edit each part of your design in the format that suits it best. With step-by-step expert guidance, you can **make sense of scattered ideas, think them through, and express what you want**.
-- **Beyond coding.** It comes with the Web App Kit for vibe coding, and you can customize design kits and skill bundles for your own domain.
+- **More than a collection of skills.** Yugoo guides you through the design process, recommending when and how to apply specific skills to close design gaps. You can keep using your favorite skills alongside Yugoo.
+- **Beyond chat-based requirements gathering and UI/UX design.** Interactive panels let you see and edit each part of your design in the format that suits it best, helping you **make sense of scattered ideas, think them through, and express what you want**.
+- **Beyond a single conversation.** A persistent workspace keeps your designs, references, and decisions together, so you can continue refining your project across conversations and AI agents.
+- **Beyond coding.** Yugoo comes with the Web App Kit for vibe coding. You can customize design methods, skills, and interactive panels for your own domain.
 
 ## When to use Yugoo Design
 
-**Why not just talk through requirements in chat?** Chat works well for simple, linear tasks. As designs become more complex, conversations grow longer, and revisions accumulate, it gets harder to see the whole design, spot gaps, and maintain consistency. Here’s when Yugoo helps.
+**Why not just talk through requirements in chat?** Chat works well for linear, short-term tasks. As designs become more complex, conversations grow longer, and revisions accumulate, it gets harder to see the whole design, spot gaps, and maintain consistency. Here’s when Yugoo helps.
 
-| When you’re… | Yugoo helps you… |
+| Design challenge | How Yugoo helps |
 | --- | --- |
-| Struggling to clarify your ideas and communicate them to your agent through chat | [Visualize and shape your ideas](#yugoo-helps-you-visualize-and-shape-your-ideas) |
-| Starting with a rough idea and unsure how to develop it | [Think it through](#yugoo-helps-you-think-it-through) |
-| Designing a complex or highly customized product | [Maintain internal consistency](#yugoo-helps-you-maintain-internal-consistency) |
-| Maintaining a design over time (e.g., as a product maker or system designer) | [Manage your design as a project](#yugoo-helps-you-manage-your-design-as-a-project) |
+| An idea is hard to explain in words | [Visualize and shape your ideas](#yugoo-helps-you-visualize-and-shape-your-ideas) |
+| You’re unsure what to work on next | [Think it through](#yugoo-helps-you-think-it-through) |
+| You’re designing a complex or highly customized product | [Maintain internal consistency](#yugoo-helps-you-maintain-internal-consistency) |
+| Your design evolves over time | [Manage your design as a project](#yugoo-helps-you-manage-your-design-as-a-project) |
 
 ### Yugoo helps you visualize and shape your ideas
 
