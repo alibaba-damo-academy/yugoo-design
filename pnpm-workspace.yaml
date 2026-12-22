@@ -10,6 +10,7 @@ overrides:
   vfile-message@^4.0.0: 4.0.3
   dompurify: 3.4.16
   rolldown: 1.2.4
+  vite@8.3.7>rolldown: 1.2.18
   undici: 8.12.2
   katex: 0.18.2
   victory-vendor: 37.3.6

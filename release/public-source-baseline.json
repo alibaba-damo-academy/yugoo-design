@@ -195,7 +195,8 @@
     "vfile-location@^5.0.0": "5.0.3",
     "vfile-message@^4.0.0": "4.0.3",
     "@assistant-ui/store@^0.2.9": "0.2.9",
-    "@assistant-ui/tap@^0.5.10": "0.5.10"
+    "@assistant-ui/tap@^0.5.10": "0.5.10",
+    "vite@8.3.7>rolldown": "1.2.18"
   },
   "ladybugSource": "registry",
   "ladybugIntegrity": "sha512-DEPxsl0f974p++WonWK868jXZraWCsRURG8LWNQyLiop0p8AYMx3QWRhF/bmv9MPEHWreplEuRgmzb306mDyaQ==",

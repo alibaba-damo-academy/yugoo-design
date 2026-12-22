@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "revision": "ddb676fd72e2081a842549f8203220fca4965699",
+  "revision": "12083c9258348cdfe06dba4b80df4c0555a732c2",
   "policySha256": "9ff9207da8c8b0ba99933d2732f91059c368c9ca05cc886d724233eaa65377cd",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
@@ -11756,7 +11756,7 @@
       "mode": "100644"
     },
     "release/public-source-baseline.json": {
-      "sha256": "a00f49789fc7830bc2134fbf089325a611df6aa9502c62e29951488ab7f9d9a1",
+      "sha256": "81830935275f0f00a173bec43a8aaf5ac1952e4e50a92b05bf06c6ae0c1a420d",
       "mode": "100644"
     },
     "release/public-source-policy.json": {
@@ -14688,11 +14688,11 @@
       "mode": "100644"
     },
     "pnpm-workspace.yaml": {
-      "sha256": "ed99620ad98e9bad4e327738f00b44088bcfb5cb9db3a79cd4db94024a270e22",
+      "sha256": "764c82a45c1f098948d16b7ab02e097e1234d954a20406618e90195ad5609918",
       "mode": "100644"
     },
     "packages/companion-dev/package.json": {
-      "sha256": "fe7401e69eb9e4e1bcf0ebe3a55abd8c267d1276a9c8a711c8ce01918817c026",
+      "sha256": "1cdf1bdf296c6c6242b6a183bb8ef0be250a57a034825a7d9e11767f754e4812",
       "mode": "100644"
     },
     "packages/core/package.json": {
@@ -14751,8 +14751,8 @@
     "inputs": [
       {
         "path": "release/public-source-baseline.json",
-        "sourceOid": "6ac9d3cfa2257ad0f7a825e13a815c5c8e89c95f",
-        "sourceSHA256": "a00f49789fc7830bc2134fbf089325a611df6aa9502c62e29951488ab7f9d9a1"
+        "sourceOid": "ade4a245a6a95aeb1bb01d8d7331a58090f4f59d",
+        "sourceSHA256": "81830935275f0f00a173bec43a8aaf5ac1952e4e50a92b05bf06c6ae0c1a420d"
       },
       {
         "path": "release/public-source-test-selection.json",
@@ -14769,15 +14769,15 @@
       },
       {
         "path": "pnpm-workspace.yaml",
-        "sourceOid": "c4602b6c54f9f6d3c1046939f10574e68aae6407",
-        "sourceSHA256": "9fd981e41dc88c012ff1c10e2fb058c85ba9e870558972e8b9a77a35158cf9c9",
-        "outputSHA256": "ed99620ad98e9bad4e327738f00b44088bcfb5cb9db3a79cd4db94024a270e22"
+        "sourceOid": "15c792640fd943373bd63294cf96dd9ae8d6bc38",
+        "sourceSHA256": "a6e1403b7f7be2d16810e77a05e74aa623337dd0ef38f927721b55abbb80eeed",
+        "outputSHA256": "764c82a45c1f098948d16b7ab02e097e1234d954a20406618e90195ad5609918"
       },
       {
         "path": "packages/companion-dev/package.json",
-        "sourceOid": "8d6de311a245c59b5ec0aac51516f80827447d8b",
-        "sourceSHA256": "fe7401e69eb9e4e1bcf0ebe3a55abd8c267d1276a9c8a711c8ce01918817c026",
-        "outputSHA256": "fe7401e69eb9e4e1bcf0ebe3a55abd8c267d1276a9c8a711c8ce01918817c026"
+        "sourceOid": "75c287067b425a7379d9828cfa04d3c8b199fbd1",
+        "sourceSHA256": "1cdf1bdf296c6c6242b6a183bb8ef0be250a57a034825a7d9e11767f754e4812",
+        "outputSHA256": "1cdf1bdf296c6c6242b6a183bb8ef0be250a57a034825a7d9e11767f754e4812"
       },
       {
         "path": "packages/core/package.json",
