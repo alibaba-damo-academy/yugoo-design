@@ -210,7 +210,11 @@ A meaningful Panel save uses the same main-Agent reporting path in its ordinary
 continuation. The saved files and Git checkpoint establish what was saved;
 delivery and any required user-edit gate settlement are separate outcomes.
 The server supplies the saved diff and current project, checkpoint and Kit, and
-the shared client submits the normal native continuation prompt. The main Agent
+the shared client submits the normal native continuation prompt. When a native
+question holds the current root step, the client steers that continuation into
+the held step. Saving does not answer, cancel or hide the question, including an
+optional next-step choice; its draft and native answer/cancel actions remain
+independent of the Panel save. The main Agent
 judges saved evidence together with the user's current intent. “Save and assess
 next step” requests an assessment in that same ordinary main continuation:
 report U/S/T before the next question, Bundle recommendation or closing reply,

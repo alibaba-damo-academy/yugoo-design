@@ -2,7 +2,7 @@
 
 **AI 帮你实现，语构帮你构思。**
 
-如果你厌倦了“许愿式”的 AI Coding / Working 总在事后反复修正不满意的结果，语构就是为你做的。
+如果你厌倦了“许愿式”的 AI Coding / Working，不想每次都等 AI 做完再反复修改，语构就是为你做的。
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek_Harness-3964FE)](docs/wiki/install-and-start.md#deepseek-harness)
@@ -16,15 +16,15 @@
 
 [官网](https://yugoo.org/zh/) · [文档](docs/wiki/README.md) · **[快速开始](#快速开始)** · [English](README.md)
 
+![语构设计系统概念图。智能体推荐「智能提问」，用户对报销重审条件的选择关联到流程、角色权限、业务规则、页面设计和验收标准。右侧的独立面板示意其他创作方向。](docs/images/readme-hero.zh.png)
+
 ## 什么是语构？
 
-语构是一套构思设计系统，以插件形式运行在你的智能体（Agent）客户端中，帮助 AI 产出更符合你意图的结果。
+语构是一套构思设计系统，以插件形式运行在你的智能体（Agent）客户端中，帮助你在 AI 生产前进行构思设计，让 AI 产出更符合你意图的结果。
 
 - **不只是一套技能。** 语构通过缺口驱动的 Agent 循环（Gap-driven Agent Loop）引导你进行系统性的构思设计，并按需编排可扩展的技能包（Bundle）。你可以在专门的工作空间里持续维护设计项目，也可以继续使用自己喜欢的智能体技能（Agent Skill）。
-- **远超对话式需求澄清和 UI/UX 设计。** 交互式图形面板以合适的形式直观展示设计的各个方面，方便你直接修改。结合一步步的专业引导，帮你把模糊、零散的想法**看明白、想清楚、说出来**。
+- **远超对话式需求澄清和 UI/UX 设计。** 语构通过交互式图形面板以合适的形式直观展示构思设计的各个方面，方便你直接修改。结合一步步的专业引导，帮你把模糊、零散的想法**看明白、想清楚、说出来**。
 - **扩展到编程之外。** 语构内置面向 Vibe Coding 的 Web App 设计套件（Kit），你也可以为自己的领域定制设计套件和技能包。
-
-![语构设计系统（Yugoo Design）概念：上层从毛线团经过人的梳理、AI 协作与编织形成毛衣；下层对应想法材料、交互面板、缺口驱动循环、知识图谱（KAG）、自动审查与系统化设计成果，底部保留反馈与修订回流](docs/images/yugoo-design-concept-v3.zh.png)
 
 ## 什么时候适合用语构
 

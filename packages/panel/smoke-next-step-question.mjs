@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
 import {
-  cancelPendingDesignNextStepQuestion,
+  captureDesignSaveQuestion,
   createPendingDesignInteractionSource,
   DESIGN_NEXT_STEP_QUESTION_ID,
 } from './src/client/next-step-question.ts'
@@ -10,79 +9,45 @@ function source(candidate) {
   return { getSnapshot: () => candidate === undefined ? new Map() : new Map([['session-a', candidate]]) }
 }
 
-let cancellations = 0
 const nextStep = {
   kind: 'question',
   questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID, question: '下一步？' }],
-  async cancel() { cancellations += 1 },
+  async cancel() { assert.fail('observing a question must not cancel it') },
 }
-assert.equal(await cancelPendingDesignNextStepQuestion(source(nextStep), 'session-a'), true)
-assert.equal(cancellations, 1)
-
-for (const preserved of [
-  undefined,
-  { ...nextStep, kind: 'plan-review' },
-  { ...nextStep, questions: [{ id: 'grounding-question' }] },
-  { ...nextStep, questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID }, { id: 'another' }] },
-  { ...nextStep, cancel: undefined },
-]) {
-  assert.equal(await cancelPendingDesignNextStepQuestion(source(preserved), 'session-a'), false)
+for (const questions of [nextStep.questions, [{ id: 'grounding-question' }], [...nextStep.questions, { id: 'another' }]]) {
+  assert.deepEqual(captureDesignSaveQuestion(source({ ...nextStep, questions }), 'session-a'), { kind: 'question' })
 }
-assert.equal(cancellations, 1, 'grounding, Smart Question-like, multi-question, plan-review, and absent interactions remain untouched')
-assert.equal(await cancelPendingDesignNextStepQuestion(source(nextStep), 'another-session'), false, 'only the saving session may be inspected')
-
+for (const absent of [undefined, { ...nextStep, kind: 'plan-review' }, { ...nextStep, questions: [] }, { ...nextStep, questions: [null] }]) {
+  assert.equal(captureDesignSaveQuestion(source(absent), 'session-a'), undefined)
+}
+assert.equal(captureDesignSaveQuestion(source(nextStep), 'another-session'), undefined)
 assert.equal(createPendingDesignInteractionSource({ pendingInteractions: source(nextStep) }).getSnapshot().get('session-a'), nextStep)
-const currentQuestion = { ...nextStep, sessionId: 'session-a', cancel: undefined, dismissal: 'cancel', async dismiss() {
-  assert.equal(this, currentQuestion)
-  cancellations++
-} }
-const currentStatus = { getSnapshot() {
-  assert.equal(this, currentStatus, 'the current Host snapshot retains its receiver')
-  return new Map([
-    ['session-a', { running: false, pendingInteraction: currentQuestion, completionUnread: false }],
-    ['session-b', { running: false, pendingInteraction: undefined, completionUnread: false }],
-  ])
-} }
-const currentSource = createPendingDesignInteractionSource({ sessionStatus: currentStatus })
-assert.equal(await cancelPendingDesignNextStepQuestion(currentSource, 'session-a'), true)
-assert.equal(cancellations, 2)
-assert.equal(await cancelPendingDesignNextStepQuestion(currentSource, 'session-b'), false)
-assert.equal(await cancelPendingDesignNextStepQuestion(currentSource, 'absent-session'), false)
-let hidden = 0
-const hiddenQuestion = { ...currentQuestion, dismissal: 'hide', async dismiss() { hidden++ } }
-assert.equal(await cancelPendingDesignNextStepQuestion(source(hiddenQuestion), 'session-a'), false, 'current named-call dismissal hides a card, not the request')
-assert.equal(hidden, 0, 'a hide-only card is neither dismissed nor falsely cancelled')
-for (const preserved of [
-  { ...currentQuestion, kind: 'plan-review' },
-  { ...currentQuestion, questions: [{ id: 'other-question' }] },
-  { ...currentQuestion, questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID }, { id: 'another' }] },
-  { ...currentQuestion, dismissal: 'unknown' },
-]) assert.equal(await cancelPendingDesignNextStepQuestion(source(preserved), 'session-a'), false)
+
+for (const dismissal of ['cancel', 'hide']) {
+  const currentQuestion = { ...nextStep, sessionId: 'session-a', cancel: undefined, dismissal,
+    async dismiss() { assert.fail('observing a question must not dismiss it') } }
+  const currentStatus = { getSnapshot() {
+    assert.equal(this, currentStatus, 'the current Host snapshot retains its receiver')
+    return new Map([
+      ['session-a', { running: false, pendingInteraction: currentQuestion, completionUnread: false }],
+      ['session-b', { running: false, pendingInteraction: undefined, completionUnread: false }],
+    ])
+  } }
+  const currentSource = createPendingDesignInteractionSource({ sessionStatus: currentStatus })
+  assert.deepEqual(captureDesignSaveQuestion(currentSource, 'session-a'), { kind: 'question' })
+  assert.equal(currentSource.getSnapshot().get('session-a'), currentQuestion)
+  assert.equal(captureDesignSaveQuestion(currentSource, 'session-b'), undefined)
+  assert.equal(captureDesignSaveQuestion(currentSource, 'absent-session'), undefined)
+}
 assert.throws(() => createPendingDesignInteractionSource({}), /unsupported pending-interaction source/)
-for (const snapshot of [null, {}, new Map([['session-a', null]]), new Map([['session-a', {}]]), new Map([['session-a', { pendingInteraction: { ...currentQuestion, sessionId: 'session-b' } }]])]) {
+for (const snapshot of [null, {}, new Map([['session-a', null]]), new Map([['session-a', {}]]), new Map([['session-a', { pendingInteraction: { ...nextStep, sessionId: 'session-b' } }]])]) {
   assert.throws(() => createPendingDesignInteractionSource({ sessionStatus: { getSnapshot: () => snapshot } }).getSnapshot(), /invalid session-status|identity mismatch/)
 }
-assert.equal(cancellations, 2, 'malformed or cross-session current Host facts never cancel another interaction')
-
-const failedCancel = { ...nextStep, async cancel() { throw new Error('transport failed') } }
-assert.equal(await cancelPendingDesignNextStepQuestion(source(failedCancel), 'session-a'), false, 'cancel failure is non-fatal after a durable save')
 for (const unavailable of [
   { getSnapshot() { throw new Error('snapshot unavailable') } },
   { getSnapshot() { return { get() { throw new Error('session lookup unavailable') } } } },
 ]) {
-  assert.equal(await cancelPendingDesignNextStepQuestion(unavailable, 'session-a'), false,
+  assert.equal(captureDesignSaveQuestion(unavailable, 'session-a'), undefined,
     'an unavailable optional interaction lookup cannot block saved user intent')
 }
-assert.equal(cancellations, 2, 'an unavailable lookup cannot cancel an unrelated question')
-
-const workspace = await readFile(new URL('./src/client/workspace.tsx', import.meta.url), 'utf8')
-const saveBlock = /for \(const skill of dirty\)(?<body>[\s\S]*?)await runtime\.sendPrompt\(sessionId, isZh/du.exec(workspace)?.groups?.body ?? ''
-assert.match(saveBlock, /await runtime\.savePanel/)
-assert.match(saveBlock, /await runtime\.captureSaveQuestion\?\.\(sessionId\)/)
-assert.ok(saveBlock.indexOf('await runtime.savePanel') < saveBlock.indexOf('await runtime.captureSaveQuestion?.(sessionId)'), 'durable save must happen before capturing a recommendation')
-assert.equal(workspace.match(/await runtime\.captureSaveQuestion\?\.\(sessionId\)/g)?.length, 2, 'ordinary save and save-and-regenerate must both release the stale next-step recommendation')
-
-const corePrompt = await readFile(new URL('../core/src/design-core-prompt.ts', import.meta.url), 'utf8')
-assert.match(corePrompt, /one native ask_user_question with exactly one machine-id 'dsh-design-next-step' question/)
-
-console.log('PANEL SAVE PREEMPTS ONLY NEXT-STEP QUESTION OK')
+console.log('PANEL SAVE OBSERVES HOST QUESTIONS WITHOUT CHANGING THEM OK')

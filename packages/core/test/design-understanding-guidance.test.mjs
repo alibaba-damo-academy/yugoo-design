@@ -10,7 +10,11 @@ test('shared handoff is source-backed and does not create a second store or new 
   assert.ok(DESIGN_CORE_PROGRESSION_PROMPT.includes(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE))
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /recognizable user situation/)
   assert.match(DESIGN_UNDERSTANDING_HANDOFF_GUIDANCE, /no new execution authority/)
-  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /While waiting for the user's Panel edit or a user-continue action, finish the response at that handoff\. When a next-step recommendation is due, use one native ask_user_question[^\n]+dsh-design-next-step/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /After producing a new handoff that needs the user's Panel edit or a user-continue action, finish the response at that handoff/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /Merely observing an existing wait does not end a newer authorized request/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /When a next-step recommendation is due, use one native ask_user_question with exactly one machine-id 'dsh-design-next-step' question/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /A Panel save preserves pending native questions and their drafts; it does not answer or cancel them/)
+  assert.doesNotMatch(DESIGN_CORE_PROGRESSION_PROMPT, /Panel save can cancel/)
 })
 
 test('ordinary progress orients the user without creating an execution or permission prerequisite', () => {
@@ -36,7 +40,8 @@ test('known failure permits authorized repair without ending the whole turn or i
   assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /never assume the submission did not happen and automatically replay it/)
   assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /additional persistent result outside the current request/)
   assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /diagnosis and repair of the current authorized result need no new selection/)
-  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /When run_design_skill returns a user-continue action, end at that user choice/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /When run_design_skill publishes a new user-continue action, end at that user choice/)
+  assert.match(DESIGN_CORE_PROGRESSION_PROMPT, /An existingWait result only observes a previously pending handoff/)
 })
 
 test('user-input guidance names actual controls without inventing completion or another model step', () => {

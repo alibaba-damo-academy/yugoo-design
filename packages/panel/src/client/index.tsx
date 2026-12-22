@@ -651,7 +651,7 @@ function mountPanelShell(ctx: Context): void {
                 : 'Design saved and message sent; save receipts could not be registered.', 'error')
               try { ctx.logger.warn(`design panel assessment admission: ${(error instanceof Error ? error.message : String(error)).slice(0, 1000)}`) } catch { /* Diagnostics cannot undo admission. */ }
             }).finally(() => { refreshPanelWorkspace(sessionId) })
-        } : undefined, saved?.length || question?.releaseRecommendation ? question : undefined)))
+        } : undefined, question)))
     },
   }
   runtime = mountedRuntime

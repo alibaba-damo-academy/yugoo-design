@@ -4,6 +4,12 @@
 
 The [SVG mark](yugoo-design-icon.svg) reuses the Y mark from the [Yugoo Design website](https://yugoo.org/), with purple `#7C5AF6` on warm ivory `#FAF7F1`. The [256 × 256 PNG](yugoo-design-icon.png) renders the SVG unchanged for plugin catalogs that require a bitmap.
 
+## README 首图 / README hero
+
+[中文首图](readme-hero.zh.png)以报销审批为例，展示一次选择如何影响多个设计面板。右侧独立页签示意可拓展的创作方向。概念图中的上海天际线与分镜由 AI 生成。
+
+The [English illustration](readme-hero.en.png) shows how one decision about expense approvals affects several design panels. Separate tabs suggest other creative uses. The Shanghai skyline and storyboard in the illustration are AI-generated.
+
 ## 产品界面 / Product interface
 
 中英文 README 使用对应语言的界面和设计内容。工作区截图用虚构的客户反馈数据展示对话与设计面板的配合，两者宽度占比为 30% 和 70%。设计工作室截图展示完整的面板预览和套件内的技能包列表。

@@ -37,7 +37,6 @@ export async function submitDesignPanelPrompt<T extends { readonly ok: boolean }
     if (result.ok && rootSession && id !== undefined) {
       try { onAdmitted?.(id) } catch { /* Optional assessment is not prompt admission. */ }
     }
-    if (result.ok && mode === 'steer') await question?.releaseRecommendation?.()
     return result
   } catch (error) {
     submission?.abandon()

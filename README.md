@@ -16,15 +16,15 @@ If you’re tired of “Wish Coding/Working” with AI and fixing the results ov
 
 [Website](https://yugoo.org/) · [Docs](docs/wiki/README.en.md) · **[Get Started](#get-started)** · [简体中文](README.zh-CN.md)
 
+![Yugoo Design concept illustration. The agent suggests Smart Questions. A choice about expense approvals connects the workflow, roles, rules, page design and acceptance criteria. Separate panels suggest other creative uses.](docs/images/readme-hero.en.png)
+
 ## What is Yugoo Design?
 
-Yugoo is an ideation and design system that runs as a plugin in your AI agent app, helping your agent deliver results that better reflect your intent.
+Yugoo is an ideation and design system that runs as a plugin in your AI agent app. Before production begins, you and your agent shape the design together so the result better reflects your intent.
 
 - **More than a collection of skills.** Its gap-driven agent loop guides you through a systematic design process, orchestrating extensible skill bundles as needed. A persistent workspace lets you maintain your design projects over time. You can keep using your favorite skills alongside Yugoo.
-- **Beyond chat-based requirements gathering and UI/UX design.** It adds interactive GUI panels to make each aspect of your design visible and editable in the format that fits it best. Together with step-by-step expert guidance, they help you **understand, think through, and express your vague and scattered ideas**.
+- **Beyond chat-based requirements gathering and UI/UX design.** Yugoo’s interactive panels let you see and edit each part of your design in the format that suits it best. With step-by-step expert guidance, you can **make sense of scattered ideas, think them through, and express what you want**.
 - **Beyond coding.** It comes with the Web App Kit for vibe coding, and you can customize design kits and skill bundles for your own domain.
-
-![A tangle of yarn becomes a sweater as a person and AI work together. The diagram below shows how ideas take shape through interactive panels, AI guidance, and design reviews.](docs/images/yugoo-design-concept-v3.en.png)
 
 ## When to use Yugoo Design
 

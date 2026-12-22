@@ -75,7 +75,7 @@ All three core functions need to work together; the particular technologies may 
 
 ### A picture of ongoing collaboration
 
-![From loose yarn to a sweater knitted together; the lower row shows ideas and materials, interactive Design Panels, gap-driven progression, KAG/GRA relationship review, and systematic design artifacts, retaining a feedback and revision loop](images/yugoo-design-concept.webp)
+![A person and AI turn loose yarn into a sweater. Below, scattered ideas become a coherent design. A feedback arrow leads back to the Design Panels for revisions.](images/yugoo-design-concept-v3.en.png)
 
 *Product concept illustration, created with AI assistance.* The upper row uses sorting yarn, knitting together, and a coordinated sweater as a metaphor. The lower row represents materials, Panels, the gap-driven loop, relationship review, and design artifacts. Exploring, discussing, and integrating the same materials produces a proposal that meets actual needs. Feedback arrows show that integration uncovers new questions, requiring changes to existing designs or exploration of new dimensions.
 

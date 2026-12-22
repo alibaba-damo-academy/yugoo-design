@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import React from 'react'
 import { JSDOM } from 'jsdom'
 import { captureDesignSaveQuestion } from '../src/client/next-step-question.ts'
+import { submitDesignPanelPrompt } from '../src/client/panel-prompt-submission.ts'
 
 const deferred = () => {
   let resolve, reject
@@ -384,6 +385,33 @@ ui:
         design: { alpha: { panelYaml, state, skillManifest: { title: { en: 'Records' }, presentation: { mode: 'declarative' } } } } } })
     })
 
+    for (const operation of ['save', 'regenerate', 'regenerate-without-edits']) {
+      await t.test(`${operation} keeps the native question and draft while delivering the continuation`, async () => {
+        const question = { kind: 'question', questions: [{ id: 'dsh-design-next-step' }], draft: 'Keep this answer',
+          dismissal: 'cancel', async dismiss() { assert.fail('Panel action must not dismiss the Host question') } }
+        const pending = new Map([['session-a', question]])
+        const deliveries = []
+        await withWorkspace(async fixture => {
+          if (operation !== 'regenerate-without-edits') await fixture.edit('alpha', 'Saved independently')
+          if (operation === 'save') await fixture.save()
+          else await React.act(async () => { fixture.container.querySelector('[data-testid="regenerate-alpha"]').click() })
+          await eventually(() => deliveries.length === 1 && !fixture.controls.saving, 'save and continuation should settle')
+          assert.equal(fixture.controls.error, undefined)
+          assert.equal(fixture.calls.saves.length, operation === 'regenerate-without-edits' ? 0 : 1)
+          assert.equal(fixture.calls.prompts.length, 1)
+          assert.equal(deliveries[0].mode, 'steer')
+          assert.equal(pending.get('session-a'), question)
+          assert.equal(question.draft, 'Keep this answer')
+        }, {
+          capture: sessionId => captureDesignSaveQuestion({ getSnapshot: () => pending }, sessionId),
+          sendPrompt: (_sessionId, text, requestId, _saved, captured) => submitDesignPanelPrompt({
+            getSnapshot: () => ({ subagent: null }),
+            async prompt(content, mode, _signal, id) { deliveries.push({ content, mode, id }); return { ok: true } },
+          }, text, requestId, undefined, captured),
+        })
+      })
+    }
+
     await t.test('an unavailable optional interaction snapshot still hands off the actual saved batch once', async () => {
       await withWorkspace(async fixture => {
         await fixture.edit('alpha', 'Saved despite unavailable question lookup')
@@ -508,18 +536,18 @@ ui:
       })
     }
 
-    await t.test('a project switch during recommendation lookup cannot submit an old receipt batch', async () => {
-      const cancellation = deferred()
+    await t.test('a project switch during question lookup cannot submit an old receipt batch', async () => {
+      const lookup = deferred()
       await withWorkspace(async fixture => {
         await fixture.edit('alpha', 'Edited Alpha')
         await fixture.save()
         await eventually(() => fixture.calls.captures.length === 1, 'lookup should follow the completed save')
         assert.equal(fixture.calls.saves.length, 1)
         await fixture.render({ projectId: 'project-b', projectPath: '/isolated/b' })
-        await React.act(async () => { cancellation.resolve(undefined) })
+        await React.act(async () => { lookup.resolve(undefined) })
         await eventually(() => !fixture.controls.saving, 'the new project should not stay locked')
         assert.deepEqual(fixture.calls.prompts, [])
-      }, { capture: () => cancellation.promise })
+      }, { capture: () => lookup.promise })
     })
 
     await t.test('provider regeneration preserves its explicit target and only attaches the saved target receipt', async () => {

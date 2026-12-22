@@ -2,6 +2,24 @@
   "version": 1,
   "reviewedFiles": [
     {
+      "path": "docs/images/readme-hero.en.png",
+      "oid": "0aa41fe9365b6f3fb3a15f201518cd538892f1f9",
+      "bytes": 411494,
+      "findings": [
+        "binary_manual_review"
+      ],
+      "reason": "Visually checked the English README concept illustration. A fictional expense workflow links conversation and design panels. Separate tabs suggest possible extensions. The artwork uses a rendered Smart Questions control, Lucide icons and AI-generated skyline and storyboard imagery. No private data, credentials or personal paths are visible."
+    },
+    {
+      "path": "docs/images/readme-hero.zh.png",
+      "oid": "f8667023a9ea46f497ffe50cfe3d406d151f8096",
+      "bytes": 413436,
+      "findings": [
+        "binary_manual_review"
+      ],
+      "reason": "Visually checked the Chinese README concept illustration. A fictional expense workflow links conversation and design panels. Separate tabs suggest possible extensions. The artwork uses a rendered Smart Questions control, Lucide icons and AI-generated skyline and storyboard imagery. No private data, credentials or personal paths are visible."
+    },
+    {
       "path": "docs/images/yugoo-design-concept-v3.zh.png",
       "oid": "e1a00cbf57ee53cc22882ac02781158fe7f44178",
       "bytes": 1788752,
@@ -264,21 +282,21 @@
     },
     {
       "path": "docs/images/readme-studio-bundle.zh.png",
-      "oid": "b2f767c52724d8059750c16b339a893f381d1836",
-      "bytes": 116370,
+      "oid": "d6d4c406482e41d31a13ff548bca84ace5fe8aff",
+      "bytes": 134833,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, original Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data."
+      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, original Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
     },
     {
       "path": "docs/images/readme-studio.zh.png",
-      "oid": "05d6afed4a086d86cabc0351edf54249813c1ad3",
-      "bytes": 174646,
+      "oid": "45b48e16000a2be8fc8887202d4ee082fe2b16f7",
+      "bytes": 208801,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Chinese Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths."
+      "reason": "Visually reviewed full Chinese Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
     },
     {
       "path": "docs/images/readme-flow.zh.gif",
@@ -345,21 +363,21 @@
     },
     {
       "path": "docs/images/readme-studio-bundle.en.png",
-      "oid": "28cf93e1bce7177ddd638beffcd140b10b535f2b",
-      "bytes": 119033,
+      "oid": "9b9f3df9eedd7330080e47412ecd6eff19dfb3e8",
+      "bytes": 139624,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, English translation of the Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data."
+      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, English translation of the Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
     },
     {
       "path": "docs/images/readme-studio.en.png",
-      "oid": "5beb280fc32a320e798743e5b95a266983700ede",
-      "bytes": 130761,
+      "oid": "f6440f504ed5bd54741511d7e9c59bdbae46829a",
+      "bytes": 152235,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full English Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths."
+      "reason": "Visually reviewed full English Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
     },
     {
       "path": "docs/images/readme-flow.en.gif",
@@ -399,78 +417,90 @@
     },
     {
       "path": "docs/images/readme-core-guidance.en.gif",
-      "oid": "bf2aeceadf7444097627764462ab2e44503e1499",
-      "bytes": 1560288,
+      "oid": "217fd096110cce48446358a0d8b93d5c0489a13f",
+      "bytes": 1580978,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 36 frames of the English demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 36 frames of the English demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-guidance.zh.gif",
-      "oid": "8b96e3bd6cc033a12807ab17954d1c2ed256a076",
-      "bytes": 1487006,
+      "oid": "739e7220c1bea0f9e817d7c14e2de1194ee31ffa",
+      "bytes": 1505785,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 36 frames of the Chinese demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 36 frames of the Chinese demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-panels.en.gif",
-      "oid": "2afdf2351ab9f9c1cfaa62b69ac9014a769033cb",
-      "bytes": 1023643,
+      "oid": "4f692889f6a4351a5625a9ddf9a38f574d0b8b55",
+      "bytes": 1066747,
       "findings": [
-        "binary_manual_review"
+        "large_file_manual_review"
       ],
-      "reason": "Reviewed all 6 frames of the English demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 6 frames of the English demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-panels.zh.gif",
-      "oid": "5892e893649593bf6a2b954e824e9f1bd141daf8",
-      "bytes": 753716,
+      "oid": "9a0410cf8ff0c6863327d67937ebc2161aac1f82",
+      "bytes": 798505,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Reviewed all 6 frames of the Chinese demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 6 frames of the Chinese demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-project.en.gif",
-      "oid": "388894738b8d0aee176ee36d40903dafea4ba738",
-      "bytes": 1604798,
+      "oid": "8b0a0fe848cc2ddf08d189af12e73bbed09b7940",
+      "bytes": 1623182,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 34 frames of the English demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. The second project contains Chinese sample values. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 34 frames of the English demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. The second project contains Chinese sample values. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-project.zh.gif",
-      "oid": "44515692ebbdb0119531da0bacd048c4e8bd4bcc",
-      "bytes": 1534764,
+      "oid": "aec04f1db2f04020a94be4557a3f5b3c25090f0a",
+      "bytes": 1554203,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 34 frames of the Chinese demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 34 frames of the Chinese demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-review.en.gif",
-      "oid": "0495c315535f4d5ed89bbe95614cbc6d6d2a7cc5",
-      "bytes": 1225027,
+      "oid": "bb973f5d9a6bc22cf04f96d35f6e5301846f9539",
+      "bytes": 1250881,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 15 frames of the English demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 15 frames of the English demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     },
     {
       "path": "docs/images/readme-core-review.zh.gif",
-      "oid": "e0a1e1b9ce4a36470459403b67bf0d8543afaa23",
-      "bytes": 1190274,
+      "oid": "d8f12ae118d53d0f1569c94137c0fd08215ff55b",
+      "bytes": 1215561,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 15 frames of the Chinese demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible."
+      "reason": "Reviewed all 15 frames of the Chinese demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
     }
   ],
   "rules": [
+    {
+      "kind": "file",
+      "path": "docs/images/readme-hero.en.png",
+      "action": "include",
+      "reason": "Localized concept illustration for the English README. Review the exact image before export."
+    },
+    {
+      "kind": "file",
+      "path": "docs/images/readme-hero.zh.png",
+      "action": "include",
+      "reason": "Localized concept illustration for the Chinese README. Review the exact image before export."
+    },
     {
       "kind": "file",
       "path": "docs/images/readme-board-game.en.jpg",

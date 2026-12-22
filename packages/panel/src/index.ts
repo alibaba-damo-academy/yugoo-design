@@ -118,7 +118,6 @@ export {
 } from './client/design-project-sidebar-entry.tsx'
 export { workspacePollAdmission, type WorkspacePollAdmission } from './client/workspace-poll-policy.ts'
 export {
-  cancelPendingDesignNextStepQuestion,
   DESIGN_NEXT_STEP_QUESTION_ID,
   type PendingInteractionSource,
 } from './client/next-step-question.ts'

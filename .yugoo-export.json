@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": "12083c9258348cdfe06dba4b80df4c0555a732c2",
-  "policySha256": "9ff9207da8c8b0ba99933d2732f91059c368c9ca05cc886d724233eaa65377cd",
+  "revision": "a52213dbf9eb4c42a1e3571d5cfc8e8c9bcbf39d",
+  "policySha256": "8809e0ff967439eabde21ab7670f23b292b7daf7b74b3be0b953a15c544ff076",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
       "sha256": "82a41124e65c0464d166aa56b24ea3d5506769814f41653bdab0388c854e26b3",
@@ -124,11 +124,11 @@
       "mode": "100644"
     },
     "README.md": {
-      "sha256": "42a37f917f93beb97d2ad05408680c06ca89b14454970092469b3361c03d7e76",
+      "sha256": "43f59f8d1466c1ab68d063dc5f4d796f8d8911bfe6cbe05484b0ff08a260334d",
       "mode": "100644"
     },
     "README.zh-CN.md": {
-      "sha256": "633cc333ba6c90fd32e074e569f77e03348af5db52894c3464c3ea49bc86ca61",
+      "sha256": "98a4c6738a7a44bfc5fc4d499b5b01117dee69ef3c90ce7ebbba0b10481fdc5d",
       "mode": "100644"
     },
     "SECURITY.md": {
@@ -1236,7 +1236,7 @@
       "mode": "100644"
     },
     "docs/images/README.md": {
-      "sha256": "1087945cb0efba2310e36d6e9b9a2d4bab33789020ec78ea7a538fd64d7de2c5",
+      "sha256": "b900305e8fd32134098a56e4ec65b1d9e0a82ea4051badc1b4d64cf10bd5cffd",
       "mode": "100644"
     },
     "docs/images/design-panel-page-design.png": {
@@ -1272,35 +1272,35 @@
       "mode": "100644"
     },
     "docs/images/readme-core-guidance.en.gif": {
-      "sha256": "9c5855276b3902cf379d1249d9f5d5b3995895e6530de86d96aa759fdf39a304",
+      "sha256": "31264dd4b294e341a0032a02e0613fa808bbfa2da8803c147a83c6f3b3f6feeb",
       "mode": "100644"
     },
     "docs/images/readme-core-guidance.zh.gif": {
-      "sha256": "76f7d39fb7c707f48a6e05b84bf17f18b1fb9b1f7cf9c1d6174451dcfe8329f1",
+      "sha256": "f08fb86e748231583f8c0f0eef31f0e388181aea301f57b8530afe8d36345720",
       "mode": "100644"
     },
     "docs/images/readme-core-panels.en.gif": {
-      "sha256": "ceec521a36088a7594b733b12ea5e7cc0a947a378859bc160795f01635ca1139",
+      "sha256": "dc94077cb9eccd554d5dfef715a7b4d58cbb7e0955124e48e011bdfad45f40c5",
       "mode": "100644"
     },
     "docs/images/readme-core-panels.zh.gif": {
-      "sha256": "88d21702ec03728d0ccada00968692c57663b0c3bcbb9deedfda205bd4980049",
+      "sha256": "b0bc00caed2522b55a45846f8f4b02c0cab56316f26bdb97dffefb21fd64ff91",
       "mode": "100644"
     },
     "docs/images/readme-core-project.en.gif": {
-      "sha256": "eabfd0ab8dd34acaeffab6280e7cfbcce4fe9f90fcede0f1d967ea23140131f5",
+      "sha256": "c303b92bda183482680415b10d946808fb02881d32de195bb284e6577f6a42a2",
       "mode": "100644"
     },
     "docs/images/readme-core-project.zh.gif": {
-      "sha256": "36f6af1e0fd077ffedbc143c6bdf4a216458e07a56bcfa9e02f468fc89a852ca",
+      "sha256": "4d12fa008066eaa8f4d68415cfa1b9d222400697e1f6103afeb4cb774a01e966",
       "mode": "100644"
     },
     "docs/images/readme-core-review.en.gif": {
-      "sha256": "06c7c528ad399c1aa34a9c19d00a170f2ab0532dbf779edb103f35b2e7007421",
+      "sha256": "ee11179ad1f7d2c5a18fa024ba8f672bf0be72b96d75e3881939edf6d9c5d43e",
       "mode": "100644"
     },
     "docs/images/readme-core-review.zh.gif": {
-      "sha256": "5f6ab4fc367ab3c97f878e599824781427e5b6a4aed2305e1e8a2d0e459f5159",
+      "sha256": "2a8c00c5daec98ac48f0ae3976495e532374f53866f1d06864243e522b611fc7",
       "mode": "100644"
     },
     "docs/images/readme-design-advice.gif": {
@@ -1341,6 +1341,14 @@
     },
     "docs/images/readme-flow.zh.gif": {
       "sha256": "5cea560c46c4400eaa090d1567489abc2ee12a37682f29c5a75c0da15ecc1b24",
+      "mode": "100644"
+    },
+    "docs/images/readme-hero.en.png": {
+      "sha256": "8136f7b77a401a482797cb6d2ea361f9b8dc0a59f46d38f421a28718f32896bf",
+      "mode": "100644"
+    },
+    "docs/images/readme-hero.zh.png": {
+      "sha256": "1ec41d71c8441777993aeb84cc0f39a4db2112f2069536e5e2bf36634aa84697",
       "mode": "100644"
     },
     "docs/images/readme-prd.en.png": {
@@ -1388,15 +1396,15 @@
       "mode": "100644"
     },
     "docs/images/readme-studio-bundle.en.png": {
-      "sha256": "076dfd3ccb26d2419d00493ab380ab067bc231ce7c8b3652f47a5bee0eeadb07",
+      "sha256": "0acbbbd28c710ed7ac7b8b6a35eb72a808aeb6326eb3ed3392bd8721c95c4c27",
       "mode": "100644"
     },
     "docs/images/readme-studio-bundle.zh.png": {
-      "sha256": "f2d58a75480cea938049e44d52ea8b4645b372c86cec726493ab2676a4ce44c5",
+      "sha256": "8d3908a18e9ea0b8856fa0f79144ba76f50987975f13d33de7e7fdf569ed0b0a",
       "mode": "100644"
     },
     "docs/images/readme-studio.en.png": {
-      "sha256": "19835feab8cc316a5d6771785c510cce5eac0ef4a79e6ff92370ee8fed0d6a02",
+      "sha256": "5c85e24819aa070cdbda2bb5286b6288b6eb6e9cc2312638d1baee76ed7030a7",
       "mode": "100644"
     },
     "docs/images/readme-studio.gif": {
@@ -1404,7 +1412,7 @@
       "mode": "100644"
     },
     "docs/images/readme-studio.zh.png": {
-      "sha256": "8e4a2455643249b0039fd736a93ffe124803a85bec69d9066d0b8a0ea3ba7385",
+      "sha256": "21fb08b842024bafb1190e5fadc99ff827800dd1796cf7a86ea13959f2bb4976",
       "mode": "100644"
     },
     "docs/images/studio-mount-management.en.png": {
@@ -1444,7 +1452,7 @@
       "mode": "100644"
     },
     "docs/panel-uiux-standard.md": {
-      "sha256": "2c03972563550b78e55238433dba55c387b5b049dbc547170e680f289dc2960f",
+      "sha256": "422f121a5e4139e9d44989885ba409e6d2b02993b5c5f2031655dceae454bc62",
       "mode": "100644"
     },
     "docs/panel-unread.md": {
@@ -1452,11 +1460,11 @@
       "mode": "100644"
     },
     "docs/product-vision.en.md": {
-      "sha256": "26d8c7f03776a8c49155f72692a874417d3f9bfb5473371664a0faa51186a270",
+      "sha256": "add1b8d58df5998b8b5a00f1fe9d66f6bbf4a2134420988aae240f95f578e187",
       "mode": "100644"
     },
     "docs/product-vision.md": {
-      "sha256": "531f9f13378c52a9e5b6c1c624bc1726ee439c64b1af7762a97e265073dd4869",
+      "sha256": "b3192eedf1cadd24c9aa145c6d9eb0b8367594e5b072ac52c28e5fd46edb6006",
       "mode": "100644"
     },
     "docs/project-content-upgrade.md": {
@@ -1472,11 +1480,11 @@
       "mode": "100644"
     },
     "docs/system-design-baseline.md": {
-      "sha256": "188242c4953a8a819c716d6e56013f058ff757488a34be63323d6091c17a0ebe",
+      "sha256": "4adfeb930a93a8ff7268752b725631cbb3888e7b42d15b23e1bacbc6d7cdb894",
       "mode": "100644"
     },
     "docs/testing/agentic-e2e.md": {
-      "sha256": "9d20071d2adfe6f36f8e13916cb1328f41f437a999de3ad2ac957da9348b1e35",
+      "sha256": "b7152b0f6c28c7f75f8631de4269b02e9beb3cb8a3e30badef05280f41ce3dff",
       "mode": "100644"
     },
     "docs/ust-score-explanations.md": {
@@ -4040,7 +4048,7 @@
       "mode": "100644"
     },
     "packages/core/src/design-core-prompt.ts": {
-      "sha256": "ed7ab58e7bc2762a33e6c1534eb36b39e768fcf8db015848e100c701f8c11962",
+      "sha256": "64d77c3b7d04d975c483584d7e8a05d5657caa4a17077a2ccc82a7920bf2c326",
       "mode": "100644"
     },
     "packages/core/src/design-driver-id.ts": {
@@ -4940,7 +4948,7 @@
       "mode": "100644"
     },
     "packages/core/test/design-understanding-guidance.test.mjs": {
-      "sha256": "0e2f62d3f4be788d7f498a7bc49bd6aff8dfa406499c54b2e960c44b97595d38",
+      "sha256": "292eb5a4a77599bbdec2a4d4b42757f42b72113a0620b859cf8c2e8fbf5be763",
       "mode": "100644"
     },
     "packages/core/test/design-workspace-restore-event.test.mjs": {
@@ -6808,7 +6816,7 @@
       "mode": "100644"
     },
     "packages/panel/smoke-next-step-question.mjs": {
-      "sha256": "fdbd619daab7ad3e75fcd5d2b356ab12db137ee3b492630fa144ef8e73ba57e3",
+      "sha256": "3d4c47a841b324c8e6f428cf5c9a82fdccd4e7022b81bb52f27b8d361422c37d",
       "mode": "100644"
     },
     "packages/panel/smoke-page-navigation-browser.mjs": {
@@ -7116,7 +7124,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/index.tsx": {
-      "sha256": "108383284a4d69773ef6a931991cf907e40a86cb6c76f0a4d0bff4da439349d3",
+      "sha256": "2e34eff9377177cc89c2fe4b860583b91972f60148c673a3fc1a5ad9aee39d35",
       "mode": "100644"
     },
     "packages/panel/src/client/live-poll.ts": {
@@ -7132,7 +7140,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/next-step-question.ts": {
-      "sha256": "7fe52cdd061012d36142e8b9d40de01ca5c2c74593b5ca2d07afb4df149fc120",
+      "sha256": "ea8fa00bfe3c6e8050a38b5218fe0884e75c7c8148e00f3ce3aa9aa776ac1b7d",
       "mode": "100644"
     },
     "packages/panel/src/client/owned-styles.ts": {
@@ -7144,7 +7152,7 @@
       "mode": "100644"
     },
     "packages/panel/src/client/panel-prompt-submission.ts": {
-      "sha256": "882753167190054f2c0c1f6a32ca328989198e01ea38bd71301d70a3ea46c9bd",
+      "sha256": "1fe0542592baf36c3c3b4f2fd31fb8bdf3ef75ad8c95a86d6b8276107feda997",
       "mode": "100644"
     },
     "packages/panel/src/client/panel-save-error.tsx": {
@@ -7328,11 +7336,11 @@
       "mode": "100644"
     },
     "packages/panel/src/host.ts": {
-      "sha256": "db87828083178c96ee468490ea0ceabedc7fe5c8620b6b3907c8530ace65530d",
+      "sha256": "e2fe44bf981e1b821b31adad59cd7c76f23a44103e9f6bdb4cb363da6c9e5df9",
       "mode": "100644"
     },
     "packages/panel/src/index.ts": {
-      "sha256": "dfeaa7d89e318de2afa78def33d181bfe0763a021fc15e153b52a36e40e9fc91",
+      "sha256": "867a87b1c94c5567c4f57f414fbbe5b576ab81d0b6bbaa9e56e69bf09006c9b3",
       "mode": "100644"
     },
     "packages/panel/src/interpreter.ts": {
@@ -8240,7 +8248,7 @@
       "mode": "100644"
     },
     "packages/panel/test/panel-prompt-submission.test.mjs": {
-      "sha256": "e6b475f2214a21dceba9432f402b407be5822f0675d6ae8c93f1af5a5b45e5b4",
+      "sha256": "da5efc75a91187077811749c80e6b4137da4457fa6a5fc61b288415217ec6111",
       "mode": "100644"
     },
     "packages/panel/test/panel-save-barrier.test.mjs": {
@@ -8600,7 +8608,7 @@
       "mode": "100644"
     },
     "packages/panel/test/workspace-save-batch.test.mjs": {
-      "sha256": "f0441ea296440c5e3bbfbb44174eccc73a965dae12b5fb6f260effbf11e47dc0",
+      "sha256": "0f18b98ea59b3ae2beff52e13c70528327c911fe0e1e9e3f27a0a4f3497fff83",
       "mode": "100644"
     },
     "packages/panel/test/workspace-tree-lines.test.mjs": {
@@ -11760,7 +11768,7 @@
       "mode": "100644"
     },
     "release/public-source-policy.json": {
-      "sha256": "3e09e5ea7bb7c7868cfd26c49d22fbe4b167ddd657d17e52a01594f56b40b133",
+      "sha256": "2792c2a065a83e483f8d0a1ad7acb22a0f49d530f27886f9f0993cf2e9dc8e8f",
       "mode": "100644"
     },
     "release/public-source-test-selection.json": {
