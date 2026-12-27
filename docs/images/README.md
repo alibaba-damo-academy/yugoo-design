@@ -4,11 +4,17 @@
 
 The [SVG mark](yugoo-design-icon.svg) reuses the Y mark from the [Yugoo Design website](https://yugoo.org/), with purple `#7C5AF6` on warm ivory `#FAF7F1`. The [256 × 256 PNG](yugoo-design-icon.png) renders the SVG unchanged for plugin catalogs that require a bitmap.
 
+## README 首图 / README hero
+
+[中文首图](readme-hero.zh.png)以报销审批为例，展示一次选择如何影响多个设计面板。右侧独立页签示意可拓展的创作方向。概念图中的上海天际线与分镜由 AI 生成。
+
+The [English illustration](readme-hero.en.png) shows how one decision about expense approvals affects several design panels. Separate tabs suggest other creative uses. The Shanghai skyline and storyboard in the illustration are AI-generated.
+
 ## 产品界面 / Product interface
 
-中文和英文 README 分别使用独立示例项目的对应语言界面与设计内容。以下图片保留真实对话和设计面板的协作上下文，使用虚构的客户反馈业务数据。普通工作区按对话 30% / Panel 70% 采图；Studio 的固定导航之外采用相同比例。
+中英文 README 使用对应语言的界面和设计内容。工作区截图用虚构的客户反馈数据展示对话与设计面板的配合，两者宽度占比为 30% 和 70%。设计工作室截图展示完整的面板预览和套件内的技能包列表。
 
-The Chinese and English READMEs use the matching interface language and design content from separate example projects. These captures preserve the actual conversation-and-Panel workspace with fictional client-feedback data. The conversation and Panel use a 30% / 70% split, excluding Studio's fixed navigation.
+Each README shows the interface and design content in its own language. Workspace screenshots use fictional client feedback to show the conversation and Design Panel side by side in a 30% / 70% split. Full-window Design Studio screenshots show a panel preview and the Bundles in a Kit.
 
 | 内容 / Content | 中文 | English |
 | --- | --- | --- |
@@ -19,7 +25,8 @@ The Chinese and English READMEs use the matching interface language and design c
 | 调研、视觉风格与页面地图 / Research, visual style and page map | [GIF](readme-exploration.zh.gif) | [GIF](readme-exploration.en.gif) |
 | 页面原型预览 / Page prototype preview | [PNG](readme-prototype.zh.png) | [PNG](readme-prototype.en.png) |
 | 整合 PRD 的目录与阅读 / Assembled PRD navigation and reading | [PNG](readme-prd.zh.png) | [PNG](readme-prd.en.png) |
-| Studio 对话与挂载管理 / Studio conversation and Bundle mounting | [PNG](readme-studio.zh.png) | [PNG](readme-studio.en.png) |
+| 业务规则面板定义与预览 / Business Rules panel definition and preview | [PNG](readme-studio-bundle.zh.png) | [PNG](readme-studio-bundle.en.png) |
+| Web App 设计套件包含的技能包 / Bundles in the Web App Kit | [PNG](readme-studio.zh.png) | [PNG](readme-studio.en.png) |
 
 GIF 由同一项目的真实截图轮播组成，没有重画界面或业务图。待处理建议、临时内容和待重新评估提示保留其实际状态；截图不代表用户已经接受设计或完成开发。
 

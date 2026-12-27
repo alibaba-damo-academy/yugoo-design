@@ -136,6 +136,7 @@ export class GitVersioning {
   private readonly evidenceRevisions = new Map<string, string>()
   private readonly pinnedReads = new Map<string, { value: unknown; bytes: number }>()
   private pinnedReadBytes = 0
+  private projectFileReader?: GitVersioning
   constructor(
     private readonly spawn: SpawnFn,
     private readonly repoRoot: string,
@@ -149,7 +150,9 @@ export class GitVersioning {
   /** Reuse this project's repository/backend for files outside Design Files. */
   projectFiles(): GitVersioning {
     if (this.pathPrefix === undefined) return this
-    return new GitVersioning(this.spawn, this.repoRoot, undefined, this.cachePinnedReads, this.backend)
+    // Keep the existing immutable cache alive across derived project-file views,
+    // separately from this reader's Design Files path namespace.
+    return this.projectFileReader ??= new GitVersioning(this.spawn, this.repoRoot, undefined, this.cachePinnedReads, this.backend)
   }
 
   get projectRoot(): string { return this.repoRoot }
@@ -282,32 +285,19 @@ export class GitVersioning {
     }, signal)
   }
 
-  /** Read the immutable blob, without checkout attributes, filters or newline conversion. */
-  async readBytesAt(
-    commit: string,
-    path: string,
-    signal?: AbortSignal,
-    maxBytes?: number,
-  ): Promise<Uint8Array | undefined> {
+  /** Immutable regular-file identity, without reading its body or applying filters. */
+  async blobInfoAt(commit: string, path: string, signal?: AbortSignal): Promise<{ oid: string; size: number } | undefined> {
     requireFullCommit(commit)
     const repositoryPath = this.repositoryPath(path)
     signal?.throwIfAborted()
     if (this.nativeEnabled) {
       const value = await this.nativeValue<{ commitFound: boolean; entry?: { mode: number; oid: string } }>({ kind: 'entry', commit, path: repositoryPath }, signal)
-      if (!value.commitFound || value.entry === undefined) return undefined
-      const entry = value.entry
-      if (entry.mode !== 0o100644 && entry.mode !== 0o100755) throw new Error(`design git: committed artifact ${JSON.stringify(path)} is not a regular file`)
-      requireFullCommit(entry.oid)
-      const header = await this.nativeValue<{ found: boolean; kind?: string; size?: number }>({ kind: 'blob-header', oid: entry.oid }, signal)
+      if (!value.commitFound || !value.entry) return undefined
+      if (![0o100644, 0o100755].includes(value.entry.mode)) throw new Error(`design git: committed artifact ${JSON.stringify(path)} is not a regular file`)
+      requireFullCommit(value.entry.oid)
+      const header = await this.nativeValue<{ found: boolean; kind?: string; size?: number }>({ kind: 'blob-header', oid: value.entry.oid }, signal)
       if (!header.found || header.kind !== 'blob' || !Number.isSafeInteger(header.size) || header.size! < 0) throw new Error('design git: invalid committed blob header')
-      const size = header.size!
-      if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path, size, maxBytes)
-      const captured = await this.nativeResult({ kind: 'blob', oid: entry.oid, size }, signal)
-      signal?.throwIfAborted()
-      if (!(captured.bytes instanceof Uint8Array)) throw new Error('design git: native executor did not return exact blob bytes')
-      const bytes = Buffer.from(captured.bytes)
-      if (bytes.length !== size || createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== entry.oid) throw new Error('design git: native committed blob integrity mismatch')
-      return Uint8Array.from(bytes)
+      return { oid: value.entry.oid, size: header.size! }
     }
     // One immutable tree entry supplies mode, type, OID and size. Peeling to a
     // commit rejects tree/blob inputs; literal pathspecs and NUL framing avoid
@@ -334,7 +324,28 @@ export class GitVersioning {
     const sizeText = metadata[4]!
     const size = Number(sizeText)
     if (!Number.isSafeInteger(size) || size < 0) throw new Error(`design git: invalid blob size ${JSON.stringify(sizeText)}`)
-    if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path, size, maxBytes)
+    return { oid, size }
+  }
+
+  /** Read the immutable blob, without checkout attributes, filters or newline conversion. */
+  async readBytesAt(
+    commit: string,
+    path: string,
+    signal?: AbortSignal,
+    maxBytes?: number,
+  ): Promise<Uint8Array | undefined> {
+    const info = await this.blobInfoAt(commit,path,signal)
+    if (!info) return undefined
+    const { oid,size } = info
+    if (maxBytes !== undefined && size > maxBytes) throw new GitBlobSizeLimitError(path,size,maxBytes)
+    if (this.nativeEnabled) {
+      const captured = await this.nativeResult({ kind: 'blob', oid, size }, signal)
+      signal?.throwIfAborted()
+      if (!(captured.bytes instanceof Uint8Array)) throw new Error('design git: native executor did not return exact blob bytes')
+      const bytes = Buffer.from(captured.bytes)
+      if (bytes.length !== size || createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex') !== oid) throw new Error('design git: native committed blob integrity mismatch')
+      return Uint8Array.from(bytes)
+    }
     const result = await this.spawn({ argv: ['git', 'cat-file', 'blob', oid], cwd: this.repoRoot, signal, binaryStdout: { maxBytes: size } })
     signal?.throwIfAborted()
     if (result.exitCode !== 0) throw diagnostic(['git', 'cat-file', 'blob', oid], result)
@@ -500,28 +511,49 @@ export class GitVersioning {
   }
 
   /** Compare committed product evidence, not scores, review records or derived views. */
-  async designEvidenceRevisionAt(commit: string, signal?: AbortSignal): Promise<string> {
+  async designEvidenceRevisionAt(commit: string, signal?: AbortSignal, handoffSkill?: string): Promise<string> {
     requireFullCommit(commit)
     signal?.throwIfAborted()
+    if (handoffSkill !== undefined) return this.readDesignEvidence(commit, signal, undefined, handoffSkill)
     const cached = this.evidenceRevisions.get(commit)
     if (cached !== undefined) return cached
+    return this.readDesignEvidence(commit, signal)
+  }
+
+  /** Hydrate a workspace from one tree walk. Paths are scoped, the evidence covers the entire project. */
+  async designSnapshotAt(commit: string, signal?: AbortSignal): Promise<{ paths: readonly string[]; evidenceRevision: string }> {
+    requireFullCommit(commit)
+    signal?.throwIfAborted()
+    const paths: string[] = []
+    const evidenceRevision = await this.readDesignEvidence(commit, signal, paths)
+    return { paths: this.scopedPaths(paths), evidenceRevision }
+  }
+
+  private async readDesignEvidence(commit: string, signal?: AbortSignal, paths?: string[], handoffSkill?: string): Promise<string> {
     // Keep path, type, mode and blob identity, including binary artifacts and
     // project metadata. Both current and retained legacy Scenario namespaces
     // remain derived; opening an older project does not migrate its files.
     const derivedPrefixes = ['scenarios', 'design_files/_experiences']
     const stdout = this.nativeEnabled
       ? (await this.nativeTreeRecords(commit, signal, { fullRepository: true })).map(record => `${record}\0`).join('')
-      : (await this.requireSuccess(['git', 'ls-tree', '-r', '-z', commit], signal)).stdout
+      : (await this.requireSuccess(['git', 'ls-tree', '-r', '-z', `${commit}^{commit}`], signal)).stdout
     const records = stdout.split('\0')
     if (records.pop() !== '') throw new Error('design git: unterminated evidence tree')
+    const files = this.pathPrefix === undefined ? '' : `${this.pathPrefix}/`
     const evidence = records.filter(record => {
       const tab = record.indexOf('\t')
       if (tab < 0) throw new Error('design git: invalid evidence tree entry')
       const path = record.slice(tab + 1)
       requireListedPath(path)
+      paths?.push(path)
+      // A handoff follows its own files. Keep the project and Kit definition
+      // in scope, including in legacy repositories rooted at Design Files.
+      if (handoffSkill !== undefined && path.startsWith(files) && !path.startsWith(`${files}${handoffSkill}/`)
+        && path !== 'project.json' && !path.startsWith('design_kit/')) return false
       return !derivedPrefixes.some(prefix => path === prefix || path.startsWith(`${prefix}/`)) && !isDesignProjectAuxiliaryPath(path)
     }).sort()
     const revision = createHash('sha256').update(JSON.stringify(evidence)).digest('hex')
+    if (handoffSkill !== undefined) return revision
     this.evidenceRevisions.set(commit, revision)
     if (this.evidenceRevisions.size > 256) this.evidenceRevisions.delete(this.evidenceRevisions.keys().next().value!)
     return revision
@@ -542,6 +574,10 @@ export class GitVersioning {
     const encoded = result.stdout.split('\0')
     if (encoded.at(-1) !== '') throw new Error('design git: ls-tree returned a non-terminated path list')
     encoded.pop()
+    return this.scopedPaths(encoded)
+  }
+
+  private scopedPaths(encoded: readonly string[]): readonly string[] {
     const paths = new Set<string>()
     for (const path of encoded) {
       requireListedPath(path)
@@ -726,13 +762,27 @@ export class GitVersioning {
     signal?: AbortSignal,
     forceCommit = false,
   ): Promise<GitCommitReceipt> {
+    if (files.size === 0 && !forceCommit) throw new Error('design git: an exact commit requires at least one explicit path')
+    // The index records leaf files. An explicit deletion followed by a child
+    // write needs a tree check, not a regular file entry for the parent.
+    const directories = new Set<string>()
+    for (const [path, content] of files) {
+      if (content === undefined) continue
+      for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) {
+        const parent = path.slice(0, slash)
+        if (!files.has(parent)) continue
+        if (files.get(parent) !== undefined) {
+          throw new Error('design git: conflicting regular parent and child publication paths')
+        }
+        directories.add(this.repositoryPath(parent))
+      }
+    }
     if (this.backend === 'native') {
-      return this.commitNativeReceipt(message, files, expectedHead, signal, forceCommit)
+      return this.commitNativeReceipt(message, files, directories, expectedHead, signal, forceCommit)
     }
     // A terminal invocation audit is itself a durable fact even when the
     // Agent failed before creating its first Design File. In that one forced
     // case, commit the unchanged tree with the audit trailer.
-    if (files.size === 0 && !forceCommit) throw new Error('design git: an exact commit requires at least one explicit path')
     const entries = [...files].map(([path, content]) => [this.repositoryPath(path), content] as const)
     const { format, head } = await this.publicationBasis(signal)
     if (head !== expectedHead) {
@@ -744,14 +794,6 @@ export class GitVersioning {
     // are never touched.
     const ordinaryIndexBefore = new Map<string, string>()
     const modes = new Map<string, string>()
-    const unverifiedTreePaths = new Set<string>()
-    for (const [path] of entries) {
-      // An explicit path can become a directory when another entry writes a
-      // descendant. Its final tree entry is not proven by its own index update.
-      for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) {
-        unverifiedTreePaths.add(path.slice(0, slash))
-      }
-    }
     for (const [path] of entries) {
       // These observations are independent. Drain both before releasing this
       // preparation scope, even if one fails or cancellation wins meanwhile.
@@ -768,8 +810,8 @@ export class GitVersioning {
       const baseMatch = /^(100644|100755) blob ([a-f0-9]+)\t/.exec(baseTreeEntry)
       const baseIndexEntry = baseMatch === null ? '' : `${baseMatch[1]} ${baseMatch[2]} 0\t${path}\n`
       modes.set(path, baseTreeEntry.startsWith('100755 ') ? '100755' : '100644')
-      if (baseTreeEntry !== '' && baseMatch === null) unverifiedTreePaths.add(path)
-      if (indexEntry === baseIndexEntry) ordinaryIndexBefore.set(path, indexEntry)
+      // An absent index entry for a symlink may be a user's staged deletion.
+      if ((baseTreeEntry === '' || baseMatch !== null) && indexEntry === baseIndexEntry) ordinaryIndexBefore.set(path, indexEntry)
     }
     const temporary = await mkdtemp(join(tmpdir(), 'dsh-design-git-write-'))
     const env = { GIT_INDEX_FILE: join(temporary, 'index') }
@@ -783,7 +825,7 @@ export class GitVersioning {
       for (const [index, [path, content]] of entries.entries()) {
         if (content === undefined) {
           await this.requireSuccess(['git', 'update-index', '--force-remove', '--', path], signal, env)
-          if (!unverifiedTreePaths.has(path)) publishedIndexEntries.set(path, undefined)
+          if (!directories.has(path)) publishedIndexEntries.set(path, undefined)
           continue
         }
         const bytes = typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content)
@@ -794,7 +836,7 @@ export class GitVersioning {
         if (actual !== expected) throw new Error(`design git: frozen blob hash mismatch for ${JSON.stringify(path)}`)
         const entry = `${modes.get(path)!},${actual},${path}`
         await this.requireSuccess(['git', 'update-index', '--add', '--cacheinfo', entry], signal, env)
-        if (!unverifiedTreePaths.has(path)) publishedIndexEntries.set(path, entry)
+        publishedIndexEntries.set(path, entry)
       }
       const tree = (await this.requireSuccess(['git', 'write-tree'], signal, env)).stdout.trim()
       let change: 'changed' | 'unchanged' = 'changed'
@@ -827,24 +869,19 @@ export class GitVersioning {
   private async commitNativeReceipt(
     message: string,
     files: ReadonlyMap<string, string | Uint8Array | undefined>,
+    directories: ReadonlySet<string>,
     expectedHead: string | undefined,
     signal?: AbortSignal,
     forceCommit = false,
   ): Promise<GitCommitReceipt> {
-    if (files.size === 0 && !forceCommit) throw new Error('design git: an exact commit requires at least one explicit path')
     const entries = [...files].map(([path, content]) => [this.repositoryPath(path), content === undefined
       ? undefined : typeof content === 'string' ? Buffer.from(content, 'utf8') : Buffer.from(content)] as const)
-    for (const [path, bytes] of entries) if (bytes !== undefined && entries.some(([child, content]) => content !== undefined && child.startsWith(`${path}/`))) {
-      throw new Error('design git: conflicting regular parent and child publication paths')
-    }
     const { format, head } = await this.publicationBasis(signal)
     if (format !== 'sha1') throw new Error('design git native: unsupported-object-format')
     if (head !== expectedHead) throw new Error('design git: publication revision is stale')
     const before = new Map<string, string>(), modes = new Map<string, number>()
     const indexSnapshot = await this.nativeValue<{ entries?: Readonly<Record<string, string>>; unavailable?: 'unsupported-index' }>({ kind: 'index-read', paths: entries.map(([path]) => path) }, signal)
     if (indexSnapshot.entries === undefined && indexSnapshot.unavailable !== 'unsupported-index') throw new Error('design git: invalid native index snapshot')
-    const unverified = new Set<string>()
-    for (const [path] of entries) for (let slash = path.indexOf('/'); slash !== -1; slash = path.indexOf('/', slash + 1)) unverified.add(path.slice(0, slash))
     for (const [path] of entries) {
       const baseline = head === undefined ? { commitFound: true, entry: undefined }
         : await this.nativeValue<{ commitFound: boolean; entry?: { oid: string; mode: number } }>({ kind: 'entry', commit: head, path }, signal)
@@ -854,9 +891,8 @@ export class GitVersioning {
       if (old !== undefined) requireFullCommit(old.oid)
       const regular = old !== undefined && (old.mode === 0o100644 || old.mode === 0o100755)
       const prior = regular ? `${old.mode.toString(8)} ${old.oid} 0\t${path}\n` : ''
-      if (indexSnapshot.entries?.[path] === prior) before.set(path, prior)
+      if ((old === undefined || regular) && indexSnapshot.entries?.[path] === prior) before.set(path, prior)
       modes.set(path, old?.mode === 0o100755 ? 0o100755 : 0o100644)
-      if (old !== undefined && !regular) unverified.add(path)
     }
     const temporary = await mkdtemp(join(tmpdir(), 'dsh-design-git-write-'))
     const frozen: NativeGitFile[] = [], published = new Map<string, string | undefined>()
@@ -864,13 +900,14 @@ export class GitVersioning {
       for (const [i, [path, bytes]] of entries.entries()) {
         const mode = modes.get(path)!
         if (bytes === undefined) {
-          frozen.push({ path, mode }); if (!unverified.has(path)) published.set(path, undefined)
+          frozen.push({ path, mode })
+          if (!directories.has(path)) published.set(path, undefined)
         } else {
           const oid = createHash('sha1').update(`blob ${bytes.length}\0`).update(bytes).digest('hex')
           const source = join(temporary, `blob-${i}`)
           await writeFile(source, bytes)
           frozen.push({ path, mode, source, oid })
-          if (!unverified.has(path)) published.set(path, `${mode.toString(8)},${oid},${path}`)
+          published.set(path, `${mode.toString(8)},${oid},${path}`)
         }
       }
       signal?.throwIfAborted()
@@ -916,14 +953,11 @@ export class GitVersioning {
       const updates: { path: string; oid?: string; mode?: number }[] = []
       for (const [path, previous] of before) {
         if (snapshot.entries[path] !== previous) continue
-        let published = publishedEntries.get(path)
+        const published = publishedEntries.get(path)
         if (!publishedEntries.has(path)) {
           const value = await this.nativeValue<{ commitFound: boolean; entry?: { mode: number; oid: string } }>({ kind: 'entry', commit, path }, signal)
           if (!value.commitFound) throw new Error('design git: published commit disappeared during index maintenance')
-          if (value.entry !== undefined) {
-            if (value.entry.mode !== 0o100644 && value.entry.mode !== 0o100755) throw new Error('design git: invalid published tree entry during index maintenance')
-            published = `${value.entry.mode.toString(8)},${value.entry.oid},${path}`
-          }
+          if (value.entry?.mode !== 0o040000) throw new Error('design git: expected a directory in the published tree')
         }
         if (published === undefined) updates.push({ path })
         else {
@@ -971,16 +1005,10 @@ export class GitVersioning {
       for (const [path, snapshot] of before) {
         const current = (await this.requireSuccess(['git', 'ls-files', '--stage', '--', path], signal, env)).stdout
         if (current !== snapshot) continue
-        let published = publishedEntries.get(path)
+        const published = publishedEntries.get(path)
         if (!publishedEntries.has(path)) {
-          // Structural replacements are not regular-blob facts. Retain the
-          // published-tree check and its non-regular-entry guard for them.
           const entry = (await this.requireSuccess(['git', 'ls-tree', commit, '--', path], signal)).stdout.trim()
-          if (entry !== '') {
-            const match = /^(100644|100755) blob ([a-f0-9]+)\t/u.exec(entry)
-            if (match === null) throw new Error(`design git: invalid published tree entry for ${JSON.stringify(path)}`)
-            published = `${match[1]},${match[2]},${path}`
-          }
+          if (!/^040000 tree [a-f0-9]+\t/u.test(entry)) throw new Error('design git: expected a directory in the published tree')
         }
         if (published === undefined) await this.requireSuccess(['git', 'update-index', '--force-remove', '--', path], signal, env)
         else await this.requireSuccess(['git', 'update-index', '--add', '--cacheinfo', published], signal, env)
@@ -1029,14 +1057,18 @@ export class GitVersioning {
   }
 
   /** Page a fixed checkpoint's newest-first history; later HEAD changes do not shift the page. */
-  async historyAt(commit: string, limit: number, path?: string, signal?: AbortSignal, offset = 0): Promise<readonly GitHistoryEntry[]> {
+  async historyAt(commit: string, limit: number, path?: string, signal?: AbortSignal, offset = 0, messageMarker?: string): Promise<readonly GitHistoryEntry[]> {
     requireFullCommit(commit)
     if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('design git: history limit must be a positive safe integer')
     if (!Number.isSafeInteger(offset) || offset < 0) throw new Error('design git: history offset must be a non-negative safe integer')
     if (path !== undefined) requireListedPath(path)
+    if (messageMarker !== undefined && (messageMarker === '' || /[\r\n\0]/u.test(messageMarker))) {
+      throw new Error('design git: commit-message marker must be one line')
+    }
     signal?.throwIfAborted()
     if (this.nativeEnabled) {
       const result = await this.nativeValue<{ entries: GitHistoryEntry[] }>({ kind: 'history', from: commit, limit, offset,
+        ...(messageMarker === undefined ? {} : { messageMarker }),
         ...(this.pathPrefix === undefined ? {} : { pathPrefix: this.pathPrefix }), ...(path === undefined ? {} : { path }) }, signal)
       signal?.throwIfAborted()
       return Object.freeze(result.entries.map(entry => Object.freeze(entry)))
@@ -1044,6 +1076,7 @@ export class GitVersioning {
     const selected = path === undefined ? this.pathPrefix : this.repositoryPath(path)
     const result = await this.requireSuccess([
       'git', 'log', `--max-count=${limit}`, `--skip=${offset}`, '--format=%H%x09%cI%x09%s', commit,
+      ...(messageMarker === undefined ? [] : ['--fixed-strings', `--grep=${messageMarker}`]),
       ...(selected === undefined ? [] : ['--', `:(literal)${selected}`]),
     ], signal)
     signal?.throwIfAborted()
@@ -1058,8 +1091,9 @@ export class GitVersioning {
     if (this.nativeEnabled) return (await this.nativeValue<{ diff: string }>({ kind: 'diff-between', from, to, ...(this.pathPrefix === undefined ? {} : { pathPrefix: this.pathPrefix }), ...(path === undefined ? {} : { path }) }, signal)).diff
     await this.requireSuccess(['git', 'cat-file', '-e', `${from}^{commit}`], signal)
     await this.requireSuccess(['git', 'cat-file', '-e', `${to}^{commit}`], signal)
+    const selected = path === undefined ? this.pathPrefix : this.repositoryPath(path)
     const result = await this.requireSuccess([
-      'git', 'diff', '--no-ext-diff', from, to, ...this.pathspec(path),
+      'git', 'diff', '--no-ext-diff', from, to, ...(selected === undefined ? [] : ['--', `:(literal)${selected}`]),
     ], signal)
     return result.stdout
   }

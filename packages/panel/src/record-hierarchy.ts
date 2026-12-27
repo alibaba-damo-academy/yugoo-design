@@ -29,3 +29,29 @@ export function projectRecordHierarchy(entries: readonly HierarchyRecord[]) {
   }
   return { parents, children, issues, roots: entries.filter(entry => !parents.has(hierarchyKey(entry))) }
 }
+
+/** Remove independent navigation records; order and logical parentage stay separate. */
+export function removeHierarchyItem<T extends Record<string, unknown>>(records: Record<string, T>, order: readonly string[],
+  parentField: string | undefined, id: string, includeChildren: boolean) {
+  const descendants = new Set<string>()
+  if (parentField) {
+    const visit = [id]
+    while (visit.length) {
+      const parent = visit.pop()!
+      for (const [key, value] of Object.entries(records)) {
+        if (key !== id && !descendants.has(key) && value[parentField] === parent) { descendants.add(key); visit.push(key) }
+      }
+    }
+  }
+  const removed = new Set(includeChildren ? [id, ...descendants] : [id])
+  const next = Object.fromEntries(Object.entries(records).filter(([key]) => !removed.has(key)).map(([key, value]) => {
+    if (!includeChildren && parentField && value[parentField] === id) {
+      const promoted: Record<string, unknown> = { ...value }, parent = records[id]?.[parentField]
+      if (typeof parent === 'string' && parent !== key && Object.hasOwn(records, parent) && !removed.has(parent)) promoted[parentField] = parent
+      else delete promoted[parentField]
+      return [key, promoted]
+    }
+    return [key, value]
+  })) as Record<string, T>
+  return { records: next, order: order.filter(key => !removed.has(key)), removed, descendants }
+}

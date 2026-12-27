@@ -8,7 +8,9 @@ Core owns definition loading, schema validation and declarative Panel compilatio
 Preview results keep the captured original `panelSource` separate from the
 renderer input `preview.panelYaml`, which includes loader-resolved translations.
 Source readers show the original text and byte count; rendering uses the compiled
-YAML. An unavailable sample does not discard an already captured source file.
+YAML. The catalog pin in `preview.bundle` identifies the selected source. Render
+with `preview.runtimeName` so a copy can still read its own sample artifacts.
+An unavailable sample does not discard an already captured source file.
 
 ## Edit current content
 
@@ -18,6 +20,17 @@ same catalog identity for editing. The first call materializes its complete sour
 subsequent calls return that same record with `current: true`. Ordinary saves keep
 its identity. `copy` explicitly creates a new independent identity while preserving
 Bundle runtime names and data paths. Created and imported sources use the same editor.
+
+DSH project selection uses the current installed Kit and any saved local
+customizations through the host-only project source. An untouched editing copy
+does not override an updated installation. Selection does not create or update
+editing records, and existing projects retain their complete own definitions.
+
+Instance reads and lists may include `freshness`, a read-only comparison with
+installed source content. Hosts without that comparison report `unverified`;
+older projections may omit it. This metadata never gates editing, copying or saving.
+The optional saved `baseline` records captured source provenance and passes through
+the same instance projection without changing the working copy.
 
 Kit membership and order belong only to `kit.yaml`; the runtime generates one
 model catalog from the loaded Bundles. Mindset retains domain methods without
@@ -128,7 +141,7 @@ field-name heuristics, guessed relationships or source rewriting.
 Panel preview uses the same loader and interpreter with isolated sample data:
 explicit input, then `reference/preview.json`, then existing `initial_values`.
 Invalid samples diagnose instead of silently falling back. Bounded synthetic artifact
-mappings may support sample HTML/SVG resources. Preview grants no project file access,
+mappings may support sample HTML/SVG/CSS resources. Preview grants no project file access,
 does not run native validation drivers, and proves neither durable save/reopen nor
 native Agent consumption. Hosts supply the actual installed component vocabulary.
 

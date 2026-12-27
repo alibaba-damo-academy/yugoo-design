@@ -30,7 +30,7 @@ export async function nodeRegistrationFiles(root, host, selection) {
       assert.equal(hook.command, 'node', 'Unexpected Claude Hook template')
       hook.command = executable
     } else {
-      assert.ok(hook.command.startsWith('node "'), 'Unexpected Qoder Hook template')
+      assert.ok(hook.type === 'command' && typeof hook.command === 'string' && hook.command.startsWith('node "'), 'Unexpected Qoder Hook template')
       hook.command = shellQuote(executable.replaceAll('\\', '/')) + hook.command.slice(4)
     }
   }

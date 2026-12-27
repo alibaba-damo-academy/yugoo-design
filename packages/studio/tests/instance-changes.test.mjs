@@ -5,7 +5,8 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { createStudioInstances } from '../src/node/studio-instances.mjs'
-import { adapters, pin } from '../../companion/test/fixtures/studio-changes-fixture.mjs'
+import { createStudioDraftPorts } from '../src/node/studio-panel-drafts.mjs'
+import { adapters, pin, textOf } from '../../companion/test/fixtures/studio-changes-fixture.mjs'
 
 test('bounded request copies caller-owned inputs before async host work', () => {
   const input = { id: 'working-copy', expectedRevision: 3, changes: [{ path: 'locales/zh-CN.json', content: '人工说明' }], bundle: { name: 'observations', version: '1.0' }, sampleSource: '{}' }
@@ -38,11 +39,14 @@ async function kitFixture(t, { blank = false } = {}) {
   return { service, options, ports, record, file, request }
 }
 
-test('overlapping preview and preparation report the real lock, then an explicit prepare retry preserves source', async t => {
+test('a pending Bundle preview keeps its revision while preparation and validated save complete', async t => {
   const stateRoot = await mkdtemp(join(tmpdir(), 'studio-preview-prepare-'))
   const ports = adapters(), started = Promise.withResolvers(), release = Promise.withResolvers()
   const actualPreview = ports.composition.preview
-  ports.composition.preview = async input => { started.resolve(); await release.promise; return actualPreview(input) }
+  ports.composition.preview = async input => {
+    if (input.revision === 0) { started.resolve(input); await release.promise }
+    return actualPreview(input)
+  }
   let preview
   t.after(async () => {
     release.resolve()
@@ -54,15 +58,26 @@ test('overlapping preview and preparation report the real lock, then an explicit
   const request = { id: record.id, expectedRevision: record.revision,
     changes: [{ path: file.path, content: file.content + '\nRetain confirmed source.\n' }] }
   preview = service.preview({ id: record.id, expectedRevision: record.revision, bundle: record.bundle })
-  await started.promise
-  await assert.rejects(service.prepareChanges(request), /Studio is being saved elsewhere/)
-  assert.equal((await service.readFile({ id: record.id, path: file.path })).content, file.content)
-  release.resolve()
-  assert.ok((await preview).preview)
-  const prepared = await service.prepareChanges(request)
+  const captured = await started.promise
+  const { repository } = await createStudioDraftPorts({ stateRoot, ...ports }, 'instance')
+  const prepared = await repository.transaction(async () => {
+    const candidate = await service.prepareChanges(request)
+    await assert.rejects(service.saveChanges({ ...request, digest: candidate.digest }), /Studio is being saved elsewhere/)
+    return candidate
+  })
   assert.equal(prepared.valid, true)
   assert.equal((await service.read(record.id)).revision, record.revision)
-  assert.equal((await service.readFile({ id: record.id, path: file.path })).content, file.content, 'retry prepares without saving')
+  assert.equal((await service.readFile({ id: record.id, path: file.path })).content, file.content)
+  const save = { ...request, mode: 'validated', digest: prepared.digest }
+  const saved = await service.saveChanges(save)
+  assert.equal(saved.revision, record.revision + 1)
+  release.resolve()
+  assert.equal((await preview).preview.revision, record.revision)
+  assert.equal(textOf(captured.bundleFiles, file.path), file.content)
+  assert.equal((await service.readFile({ id: record.id, path: file.path })).content, request.changes[0].content)
+  await assert.rejects(service.preview(request), /changed elsewhere/)
+  await assert.rejects(service.prepareChanges(request), /changed elsewhere/)
+  await assert.rejects(service.saveChanges(save), /changed elsewhere/)
 })
 
 test('Kit source candidates validate the real retained definition without preview, then save and reopen exact bytes', async t => {
@@ -130,7 +145,8 @@ test('Kit source preparation preserves membership ownership and explicit preview
     { path: 'kit.yaml', content: 'version: 1\nmounts: []\n' },
     { path: 'skills/observations/SKILL.md', content: 'Foreign Bundle source.' },
   ]) await assert.rejects(f.service.prepareChanges({ ...f.request, changes: [change] }), /mount management|Kit-owned/u)
-  for (const content of [f.file.content.replace('## observations', '## foreign_bundle'), f.file.content.replace(f.record.kit.name, 'foreign_kit')]) {
+  for (const content of [f.file.content.replace(/^---\n/, '---\nname: [\n'), f.file.content.replace(f.record.kit.name, 'foreign_kit')]) {
+    assert.notEqual(content, f.file.content)
     const candidate = await f.service.prepareChanges({ ...f.request, changes: [{ path: 'mindset.md', content }] })
     assert.equal(candidate.valid, false, 'incomplete source gets real diagnostics, not a save prohibition')
   }

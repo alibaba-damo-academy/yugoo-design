@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { createDshDesignDelegation, createDesignArtifactAttemptRegistry } from './lib/index.js'
 import { delegatedArtifactIntegrationDiagnostics } from './lib/dsh-design-execution-plugin.js'
 import { RECONSTRUCTION_EVIDENCE_METHOD, RECONSTRUCTION_CONVERSION_METHOD } from './src/reconstruction-prompt.ts'
-import { DESIGN_WORKER_EVIDENCE_GUIDANCE } from './src/design-generation-guidance.ts'
-import { KNOWLEDGE_AGENTIC_GUIDANCE } from './src/design-knowledge-query.ts'
+import { DESIGN_WORKER_SOURCE_GUIDANCE } from './src/design-generation-guidance.ts'
+import { DSH_KNOWLEDGE_GUIDANCE } from './src/design-knowledge-query.ts'
 
 const signal = new AbortController().signal
 const tools = new Map()
@@ -125,8 +125,13 @@ assert.equal(starts.every(request => request.toolFilter?.deny.includes('design_r
 assert.equal(starts.every(request => request.toolFilter?.deny.includes('read_design_file')), true)
 assert.equal(starts.every(request => request.prompt[0].text.includes('design_worker_write_artifact')), true)
 assert.equal(starts.every(request => request.prompt[0].text.includes('Host-native read-only workspace tools')), true)
-assert.equal(starts.every(request => request.prompt[0].text.includes(DESIGN_WORKER_EVIDENCE_GUIDANCE)), true)
-assert.equal(starts.every(request => request.prompt[0].text.includes(KNOWLEDGE_AGENTIC_GUIDANCE)), true)
+for (const { prompt } of starts) {
+  const text = prompt[0].text
+  assert.ok(text.includes(DESIGN_WORKER_SOURCE_GUIDANCE))
+  assert.ok(text.includes(DSH_KNOWLEDGE_GUIDANCE))
+  assert.match(text, /Host returns the file receipt.*no success report/i)
+  assert.doesNotMatch(text, /design_knowledge_context|Return its receipt or path/)
+}
 assert.equal(starts.every(request => request.prompt[0].text.includes('Do not read or inspect executable script source before running it')), true)
 assert.equal(starts.every(request => request.prompt[0].text.includes('complete artifact that satisfies the Bundle contract')), true)
 assert.equal(starts.every(request => request.prompt[0].text.includes('Do not call design_worker_read_artifact merely to check whether a write was complete')), true)

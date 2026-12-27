@@ -148,7 +148,7 @@ test('independent global Bundle fork retains method, unique identity, CAS and du
   assert.deepEqual([...installed], before)
 })
 
-test('Kit copies reference global Bundles without owning their files; local revisions remain pinned', async t => {
+test('Kit copies reference global Bundles without owning their files; local bindings follow saved content', async t => {
   const { service, options, composed, captured } = await fixture(t)
   const working = await service.copy({ kind: 'bundle', bundle: beta })
   const kitCopy = await service.copy({ kind: 'kit', kit })
@@ -165,7 +165,7 @@ test('Kit copies reference global Bundles without owning their files; local revi
   await service.saveFile({ id: working.id, expectedRevision: 0, path: 'SKILL.md', content: 'Changed after mounting' })
   composed.length = 0
   await service.preview({ id: kitCopy.id, expectedRevision: 1, bundle: working.bundle })
-  assert.equal(composed.find(item => item.name === working.bundle.name).method, method)
+  assert.equal(composed.find(item => item.name === working.bundle.name).method, 'Changed after mounting')
   const count = captured.length
   const secondKit = await service.copy({ kind: 'kit', sourceId: kitCopy.id, expectedRevision: 1 })
   assert.equal(captured.length, count, 'copy Kit does not recapture or duplicate Bundle sources')
@@ -189,15 +189,17 @@ test('negative ports fail without visible half-copies; invalid mounts and stale 
   await assert.rejects(createStudioInstances({ stateRoot, kitRoot, readInstalledKit: () => kit }), /ports are required/)
   const created = await service.copy({ kind: 'kit', kit })
   const local = await service.copy({ kind: 'bundle', bundle: alpha })
-  await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [local.bundle] }), /exact local Bundle revision/)
+  await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ ...local.bundle, instanceId: 'missing-local-instance' }] }), /instance identity/)
   await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ ...local.bundle, revision: 0, bindingKey: local.bundle.name }] }), /preserve its runtime name/)
   await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ ...alpha, instanceId: local.id }] }), /Installed Bundle/)
   await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ name: 'missing', version: '1.0' }] }), /unavailable/)
   await service.saveFile({ id: local.id, expectedRevision: 0, path: 'SKILL.md', content: 'INVALID' })
-  await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ ...local.bundle, revision: 1 }] }), /loader rejected/)
-  assert.equal((await service.read({ id: created.id })).revision, 0)
+  const mountedDraft = await service.updateMounts({ id: created.id, expectedRevision: 0, bundles: [{ ...local.bundle, revision: 1 }] })
+  assert.equal(mountedDraft.revision, 1, 'unfinished content can remain mounted for ordinary repair')
+  await assert.rejects(service.preview({ id: created.id, expectedRevision: 1, bundle: local.bundle }), /loader rejected/)
+  assert.equal((await service.read({ id: created.id })).revision, 1)
   await assert.rejects(service.updateMounts({ id: created.id, expectedRevision: 99, bundles: [] }), /changed/)
-  await assert.rejects(service.saveFile({ id: created.id, expectedRevision: 0, path: 'kit.yaml', content: '{}' }), /mount management/)
+  await assert.rejects(service.saveFile({ id: created.id, expectedRevision: 1, path: 'kit.yaml', content: '{}' }), /mount management/)
   const corrupt = { ...options, catalog: { ...options.catalog, async captureBundle() { return { files: [entry('../escape', 'bad')], title, sourceId: 'trusted:fixture:alpha' } } } }
   const unsafe = await createStudioInstances(corrupt)
   await assert.rejects(unsafe.copy({ kind: 'kit', kit }), /source tree/)

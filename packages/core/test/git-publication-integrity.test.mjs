@@ -36,6 +36,24 @@ async function fixture(t, spawn = nodeDesignProjectSpawn) {
 const publication = invocationId => ({ skill: 'sample', bundleVersion: '1.0', invocationId, stateStatus: 'complete', handoff: 'none', outcome: 'complete' })
 const options = (id, settleEvent = async () => {}) => ({ origin: 'agent', publication: publication(id), settleEvent })
 
+test('A captured publication commits its validated JSON bytes only, never a later draft or contradictory text', async t => {
+  const { store, root } = await fixture(t)
+  const path = 'sample/sample.json'
+  const draft = join(root, 'design_files', path)
+  const { commit: expectedHead } = await store.write('sample', { a: 0 }, options('baseline'))
+  await writeFile(draft, '{"a":2}\n')
+  const input = { ...options('captured'), expectedHead, syncPreparedBytesToWorktree: false, canonicalText: '{"a":1}\r\n' }
+  await assert.rejects(store.write('sample', { a: 999 }, input), /canonical text differs from validated state/)
+  assert.equal(await store.head(), expectedHead)
+  const first = await store.write('sample', { a: 1 }, input)
+  assert.equal(await store.readTextAt(first.commit, path), input.canonicalText)
+  assert.equal((await store.write('sample', { a: 1 }, input)).commit, first.commit)
+  await assert.rejects(store.write('sample', { a: 1 }, { ...input, canonicalText: '{"a":1}\n' }), /different bytes/)
+  await assert.rejects(store.write('sample', { a: 1 }, { ...input, ...options('another') }), /revision is stale/)
+  assert.equal(await store.head(), first.commit)
+  assert.equal(await readFile(draft, 'utf8'), '{"a":2}\n')
+})
+
 test('CLI adapter: the native Host subprocess port carries raw bytes through committed reads', async t => {
   const specs = []
   const service = Object.create(DesignService.prototype)
@@ -252,21 +270,169 @@ test('reopening repairs the exact event against its original baseline, but fresh
   assert.equal(await git.head(), original)
 })
 
-async function workingCopyFixture(t, id, settleEvent, spawn) {
+async function workingCopyFixture(t, id, settleEvent, spawn, { baseArtifacts, validationYaml, ...hooks } = {}) {
   const { createProducerProjectWorkspace } = await import('../src/producer-project-workspace.ts')
   const f = await fixture(t, spawn)
-  await f.store.write('sample', { label: 'base' }, options(`${id}-base`))
+  await f.store.write('sample', { label: 'base' }, { ...options(`${id}-base`), artifacts: baseArtifacts })
   const skill = { name: 'sample', version: '1.0', description: 'fixture', content: '# fixture',
     execution: { mode: 'subagent', handoff: 'none' },
-    metadata: { schemaYaml: 'type: object\nrequired: [label]\nproperties:\n  label: { type: string }\n' } }
+    metadata: { schemaYaml: 'type: object\nrequired: [label]\nproperties:\n  label: { type: string }\n', validationYaml } }
   const workspace = await createProducerProjectWorkspace({ store: f.store, signal: new AbortController().signal,
     invocationSkill: skill, resolveSkill: name => name === skill.name ? skill : undefined,
     ownsPath: path => path.startsWith('sample/'), publicationInvocationId: id,
-    settleEvent, withMutation: action => action() })
+    settleEvent, withMutation: action => action(), ...hooks })
   const working = await workspace.openWorkingCopy()
   await working.writeText('sample/sample.json', '{"label":"accepted"}\n')
   return { ...f, workspace, working }
 }
+
+for (const action of ['edit state', 'edit bytes', 'copy']) test(`Provider content determines publication after ${action}`, async t => {
+  const path = 'sample/image.bin'
+  const original = Buffer.from([255, 1])
+  const { working, store, root } = await workingCopyFixture(t, 'provider', async () => {}, undefined, {
+    baseArtifacts: { [path]: original },
+    preparePublication: snapshot => {
+      if (action === 'edit state') snapshot.state.label = 'normalized'
+      if (action === 'edit bytes') snapshot.artifacts[path][1] = 2
+      return { write: action === 'copy' ? structuredClone(snapshot) : snapshot }
+    },
+  })
+  const text = '{"label":"base"}\r\n'
+  await working.writeText('sample/sample.json', text)
+  const file = join(root, 'design_files', path)
+  const later = Buffer.from([255, 3])
+  const write = store.write.bind(store)
+  t.mock.method(store, 'write', async (...args) => {
+    if (action !== 'edit bytes') await writeFile(file, later)
+    return write(...args)
+  })
+  const { stateRevision } = await working.publish('complete', 'complete')
+  assert.equal((await store.readPublishedExecutionAt(stateRevision)).change, action === 'copy' ? 'unchanged' : 'changed')
+  const bytes = action === 'edit bytes' ? Buffer.from([255, 2]) : original
+  assert.deepEqual(Buffer.from(await store.readCurrentBytes(stateRevision, path)), bytes)
+  assert.deepEqual(await readFile(file), action === 'edit bytes' ? bytes : later)
+  assert.deepEqual(await store.read('sample'), { label: action === 'edit state' ? 'normalized' : 'base' })
+  if (action !== 'edit state') assert.equal(await store.readTextAt(stateRevision, 'sample/sample.json'), text)
+})
+
+test('A Provider can replace a tracked file with a directory only while the original is unchanged', async t => {
+  const old = 'sample/notes.md'
+  const child = `${old}/new.txt`
+  const original = join('design_files', old)
+  const { working, store, root, command } = await workingCopyFixture(t, 'replace', async () => {}, undefined, {
+    baseArtifacts: { [old]: 'original' },
+    preparePublication: ({ state }) => ({ write: { state, ownedArtifacts: [child], artifacts: { [child]: 'derived' } } }),
+  })
+  const baseline = await store.head()
+  const write = store.write.bind(store)
+  t.mock.method(store, 'write', async (...args) => {
+    await writeFile(join(root, original), 'new draft')
+    return write(...args)
+  }, { times: 1 })
+  await assert.rejects(working.publish('complete', 'complete'), /notes\.md changed during preparation/)
+  assert.equal(await store.head(), baseline)
+  assert.equal(await readFile(join(root, original), 'utf8'), 'new draft')
+  await working.writeText(old, 'original')
+  const { stateRevision } = await working.publish('complete', 'complete')
+  assert.equal(await store.head(), stateRevision)
+  assert.equal((await command('show', `HEAD:design_files/${child}`)).stdout, 'derived')
+  assert.equal(await readFile(join(root, 'design_files', child), 'utf8'), 'derived')
+  assert.equal((await command('cat-file', '-t', `HEAD:design_files/${old}`)).stdout, 'tree\n')
+  assert.equal((await command('status', '--porcelain', '--', 'design_files')).stdout, '')
+})
+
+test('Trusted normalization only updates derived targets and preserves later edits to other files', async t => {
+  const notes = 'sample/notes.md'
+  const derived = 'sample/summary.txt'
+  const json = 'sample/sample.json'
+  const { working, store, root } = await workingCopyFixture(t, 'normalize', async () => {}, undefined, {
+    preparePublication: snapshot => ({ write: {
+      state: { label: snapshot.state.label.toUpperCase() },
+      artifacts: { ...snapshot.artifacts, [derived]: 'Generated summary' },
+      ownedArtifacts: [notes, derived],
+    } }),
+  })
+  const file = path => join(root, 'design_files', path)
+  await working.writeText(notes, 'Captured notes')
+  const write = store.write.bind(store)
+  const before = await store.head()
+  let conflict = true
+  t.mock.method(store, 'write', async (...args) => {
+    if (conflict) await writeFile(file(derived), 'An independent draft')
+    else await writeFile(file(notes), 'Edited after snapshot')
+    return write(...args)
+  })
+  await assert.rejects(working.publish('complete', 'complete'), /summary\.txt.*changed/)
+  assert.equal(await store.head(), before)
+  assert.equal(await readFile(file(derived), 'utf8'), 'An independent draft')
+  assert.deepEqual(await store.read('sample'), { label: 'accepted' }, 'no partial normalization')
+  conflict = false
+  await working.remove(derived)
+  const result = await working.publish('complete', 'complete')
+  assert.deepEqual(await store.read('sample'), { label: 'ACCEPTED' })
+  assert.equal(await readFile(file(derived), 'utf8'), 'Generated summary')
+  assert.equal(await readFile(file(notes), 'utf8'), 'Edited after snapshot')
+  assert.equal(await store.readTextAt(result.stateRevision, notes), 'Captured notes')
+  assert.equal(await store.readTextAt(result.stateRevision, json), await readFile(file(json), 'utf8'))
+})
+
+test('Filesystem Producer commits its input without overwriting a newer edit or re-encoding attachments', async t => {
+  const { working, store, root } = await workingCopyFixture(t, 'native-editor', async () => {})
+  const json = 'sample/sample.json'
+  const notes = 'sample/notes.md'
+  const attachment = Buffer.from('\uFEFF# Notes\r\n')
+  await working.writeBytes(notes, attachment)
+  const write = store.write.bind(store)
+  t.mock.method(store, 'write', async (...args) => {
+    await writeFile(join(root, 'design_files', json), '{"label":"edited"}\n')
+    await writeFile(join(root, 'design_files', notes), 'edited after validation')
+    return write(...args)
+  })
+  const result = await working.publish('complete', 'complete')
+  assert.deepEqual(await store.read('sample'), { label: 'edited' })
+  assert.equal(await store.readWorktreeText(notes), 'edited after validation')
+  assert.equal(await store.readTextAt(result.stateRevision, json), '{"label":"accepted"}\n')
+  assert.deepEqual(Buffer.from(await store.readCurrentBytes(result.stateRevision, notes)), attachment)
+})
+
+test('Filesystem Producer reads the Bundle once per validation or publication, including binary changes', async t => {
+  const { working, store } = await workingCopyFixture(t, 'one-capture', async () => {})
+  await working.writeBytes('sample/image.bin', new Uint8Array([255, 0, 32]))
+  const reads = ['listWorktreePaths', 'readWorktreeText', 'readWorktreeBytes'].map(name => t.mock.method(store, name))
+  const observations = []
+  for (const run of [() => working.validate('complete'), () => working.publish('complete', 'complete')]) {
+    await run()
+    observations.push(reads.map(fn => fn.mock.callCount()))
+    for (const fn of reads) fn.mock.resetCalls()
+  }
+  assert.deepEqual(observations, [[1, 1, 1], [1, 1, 1]])
+})
+
+test('Validation sees the prepared state and attachments once, including removals and pinned dependencies', async t => {
+  const seen = []
+  const { working, store } = await workingCopyFixture(t, 'prepared', async () => {}, undefined, {
+    baseArtifacts: { 'sample/old.txt': 'removed', 'sample/kept.txt': 'base' },
+    validationYaml: 'skill: sample\nrules:\n  - id: content\n    scope: [state]\n    code: sample.file\n    check: { driver: io.deepseek.design.fixture.artifact/v1 }\n',
+    preparePublication: () => ({ write: {
+      state: { label: 'normalized' },
+      ownedArtifacts: ['sample/kept.txt', 'sample/generated.txt'],
+      artifacts: { 'sample/generated.txt': 'generated' },
+    } }),
+    resolveValidationDriver: () => ({ async evaluate({ artifactText }) {
+      seen.push([
+        JSON.parse(await artifactText('sample/sample.json')).label,
+        await artifactText('sample/old.txt'), await artifactText('sample/kept.txt'),
+        await artifactText('sample/generated.txt'), await artifactText('other/draft.txt'),
+      ])
+      return []
+    } }),
+  })
+  await store.writeWorktreeText('other/draft.txt', 'uncommitted')
+  assert.deepEqual(await working.validate('complete'), [])
+  await working.publish('complete', 'complete')
+  const expected = ['normalized', undefined, 'base', 'generated', undefined]
+  assert.deepEqual(seen, [expected, expected])
+})
 
 test('Producer completion checks source targets at their claimed commit while draft publication remains available', async t => {
   const { createProducerProjectWorkspace } = await import('../src/producer-project-workspace.ts')

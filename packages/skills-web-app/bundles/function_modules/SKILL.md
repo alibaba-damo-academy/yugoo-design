@@ -20,16 +20,17 @@ new design and reconstruction without replacing domain-specific rules.
 
 `function_modules/function_modules.json` is the only canonical state. The
 active executor (main Agent or Producer, selected by execution.mode) uses project-scoped `list` and `read_design_file` to inspect the current
-map, GROUND, and relevant Design evidence. It uses `write` or `edit` to maintain
+map and relevant Design evidence. It uses `write` or `edit` to maintain
 the complete function map in its owned WorkingCopy. Placement does not change
 ownership, the schema, or optional Worker artifact boundaries.
 
 Before authoring, read [the output contract](reference/artifact-contract.md).
 It covers the optional structured local details and pinned source references.
 
-Before publication, the executor calls `design_validate`. It repairs every
-schema or declarative validation diagnostic in the same WorkingCopy, repeats until valid, then
-calls `design_publish({action:"complete"})`. A panel save already persists the
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
+A panel save already persists the
 user's card edits; later runs read and preserve those edits.
 
 ## Maintaining existing design
@@ -41,7 +42,7 @@ map rather than creating a second "refine" route or a replacement document.
 - Read the current state before a material revision when the relevant module,
   Epic, priority, local details, references, or rejected status is not already in the
   current design context.
-- Preserve unaffected Epic/function IDs, order, descriptions, priorities,
+- Preserve unaffected Epic labels and function IDs, order, descriptions, priorities,
   local details, references, and `rejected` records. A function rejected by the user
   remains visible as rejected; only a truly removed function disappears.
 - For any add, split, merge, rename, reprioritisation, rejection, or
@@ -51,7 +52,7 @@ map rather than creating a second "refine" route or a replacement document.
 
 ## When to use
 
-Use this skill when the product goal is understood but the user-facing capabilities are not yet enumerated, or when the user wants to add, split, revise, accept, or reject functions. Do not use it to model infrastructure or to create a separate Epic entity.
+Use this skill when the product goal is understood but the user-facing capabilities are not yet enumerated, or when the user wants to add, split, revise, accept, or reject functions. Keep internal infrastructure work out of the product map unless managing that infrastructure is itself a user-facing capability. Epic labels organize functions without creating separate entities.
 
 ## Derive capabilities from outcomes
 
@@ -144,6 +145,6 @@ Close only after the active function map and any accept/reject decisions are per
 
 ### Typical evidence guidance
 
-- Assess U/S/T only from persisted evidence using the shared Host rubric; no fixed increment follows from running this Bundle or filling optional details.
+- Provide persisted evidence and remaining gaps for the shared main-conversation assessment; no fixed increment follows from running this Bundle or filling optional details.
 - Rejected functions count only insofar as their rejection clarifies the active product boundary; they do not add score merely by remaining visible in the rejected view.
 - A draft with overlapping functions, missing user-facing descriptions, or unresolved module scope may leave scores unchanged or lower them.

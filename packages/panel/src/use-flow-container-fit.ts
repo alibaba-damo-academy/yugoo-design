@@ -7,7 +7,7 @@ import { RELATION_GRAPH_AUTO_FIT, relationGraphFitViewport } from './relation-gr
  * preview preserves the user's pan/zoom. Never persist viewport changes as facts.
  */
 export function useFlowContainerFit(elementRef: RefObject<HTMLDivElement | null>, flow: ReactFlowInstance | undefined,
-  bounds?: Readonly<{ current: { x: number; y: number; width: number; height: number } | undefined }>): void {
+  bounds?: Readonly<{ current: { x: number; y: number; width: number; height: number } | undefined }>, mode: 'read' | 'all' = 'read'): void {
   useEffect(() => {
     const element = elementRef.current
     if (!element || !flow || typeof ResizeObserver === 'undefined') return
@@ -21,11 +21,11 @@ export function useFlowContainerFit(elementRef: RefObject<HTMLDivElement | null>
       if (nextWidth === width && nextHeight === height) return
       frame = requestAnimationFrame(() => {
         width = nextWidth; height = nextHeight
-        if (bounds?.current) void flow.setViewport(relationGraphFitViewport(bounds.current, width, height))
+        if (bounds?.current) void flow.setViewport(relationGraphFitViewport(bounds.current, width, height, mode))
         else void flow.fitView(RELATION_GRAPH_AUTO_FIT)
       })
     })
     observer.observe(element)
     return () => { observer.disconnect(); cancelAnimationFrame(frame) }
-  }, [elementRef, flow, bounds])
+  }, [elementRef, flow, bounds, mode])
 }

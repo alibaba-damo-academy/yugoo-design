@@ -6,11 +6,12 @@ import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 const { register } = await import('tsx/esm/api'); register()
-const { loadDesignKit } = await import('../src/kit-loader.ts')
+const { loadDesignKit, parseFrontmatter } = await import('../src/kit-loader.ts')
 const { validateSkillDesign } = await import('../src/validate-design.ts')
 const { validatorFromSchemaYaml } = await import('../src/schema.ts')
 const { DesignFilesStore } = await import('../src/design-files.ts')
-const { GitVersioning } = await import('../src/git.ts')
+// Native Git launches its adjacent package-built worker.
+const { GitVersioning } = await import('../lib/index.js')
 const { applyPanelEdit } = await import('../src/panel-save.ts')
 const { readDesignSourceReference } = await import('../src/design-source-reference.ts')
 const { mergeUsageScenarios } = await import('../../skills-web-app/bundles/function_modules/scripts/merge-usage-scenario.mjs')
@@ -31,9 +32,23 @@ enriched.functions['F-1'].details = { situation: 'Writing a review to understand
   exceptions: { 'E-1': { condition: 'Source unavailable', response: 'Keep its location and explain the failure' } } }
 enriched.functions['F-1'].references = { 'R-1': { file: 'smart_questions/smart_questions.json', pointer: '/questions/q1/answer', revision: 'a'.repeat(40), subject_pointer: '/details/behaviors/B-1' } }
 
+const questionFile = 'smart_questions/smart_questions.json'
+const questionText = JSON.stringify({ questions: { q1: { answer: 'Finding evidence' } } })
+function historicalSources(splitState) {
+  return { sourceTextAt: async (revision, file) => {
+    if (revision === 'a'.repeat(40) && file === questionFile) return questionText
+    if (revision === 'b'.repeat(40) && file === 'function_modules/function_modules.json' && splitState) {
+      return JSON.stringify(splitState)
+    }
+    return undefined
+  } }
+}
+
 test('actual loaded contract accepts overview cards and complete optional details; rejects malformed specs/locators', async () => {
-  assert.equal(kit.version, '1.0'); assert.equal(skill.version, '1.0')
-  for (const state of [old, enriched]) assert.deepEqual(await validateSkillDesign(skill, state), [])
+  const mindset = await readFile(new URL('../../skills-web-app/kits/web_app/mindset.md', import.meta.url), 'utf8')
+  assert.equal(kit.version, parseFrontmatter(mindset, 'mindset.md').meta.version)
+  assert.equal(skill.version, '1.0')
+  for (const state of [old, enriched]) assert.deepEqual(await validateSkillDesign(skill, state, historicalSources()), [])
   for (const mutate of [
     state => { state.functions['F-1'].details.approved = true },
     state => { state.functions['F-1'].details.purpose = 'Old split field needs explicit conversion' },
@@ -42,7 +57,7 @@ test('actual loaded contract accepts overview cards and complete optional detail
     state => { state.functions['F-1'].references['R-1'].revision = 'HEAD' },
     state => { state.functions['F-1'].references['R-1'].pointer = '/wrong~2' },
     state => { state.functions['F-1'].references['R-1'].subject_pointer = '/details/behaviors/absent' },
-  ]) { const bad = structuredClone(enriched); mutate(bad); assert.ok((await validateSkillDesign(skill, bad)).length > 0) }
+  ]) { const bad = structuredClone(enriched); mutate(bad); assert.ok((await validateSkillDesign(skill, bad, historicalSources())).length > 0) }
 })
 
 test('explicit conversion preserves both original texts and pins, rebases only local purpose subjects and is idempotent', async () => {
@@ -53,7 +68,7 @@ test('explicit conversion preserves both original texts and pins, rebases only l
   owner.reason = 'Keep the existing design rationale and user notes'
   owner.references['R-purpose'] = { file: 'function_modules/function_modules.json', pointer: '/functions/F-1/details/purpose', revision: 'b'.repeat(40), subject_pointer: '/details/purpose' }
   const before = structuredClone(split)
-  assert.ok((await validateSkillDesign(skill, split)).length)
+  assert.ok((await validateSkillDesign(skill, split, historicalSources(split))).length)
   const converted = mergeUsageScenarios(split)
   assert.deepEqual(split, before, 'conversion never mutates its input')
   assert.equal(converted.functions['F-1'].details.situation, `${owner.details.purpose}\n\n${owner.details.situation}`)
@@ -62,7 +77,7 @@ test('explicit conversion preserves both original texts and pins, rebases only l
   delete expected.functions['F-1'].details.purpose
   expected.functions['F-1'].references['R-purpose'].subject_pointer = '/details/situation'
   assert.deepEqual(converted, expected, 'other facts, IDs, keys, and historical source pointers remain exact')
-  assert.deepEqual(await validateSkillDesign(skill, converted), [])
+  assert.deepEqual(await validateSkillDesign(skill, converted, historicalSources(before)), [])
   assert.deepEqual(mergeUsageScenarios(converted), converted)
 })
 
@@ -111,7 +126,7 @@ test('real Panel Save, scoped agent write, reopening and pinned source reads pre
   const source = await store.write('smart_questions', { questions: { q1: { prompt: 'What is difficult?', kind: 'text', answer: 'Finding evidence' } } }, { origin: 'agent', settleEvent: async () => {} })
   assert.ok(source.commit)
   const state = structuredClone(enriched); state.functions['F-1'].references['R-1'].revision = source.commit
-  assert.deepEqual(await validateSkillDesign(skill, state), [])
+  assert.deepEqual(await validateSkillDesign(skill, state, { sourceTextAt: (revision, path) => store.readTextAt(revision, path) }), [])
   const validate = validatorFromSchemaYaml(skill.metadata.schemaYaml)
   const settlements = []
   const saved = await applyPanelEdit(store, { skill: skill.name, state }, async event => settlements.push(event), validate)

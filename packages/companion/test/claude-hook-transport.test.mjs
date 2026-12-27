@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, rm, writeFile, readFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, rm, writeFile, readFile, realpath } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -14,10 +14,11 @@ test('Claude Hook supports coalesced delivery, exact process generation, no repl
   let native = { pid: 1234, procStart: '10' }
   const options = { sessionId, hookRoot: join(root, 'private'), timeoutMs: 300, resolveSession: async () => native }
   const event = { hook_event_name: 'FileChanged', cwd: root, session_id: sessionId, file_path: join(root, CLAUDE_NOTICE_FILE), event: 'change' }
+  const watched = join(await realpath(root), CLAUDE_NOTICE_FILE)
   let stopped = false, pause = false, loop
   const outputs = []
   try {
-    assert.deepEqual(await registerClaudeHook({ ...event, hook_event_name: 'SessionStart' }, options), [event.file_path])
+    assert.deepEqual(await registerClaudeHook({ ...event, hook_event_name: 'SessionStart' }, options), [watched])
     loop = (async () => {
       while (!stopped) {
         if (!pause) outputs.push(...(await Promise.all([receiveClaudeHook(event, options), receiveClaudeHook(event, options)])).filter(Boolean))
@@ -34,7 +35,7 @@ test('Claude Hook supports coalesced delivery, exact process generation, no repl
     assert.equal(outputs.join('\n').match(/FIRST/g).length, 1)
     assert.equal(outputs.join('\n').match(/SECOND/g).length, 1)
     const nested = join(root, 'design_files'); await mkdir(nested)
-    assert.deepEqual(await registerClaudeHook({ ...event, hook_event_name: 'CwdChanged', cwd: nested }, options), [event.file_path])
+    assert.deepEqual(await registerClaudeHook({ ...event, hook_event_name: 'CwdChanged', cwd: nested }, options), [watched])
     event.cwd = nested
     assert.equal((await connection.send('AFTER_CD')).accepted, true)
     assert.equal(await receiveClaudeHook({ ...event, agent_id: 'worker' }, options), '')

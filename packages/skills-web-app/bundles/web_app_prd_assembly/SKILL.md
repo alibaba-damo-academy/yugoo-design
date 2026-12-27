@@ -18,22 +18,24 @@ knowing DSH, Bundle schemas, state revisions, or internal artifact mechanics.
 
 ## Execution ownership
 
-The foreground Producer owns the complete logical job:
+The active foreground executor (main Agent or Producer, selected by `execution.mode`) owns the complete logical job:
 
-1. read the template, current canonical PRD, and current evidence;
+1. inspect the template, current PRD state, relevant passages and their evidence;
 2. create or target-edit `web_app_prd_assembly/prd.html` and its canonical JSON;
-3. finalize the existing HTML through the shared contract's file-mode script call,
-   which materializes visuals and validates the result before writing it;
+3. run the shared contract's file-mode check on the whole HTML document,
+   finalizing new documents or changed visual projections and validating
+   prose-only edits of finalized HTML;
 4. inspect its exit status and diagnostics with the exact source files, state and Bundle-owned template;
 5. use every returned diagnostic to make the smallest targeted repair;
 6. keep the accepted state and artifact bytes in the WorkingCopy;
-7. call `design_publish({action:"complete"})` only after the script and normal
-   schema/declarative validation pass.
+7. after the script passes, call `design_publish({action:"complete"})` to
+   validate the schema and declarative rules before saving atomically.
 
-For a presentation-only revision, the shared contract permits reusing already
-finalized, byte-unchanged figures with the same source bindings. Update only the
-Bundle-owned document stylesheet and validate the complete HTML before normal
-publication; a source or projection change still requires finalization.
+After successful finalization, a prose-only correction or a presentation-only
+stylesheet update can reuse the existing figures if their bytes, directives,
+source bindings and visual inputs still match. Run `validate-html-file`
+on the edited document, including when the correction occurs in the same
+invocation. A new, missing or changed visual projection requires finalization.
 `validate-html-file` is read-only and returns JSON diagnostics: pass `input_file`
 and the complete state/source inputs, and omit `output_file`. Artifact-writing
 calls require HTML stdout; diagnostic JSON is never an HTML artifact.
@@ -45,17 +47,18 @@ including an interrupted or failed attempt; do not clear it to signal progress.
 Host execution attempts, not canonical PRD fields, describe queued, working,
 failed, or completed work.
 
-The Producer uses the project-scoped `list` and `read` tools to inspect current
+The executor uses the project-scoped `list` and `read_design_file` tools to inspect current
 evidence, then `write` or `edit` for its owned state and HTML. On a later user
 request it locates and reads the affected chapters, then modifies those
 chapters, answers, decisions, and temporary-completion ledger in place. It preserves
 unaffected content and never starts a new question round merely because an
 existing PRD answer needs revision.
 
-Keep reads bounded after visuals have been embedded: use native search and
-range reads for the relevant heading or passage, not a full read of the HTML
-containing SVG and base64 images. Pass whole files to the existing script by
-path when validation or visual projection needs them.
+For an existing PRD with embedded visuals, use the [file-mode text review](reference/artifact-contract.md#review-existing-prd-text)
+to locate and read exact passages without transferring generated image or SVG
+data. Edit the smallest exact prose fragment in the original file, leaving
+unaffected figures in place. Pass whole files to the existing script by path
+when validation or visual projection needs them.
 
 The Producer performs the complete PRD assembly itself and retains validation
 and publication authority. It may use read-only evidence tools for independent
@@ -72,6 +75,16 @@ decision.
 Read [reference/artifact-contract.md](reference/artifact-contract.md) and its linked template before writing. These define the single HTML shell, visual reference syntax and file-mode finalization shared by normal PRD assembly and reconstruction.
 
 ## PRD writing standard
+
+Use the user's requested scope for prose, figures and acceptance alike.
+For a limited PRD, name the boundary in the scope chapter and use the
+[chapter record IDs](reference/artifact-contract.md#requested-scope) for mixed
+sources. Keep relevant unresolved decisions visible. Resume unfinished work
+only when needed for this request and authorized. Leave unrelated work alone.
+Concise changes the level of detail. Keep figures by default. Only when the
+user explicitly requests text without figures, set `data-prd-visuals="none"`
+on the affected chapter headings. Keep the source citations and record IDs.
+A local edit preserves the rest of the PRD.
 
 Write a conventional implementation-oriented PRD, not a collection of schema
 tables. Prose carries the product reasoning; tables are supporting indexes for
@@ -90,7 +103,7 @@ In particular:
   and non-goals as a coherent argument;
 - user and scope content follows real scenarios and outcomes before summarizing
   segments or release scope in a table;
-- capability architecture has one subsection per Epic/module and explains its
+- capability architecture has one subsection per in-scope Epic/module and explains its
   user value, responsibility, boundary, collaboration, main behavior, rules,
   exceptions, priority, and dependencies;
 - when saved AI capabilities contribute to the product, explain them in that
@@ -100,7 +113,7 @@ In particular:
   meaningful exceptions and recovery. A generic “AI assists” paragraph does
   not replace these implementation-relevant requirements. Related Page,
   role/control and acceptance chapters retain the relevant constraints;
-- after the solution overview, every active `F-xxx` has an independently
+- after the solution overview, every active in-scope `F-xxx` has an independently
   readable functional requirement covering its goal and scenario, actor and
   entry/precondition, system behavior, outcome, rules and exceptions, related
   Page/Flow evidence, and unresolved gaps. An Epic summary or one-line function
@@ -124,7 +137,7 @@ In particular:
   listing fields;
 - acceptance criteria connect to the described behavior and are observable and
   testable; avoid generic claims such as “good experience” or “high performance”.
-  Retain each populated `quality_acceptance.requirements[*].verification` in
+  Retain each in-scope, populated `quality_acceptance.requirements[*].verification` in
   the acceptance chapter, alongside its criterion. Keep the source's concrete
   procedure wording, including repetitions, negative attempts and fallback
   checks; flag a source contradiction beside it rather than silently repairing
@@ -224,21 +237,21 @@ questions. Ordinary connective words do not need their own ledger item, but
 they must remain inside the marker for the generated passage they connect.
 
 An empty `ai_provenance` array is valid only when every normative product
-decision in the document is directly supported by available owner evidence.
-The existence of several upstream Bundles does not prove completeness. When
-business-data, business-rule, role, integration, notification, or acceptance
-evidence is absent, any concrete behavior supplied for that concern is a
-temporary completion and must use the purple marker and ledger. Never claim
-that all chapters have complete evidence merely because the core Bundles exist.
-For the business information, business rules, roles/security, integrations,
-notifications, and quality/acceptance chapters, absence of that chapter's
-authority Bundle means every concrete passage in the chapter is a temporary
-completion. Keep the complete generated passage—not only a disclaimer—inside
-declared `ai-provenance` rails. Structural headings may remain outside.
+decision has direct support. Check each passage against its cited evidence.
+For business information, rules, access, integrations, notifications and
+acceptance, cite and supply the chapter's authority only for supported prose.
+An unrelated file provides no basis. When the template permits Smart Questions,
+a verified quotation of a complete free-text answer can stand on its own.
+Preserve uncertainty and authorship. Check actual user instructions separately.
+A user label alone cannot verify a quotation. If a user decision has no usable
+source for this chapter, report the precise gap and retain the decision without
+calling it an AI assumption or starting another Bundle. Mark only unsupported
+PRD-local proposals with their pending assumptions. Keep the whole proposal
+inside its rail and leave sourced passages outside.
 
 ## Visual evidence
 
-Follow the shared artifact contract’s visual directives. Place each process, page and Whiteboard explanation beside its corresponding empty visual-item pair; the script fills that pair from exact owner files, never model-redrawn assets. Read a Whiteboard as the saved explanation or proposal it is; assembly does not upgrade its certainty.
+Follow the shared artifact contract’s visual directives. For chapters with figures, place each process, page and Whiteboard explanation beside its corresponding empty visual-item pair. The script fills that pair from exact owner files. Read a Whiteboard as the saved explanation or proposal it is. Assembly does not upgrade its certainty.
 
 ## Writing workflow
 
@@ -247,14 +260,10 @@ Follow the shared artifact contract’s visual directives. Place each process, p
 Only when no document exists, prepare schema version 8 with the product title, requested detail level,
 `ai_provenance: []`, and `html_file: null`. Keep this in
 the WorkingCopy while assembling the document; do not publish an intermediate
-state. First write the template shell to
-`web_app_prd_assembly/prd.html`, replacing only its title placeholders. Keep
-the stylesheet, headings and visual markers intact. Do this before composing
-chapter prose: never generate the complete PRD in one write or edit call.
+state. Compose `web_app_prd_assembly/prd.html` from the template, replacing its title placeholders and chapter guidance while keeping the stylesheet, headings and visual markers intact. For long or complex documents, write coherent sections so work can resume from verified content; a short document may be written together when the Host can handle it.
 Read owner states as needed per chapter; independent evidence reads may run
 together, but do not preload every visual artifact into model context.
-If a document already exists, use the interrupted-generation/revision path
-below instead of reseeding the shell or resetting its provenance.
+If a document already exists, continue in that file with its current provenance.
 
 When reading a version 6 or 7 project, drop legacy `status`,
 `failure_reason`, and `source_digests`, migrate to version 8, and treat its `html_file` as accepted
@@ -262,61 +271,21 @@ only when the referenced document is readable. Normalize the legacy
 Bundle-relative `prd.html` value to the project-relative
 `web_app_prd_assembly/prd.html` reference. Git publications provide history.
 
-### 2. Work chapter by chapter
+### 2. Write in bounded sections
 
-For each applicable template chapter:
-
-1. inspect only its declared source owners and referenced artifacts;
-2. extract product decisions, not schema telemetry;
-3. reconcile terminology and cross-chapter references;
-4. allocate an unused provenance ID and persist its assumption in the existing
-   `ai_provenance` array before writing an unsupported decision; use that same
-   ID in the passage and chapter heading, without marking grounded prose;
-5. make one bounded `edit` to `web_app_prd_assembly/prd.html`: an ordinary short
-   chapter, one functional requirement or a small related group, or one
-   process/page description with its empty visual-item pair. A large chapter
-   requires multiple edits, not a larger single output;
-6. keep the prescribed outer visual region pair verbatim. Within distributed
-   BPMN and Page regions, write the relevant prose and empty per-artifact
-   reference pairs in natural reading order; never author figure bytes yourself.
-
-Prefer targeted `edit` operations after the first write. Never restart a
-complete document because one chapter, marker, or visual directive fails.
-Use the template's unique guidance comment as the insertion anchor. For
-multi-part chapters, retain that comment until all required items are written;
-insert process/page items immediately before the corresponding existing outer
-visual end marker, preserving it for the next insertion. Keep each inserted
-HTML block balanced. Remove the chapter guidance only after checking its
-coverage, and remove inapplicable conditional chapters rather than filling
-them with invented requirements.
-
-Only one Producer writes the PRD. Do not create chapter fragment files,
-delegate concurrent edits to this HTML, or introduce a progress ledger.
-The existing template anchors and landed content are sufficient.
-
-### Interrupted generation or later revision
-
-Inspect the current canonical JSON and bounded portions of the existing HTML.
-Find remaining template guidance/title placeholders and compare the written
-functional requirements and process/page sections with the current owner
-records. Resume at the first unfinished item using a small edit; preserve
-completed prose, IDs, stylesheet and embedded visuals. Do not reset the
-provenance array or assume a missing tool result means its write did not land:
-check the file before retrying that insertion.
-
-An empty `data-prd-provenance-ids` is valid for grounded content, not an
-unfinished-work signal. Reconcile orphan provenance entries and missing rails
-left by interruption using the actual passage and existing ledger; do not
-allocate a second ID for the same temporary decision. For an existing accepted
-document, preserve its reference and edit only the requested content.
-
-If output was truncated, reduce the next edit's scope instead of repeating
-the same full chapter/document. Repeated truncation without landed progress
-must be reported as incomplete; do not claim success or loop indefinitely.
+Group adjacent short chapters when their evidence is ready. Split dense chapters
+by function, process, page or another independently readable requirement. Work
+in the single existing HTML file. For revisions, follow the changed fact only
+to passages, figures and provenance that actually depend on it. After an
+interruption, use the last verified passage or remaining template anchor to
+locate the next unfinished item. For examples, editing anchors and recovery details, read the
+[section editing guide](reference/section-editing.md) as needed.
 
 ### 3. Cross-check the product model
 
-Before finalization, verify at least:
+For a new PRD, check the requested scope. For a revision, apply these
+checks to the affected requirements and their actual dependents. The file-mode
+HTML check covers the complete document in either case.
 
 - no title placeholder or unfulfilled template guidance remains; required
   chapters and applicable owner entities have actual prose, not just headings;
@@ -324,23 +293,19 @@ Before finalization, verify at least:
 - each capability has an outcome, priority, page or explicit non-UI path;
 - each state-changing action has actor/system, trigger, rule, result, and failure behavior;
 - object, field, rule, permission, integration, notification, and acceptance references resolve;
-- every active flow, completed page prototype and saved Whiteboard has its template visual directive;
+- each illustrated chapter includes the visual directives for every active flow, completed page prototype and saved Whiteboard in scope;
 - every purple temporary-completion marker matches exactly one non-null pending
   assumption and the correct chapter;
 - grounded passages remain normal content and list their actual source owners.
 
-## Post-write Design projection self-check
+## Review affected content
 
-Before publication, review all chapters in bounded reads against the current
-owner evidence, without reading embedded image/SVG bytes into context. Compare the document headings, source
-annotations, provenance IDs, pending assumptions, and deterministic visuals
-with the pinned owner
-evidence. Repair source-proven document issues within the requested scope,
+Review newly written or revised chapters and the passages that depend on them
+against the current revision’s pinned owner evidence. Check their headings, source annotations,
+provenance IDs, pending assumptions and visual references with relevant evidence already in context or bounded reads when needed. Repair source-proven
+document issues within the requested scope,
 then recheck the affected chapters and source annotations. Ask the user when a
-real product decision is required. If an owner Bundle or referenced artifact is
-missing, malformed, or unresolved, report that non-blocking evidence gap
-without editing the owner Bundle or retrying indefinitely. After publication
-enters Git history, G/R/A owns ongoing cross-Bundle drift checks.
+real product decision is required. Report missing or unresolved optional evidence as a gap and continue where the existing contract allows. Supply omitted required input files; if a required owner or referenced artifact is missing or invalid, preserve the draft and report the specific incomplete operation. Do not edit the owner Bundle or repeat an unchanged attempt. After publication, G/R/A owns ongoing cross-Bundle drift checks.
 
 ### 4. Finalize inside the same agentic loop
 
@@ -348,9 +313,10 @@ Keep `<html lang>` in the authored document's language. Fixed visual labels use
 that language as described in the shared contract; source business names remain
 unchanged and switching the Host UI does not translate the document.
 
-Once prose and provenance are complete, run the shared contract’s file-mode finalization against the already-written HTML. Do not rewrite the document or transport visual bytes through model context.
+Once prose and provenance are complete, run the file-mode check selected above
+on the already-written HTML with the complete state and source inputs.
 
-If finalization exits nonzero, keep the existing HTML and sources, leave a new
+If the file-mode check exits nonzero, keep the existing HTML and sources, leave a new
 `html_file` null, and report the specific operation as incomplete. Ordinary
 schema validity cannot override that failure. Apply the smallest useful repair
 and retry only when an input or capability has actually changed. A repeated identical diagnostic with no file or

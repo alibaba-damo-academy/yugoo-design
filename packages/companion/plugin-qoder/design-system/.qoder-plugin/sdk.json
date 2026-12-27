@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "client": {
+    "id": "yugoo-design",
+    "displayName": "Yugoo Design"
+  },
+  "scopes": [
+    "chatSessions.read",
+    "chatSessions.submit"
+  ]
+}

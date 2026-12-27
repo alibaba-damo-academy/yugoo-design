@@ -41,7 +41,7 @@ const state = {
     logo: { description: 'Product wordmark' },
     navigation: [{ id: 'home-nav', label: 'Home', target_page_id: 'home' }],
     shared_components: ['Primary button'],
-    source: 'design_style',
+    source: 'page_design',
   },
   style_theme: 'default',
   style_epoch: 1,
@@ -101,14 +101,15 @@ const iconHtml = standaloneHtml.replace('data-nav-id="home-nav"', 'data-nav-id="
   '><span data-nav-label="home-nav">Home</span></a>',
   '><span data-design-icon="navigation_home"><svg aria-label="Home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v10H3z"></path></svg></span><span data-nav-label="home-nav">Home</span></a>',
 )
-const styleAuthority = {
+iconState.config = {
   brand: { mark_id: 'primary', mark_svg: '<svg aria-label="Product"><path d="M4 4h16v16H4z"></path></svg>' },
+  component_patterns: { primary_navigation: { description: 'Shared workspace navigation' } },
   iconography: { library: 'test', style: 'outline' },
   icons: { navigation_home: { label: 'Home', svg: '<svg aria-label="Home" viewBox="0 0 24 24"><path d="M3 11 12 3l9 8v10H3z"></path></svg>' } },
 }
 // Format / reference / binding validity is not a visual quality score.
 const authority = Object.fromEntries([...standaloneHtml.matchAll(/var\((--ds-[\w-]+)/g)].map(m => [m[1], 'test']));
-const context = { page_id: 'home', state: iconState, style_authority: styleAuthority, authoritative_tokens: authority };
+const context = { page_id: 'home', state: iconState, authoritative_tokens: authority };
 function check(html, expected, ctx = context, message) {
  const result = runFile('validate-html-file', ctx, html);
  assert.equal(result.status, expected, result.stdout || result.stderr);
@@ -116,7 +117,7 @@ function check(html, expected, ctx = context, message) {
  return JSON.parse(result.stdout);
 }
 check(iconHtml, 0);
-// All removed heuristics stay removed, including with full Style/map context.
+// All removed heuristics stay removed, including with the full Page configuration.
 const simple = '<html><body>Ready</body></html>';
 check(simple, 0); // Under 500 chars; no layout/token/landmark quota.
 check('<html><head><style>body{color:var(--ds-text)}</style></head><body>Ready</body></html>', 0);
@@ -133,7 +134,7 @@ check('<html><body>truncated', 1, context, /canonical HTML document/);
 check('MODEL OUTPUT: '+simple, 1, context, /canonical HTML document/);
 check(simple, 1, { ...context, page_id: 'missing' }, /absent/);
 check(iconHtml.replace('data-prototype-page="home"', 'data-prototype-page="missing"'), 1, context, /unknown target page/);
-check(iconHtml.replace('data-design-icon="navigation_home"', 'data-design-icon="missing"'), 1, context, /absent from style_authority/);
+check(iconHtml.replace('data-design-icon="navigation_home"', 'data-design-icon="missing"'), 1, context, /data-design-icon.*missing.*config\.icons/);
 check(iconHtml.replace('data-design-brand="primary"', 'data-design-brand="missing"'), 1, context, /Unknown brand reference/);
 check('<html><body><img src="https://example.com/image.png"></body></html>', 1, context, /remote asset/);
 for (const css of ['body{color:var(--ds-missing)}', ':root{--ds-text:red}', 'body{--ds-local:blue}']) {
@@ -189,12 +190,14 @@ check(bound.replace('data-prototype-id="open-button"', ''), 1, connectedContext,
 check(bound.replace('</body>', button+'</body>'), 1, connectedContext, /duplicate data-prototype-id/);
 check(bound.replace('</body>', button.replace('open-button', 'second')+'</body>'), 1, connectedContext, /more than once/);
 // Map reference preflight remains, independent of menu count or page layout.
-const mapContext = { style_authority: styleAuthority };
-assert.equal(runFile('validate-map-file', mapContext, JSON.stringify(connected)).status, 0);
+function validateMap(map) {
+  return spawnSync(process.execPath, [script.pathname, 'validate-map-file'], { encoding: 'utf8', input: JSON.stringify(map) })
+}
+assert.equal(validateMap(connected).status, 0);
 const contextual = structuredClone(connected);
 contextual.connections.open.preview_context = { selection: 'garden' };
 assert.deepEqual(validateSchema(contextual), []);
-assert.equal(runFile('validate-map-file', mapContext, JSON.stringify(contextual)).status, 0);
+assert.equal(validateMap(contextual).status, 0);
 check(bound, 0, { ...connectedContext, state: contextual });
 for (const value of [null, [], { selection: 2 }, { selection: {} }, { constructor: 'bad' },
   JSON.parse('{"__proto__":"bad"}'), { selection: 'x'.repeat(257) },
@@ -202,7 +205,7 @@ for (const value of [null, [], { selection: 2 }, { selection: {} }, { constructo
   Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`key${i}`, '中'.repeat(256)]))]) {
   const invalidContext = structuredClone(contextual);
   invalidContext.connections.open.preview_context = value;
-  const rejected = runFile('validate-map-file', mapContext, JSON.stringify(invalidContext));
+  const rejected = validateMap(invalidContext);
   assert.equal(rejected.status, 1, rejected.stdout);
   assert.match(rejected.stdout, /preview_context/);
   check(bound, 1, { ...connectedContext, state: invalidContext }, /preview_context/);
@@ -211,12 +214,12 @@ check(bound.replace('</body>', '<script type="application/json" id="dsh-design-p
   1, connectedContext, /reserved Host context element/);
 const badMap = structuredClone(connected);
 badMap.common_spec.navigation[0].icon_ref = 'missing';
-assert.match(runFile('validate-map-file', mapContext, JSON.stringify(badMap)).stdout, /icon_ref.*missing.*no SVG/);
+assert.match(validateMap(badMap).stdout, /icon_ref.*missing.*no SVG/);
 badMap.common_spec.logo.mark_ref = 'missing';
-assert.match(runFile('validate-map-file', mapContext, JSON.stringify(badMap)).stdout, /logo mark_ref.*missing/);
+assert.match(validateMap(badMap).stdout, /logo mark_ref.*missing/);
 const noMenu = structuredClone(connected);
 noMenu.common_spec.navigation = [];
-assert.equal(runFile('validate-map-file', mapContext, JSON.stringify(noMenu)).status, 0);
+assert.equal(validateMap(noMenu).status, 0);
 const malformed = runFile('validate-html-file', { state: [] }, simple);
 assert.equal(malformed.status, 2);
 console.log('PAGE DESIGN AGENT SCRIPT OK');

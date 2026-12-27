@@ -19,7 +19,7 @@ async function until(check) {
   throw new Error('Timed out')
 }
 
-test('manual native review accepts unchanged evidence with retained legacy drafts and rejects a real artifact edit', async () => {
+test('manual GRA follows published artifacts while live reviews also detect drafts beside legacy files', async () => {
   const f = await fixture()
   const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
   try {
@@ -45,10 +45,35 @@ test('manual native review accepts unchanged evidence with retained legacy draft
     assert.equal((await call('readReview', { reviewId })).revisionChanged, false, 'Current scenarios/ publication remains derived')
     assert.equal((await call('submitReview', { reviewId, nativeRun, result: { schemaVersion: 1, inconsistencies: [] } })).status, 'completed')
     for (const path of drafts) assert.equal(await readFile(path, 'utf8'), '{"sources":{}}', 'Recovery never deletes legacy files')
+    const path = 'smart_questions/scenario.html'
+    const html = '<p>Actual Bundle output</p>'
+    const check = async (reviewId, changed) => {
+      assert.equal((await call('readReview', { reviewId })).revisionChanged, changed)
+      const receipt = await call('submitReview', { reviewId, nativeRun, result: { schemaVersion: 1, inconsistencies: [] } })
+      assert.equal(receipt.status, changed ? 'stale' : 'completed')
+    }
+    // A live investigation and a manual recheck can read different evidence.
+    const live = await call('prepareReview', { profile: 'grounding', userContext: 'Check current files' })
+    await call('bindReviewRun', { reviewId: live.reviewId, nativeRun })
+    await writeFile(join(project.store.rootDir, path), html)
+    await check(live.reviewId, true)
+
+    const manual = await prepare('published-with-local-draft')
+    const pinned = await call('readReview', { reviewId: manual })
+    assert.equal(pinned.exactPublication, true)
+    assert.equal(await project.store.readTextAt(pinned.revision.checkpoint, path), undefined)
+    await writeFile(join(project.store.rootDir, path), html + '\n')
+    await check(manual, false)
+
     const changed = await prepare('real-artifact-change')
-    await writeFile(join(project.store.rootDir, 'smart_questions/scenario.html'), '<p>Actual Bundle output</p>')
-    assert.equal((await call('readReview', { reviewId: changed })).revisionChanged, true)
-    assert.equal((await call('submitReview', { reviewId: changed, nativeRun, result: { schemaVersion: 1, inconsistencies: [] } })).status, 'stale')
+    const before = await project.store.head()
+    const saved = await project.settleBundle({
+      skill: 'smart_questions', invocationId: 'publish-artifact', scope: 'state', outcome: 'pause',
+    })
+    assert.equal(await project.store.readTextAt(saved.commit, path), html + '\n')
+    const canonical = 'smart_questions/smart_questions.json'
+    assert.equal(await project.store.readTextAt(saved.commit, canonical), await project.store.readTextAt(before, canonical))
+    await check(changed, true)
   } finally { await f.close() }
 })
 

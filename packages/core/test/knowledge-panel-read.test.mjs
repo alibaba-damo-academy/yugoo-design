@@ -47,16 +47,38 @@ test('DSH explicit recovery retry schedules maintenance without a later save or 
   const calls = []
   const projectId = '11111111-1111-4111-8111-111111111111'
   const agent = {}
-  const receiver = {
-    projectForAgent: async () => ({ projectId }),
-    requireKnowledgeRuntime: () => ({
-      recoveryStatus: id => ({ state: 'error', message: `failed:${id}` }),
-      retryRecovery: id => { calls.push(['retry', id]) },
-    }),
-    scheduleKnowledgeMaintenance: (owner, id) => { calls.push(['schedule', owner, id]) },
+  const runtime = {
+    recoveryStatus: id => ({ state: 'error', message: `failed:${id}` }),
+    retryRecovery: id => { calls.push(['retry', id]) },
   }
-  assert.deepEqual(await DesignService.prototype.retryDerivedKnowledge.call(receiver, agent), { accepted: true })
+  const receiver = Object.assign(Object.create(DesignService.prototype), {
+    projectForAgent: async () => ({ projectId }),
+    knowledgeRuntime: { runtime }, knowledgeRestoreFailures: new WeakMap(),
+    scheduleKnowledgeMaintenance: (owner, id) => { calls.push(['schedule', owner, id]); return 'scheduled' },
+  })
+  assert.deepEqual(await receiver.retryDerivedKnowledge(agent), { accepted: true })
   assert.deepEqual(calls, [['retry', projectId], ['schedule', agent, projectId]])
+  receiver.scheduleKnowledgeMaintenance = () => 'skipped'
+  assert.deepEqual(await receiver.retryDerivedKnowledge(agent), { accepted: false })
+})
+
+test('a failed session restore before provider recovery permits only its own Panel retry', async () => {
+  const projectId = '11111111-1111-4111-8111-111111111111', agent = {}, calls = []
+  const runtime = { retryRecovery: id => calls.push(id) }
+  const service = Object.assign(Object.create(DesignService.prototype), {
+    projectForAgent: async () => ({ projectId }),
+    knowledgeRuntime: { runtime },
+    knowledgeRestoreFailures: new WeakMap([[agent, { projectId, message: 'project already open' }]]),
+    scheduleKnowledgeMaintenance: (owner, id, reason) => { calls.push([owner, id, reason]); return 'scheduled' },
+  })
+  assert.deepEqual(service.knowledgeRecoveryStatus(projectId, agent), { state: 'error', message: 'project already open' })
+  assert.equal(service.knowledgeRecoveryStatus('other', agent), undefined)
+  await assert.rejects(service.retryDerivedKnowledge({}), /not awaiting retry/)
+  assert.deepEqual(calls, [])
+  assert.deepEqual(await service.retryDerivedKnowledge(agent), { accepted: true })
+  assert.deepEqual(calls, [projectId, [agent, projectId, 'retry']])
+  runtime.semantic = { publicationCache: () => ({}) }
+  await assert.rejects(service.retryDerivedKnowledge(agent), /not awaiting retry/)
 })
 
 test('KAG maintenance cannot occupy the authoritative Design Files mutation lane', async () => {

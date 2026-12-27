@@ -4,6 +4,11 @@ import type { DesignBilingualText } from './types.ts'
 /** One conversation language the Design System renders user-facing text in. */
 export type DesignLocale = 'zh' | 'en'
 
+/** Normalize short control labels without changing the original request text. */
+export function normalizeDesignControl(value: string): string {
+  return value.normalize('NFKC').trim().toLowerCase().replace(/[。.!！]+$/u, '').trim()
+}
+
 /** Structural view of one user-message payload carrying text blocks. */
 interface DirectHumanEvent {
   readonly type: 'user/message'

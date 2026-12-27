@@ -16,7 +16,11 @@ export async function callCompanion(connectionFile, request) {
     if (result.delivery === 'unknown') throw unknownDeliveryError(result)
     const receipt = notificationDeliveryReceipt(result)
     if (receipt?.delivery === 'not-submitted') throw notificationSetupError(receipt)
-    throw new Error(result.error ?? 'Companion call failed.')
+    const error = new Error(result.error ?? 'Companion call failed.')
+    if (request.method === 'claimReviewAction' && typeof result.advisoryId === 'string' && /^advice-[a-f0-9]{64}$/.test(result.advisoryId)) {
+      error.advisoryId = result.advisoryId
+    }
+    throw error
   }
   return result
 }

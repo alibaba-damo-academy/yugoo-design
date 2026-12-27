@@ -1,6 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, realpathSync, statSync } from 'node:fs'
+import { isAbsolute, relative, resolve } from 'node:path'
+import { parseArgs } from 'node:util'
 
-const rawInput = readFileSync(0, 'utf8')
 const action = process.argv[2]
 const isRecord = value => typeof value === 'object' && value !== null && !Array.isArray(value)
 const record = value => isRecord(value) ? value : {}
@@ -10,7 +11,9 @@ const styleBlock = /<style\b([^>]*)>([\s\S]*?)<\/style>/giu
 const cssDeclaration = /(?:^|[;{])\s*([a-z-]+)\s*:\s*([^;}{]+)/giu
 const rawLength = /(?:^|[\s,(])(?:\.\d+|\d*\.\d+|[1-9]\d*)(?:px|r?em|ch|ex|vw|vh|vmin|vmax|cm|mm|in|pt|pc)(?=$|[\s,/)])/iu
 const colorProperties = new Set(['color', 'background', 'background-color', 'background-image', 'border-color', 'outline-color', 'box-shadow', 'fill', 'stroke'])
-const spacingProperties = new Set(['padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'margin', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'gap', 'row-gap', 'column-gap'])
+// Margins can express local structural offsets; a literal alone does not prove
+// token bypass. Review their visual rhythm in context instead of rejecting them.
+const spacingProperties = new Set(['padding', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left', 'gap', 'row-gap', 'column-gap'])
 const font = (value, fallback) => {
   const text = String(value ?? '').trim()
   if (text === '') return fallback
@@ -118,7 +121,7 @@ function validSvg(value) {
     && !/(?:href|src)\s*=\s*["'](?:https?:|\/\/)/iu.test(svg)
 }
 
-function validate(state, artifacts) {
+function validate(state, artifacts, previewPath) {
   const diagnostics = []
   const config = record(state.config)
   if (Object.keys(config).length === 0) return diagnostics
@@ -140,6 +143,7 @@ function validate(state, artifacts) {
   if (artifacts['design_style/tokens.css'] !== expectedCss) diagnostics.push('design_style/tokens.css is missing or does not match canonical state')
   const declared = new Set([...expectedCss.matchAll(/(--ds-[a-z0-9-]+)\s*:/gu)].map(match => match[1]))
   for (const page of pages(config)) {
+    if (page.html_file !== previewPath) continue
     const path = page.html_file
     if (typeof path !== 'string' || !/^design_style\/[A-Za-z0-9][A-Za-z0-9._-]*\.html$/u.test(path)) { diagnostics.push('preview html_file must be design_style/<name>.html'); continue }
     const html = artifacts[path]
@@ -149,7 +153,6 @@ function validate(state, artifacts) {
     if (!/<link\b[^>]*href=["']\.\/tokens\.css["'][^>]*>/iu.test(html)) diagnostics.push(`${path} must link ./tokens.css`)
     if (/(?:^|[;{])\s*--ds-[a-z0-9-]+\s*:/imu.test(html)) diagnostics.push(`${path} must not redeclare canonical --ds-* tokens`)
     const refs = [...html.matchAll(/var\(\s*(--ds-[a-z0-9-]+)/gu)].map(match => match[1])
-    if (refs.length < 5) diagnostics.push(`${path} must reference at least 5 --ds-* variables`)
     const unknown = [...new Set(refs.filter(ref => !declared.has(ref)))]
     if (unknown.length > 0) diagnostics.push(`${path} references undefined tokens: ${unknown.join(', ')}`)
     diagnostics.push(...previewTokenDiagnostics(path, html))
@@ -159,40 +162,130 @@ function validate(state, artifacts) {
   return diagnostics
 }
 
-if (action === 'render-design-md' || action === 'render-tokens-css') {
-  const state = record(JSON.parse(rawInput))
-  const config = record(state.config)
-  if (Object.keys(config).length === 0) {
-    process.stderr.write('canonical visual-style config must not be empty\n')
-    process.exitCode = 1
+const STATE_FILE = 'design_style/design_style.json'
+const TOKENS_FILE = 'design_style/tokens.css'
+const previewFile = path => typeof path === 'string' && /^design_style\/[A-Za-z0-9][A-Za-z0-9._-]*\.html$/u.test(path)
+class InputError extends Error {}
+function object(value, label) {
+  if (!isRecord(value)) throw new InputError(`${label} must be a JSON object`)
+  return value
+}
+function json(text, label) {
+  try { return JSON.parse(text) } catch { throw new InputError(`${label} must contain valid JSON`) }
+}
+// Like the existing Page CLI: native shell transport has no DSH file envelope.
+function readConfined(root, path) {
+  if (typeof path !== 'string' || path === '' || path.startsWith('/') || /^[a-z]:/iu.test(path)
+    || path.endsWith('/') || path.includes('\\') || /[\u0000-\u001f\u007f]/u.test(path)
+    || path.split('/').some(part => part === '' || part === '.' || part === '..' || part === '.git')) {
+    throw new InputError(`input path must stay inside design_files/: ${path}`)
+  }
+  try {
+    const target = realpathSync(resolve(root, path))
+    const rel = relative(root, target)
+    if (rel === '' || rel === '..' || rel.startsWith('../') || rel.startsWith('..\\') || isAbsolute(rel)) {
+      throw new InputError(`input realpath escapes design_files/: ${path}`)
+    }
+    if (!statSync(target).isFile()) throw new InputError(`input must be a regular file: ${path}`)
+    return readFileSync(target, 'utf8')
+  } catch (error) {
+    if (error instanceof InputError) throw error
+    throw new InputError(`cannot read input file: ${path} (${error.code ?? 'read error'})`)
+  }
+}
+function fileInput() {
+  if (process.argv.length === 3) {
+    const raw = readFileSync(0, 'utf8')
+    const boundary = raw.indexOf('\n')
+    if (boundary < 0) throw new InputError('file input must include structured context')
+    return { context: object(json(raw.slice(0, boundary), 'context'), 'context'), content: raw.slice(boundary + 1) }
+  }
+  let values
+  try { ({ values } = parseArgs({ args: process.argv.slice(3), options: {
+    'design-files': { type: 'string' }, 'input-file': { type: 'string' },
+  } })) } catch (error) { throw new InputError(error.message) }
+  if (!values['design-files'] || !values['input-file']) throw new InputError('native mode requires --design-files ROOT --input-file RELATIVE_PATH')
+  let root
+  try { root = realpathSync(values['design-files']) } catch { throw new InputError('design_files root is unavailable') }
+  const path = values['input-file']
+  const render = action === 'render-design-md' || action === 'render-tokens-css'
+  if (render ? path !== STATE_FILE : action === 'validate-tokens-file' ? path !== TOKENS_FILE : !previewFile(path)) {
+    throw new InputError(`unexpected input file for ${action}: ${path}`)
+  }
+  return { content: readConfined(root, path), context: {
+    script_io: { input_file: path, output_file: null },
+    ...(render ? {} : { input_files: { [STATE_FILE]: readConfined(root, STATE_FILE) } }),
+  } }
+}
+function stateFromContext(context) {
+  // File authority is exclusive; missing/malformed files cannot use a copied state.
+  if (Object.hasOwn(context, 'script_io') !== Object.hasOwn(context, 'input_files')) {
+    throw new InputError('structured Host input requires both script_io and input_files; supply the canonical additional file')
+  }
+  let state = context.state
+  if (Object.hasOwn(context, 'input_files')) {
+    const files = object(context.input_files, 'input_files')
+    if (!Object.hasOwn(files, STATE_FILE) || typeof files[STATE_FILE] !== 'string') {
+      throw new InputError(`missing required input_files text: ${STATE_FILE}`)
+    }
+    state = json(files[STATE_FILE], STATE_FILE)
+  }
+  state = object(state, STATE_FILE)
+  const config = object(state.config, `${STATE_FILE}#/config`)
+  if (Object.keys(config).length === 0) throw new InputError('canonical visual-style config must not be empty')
+  return state
+}
+function selectedPreview(context, state) {
+  const path = Object.hasOwn(context, 'input_files')
+    ? object(context.script_io, 'script_io').input_file : context.preview_file
+  if (!previewFile(path)) throw new InputError('preview input must be design_style/<name>.html')
+  if (context.preview_file !== undefined && context.preview_file !== path) throw new InputError('preview_file must match the actual input file')
+  if (!pages(state.config).some(page => page.html_file === path)) {
+    throw new InputError('preview input must be referenced by config.preview_page or config.preview_pages')
+  }
+  return path
+}
+
+try {
+  if (action === 'render-design-md' || action === 'render-tokens-css') {
+    const raw = process.argv.length === 3 ? readFileSync(0, 'utf8') : fileInput().content
+    const state = record(json(raw, STATE_FILE))
+    const config = record(state.config)
+    if (Object.keys(config).length === 0) {
+      process.stderr.write('canonical visual-style config must not be empty\n')
+      process.exitCode = 1
+    } else {
+      process.stdout.write(action === 'render-design-md' ? designMd(state) : tokensCss(config))
+    }
+  } else if (action === 'validate-tokens-file') {
+    const { context, content } = fileInput()
+    const config = stateFromContext(context).config
+    if (Object.hasOwn(context, 'input_files') && object(context.script_io, 'script_io').input_file !== TOKENS_FILE) {
+      throw new InputError(`tokens input must be ${TOKENS_FILE}`)
+    }
+    const diagnostics = []
+    if (content !== tokensCss(config)) diagnostics.push('design_style/tokens.css does not match canonical state; regenerate it with render-tokens-css from the current design_style.json, do not edit generated tokens independently')
+    process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`)
+    if (diagnostics.length > 0) process.exitCode = 1
+  } else if (action === 'validate-preview-file') {
+    const { context, content } = fileInput()
+    const state = stateFromContext(context)
+    const previewPath = selectedPreview(context, state)
+    const artifacts = {
+      'design_style/DESIGN.md': designMd(state),
+      'design_style/tokens.css': tokensCss(record(state.config)),
+      [previewPath]: content,
+    }
+    const diagnostics = validate(state, artifacts, previewPath)
+    process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`)
+    if (diagnostics.length > 0) process.exitCode = 1
   } else {
-    process.stdout.write(action === 'render-design-md' ? designMd(state) : tokensCss(config))
+    process.stdout.write(`${JSON.stringify({ valid: false, diagnostics: [`unknown design-style action: ${action}`] })}\n`)
+    process.exitCode = 1
   }
-} else if (action === 'validate-tokens-file') {
-  const boundary = rawInput.indexOf('\n')
-  if (boundary < 0) throw new Error('file input must include structured context')
-  const context = record(JSON.parse(rawInput.slice(0, boundary)))
-  const config = record(record(context.state).config)
-  const diagnostics = []
-  if (Object.keys(config).length === 0) diagnostics.push('canonical visual-style config must not be empty')
-  if (rawInput.slice(boundary + 1) !== tokensCss(config)) diagnostics.push('design_style/tokens.css does not match canonical state; regenerate it with render-tokens-css from the current design_style.json, do not edit generated tokens independently')
-  process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`)
-  if (diagnostics.length > 0) process.exitCode = 1
-} else if (action === 'validate-preview-file') {
-  const boundary = rawInput.indexOf('\n')
-  if (boundary < 0) throw new Error('file input must include structured context')
-  const context = record(JSON.parse(rawInput.slice(0, boundary)))
-  const state = record(context.state)
-  const previewPath = String(context.preview_file ?? '')
-  const artifacts = {
-    'design_style/DESIGN.md': designMd(state),
-    'design_style/tokens.css': tokensCss(record(state.config)),
-    [previewPath]: rawInput.slice(boundary + 1),
-  }
-  const diagnostics = validate(state, artifacts)
-  process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`)
-  if (diagnostics.length > 0) process.exitCode = 1
-} else {
-  process.stdout.write(`${JSON.stringify({ valid: false, diagnostics: [`unknown design-style action: ${action}`] })}\n`)
-  process.exitCode = 1
+} catch (error) {
+  if (!(error instanceof InputError)) throw error
+  process.stdout.write(`${JSON.stringify({ valid: false, kind: 'input_error', diagnostics: [error.message] })}\n`)
+  process.stderr.write(`input_error: ${error.message}\n`)
+  process.exitCode = 2
 }

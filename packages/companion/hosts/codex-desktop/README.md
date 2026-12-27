@@ -1,8 +1,13 @@
 # Codex Desktop on macOS arm64
 
 This integration uses the existing Companion Panel, Core saves and original
-Codex conversation. It does not launch a CLI model, use the CLI queue or create
-a replacement conversation. The ordinary Codex CLI entry remains unchanged.
+Codex conversation. Foreground messages stay on the desktop bridge.
+For automatic GRA, Companion uses the app-provided `CODEX_APP_RUNTIME_CLI_PATH`
+to start independent, ephemeral, read-only reviews. These use account quota
+and return their results directly to Companion. They do not post to the
+original conversation or appear as its child threads. Without that runtime
+desktop automatic review is unavailable. Companion never substitutes a
+separate Codex installation from PATH for the desktop runtime.
 
 The first adapter targets the installed Mac desktop 26.1016.62342 (build 21477),
 macOS arm64 and its native app-tools bridge. This is an observed, version-bound
@@ -171,9 +176,11 @@ host message acceptance; actual original Agent consumption. The
 It does not certify Agent execution or completion. Save persistence remains
 valid if notification fails.
 
-The default desktop route supports main Bundles and explicit foreground checks.
-With actual native Host delegation, its Skill may select
-`--codex-desktop-native-bundles` on the same service. The attached adapter validates
+Desktop verifies the exact main transcript and native cwd at startup and
+enables native Bundle binding when both match. With missing or incomplete
+records, main Bundles and explicit foreground checks remain available. Reopen
+with the exact transcript once ready. The optional legacy flag
+`--codex-desktop-native-bundles` requires binding at startup. The adapter validates
 the exact main header, current actual launch, real nested Producer parent and
 Bundle/artifact ownership at registration. Prepare the current pinned Bundle
 method for the child and have it read the method and target before editing.
@@ -182,24 +189,21 @@ registration does not depend on a particular tool receipt or conversation turn.
 It reuses shared native run, artifact receipt and publication semantics.
 This route requires separate actual
 Producer, nested Worker and main Worker acceptance; a source build or capability
-flag is not successful execution. The default remains unavailable for these roles.
-Studio trials remain unavailable. Cooperative GRA
-requires current-service native launch metadata, exact parent/child UUID and cwd,
-and observed independent main work before the child completes. Merely exposing
-collaboration tools or returning a task name does not enable dispatch. The
-readiness protocol performs no launches itself. Each prepared review must bind
-its own fresh native child assigned that exact review ID; a readiness probe
-cannot be reused. Missing proof leaves background execution unverified and
-preserves the project policy without a foreground or second-model fallback.
+flag is not successful execution. The Host must provide actual native delegation.
+Studio trials remain unavailable.
 
-For desktop multi-agent v2 opaque input, assignment also admits an actual native
-`design_read_review` completion from that child's first turn. Its exact
-server-owned connection path, argument/response review ID and native timing must
-match; another review, foreign service or failed tool result cannot prove it.
-Readable conflicting assignment text still rejects the binding. A Reviewer that
-yields for binding is resumed once after that same child is bound; its own result
-submission establishes publication. Domain review diagnostics remain distinct
-from MCP tool failure and retain the shared status/currency checks.
+For background GRA, follow the [native execution guide](../../plugin/design-system/skills/design-panel/native-execution.md#background-dispatch).
+Companion handles automatic review after Bundle completion or Save and
+continue, subject to the project's Core policy. Check the startup receipt for
+`backgroundReviewBackend: "codex-app-runtime"` and the current status for
+`automaticReviews`. Verify the returned result against its published revision.
+The main conversation can continue immediately. Producer and Worker binding
+is independent of automatic review.
+
+If the bundled runtime is unavailable, keep the user's policy unchanged.
+The main Agent can launch reviewer children only for a user-requested
+check when `reviewDispatchOwner` is `main`. Follow the native execution
+guide for that check.
 
 The server build includes the bridge entry. Native plugin registration/loading,
 restart restoration, full multi-platform artifact inventory and npm delivery

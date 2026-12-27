@@ -29,7 +29,8 @@ const hooks = registerHooks({
 const virtualConsole = new VirtualConsole()
 virtualConsole.on('jsdomError', error => { if (error.type !== 'css parsing') throw error })
 const dom = new JSDOM('<div id="root"></div>', { url: 'https://studio.test/', virtualConsole })
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+// Use JSDOM’s scheduler environment. A Node MessagePort from the composer keeps this test process alive after unmount.
+for (const key of ['window', 'document', 'navigator', 'MessageChannel', 'HTMLElement', 'HTMLFormElement', 'HTMLSelectElement', 'DocumentFragment', 'MutationObserver', 'getComputedStyle', 'Element', 'Node', 'Event', 'MouseEvent']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
 window.confirm = () => true
@@ -125,19 +126,20 @@ async function fixture(t, options = {}) {
     cancel: async (ref, input) => { calls.cancel.push({ ref, input }); if (cancelGate) await cancelGate.promise; return { ...observation(currentRef), status: 'cancelled', terminal: true } },
     listReferences: async () => structuredClone(references),
   }
+  const toolbarTarget = document.body.appendChild(document.createElement('div'))
   const root = createRoot(document.getElementById('root'))
   let mounted = true
   const render = async (selected = client, nextLocator = locator, locale = 'en') => {
     locator = nextLocator
     await React.act(async () => root.render(h(StudioAuthoringWorkbench, { client: selected, id: record.id, locale, onBack() {},
-      initialPrompt: options.initialPrompt,
+      initialPrompt: options.initialPrompt, renderPreview: options.renderPreview, toolbarTarget,
       presentation: options.content ? 'content-only' : undefined, preparedLocator: locator,
       initialSelection: !calls.changed.length ? locator ? { expectedRevision: locator.expectedRevision, bundle: locator.bundle }
         : options.kit && !options.noKitPreview ? { expectedRevision: record.revision, bundle: { name: pin.name, version: pin.version } } : undefined : undefined,
       onChanged: value => calls.changed.push(value), onDirtyChange: (value, state) => { calls.dirty.push(value); calls.dirtyDetails.push(state) } })))
   }
   const unmount = async () => { if (mounted) { mounted = false; await React.act(async () => root.unmount()) } }
-  t.after(async () => { await unmount(); await rm(stateRoot, { recursive: true, force: true }) })
+  t.after(async () => { await unmount(); toolbarTarget.remove(); await rm(stateRoot, { recursive: true, force: true }) })
   await render()
   let reviewedOnEntry = false
   if (options.content || options.hostCandidate) {
@@ -336,6 +338,7 @@ test('explicit content-only compatibility reviews exact host candidates through 
   await until(() => button('Review proposed changes'))
   assert.equal(document.querySelector('.ygd-studio-conversation'), null)
   assert.equal(document.querySelector('.ygd-studio-authoring-layout'), null)
+  assert.equal(button('AI Chat'), undefined)
   assert.equal(intent(), null)
   assert.equal(f.calls.start.length + f.calls.resume.length + f.calls.observe.length + f.calls.save.length, 0)
   assert.deepEqual(f.calls.prepared, [f.locator()])
@@ -422,11 +425,26 @@ test('the default full editor keeps Host proposals, intent and subsequent native
   assert.equal((await createStudioInstances(f.storage).then(service => service.read(f.record.id))).revision, 2)
 })
 
+test('host preview can try saved samples while proposed changes remain read-only', async t => {
+  const f = await fixture(t, { renderPreview: (_preview, _adopt, { readOnly }) => h('div', { 'data-preview': readOnly ? 'read' : 'edit' }) })
+  await click('Panel Preview')
+  await until(() => document.querySelector('[data-preview="edit"]'))
+  await f.ask()
+  await until(() => button('Diff'))
+  await click('Panel Preview')
+  await until(() => document.querySelector('[data-preview="read"]'))
+  assert.equal(f.calls.save.length, 0)
+})
+
 test('nonempty source → one intent → explicit actual shared Panel review → S2 save and reopen', async t => {
   const f = await fixture(t)
   assert.match(source().value, /Record supplied observations/)
   await click('Panel Preview'); await until(() => document.querySelector('.dsh-panel-sample-preview'))
-  assert.equal(document.querySelector('.dsh-panel-sample-preview input,.dsh-panel-sample-preview textarea,.dsh-panel-sample-preview select'), null)
+  const sample = document.querySelector('.dsh-panel-sample-preview input:not([disabled]):not([readonly])')
+  await change(sample, 'Try this title')
+  assert.equal(sample.value, 'Try this title')
+  assert.doesNotMatch((await f.service.readFile({ id: f.record.id, path: 'reference/preview.json' })).content, /Try this title/)
+  assert.equal(f.calls.save.length, 0)
   await click('Source Files'); await click('SKILL.md'); await until(() => source())
   await f.ask()
   assert.equal(f.calls.start.length, 1); assert.equal(f.calls.save.length, 0)
@@ -584,10 +602,25 @@ test('dirty edits block dispatch; late candidates keep the editor and permit obs
   assert.equal(f.calls.save.length, 0); assert.equal(source(), node)
 })
 
-test('dirty source blocks native dispatch and preserves the unsent input', async t => {
+test('collapsing the conversation retains unsent input and dirty source without dispatch', async t => {
   const f = await fixture(t)
   const node = source(); await change(node, node.value + '\nNew human text')
   await change(intent(), 'Preserve my terminology')
+  const composer = intent()
+  assert.equal(composer.getAttribute('aria-label'), 'What would you like to change?')
+  assert.doesNotMatch(composer.form.textContent, /What would you like to change/)
+  const toggle = button('AI Chat')
+  const conversation = composer.closest('.ygd-studio-conversation')
+  assert.equal(toggle.getAttribute('aria-controls'), conversation.id)
+  await click('AI Chat')
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  assert.ok(conversation.hidden)
+  await click('AI Chat')
+  assert.equal(button('AI Chat'), toggle)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+  assert.equal(composer.closest('[hidden]'), null)
+  assert.equal(intent(), composer)
+  assert.equal(source(), node)
   assert.equal(button('Send').disabled, true)
   assert.equal(f.calls.start.length, 0); assert.match(node.value, /New human text/)
   assert.equal(intent().value, 'Preserve my terminology')
@@ -1073,7 +1106,7 @@ test('Companion composer prefill preserves user text and only sends on explicit 
   try {
     await render('Complete the missing source files')
     const composer = () => document.querySelector('textarea')
-    assert.equal(composer().value, 'Complete the missing source files')
+    await until(() => composer()?.value === 'Complete the missing source files')
     await change(composer(), 'My own unsent request')
     await render('Another suggested prompt')
     assert.equal(composer().value, 'My own unsent request')

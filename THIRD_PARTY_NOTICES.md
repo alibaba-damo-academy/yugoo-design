@@ -14,11 +14,21 @@ or a substitute for license texts, source provision, or other obligations.
 | DSH code and reused utilities | MIT; `deepseek-harness/LICENSE` | Retain original notices; distinguish external host from copied/bundled utilities. |
 | Pinned DSH JSON value utility (Core) | MIT; repository `packages/core/third-party/dsh-json/LICENSE`, Core package `third-party/dsh-json/LICENSE` | Preserve the original license and provenance README with the Core tarball; verify actual packed files. |
 | ELK / elkjs | EPL-2.0 | Include license and corresponding source availability information; verify actual bundled version and modifications. |
+| assistant-ui React `@assistant-ui/react@0.12.28` | MIT; original npm license and integrity-verified source identity in `third-party/companion/bundled-js/@assistant-ui/react@0.12.28/` | Preserve the AgentbaseAI Inc. copyright and original license. Associate actual rendered package versions and transitive materials with the current normal build separately. |
 | sharp | Apache-2.0 | Preserve applicable license and upstream notices. |
 | Prebuilt Node CPU embedding bundle | Transformers.js 3.8.1 (Apache-2.0), ONNX Runtime 1.21.0 (MIT plus third-party notices), sharp 0.34.5 (Apache-2.0) | Formal assembly verifies the original registry archives and retains selected files unchanged. Keep npm-provided licenses and `licenses/prebuilt-embedding/SOURCE.json`; supplement ONNX's omitted top-level license/notices from `third-party/companion/prebuilt-embedding/`. Verify each native platform separately. |
 | Prebuilt sharp/libvips dependency bundle | Local `@img/sharp-libvips-*` package declares LGPL-3.0-or-later; contains multiple licenses | Inventory all bundled libraries per platform; provide required corresponding source/build materials and verify replacement/relinking conditions. libvips upstream alone is LGPL-2.1-or-later; do not confuse that with the distributed bundle's terms. |
 | bpmn-js | bpmn.io License | Include original license/copyright; keep the required watermark visible and unchanged. |
 | Design-style reference material and icon assets | Apache-2.0, MIT, ISC | Preserve the detailed notices in `packages/skills-web-app/skills/design_style/THIRD_PARTY_NOTICES.md`; verify required full license texts are distributed. |
+
+The assistant-ui integration's 15 newly observed rendered package versions and
+their original materials are recorded in
+`third-party/companion/bundled-js/current-output-originals-index.json`.
+They include the original BSD-3-Clause terms for `secure-json-parse@4.1.1`.
+`use-composed-ref@1.4.0` declares MIT but omits a standalone copyright/license
+text from both its npm archive and npm-declared upstream Git tree. Its exact
+package metadata, public source identity and explicit original-text gap are
+retained in its versioned directory and `unresolved-originals.json`.
 
 ## Scope exclusions
 

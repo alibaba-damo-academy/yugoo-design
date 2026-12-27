@@ -23,7 +23,15 @@ test('shared packaging retains native execution methods and refuses conflicting 
       assert.ok(method.endsWith(shared), 'Keep shared host qualifiers and complete native methods')
       assert.match(method, /Codex-only launch references are not QwenWork parameters/)
       assert.match(method, /main-conversation GRA follows the shared manual foreground path/)
-    } else assert.ok(method.endsWith(shared.replaceAll('Codex', 'Qoder CLI').replace('`codex exec`', '`qodercli -p`')))
+    } else {
+      assert.doesNotMatch(method, /Qoder CLI (?:CLI|Desktop)/)
+      assert.ok(method.endsWith(shared), 'Preserve host-specific sections and tool names verbatim')
+      const supplement = method.slice(0, -shared.length)
+      assert.match(supplement, /`Agent`\/`Task`/)
+      assert.match(supplement, /`agentId`/)
+      assert.match(supplement, /`taskPath`/)
+      assert.doesNotMatch(supplement, /collaboration\.spawn_agent/)
+    }
     await copyNativeExecutionReference(target, { host })
     assert.equal(await readFile(path, 'utf8'), method)
     await writeFile(path, 'foreign method retained')
@@ -44,8 +52,10 @@ test('normal builder native module output relocates with both Windows dependenci
       assert.equal(result.status, 0, result.stderr)
     }
     const prefix = host === 'qwenwork' ? 'qwenwork' : host === 'qoder' ? 'qoder' : 'claude'
-    const result = isolatedImport(join(target, 'scripts', `${prefix}-hook-transport.mjs`), root)
-    assert.equal(result.status, 0, result.stderr)
+    for (const name of ['native-process.mjs', `${prefix}-connection.mjs`, `${prefix}-hook-transport.mjs`]) {
+      const result = isolatedImport(join(target, 'scripts', name), root)
+      assert.equal(result.status, 0, result.stderr)
+    }
   }
 })
 

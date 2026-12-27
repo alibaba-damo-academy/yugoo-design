@@ -27,6 +27,10 @@ export interface ITabOption {
   badge?: boolean;
   /** 是否显示「new」未读角标（agent 离屏更新，未查看） */
   unread?: boolean;
+  /** On-demand entry retained in All panels; only its active tab joins the strip. */
+  secondary?: boolean;
+  /** A temporary navigation entry outside the ordered panel list. */
+  fixed?: boolean;
 }
 
 export interface IDesignTabsProps {

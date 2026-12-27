@@ -3,13 +3,13 @@ skill: business_data
 
 rules:
   - id: empty
-    scope: [state]
+    scope: [completion]
     code: business_data.empty
     message: "objects has no business things"
     check: { non_empty_map: objects }
 
   - id: empty_order
-    scope: [state]
+    scope: [completion]
     code: business_data.empty_order
     message: "object_order is empty, so no business thing can render."
     check: { non_empty_list: object_order }

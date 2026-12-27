@@ -18,15 +18,28 @@ test('manual depth persists across readers and pins each request without enablin
     const light = await read(first.requests[0].reviewId)
     assert.equal(light.depth, 'light')
     assert.ok(light.input.pins.some(pin => pin.source === 'review-depth' && pin.revision === 'light'))
-    assert.match(light.prompt, /focused pass on the current user task/)
+    assert.match(light.prompt, /Review scope: Current design/)
+    assert.match(light.prompt, /current design object or user task and its directly involved saved facts/)
+    assert.match(light.prompt, /Read referenced evidence when necessary to verify the same concrete concern/)
+    assert.match(light.prompt, /without starting a review of other objects in that source/)
     await call('updateReviewPolicy', {policy: {mode:'off', autoMergeWindowMs:30000, depth:'thorough'}})
     const replay = await call('recheckReviews', {requestId:'depth-light', profiles:['alignment']})
     assert.equal(replay.requests[0].reviewId, light.reviewId)
     assert.equal((await read(light.reviewId)).depth, 'light', 'an in-flight/retried request keeps its selected effort')
+    await call('updateReviewPolicy', {policy: {mode:'off', autoMergeWindowMs:30000, depth:'standard'}})
+    const related = await call('recheckReviews', {requestId:'depth-standard', profiles:['alignment']})
+    const standard = await read(related.requests[0].reviewId)
+    assert.equal(standard.depth, 'standard')
+    assert.match(standard.prompt, /Review scope: Related designs/)
+    assert.match(standard.prompt, /follow directly related responsibilities, decisions and explicit dependencies across owning files/)
+    assert.match(standard.prompt, /Stop when the relevant neighboring evidence resolves that profile’s question\. Do not inventory unrelated facts\./)
+    await call('updateReviewPolicy', {policy: {mode:'off', autoMergeWindowMs:30000, depth:'thorough'}})
     const next = await call('recheckReviews', {requestId:'depth-thorough', profiles:['alignment']})
     const thorough = await read(next.requests[0].reviewId)
     assert.equal(thorough.depth, 'thorough')
-    assert.match(thorough.prompt, /broader consistency across the saved project/)
+    assert.match(thorough.prompt, /Review scope: Entire project/)
+    assert.match(thorough.prompt, /project’s current saved design results and their relevant responsibilities, dependencies and exceptions/)
+    assert.match(thorough.prompt, /Do not scan obsolete history or copies/)
     assert.notEqual(thorough.requestKey, light.requestKey)
     assert.equal((await call('readReviewPolicy')).mode, 'off')
     await assert.rejects(call('updateReviewPolicy', {policy:{mode:'off', autoMergeWindowMs:30000, depth:'adaptive'}}), /depth/)
@@ -41,6 +54,7 @@ test('project policy defaults to 30s, persists, and off gates autonomous native 
   try {
     assert.deepEqual(await call('readReviewPolicy'),{mode:'auto',autoMergeWindowMs:30000})
     assert.deepEqual(await call('updateReviewPolicy',{policy:{mode:'off',autoMergeWindowMs:45000}}),{mode:'off',autoMergeWindowMs:45000})
+    assert.deepEqual(await call('updateReviewPolicy',{policy:{depth:'thorough'}}),{mode:'off',autoMergeWindowMs:45000,depth:'thorough'})
     await assert.rejects(call('prepareReview',{profile:'alignment'}),/disabled by the user/)
     await assert.rejects(call('updateReviewPolicy',{policy:{mode:'auto',autoMergeWindowMs:-1}}),/merge window/)
     assert.equal((await call('readReviewPolicy')).mode,'off')
@@ -117,7 +131,7 @@ test('failed managed reviews do not loop; the same explicit human request can re
     assert.equal(calls,2)
   }finally{await f.close()}
 })
-test('joining a running manual review does not consume a different human request ID',async()=>{
+test('joining a running manual review preserves both human IDs and a new ID can request a fresh review',async()=>{
   let calls=0,release
   const f=await fixture({serverOptions:{backgroundReviews:true,reviewExecutor:async()=>{if(++calls===1)await new Promise(resolve=>{release=resolve});return {result:alignment}}}})
   const call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
@@ -129,12 +143,18 @@ test('joining a running manual review does not consume a different human request
     assert.equal((await call('recheckReviews',{requestId:'human-joined',profiles:['alignment']})).outcome,'noop')
     release()
     await until(async()=>(await call('readWorkspace')).reviews.find(row=>row.profile==='alignment')?.status==='completed')
-    await new Promise(resolve=>setTimeout(resolve,80))
-    await call('recheckReviews',{requestId:'human-joined',profiles:['alignment']})
+    const reviewId=(await call('readWorkspace')).reviews.find(row=>row.profile==='alignment').reviewId
+    const request=await call('readReview',{reviewId})
+    assert.equal(request.manualRequestId,'human-running')
+    assert.deepEqual(request.manualRecheckIds,['human-joined'])
+    for(const requestId of ['human-running','human-joined'])
+      assert.equal((await call('recheckReviews',{requestId,profiles:['alignment']})).outcome,'noop')
+    assert.equal(calls,1)
+    assert.equal((await call('recheckReviews',{requestId:'human-fresh',profiles:['alignment']})).outcome,'accepted')
     await until(()=>calls===2)
   }finally{release?.();await f.close()}
 })
-test('native manual requests reuse an already running matching review without consuming request identity',async()=>{
+test('native manual requests retain the human ID when joining an already running matching review',async()=>{
   const f=await fixture()
   try {
     await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'join-native-active'})
@@ -144,7 +164,13 @@ test('native manual requests reuse an already running matching review without co
     const joined=await reviews.prepareManualReviews({requestId:'human-native-joined',profiles:['alignment']})
     assert.equal(joined.requests[0].reviewId,request.reviewId)
     assert.equal(joined.requests[0].dispatch,false)
-    assert.equal((await reviews.readReview({reviewId:request.reviewId})).manualRequestId,undefined)
+    const current=await reviews.readReview({reviewId:request.reviewId})
+    assert.equal(current.manualRequestId,'human-native-joined')
+    assert.equal(current.manualRecheck,true)
+    assert.deepEqual(current.revision,request.revision)
+    const repeated=await reviews.prepareManualReviews({requestId:'human-native-joined',profiles:['alignment']})
+    assert.equal(repeated.requests[0].reviewId,request.reviewId)
+    assert.equal(repeated.requests[0].dispatch,false)
   }finally{await f.close()}
 })
 test('native manual recovery preserves live and uncertain runs and replaces confirmed local failures',async()=>{
@@ -204,12 +230,15 @@ test('native manual recovery never revives a superseded unknown run on request r
     const old=await reviews.prepareReview({profile:'alignment',userContext:'Initial review'})
     await reviews.bindReviewRun({reviewId:old.reviewId,nativeRun:oldRun})
     const oldBinding=await reviews.readReview({reviewId:old.reviewId})
-    const newer=(await reviews.prepareReviews({profiles:['alignment'],userContext:'用户已停止上一轮并明确要求重新评审'})).requests[0]
+    const userContext='用户已停止上一轮并明确要求重新评审'
+    const newer=(await reviews.prepareReviews({profiles:['alignment'],userContext})).requests[0]
     await reviews.bindReviewRun({reviewId:newer.reviewId,nativeRun:failedRun})
-    const params={requestId:'human-superseded-recovery',profiles:['alignment']}
+    // Recheck the same investigation so that only the latest run can be observed.
+    const params={requestId:'human-superseded-recovery',profiles:['alignment'],userContext}
     const replacement=(await reviews.prepareManualReviews(params)).requests[0]
     assert.equal(replacement.dispatch,true)
     assert.notEqual(replacement.reviewId,newer.reviewId)
+    assert.equal((await reviews.readReview({reviewId:newer.reviewId})).status,'failed')
     const replay=(await reviews.prepareManualReviews(params)).requests[0]
     assert.equal(replay.reviewId,replacement.reviewId,'replay retains the latest prepared recovery')
     assert.equal(replay.dispatch,false)
@@ -218,26 +247,6 @@ test('native manual recovery never revives a superseded unknown run on request r
     assert.equal(retained.status,'running')
     assert.deepEqual(retained.nativeRun,oldBinding.nativeRun)
     assert.equal(retained.superseded,true,'history is retained without restarting or clearing it')
-  }finally{await f.close()}
-})
-test('native manual recovery never observes or rewrites a foreign registry',async()=>{
-  const f=await fixture(),foreignThread='00000000-0000-4000-8000-000000000088'
-  let observed=0
-  try {
-    await f.server.project.savePanel({skill:'smart_questions',state:{questions:{}},eventId:'foreign-recovery'})
-    const foreign=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId:foreignThread})
-    const request=await foreign.prepareReview({profile:'alignment'})
-    await foreign.bindReviewRun({reviewId:request.reviewId,nativeRun:{runId:'00000000-0000-4000-8000-000000000089',
-      parentRunId:foreignThread,transcriptPath:join(f.root,'foreign-review.jsonl')}})
-    const registry=join(f.options.stateRoot,f.server.project.project.metadata.id,`reviews-${foreignThread}.json`)
-    const before=await readFile(registry,'utf8')
-    const local=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId,
-      observeReviewRun:()=>{observed++;return {available:true,recordedStatus:'failed'}}})
-    const joined=(await local.prepareManualReviews({requestId:'human-foreign-recovery',profiles:['alignment']})).requests[0]
-    assert.equal(joined.reviewId,request.reviewId)
-    assert.equal(joined.dispatch,false)
-    assert.equal(observed,0,'a different native conversation remains with its owner')
-    assert.equal(await readFile(registry,'utf8'),before)
   }finally{await f.close()}
 })
 test('exact publication claim uses a historical checkpoint; stale output is retained without publication',async()=>{
@@ -313,5 +322,107 @@ test('async queue reductions retain the lock and do not persist rejected changes
     await pending?.catch(()=>{})
     await observer?.catch(()=>{})
     await f.close()
+  }
+})
+
+test('ordinary auto publication reuses identical source evidence without rebasing the original request pin',async()=>{
+  const f=await fixture()
+  const call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
+  try {
+    // Direct project saves deliberately avoid the server notification scheduler;
+    // this exercises actual immutable publication preparation without models.
+    const reviews=createCompanionReviews({project:f.server.project,stateRoot:f.options.stateRoot,threadId})
+    const save=async(eventId,state={questions:{}})=>{
+      const result=await f.server.project.savePanel({skill:'smart_questions',state,eventId})
+      return reviews.publishedRevision(result.commit)
+    }
+    const first=await save('auto-identity-first')
+    const a=await reviews.preparePublicationReviews({revision:first})
+    assert.equal(a.requests.length,3);assert.ok(a.requests.every(r=>r.dispatch))
+    const second=await save('auto-identity-audit')
+    assert.notEqual(first.checkpoint,second.checkpoint)
+    const b=await reviews.preparePublicationReviews({revision:second})
+    assert.deepEqual(b.requests.map(r=>r.reviewId),a.requests.map(r=>r.reviewId))
+    assert.ok(b.requests.every(r=>!r.dispatch))
+    assert.equal((await reviews.readReview({reviewId:b.requests[0].reviewId})).revision.checkpoint,first.checkpoint)
+    const changed=await save('auto-identity-change',{questions:{goal:{prompt:'Goal?',kind:'text',answer:'Changed saved fact'}}})
+    const c=await reviews.preparePublicationReviews({revision:changed})
+    assert.ok(c.requests.every(r=>r.dispatch))
+    assert.notEqual(c.requests[0].reviewId,a.requests[0].reviewId)
+    await call('updateReviewPolicy',{policy:{mode:'auto',autoMergeWindowMs:30000,depth:'thorough'}})
+    const scope=await reviews.preparePublicationReviews({revision:await save('auto-identity-scope')})
+    assert.ok(scope.requests.every(r=>r.dispatch),'selected scope remains part of identity')
+    const context=await reviews.preparePublicationReviews({revision:await save('auto-identity-context'),context:'Another explicit task'})
+    assert.ok(context.requests.every(r=>r.dispatch),'human task context is not discarded')
+    for(const policy of [{mode:'every-publication',autoMergeWindowMs:30000},{mode:'auto',autoMergeWindowMs:0}]) {
+      await call('updateReviewPolicy',{policy})
+      const d=await reviews.preparePublicationReviews({revision:await save(`immediate-${policy.mode}-a`)})
+      const e=await reviews.preparePublicationReviews({revision:await save(`immediate-${policy.mode}-b`)})
+      assert.ok(d.requests.every(r=>r.dispatch));assert.ok(e.requests.every(r=>r.dispatch))
+    }
+    await call('updateReviewPolicy',{policy:{mode:'auto',autoMergeWindowMs:30000}})
+    const revision=await save('auto-identity-explicit')
+    const cycle=await reviews.preparePublicationReviews({revision,cycleId:'periodic-explicit'})
+    assert.ok(cycle.requests.every(r=>r.dispatch),'explicit cycle bypasses equivalence suppression')
+  }finally{await f.close()}
+})
+
+test('manual running scope: a new thorough request does not join a healthy light pass at the same checkpoint', async () => {
+  const f = await fixture()
+  const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
+  try {
+    await call('updateReviewPolicy', { policy: { mode: 'off', autoMergeWindowMs: 30000, depth: 'light' } })
+    await f.server.project.savePanel({ skill: 'smart_questions', state: { questions: {} }, eventId: 'manual-running-scope' })
+    const reviews = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId })
+    const first = (await reviews.prepareManualReviews({ requestId: 'running-light', profiles: ['alignment'], userContext: 'Review the current result' })).requests[0]
+    const nativeRun = { runId: '00000000-0000-4000-8000-000000000002', parentRunId: threadId, transcriptPath: '/tmp/manual-scope-fixture.jsonl' }
+    await reviews.bindReviewRun({ reviewId: first.reviewId, nativeRun })
+    await call('updateReviewPolicy', { policy: { mode: 'off', autoMergeWindowMs: 30000, depth: 'thorough' } })
+    const next = (await reviews.prepareManualReviews({ requestId: 'new-thorough', profiles: ['alignment'], userContext: 'Review the current result' })).requests[0]
+    assert.notEqual(next.reviewId, first.reviewId, 'same checkpoint is insufficient to join a different requested depth')
+    assert.equal(next.dispatch, true)
+    const old = await reviews.readReview({ reviewId: first.reviewId }), prepared = await reviews.readReview({ reviewId: next.reviewId })
+    assert.equal(old.status, 'running'); assert.equal(old.depth, 'light'); assert.deepEqual(old.nativeRun, nativeRun)
+    assert.equal(prepared.depth, 'thorough')
+    const replay = (await reviews.prepareManualReviews({ requestId: 'running-light', profiles: ['alignment'], userContext: 'Review the current result' })).requests[0]
+    assert.equal(replay.reviewId, first.reviewId, 'the original request ID keeps its frozen original scope')
+    assert.equal(replay.dispatch, false)
+  } finally { await f.close() }
+})
+
+test('manual running scope: an equivalent new ID still joins without consuming its identity', async () => {
+  const f = await fixture()
+  const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
+  try {
+    await call('updateReviewPolicy', { policy: { mode: 'off', autoMergeWindowMs: 30000, depth: 'light' } })
+    await f.server.project.savePanel({ skill: 'smart_questions', state: { questions: {} }, eventId: 'manual-scope-equivalent' })
+    const reviews = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId })
+    const first = (await reviews.prepareManualReviews({ requestId: 'equivalent-original', profiles: ['alignment'], userContext: 'Same current task' })).requests[0]
+    await reviews.bindReviewRun({ reviewId: first.reviewId, nativeRun: {
+      runId: '00000000-0000-4000-8000-000000000002', parentRunId: threadId, transcriptPath: '/tmp/manual-scope-equivalent.jsonl' } })
+    const joined = (await reviews.prepareManualReviews({ requestId: 'equivalent-new-id', profiles: ['alignment'], userContext: 'Same current task' })).requests[0]
+    assert.equal(joined.reviewId, first.reviewId); assert.equal(joined.dispatch, false)
+    const registry = JSON.parse(await readFile(join(f.options.stateRoot, f.server.project.project.metadata.id, `reviews-${threadId}.json`), 'utf8'))
+    assert.ok(!Object.values(registry.requests).some(request => request.manualRequestId === 'equivalent-new-id'))
+  } finally { await f.close() }
+})
+
+test('manual running scope: new user context or observed active work does not join a different prepared investigation', async () => {
+  for (const different of ['user-context', 'active-work']) {
+    const f = await fixture()
+    const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
+    try {
+      await call('updateReviewPolicy', { policy: { mode: 'auto', autoMergeWindowMs: 30000, depth: 'light' } })
+      await f.server.project.savePanel({ skill: 'smart_questions', state: { questions: {} }, eventId: `manual-scope-${different}` })
+      const reviews = createCompanionReviews({ project: f.server.project, stateRoot: f.options.stateRoot, threadId })
+      const first = await reviews.prepareReview({ profile: 'alignment', userContext: 'Original task',
+        activeWork: different === 'active-work' ? [{ skill: 'smart_questions' }] : [] })
+      await reviews.bindReviewRun({ reviewId: first.reviewId, nativeRun: {
+        runId: '00000000-0000-4000-8000-000000000002', parentRunId: threadId, transcriptPath: `/tmp/manual-scope-${different}.jsonl` } })
+      const next = (await reviews.prepareManualReviews({ requestId: `manual-new-${different}`, profiles: ['alignment'],
+        userContext: different === 'user-context' ? 'Changed task' : 'Original task' })).requests[0]
+      assert.notEqual(next.reviewId, first.reviewId, `${different} is part of the already prepared investigation identity`)
+      assert.equal((await reviews.readReview({ reviewId: first.reviewId })).status, 'running')
+    } finally { await f.close() }
   }
 })

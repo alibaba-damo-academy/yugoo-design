@@ -15,7 +15,7 @@ export function nativeExecutionContract({ host, mode, skill, projectRoot, design
   } : undefined
   const instructions = [
     `# Native execution contract: ${host} / ${mode}`,
-    'Pass this contract together with the complete Bundle method and referenced output contract to the actual executor. Read it before interpreting tool names in those domain documents.',
+    'The returned method already includes this mapping. Pass it once. The executor reads the referenced output contract at the supplied resource path.',
     'Bundle tool names describe operations. This Host mapping resolves their spelling only; it does not replace domain reasoning, schema, validation, ownership, permissions or handoff requirements.',
     `The ${mode === 'main' ? 'active main Bundle invocation' : 'bound foreground Producer'} owns only ${JSON.stringify(directory)}. Its canonical state is ${JSON.stringify(canonicalFile)}. Use the returned Design Files root, not the host cwd. Create the owned directory when needed.`,
     '- list / read_design_file / read: use the executor\'s native filesystem read/list tools for authorized project evidence. read_skill_resource: read the exact returned Bundle resource paths.',
@@ -30,6 +30,7 @@ export function nativeExecutionContract({ host, mode, skill, projectRoot, design
     'Use scope=completion,outcome=complete for completion; scope=state,outcome=pause only for the Bundle\'s declared human handoff. A successful native Agent return alone is not publication. Validation rejection means repair the same owned files and finish again, not switch placement or let main replace the Producer.',
     `If work cannot complete, ${callerSettles ? 'after the Producer returns, main calls' : 'call'} ${finishTool} with outcome=failed and report the actual error in the response. This uses the existing failure audit without completion validation or complete publication, preserving working files and earlier publication checkpoints; it does not roll back overwritten files. Do not substitute complete or pause, or leave failure only in prose.`,
     'Before authoring, verify the executor actually has the needed native filesystem capabilities. A native command tool is required only for a referenced script or a separate CLI preflight; authoritative finish validation is still available without that preflight. An absent DSH-named or MCP write tool is not evidence that native writes are unavailable. If a needed native capability is absent or denied, report the actual native tool names, error and Agent type/tool restrictions; do not bypass approval, use content-upgrade tools, switch hosts/models, or claim completion.',
+    'Use a separate test target for browser checks. Verify the target before each navigation. Never navigate the live Panel or a user tab. Give Workers the same boundary. If unavailable, state what remains untested.',
     'Do not reapply user Panel saves. Read their already-persisted result through the existing exact-connection continuation. Keep native execution, durable publication, visible Panel rendering and original-session save consumption as separate evidence.',
   ].join('\n\n')
   return { host, mode, directory, canonicalFile, finishTool, ...(validation ? { validation } : {}), instructions }

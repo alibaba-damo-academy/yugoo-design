@@ -110,6 +110,7 @@ test('trusted bridge intercepts a nested hotspot click but not undeclared elemen
     dom.window.postMessage = (message, origin) => messages.push({ message, origin })
     const markup = previewNavigationMarkup('active', links)
     dom.window.eval(markup.slice('<script>'.length, -'</script>'.length))
+    await new Promise(resolve => dom.window.document.addEventListener('DOMContentLoaded', resolve, { once: true }))
     const event = new dom.window.MouseEvent('click', { bubbles: true, cancelable: true })
     dom.window.document.querySelector('span').dispatchEvent(event)
     assert.equal(event.defaultPrevented, true)
@@ -137,4 +138,32 @@ test('binding mode emits a pick instead of following an existing navigation', as
     assert.equal(previewNavigationTarget(messages[0], 'active', links), undefined)
     assert.equal(previewHotspotSelection(messages[0], 'active', undefined), undefined)
   } finally { dom.window.close() }
+})
+
+test('bound navigation preserves authored validation before leaving the page', async () => {
+  const { JSDOM } = await import('jsdom')
+  for (const handlerTarget of ['button', 'document', 'window']) {
+    const dom = new JSDOM('<button type="button" data-prototype-id="button"><span>Continue</span></button>', { runScripts: 'outside-only' })
+    try {
+      const messages = []
+      dom.window.postMessage = message => messages.push(message)
+      dom.window.eval(previewNavigationMarkup('active', links).slice(8, -9))
+      let valid = false, handled = 0
+      const button = dom.window.document.querySelector('button')
+      const owner = handlerTarget === 'button' ? button : handlerTarget === 'window' ? dom.window : dom.window.document
+      owner.addEventListener('click', event => {
+        handled++
+        if (!valid) event.preventDefault()
+      })
+      await new Promise(resolve => dom.window.document.addEventListener('DOMContentLoaded', resolve, { once: true }))
+      dom.window.document.querySelector('span').click()
+      assert.equal(handled, 1, `${handlerTarget} validation must receive the click`)
+      assert.equal(messages.length, 0, 'cancelled validation must retain the current page')
+      valid = true
+      dom.window.document.querySelector('span').click()
+      assert.equal(handled, 2)
+      assert.equal(messages.length, 1, 'valid action follows its declared connection once')
+      assert.equal(messages[0].id, 'open')
+    } finally { dom.window.close() }
+  }
 })

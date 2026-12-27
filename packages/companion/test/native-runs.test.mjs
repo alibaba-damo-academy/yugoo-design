@@ -10,7 +10,7 @@ const producer = '00000000-0000-4000-8000-000000000002'
 const worker = '00000000-0000-4000-8000-000000000003'
 const event = type => JSON.stringify({ type: 'event_msg', timestamp: '2026-09-09T08:00:00Z', payload: { type } }) + '\n'
 
-async function producerBarrierFixture(t) {
+async function producerBarrierFixture(t, { reconstruct } = {}) {
   const f = await fixture(); t.after(() => f.close())
   const call = (method, params) => callCompanion(f.server.connectionPath, { method, params })
   const log = async (id, parent) => {
@@ -21,7 +21,7 @@ async function producerBarrierFixture(t) {
   }
   const producerPath = await log(producer, threadId)
   await call('registerNativeRun', { role: 'producer', runId: producer, parentRunId: threadId, transcriptPath: producerPath,
-    skill: 'research', artifactId: 'research' })
+    skill: 'research', artifactId: 'research', reconstruct })
   const directory = join(f.options.projectRoot, 'design_files/research/R-001')
   await mkdir(directory, { recursive: true })
   await writeFile(join(f.options.projectRoot, 'design_files/research/research.json'), JSON.stringify({
@@ -31,6 +31,94 @@ async function producerBarrierFixture(t) {
   }))
   return { f, call, log, producerPath, directory }
 }
+
+test('a reconstruction Producer retains its handoff across registration retries and can still report failure', async t => {
+  const { f, call, producerPath } = await producerBarrierFixture(t, { reconstruct: true })
+  const registration = { role: 'producer', runId: producer, parentRunId: threadId, transcriptPath: producerPath,
+    skill: 'research', artifactId: 'research' }
+  assert.equal((await call('registerNativeRun', registration)).registered, true)
+  await assert.rejects(call('registerNativeRun', { ...registration, reconstruct: false }), /reconstruction mode/)
+  const before = await f.server.project.store.head()
+  await assert.rejects(call('finishNativeRun', { runId: producer, scope: 'state', outcome: 'pause' }), /cannot pause/)
+  assert.equal(await f.server.project.store.head(), before)
+  const failed = await call('finishNativeRun', { runId: producer, outcome: 'failed' })
+  assert.equal(failed.accepted, true)
+  assert.match(failed.settlement.commit, /^[a-f0-9]{40}$/)
+})
+
+test('Producer validates the exact captured attachment and can repair it before retry', async t => {
+  const { f, call, directory } = await producerBarrierFixture(t)
+  const files = f.server.project.store
+  const state = await files.read('research')
+  const path = 'research/R-001/D-001.md'
+  state.rounds['R-001'].directions['D-001'].findings_file = path
+  await writeFile(join(directory, '..', 'research.json'), JSON.stringify(state))
+  const file = join(directory, 'D-001.md')
+  await writeFile(file, '# Accepted report\n')
+  const original = files.readWorktreeBytes.bind(files)
+  const read = t.mock.method(files, 'readWorktreeBytes', async name => {
+    if (name === path) await writeFile(file, '')
+    return original(name)
+  })
+  const before = await files.head()
+  const input = { runId: producer, scope: 'state' }
+  await assert.rejects(call('finishNativeRun', input), /research.referenced_artifact_invalid/)
+  assert.equal(await files.head(), before)
+  read.mock.restore()
+  await writeFile(file, '# Repaired report\n')
+  const { settlement } = await call('finishNativeRun', input)
+  assert.equal(await files.readTextAt(settlement.commit, path), '# Repaired report\n')
+})
+
+test('Worker receipt replay after restart never attributes later edits to a finished Worker', async t => {
+  const { f, call, log, directory } = await producerBarrierFixture(t)
+  const workerPath = await log(worker, producer)
+  await call('registerNativeRun', { role: 'worker', runId: worker, parentRunId: producer, transcriptPath: workerPath,
+    skill: 'research', artifactId: 'D-001', artifactFile: 'research/R-001/D-001.md' })
+  const file = join(directory, 'D-001.md')
+  const original = '# Worker output\n'
+  await writeFile(file, '')
+  await assert.rejects(call('finishNativeRun', { runId: worker }), /missing or empty/)
+  await writeFile(file, original)
+  const { receipt } = await call('finishNativeRun', { runId: worker })
+  assert.equal(receipt.bytes, Buffer.byteLength(original))
+  await appendFile(workerPath, event('task_complete'))
+  await writeFile(file, '# Edited by the producer after the Worker finished\n')
+  const open = () => createNativeRuns({ project: f.server.project, stateRoot: f.options.stateRoot, threadId })
+  const reopened = await open()
+  const digest = t.mock.method(f.server.project.store, 'digestWorktreeFile')
+  assert.deepEqual(await reopened.finishNativeRun({ runId: worker }), { accepted: true, receipt })
+  assert.equal(digest.mock.callCount(), 0, 'replay must not read a replacement file')
+  const current = (await reopened.read()).executionAttempts.find(row => row.runId === worker)
+  assert.equal(current.receipt, undefined)
+  assert.match(current.diagnostics.join(' '), /changed or disappeared/)
+  await assert.rejects(reopened.finishNativeRun({ runId: worker, scope: 'state', outcome: 'pause' }), /already settled with another outcome/)
+  const restored = await open()
+  assert.deepEqual(restored.getBinding(worker).receipt, receipt)
+  await writeFile(file, original)
+  assert.deepEqual((await restored.read()).executionAttempts.find(row => row.runId === worker).receipt, receipt)
+})
+
+test('presentation pending never rereads whole Worker artifacts or changes native completion into failure', async t => {
+  const { f, call, log, directory } = await producerBarrierFixture(t)
+  const workerPath = await log(worker, producer)
+  await call('registerNativeRun', { role: 'worker', runId: worker, parentRunId: producer, transcriptPath: workerPath,
+    skill: 'research', artifactId: 'D-001', artifactFile: 'research/R-001/D-001.md' })
+  await writeFile(join(directory, 'D-001.md'), '# Retained Worker output\n')
+  await call('finishNativeRun', { runId: worker })
+  await appendFile(workerPath, event('task_complete'))
+  await writeFile(join(directory, 'new.md'), 'invalidate the exact snapshot')
+  const originalRead = f.server.project.store.readWorktreeBytes
+  f.server.project.store.readWorktreeBytes = () => assert.fail('presentation must not reread whole media for Worker receipts')
+  try {
+    const snapshot = await call('readWorkspace', { presentationOnly: true, includeConversation: false })
+    const row = snapshot.executionAttempts.find(row => row.runId === worker)
+    assert.equal(snapshot.evidenceVerification, 'pending')
+    assert.equal(row.phase, 'completed')
+    assert.equal(row.receipt, undefined, 'unverified receipt is not represented as current evidence')
+    assert.ok(row.diagnostics.some(value => value.includes('verification is pending')))
+  } finally { f.server.project.store.readWorktreeBytes = originalRead }
+})
 
 for (const mode of ['active', 'unobservable']) test(`Producer settlement rejects a ${mode} Worker even after its file receipt`, async t => {
   const { f, call, log, directory } = await producerBarrierFixture(t)
@@ -55,6 +143,8 @@ for (const mode of ['active', 'unobservable']) test(`Producer settlement rejects
     const retried = await call('finishNativeRun', { runId: producer, scope: 'state', outcome: 'pause' })
     assert.equal(retried.accepted, true)
     assert.deepEqual(retried.settlement, published.settlement, 'the durable settlement is idempotent; live service status may change')
+    await assert.rejects(call('finishNativeRun', { runId: producer, scope: 'completion', outcome: 'complete' }),
+      /already settled with another outcome/, 'an accepted pause closes this Producer even while the design awaits continuation')
     assert.equal(await f.server.project.store.head(), committed, 'exact finish retry must not create another publication')
   }
 })

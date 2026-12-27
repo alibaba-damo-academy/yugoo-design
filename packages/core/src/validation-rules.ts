@@ -61,7 +61,7 @@ function stringPair(value: unknown, left: string, right: string): boolean {
     && nonEmptyText((value as Record<string, unknown>)[right])
 }
 
-const LEAF_OPERATORS = ['data_table', 'non_empty_map', 'non_empty_list', 'non_empty_string', 'member_of_map', 'members_of_map', 'source_reference_map', 'fields_absent_when', 'exclusive_fields'] as const
+const LEAF_OPERATORS = ['data_table', 'non_empty_map', 'non_empty_list', 'non_empty_string', 'member_of_map', 'members_of_map', 'source_reference_map', 'fields_absent', 'fields_absent_when', 'exclusive_fields'] as const
 const STRUCTURAL_OPERATORS = [
   'referenced_files',
   'required_files',
@@ -119,6 +119,12 @@ function assertSingleLeaf(check: Record<string, unknown>, ruleId: string, rootPa
       || (spec.allow_empty !== undefined && typeof spec.allow_empty !== 'boolean'))
       throw new Error(`validation.yaml: rule ${JSON.stringify(ruleId)} exclusive_fields needs distinct fields and optional boolean allow_empty`)
     for (const field of spec.fields) assertDirectFieldName(field, ruleId, 'exclusive_fields')
+    return
+  }
+  if ('fields_absent' in check) {
+    const fields = check.fields_absent
+    if (!Array.isArray(fields) || fields.length === 0) throw new Error(`validation.yaml: rule ${JSON.stringify(ruleId)} fields_absent needs field names`)
+    for (const field of fields) assertDirectFieldName(field, ruleId, 'fields_absent')
     return
   }
   if ('fields_absent_when' in check) {
@@ -498,6 +504,9 @@ function leafFails(
     if (values.some(value => value !== undefined && typeof value !== 'string')) return true
     const present = values.filter(value => typeof value === 'string' && value.length > 0)
     return present.length > 1 || (spec.allow_empty !== true && (present.length !== 1 || !nonEmptyText(present[0])))
+  }
+  if ('fields_absent' in check) {
+    return (check.fields_absent as string[]).some(field => Object.hasOwn(subject, field))
   }
   if ('fields_absent_when' in check) {
     const spec = check.fields_absent_when as {field: string; equals: string; fields: string[]}

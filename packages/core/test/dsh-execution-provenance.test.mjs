@@ -4,6 +4,7 @@ import test from 'node:test'
 import { validateJsonSchemaValue } from '@deepseek-ai/dsh-tools'
 import { projectDesignExecutionProvenance, renderDesignExecutionProvenance } from '../src/dsh-execution-provenance.ts'
 import { renderResult, apply } from '../src/dsh-run-design-skill-tool.ts'
+import { producerCompletionReport } from '../src/dsh-design-execution-plugin.ts'
 import { createDshDesignDelegation } from '../src/dsh-producer-delegation.ts'
 import { createDesignArtifactAttemptRegistry } from '../src/artifact-attempt-registry.ts'
 import { GitBlobSizeLimitError } from '../src/git.ts'
@@ -189,7 +190,7 @@ test('canonical pre-admission rejection remains a real error and never becomes a
       summary: 'Worker-delegation step added and Worker succeeded.',
       u: { score: 1, evidence: 'user intent' }, s: { score: 1, evidence: 'structure' }, t: { score: 1, evidence: 'testability' } } })
   assert.match(text, /Derived design assessment \(not execution evidence\)/)
-  assert.match(text, /Assessment text: "Worker-delegation step added/)
+  assert.match(text, /Assessment observation: "Worker-delegation step added and Worker succeeded\."/)
   assert.match(text, /Delegated Worker completion is unverified/)
   assert.match(text, /whether Producer scripts or validation succeeded or failed/)
   assert.match(text, /Worker execution claims use these Host observations, not the design assessment/)
@@ -213,6 +214,27 @@ for (const result of [
   assert.match(text, /Worker execution claims use these Host observations, not the design assessment/)
   assert.doesNotMatch(text, /Verified integrated Worker completion receipts: [1-9]/)
   assert.equal((text.match(/Execution provenance \(/g) ?? []).length, 1)
+})
+
+test('published child results distinguish script exits from a successful save without leaking script output', () => {
+  const report = producerCompletionReport()
+  const script = { name: 'run_skill_script', isError: false, arguments: {},
+    value: { exit_code: 1, stdout: 'private diagnostic', stderr: 'private detail' } }
+  const success = { ...script, value: { exit_code: 0 } }
+  report.observe({ ...script, name: 'read' })
+  report.observe({ ...script, isError: true })
+  report.observe(success)
+  assert.equal(report.summary('Sample', 'en'), 'Design skill Sample is complete.')
+  report.observe(script)
+  const text = renderResult({ kind: 'completed', summary: report.summary('Sample', 'en'),
+    projectRoot: '/isolated', stateRevision: pin.stateRevision, clarity: { status: 'pending', summary: 'Pending.' } })
+  assert.ok(text.includes(pin.stateRevision))
+  assert.match(text, /published its files.*exit code 1.*Publication alone/)
+  assert.doesNotMatch(text, /private|later script/)
+  report.observe(success)
+  assert.match(report.summary('Sample', 'en'), /exit code 1.*later script returned 0/)
+  assert.match(report.summary('示例', 'zh'), /退出码 1.*返回了 0.*无法确认全部校验通过/)
+  assert.equal(producerCompletionReport().summary('示例', 'zh'), '设计技能「示例」已完成。')
 })
 
 test('registered tool snapshots the execution proof separately from model clarity', async () => {

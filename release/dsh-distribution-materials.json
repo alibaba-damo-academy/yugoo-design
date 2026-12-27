@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "scope": "Controlled local .6 trial: fixed99dc12a0 Core normal outputs already built and accepted; no new build for packaging. Other outputs reused by hash with original owner lineage. Current actual client/map bytes and exact .6 own dependencies bound; original materials/history/limitations preserved. Initial KAG projection is 32KiB only, full graph/API and2MiB result guard unchanged. External archive proof remains distinct from installed or release acceptance.",
+  "scope": "Controlled local .6 trial: fixed99dc12a0 Core normal outputs already built and accepted; no new build for packaging. Other outputs reused by hash with original owner lineage. Current actual client/map bytes and exact .6 own dependencies bound; original materials/history/limitations preserved. Initial KAG projection is 32KiB only, full graph/API and2MiB result guard unchanged. External archive proof remains distinct from installed or release acceptance. The current selected local ELK transformation source reflects the portable file URL path correction; historical output observations retain their original hashes.",
   "packages": {
     "dsh-design-core": {
       "observedArchiveSha256": null,
@@ -16156,7 +16156,7 @@
             },
             {
               "path": "licenses/third-party/elkjs-0.10.2/graph-layout-worker.ts",
-              "sha256": "ec766700ef21f6464fde45ac217975cb9468815113159d3bf77156ed511ca523"
+              "sha256": "83fcd16d05d23e35fe171779810f82826539f12904534c054dc529e5056d23c5"
             },
             {
               "path": "licenses/third-party/elkjs-0.10.2/release-source-binding.json",
@@ -16292,7 +16292,7 @@
         {
           "source": "third-party/companion/elkjs-0.10.2/graph-layout-worker.ts",
           "path": "licenses/third-party/elkjs-0.10.2/graph-layout-worker.ts",
-          "sha256": "ec766700ef21f6464fde45ac217975cb9468815113159d3bf77156ed511ca523"
+          "sha256": "83fcd16d05d23e35fe171779810f82826539f12904534c054dc529e5056d23c5"
         },
         {
           "source": "third-party/companion/elkjs-0.10.2/release-source-binding.json",

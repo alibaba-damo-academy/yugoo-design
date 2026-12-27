@@ -13,11 +13,12 @@ const producer = '00000000-0000-4000-8000-000000000002'
 const worker = '00000000-0000-4000-8000-000000000003'
 const event = (type, payload = {}, at = Date.now()) => JSON.stringify({ type: 'event_msg', timestamp: new Date(at).toISOString(),
   payload: { type, ...payload } }) + '\n'
-const desktop = { codexDesktop: true, codexDesktopNativeBundles: true, browserAccess: 'local',
+const ordinary = { codexDesktop: true, browserAccess: 'local',
   connection: { host: 'codex', inputMode: 'desktop', threadId, send: async () => ({ accepted: true }) } }
+const desktop = { ...ordinary, codexDesktopNativeBundles: true }
 async function launch(f, id, parent = threadId, parentPath = f.options.transcriptPath) {
   await pause(8)
-  const at = Date.now() - 2, path = join(f.root, 'rollout-' + id + '.jsonl'), agentPath = '/root/' + id
+  const at = Date.now() - 2, path = join(f.root, 'rollout-2026-12-10T05-23-54-' + id + '_' + threadId + '.jsonl'), agentPath = '/root/' + id
   await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id, cwd: f.options.nativeCwd, timestamp: new Date(at).toISOString(),
     source: { subagent: { thread_spawn: { parent_thread_id: parent } } } } }) + '\n' + event('task_started', { turn_id: 'turn-' + id }, at))
   await appendFile(parentPath, event('item_completed', { started_at_ms: at, completed_at_ms: at,
@@ -40,13 +41,42 @@ test('desktop native Bundle opt-in rejects missing desktop and exact transcript 
   await assert.rejects(startCompanion({ ...desktop }), /exact main transcript/)
 })
 
+test('ordinary desktop startup prepares isolated Bundles without inventing a launch or allowing main substitution', async t => {
+  const f = await fixture({ withTranscript: true, serverOptions: ordinary }); t.after(() => f.close())
+  const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
+  const skill = 'business_rules'
+  assert.equal((await call('prepareBundle', { skill })).execution.mode, 'subagent')
+  assert.equal(f.server.nativeExecutionProtocol.mode, 'native-attached')
+  await assert.rejects(call('beginMainBundle', { skill }), /requires a native Producer/)
+  await assert.rejects(call('registerNativeRun', { role: 'producer', skill, artifactId: skill, runId: producer }), /launch is missing/)
+  assert.deepEqual((await call('readWorkspace')).executionAttempts, [])
+})
+
+test('desktop defers missing or partial headers only and checks identity before enabling bindings', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'desktop-deferred-')); t.after(() => rm(root, { recursive: true, force: true }))
+  const mainTranscriptPath = join(root, 'main.jsonl')
+  const context = { sessionId: threadId, projectRoot: root, mainTranscriptPath, startedAt: Date.now(), deferIncomplete: true }
+  assert.equal(await createCodexDesktopExecutionAdapter(context), undefined)
+  await assert.rejects(createCodexDesktopExecutionAdapter({ ...context, deferIncomplete: false }), { code: 'ENOENT' })
+  await writeFile(mainTranscriptPath, '{"type":')
+  assert.equal(await createCodexDesktopExecutionAdapter(context), undefined)
+  await assert.rejects(createCodexDesktopExecutionAdapter({ ...context, deferIncomplete: false }), { code: 'DESIGN_TRANSCRIPT_PENDING' })
+  const writeHeader = props => writeFile(mainTranscriptPath, JSON.stringify({ type: 'session_meta', payload: { id: threadId, cwd: root, ...props } }) + '\n')
+  for (const props of [{ id: worker }, { cwd: tmpdir() }, { source: { subagent: 'child' } }]) {
+    await writeHeader(props)
+    await assert.rejects(createCodexDesktopExecutionAdapter(context), /UUID|cwd mismatch|parent/)
+  }
+  await writeHeader({})
+  assert.equal((await createCodexDesktopExecutionAdapter(context)).protocol.mode, 'native-attached')
+})
+
 test('desktop Producer and its nested Worker use real parent logs, receipts and shared publication', async t => {
-  const f = await fixture({ withTranscript: true, serverOptions: desktop }); t.after(() => f.close())
+  const f = await fixture({ withTranscript: true, serverOptions: ordinary }); t.after(() => f.close())
   const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
   const initial = await call('readWorkspace')
   assert.equal(initial.hostCapabilities.nativeSubagents, true)
   assert.equal(initial.hostCapabilities.nativeWorkers, true)
-  assert.equal(initial.hostCapabilities.backgroundReviewReadiness, 'unverified', 'attached execution grants no GRA readiness')
+  assert.equal(initial.hostCapabilities.backgroundReviewReadiness, undefined, 'attached execution grants no GRA readiness')
   assert.equal(initial.hostCapabilities.nativeExecutionProtocol.mode, 'native-attached')
   const prepared = await call('prepareBundle', { skill: 'research' })
   assert.equal(prepared.execution.mode, 'subagent')
@@ -76,7 +106,7 @@ test('desktop Producer and its nested Worker use real parent logs, receipts and 
   const end = await call('readWorkspace')
   assert.equal(end.executionAttempts.find(x => x.runId === producer).phase, 'completed')
   assert.equal(end.executionAttempts.find(x => x.runId === worker).phase, 'completed')
-  assert.equal(end.hostCapabilities.backgroundReviewReadiness, 'unverified')
+  assert.equal(end.hostCapabilities.backgroundReviewReadiness, undefined)
 })
 
 test('desktop main Worker requires its exact invocation and blocks publication while active', async t => {
@@ -104,6 +134,9 @@ test('desktop attached resolver stays bounded on a long parent and rejects forei
   const path = join(root, 'main.jsonl'), since = Date.now() - 100
   await writeFile(path, JSON.stringify({ type: 'session_meta', payload: { id: threadId, cwd: root } }) + '\n'
     + JSON.stringify({ type: 'compacted', payload: { summary: 'x'.repeat(33 * 1024 * 1024) } }) + '\n')
+  const context = { sessionId: threadId, projectRoot: root, mainTranscriptPath: path, startedAt: since }
+  await assert.rejects(createCodexDesktopExecutionAdapter(context), { code: 'NATIVE_TRANSCRIPT_CONTEXT_UNAVAILABLE' })
+  await appendFile(path, JSON.stringify({ type: 'turn_context', payload: { cwd: root, turn_id: 'current' } }) + '\n')
   const adapter = await createCodexDesktopExecutionAdapter({ sessionId: threadId, projectRoot: root,
     mainTranscriptPath: path, startedAt: since, getParentBinding: () => undefined })
   const fake = { root, options: { nativeCwd: root, transcriptPath: path } }
@@ -115,9 +148,9 @@ test('desktop attached resolver stays bounded on a long parent and rejects forei
   await assert.rejects(adapter.resolveRun({ agentPath: p.agentPath, parentRunId: worker }), /registered Producer/)
   await assert.rejects(adapter.resolveRun({ agentPath: p.agentPath, runId: worker }), /launch is missing/)
   const child = JSON.parse((await readFile(p.path, 'utf8')).split('\n')[0])
-  child.payload.cwd = '/'
+  child.payload.cwd = 'invalid-relative-cwd'
   await writeFile(p.path, JSON.stringify(child) + '\n')
-  await assert.rejects(adapter.verifyChild(binding), /cwd does not match/)
+  await assert.rejects(adapter.verifyChild(binding), /Invalid native working directory metadata/)
   const at = Date.now() - 1
   await appendFile(path, event('item_completed', { started_at_ms: at, completed_at_ms: at,
     item: { type: 'SubAgentActivity', kind: 'started', id: 'other-call', agent_path: p.agentPath, agent_thread_id: worker } }, at))

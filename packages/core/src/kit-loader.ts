@@ -1,3 +1,4 @@
+import { relatedRecordBindingIssues, mediaRecordBindingIssues } from './panel-dsl.ts'
 /**
  * Design Kit content loader. Reads a pure-content kit directory (mindset.md plus
  * skills/<name>/SKILL.md and optional declarative manifests) into a DesignKit.
@@ -247,6 +248,9 @@ function assertSkillRuntime(manifest: Record<string, unknown>, path: string): vo
   if (config.mode !== 'native' && config.mode !== 'declarative' && config.mode !== 'auto' && config.mode !== 'none') {
     throw new Error(`design kit: ${path} presentation.mode must be "native", "declarative", "auto", or "none"`)
   }
+  if (config.navigation !== undefined && config.navigation !== 'primary' && config.navigation !== 'secondary') {
+    throw new Error(`design kit: ${path} presentation.navigation must be "primary" or "secondary"`)
+  }
   if (config?.renderer !== undefined && (typeof config.renderer !== 'string' || config.renderer.trim() === '')) {
     throw new Error(`design kit: ${path} presentation.renderer must be a non-empty string`)
   }
@@ -494,10 +498,33 @@ function assertDeclarativeConsistency(
       if (!field || !controlAcceptsSchema(node.control ?? '', field)) throw new Error(`design kit: ${path}/panel.yaml scalar binding ${node.path} is incompatible with schema.yaml`)
       assertOptionsMatchEnum(node.options, field, `design kit: ${path}/panel.yaml ${node.path}`)
     }
+    if (node.component === 'navigation_workspace') {
+      // Deleting the target writes null into each declared single reference.
+      for (const binding of node.navigation_map?.reference_values ?? []) {
+        const field = schemaAt(schema, binding)
+        if (!field?.nullable || !controlAcceptsSchema('text', field)) {
+          throw new Error(`design kit: ${path}/panel.yaml navigation reference ${binding} must be nullable text`)
+        }
+      }
+    }
     if (node.component === 'preview_workspace' && node.live_preview) {
       const config = node.live_preview
-      for (const binding of [config.file_path, config.title_path, config.description_path,
-        ...(config.swatch_paths ?? []), ...config.tokens.flatMap(token => [token.path, token.fallback_path])]) {
+      let record = schema
+      if (config.record) {
+        const collection = schemaAt(schema, config.record.records_path)
+        const selection = schemaAt(schema, config.record.current_path)
+        if (collection?.type !== 'map' || collection.value?.type !== 'object' || !selection || !controlAcceptsSchema('text', selection)) {
+          throw new Error(`design kit: ${path}/panel.yaml preview record requires an object collection and a text selection`)
+        }
+        record = collection.value
+      }
+      for (const binding of [config.file_path, config.title_path, config.description_path]) {
+        if (!binding) continue
+        const field = schemaAt(record, binding)
+        const text = config.record ? field && controlAcceptsSchema('text', field) : ['string', 'enum'].includes(field?.type ?? '')
+        if (!text) throw new Error(`design kit: ${path}/panel.yaml preview binding ${binding} must be text`)
+      }
+      for (const binding of [...(config.swatch_paths ?? []), ...config.tokens.flatMap(token => [token.path, token.fallback_path])]) {
         if (binding && !['string', 'enum'].includes(schemaAt(schema, binding)?.type ?? '')) throw new Error(`design kit: ${path}/panel.yaml preview binding ${binding} must be text`)
       }
       for (const binding of config.restore_paths ?? []) if (!schemaAt(schema, binding)) throw new Error(`design kit: ${path}/panel.yaml unknown restore binding ${binding}`)
@@ -696,6 +723,21 @@ function assertCrossPanelReferences(skills: readonly DesignSkill[]): void {
     return panel === undefined ? [] : [[skill.name, panel as PanelManifest] as const]
   }))
   for (const [skillName, panel] of panels) {
+    const visit = (node: import('./panel-dsl.ts').ComponentNode): void => {
+      if (node.related) {
+        const issues = relatedRecordBindingIssues(skillName, node, panels.get(node.related.panel_type))
+        if (issues.length) throw new Error(`design kit: ${skillName}/${node.id}: ${issues.join('; ')}`)
+      }
+      if (node.media?.reference) {
+        const ref = panel.fields.find(field => field.key === node.media!.reference && field.applies_to?.includes(node.source ?? ''))?.options_from_panel
+        const issues = mediaRecordBindingIssues(node, panel, ref ? panels.get(ref.panel_type) : undefined)
+        if (issues.length) throw new Error(`design kit: ${skillName}/${node.id}: ${issues.join('; ')}`)
+      }
+      node.children?.forEach(visit)
+      if (node.slots) Object.values(node.slots).forEach(visit)
+    }
+    visit(panel.ui)
+
     const references = [
       ...panel.fields.flatMap((field) => field.options_from_panel === undefined ? [] : [field.options_from_panel]),
       ...panel.fields.flatMap((field) => (field.columns ?? []).flatMap((column) => column.options_from_panel === undefined ? [] : [column.options_from_panel])),
@@ -703,6 +745,7 @@ function assertCrossPanelReferences(skills: readonly DesignSkill[]): void {
     for (const reference of references) {
       const target = panels.get(reference.panel_type)
       if (target === undefined) {
+        if (reference.optional === true && !skills.some(skill => skill.name === reference.panel_type)) continue
         throw new Error(`design kit: skill ${JSON.stringify(skillName)} references unknown panel ${JSON.stringify(reference.panel_type)}`)
       }
       if (!target.sections.some((section) => section.id === reference.section_id)) {
@@ -1090,6 +1133,10 @@ export async function loadDesignKit(
   if (meta.version !== undefined && typeof meta.version !== 'string') {
     throw new Error(`design kit: mindset file "version" frontmatter must be a string: ${paths.mindsetPath}`)
   }
+  const runMode = meta.run_mode === undefined ? 'interactive' : meta.run_mode
+  if (runMode !== 'interactive') {
+    throw new Error(`design kit: mindset file "run_mode" must be "interactive", received ${JSON.stringify(runMode)}: ${paths.mindsetPath}`)
+  }
   const version = DesignKitVersion(meta.version ?? '1.0')
   const relationsPath = paths.relationsPath ?? resolve(paths.rootDir, 'relations.yaml')
   let relationsSource: string | undefined
@@ -1111,6 +1158,8 @@ export async function loadDesignKit(
   }
   const pickerDescription = meta.display_description === undefined ? undefined
     : parseBilingualManifestField({ description: meta.display_description }, 'description', `${paths.mindsetPath} display_description`)
+  const titles = meta.title === undefined ? undefined
+    : Object.freeze([...new Set(Object.values(parseBilingualManifestField(meta, 'title', paths.mindsetPath)))])
 
   const manifestPath = paths.manifestPath ?? resolve(paths.rootDir, 'kit.yaml')
   let manifestText: string | undefined
@@ -1171,8 +1220,10 @@ export async function loadDesignKit(
     sourceRoot: paths.rootDir, sourceLocation: paths, sourceId: options.sourceId, sourceFs: fs,
     name,
     version,
+    ...(titles === undefined ? {} : { titles }),
     ...(typeof meta.description === 'string' ? { description: meta.description } : {}),
     ...(pickerDescription === undefined ? {} : { pickerDescription }),
+    runMode,
     mindsetSource: mindsetText,
     mindset: body,
     relationVocabulary,

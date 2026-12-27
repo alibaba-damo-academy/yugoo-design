@@ -2,7 +2,7 @@
 import { resolve, relative, isAbsolute, sep } from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { parseDocument, isMap, isSeq, isScalar, stringify } from 'yaml'
-import { loadDesignBundle, loadDesignKit, parseFrontmatter, parseKitMounts } from 'dsh-design-core'
+import { bundleDefinitionHash, composeDesignKitBundles, loadDesignBundle, loadDesignKit, parseFrontmatter, parseKitMounts, projectKitContentHash } from 'dsh-design-core'
 import { STUDIO_SOURCE_MAX_BYTES, readStudioArchiveResource } from '../content-archive.ts'
 import { finalizeStudioPanelPreview } from '../panel-preview.ts'
 
@@ -136,7 +136,7 @@ export function createStudioInstanceAdapters(trusted) {
     const content = await loadDesignBundle(source.fs, { rootDir: source.root, sourceId: sourceIdOf(sourceId), current: true }, { name: pinOf(expected).name })
     return { source, content }
   }
-  const compileKit = async ({ kit, kitFiles, mounts, resolveBundle }) => {
+  const compileKit = async ({ kit, kitFiles, mounts, resolveBundle }, onBundle) => {
     const expected = pinOf(kit), budget = { bytes: 0, files: 0 }, source = memorySource(kitFiles, budget)
     const declared = parseKitMounts(source.text('kit.yaml'))
     const selected = mounts.map(mount => ({ bindingKey: mount.bindingKey, ...pinOf(mount.bundle ?? mount) }))
@@ -147,14 +147,43 @@ export function createStudioInstanceAdapters(trusted) {
       if (!declared.some(mount => samePin(mount, pin))) throw new Error('Core requested an undeclared Bundle.')
       const capture = await resolveBundle(pin)
       if (!capture) throw new Error(`Missing exact Bundle ${pin.name}@${pin.version}.`)
-      return (await loadBundle(capture.files, capture.sourceId, pin, budget)).content
+      const resolved = await loadBundle(capture.files, capture.sourceId, pin, budget)
+      onBundle?.(pin, resolved)
+      return resolved.content
     } })
     if (!samePin({ name: loaded.name, version: String(loaded.version) }, expected)) throw new Error('Kit source identity differs from its exact pin.')
     return loaded
   }
+  const captureKit = async (value, onBundle) => {
+    const kit = pinOf(value), raw = await trusted.captureKit(kit), source = memorySource(raw.files)
+    if (source.entries.some(file => file.path.startsWith('skills/'))) throw new Error('Kit capture must not contain embedded Bundle trees.')
+    const mounts = parseKitMounts(source.text('kit.yaml'))
+    const compiled = await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: pin => trusted.captureBundle(pin) }, onBundle)
+    return { raw, source, mounts, compiled }
+  }
+  const captureBundle = async value => {
+    const pin = pinOf(value), raw = await trusted.captureBundle(pin)
+    return loadBundle(raw.files, raw.sourceId, pin)
+  }
+  const oversizedPanel = files => Array.isArray(files) && files.some(file => file.path === 'panel.yaml' && typeof file.base64 === 'string' && Buffer.byteLength(file.base64, 'base64') > 1_048_576)
+  const panelText = source => source.entries.some(file => file.path === 'panel.yaml') ? source.text('panel.yaml') : undefined
+  const previewFailure = (code, message, panelSource) => ({ ...(panelSource === undefined ? {} : { panelSource }), diagnostics: [{ code, message }] })
+  // Retain the selected compiled Bundle only for this call. Catalog source errors
+  // still reach the Host, while sample and Panel errors keep preview diagnostics.
+  const previewInstalled = async ({ kit, bundle, revision, sampleSource }) => {
+    bundle = pinOf(bundle)
+    let selected
+    if (kit) {
+      kit = pinOf(kit)
+      await captureKit(kit, (pin, loaded) => { if (samePin(pin, bundle)) selected = loaded })
+      if (!selected) return previewFailure('preview.bundle_pin', 'Select an exact mounted Bundle.')
+    } else selected = await captureBundle(bundle)
+    if (oversizedPanel(selected.source.entries)) return previewFailure('preview.size', 'Panel source is limited to 1 MiB.')
+    return previewLoaded({ kit, bundle, revision, sampleSource }, selected.source, selected.content.skill)
+  }
   const previewRetained = async input => {
     let panelSource
-    const failure = (code, message) => ({ ...(panelSource === undefined ? {} : { panelSource }), diagnostics: [{ code, message }] })
+    const failure = (code, message) => previewFailure(code, message, panelSource)
     if (!input || !['kit', 'bundle'].includes(input.kind) || !Number.isSafeInteger(input.revision) || input.revision < 0) {
       return failure('preview.request', 'Select a retained Kit or Bundle and a non-negative revision.')
     }
@@ -173,11 +202,10 @@ export function createStudioInstanceAdapters(trusted) {
         bundleFiles = structuredClone(input.bundleFiles)
       }
       let compiled, retained
-      const oversizedPanel = files => Array.isArray(files) && files.some(file => file.path === 'panel.yaml' && typeof file.base64 === 'string' && Buffer.byteLength(file.base64, 'base64') > 1_048_576)
       if (kind === 'bundle') {
         if (oversizedPanel(bundleFiles)) return failure('preview.size', 'Panel source is limited to 1 MiB.')
         retained = await loadBundle(bundleFiles, sourceId, bundle)
-        panelSource = retained.source.entries.some(file => file.path === 'panel.yaml') ? retained.source.text('panel.yaml') : undefined
+        panelSource = panelText(retained.source)
         compiled = retained.content.skill
         if (runtimeName !== undefined && compiled.name !== runtimeName) return failure('preview.bundle_pin', 'The retained runtime name does not match the selected Bundle.')
       } else {
@@ -188,21 +216,28 @@ export function createStudioInstanceAdapters(trusted) {
         const selected = { files: structuredClone(captured.files), sourceId: captured.sourceId }
         if (oversizedPanel(selected.files)) return failure('preview.size', 'Panel source is limited to 1 MiB.')
         retained = { source: memorySource(selected.files) }
-        panelSource = retained.source.entries.some(file => file.path === 'panel.yaml') ? retained.source.text('panel.yaml') : undefined
+        panelSource = panelText(retained.source)
         const loaded = await compileKit({ kit, kitFiles, mounts, resolveBundle: pin => samePin(pin, bundle) ? Promise.resolve(selected) : resolveBundle(pin) })
         compiled = loaded.skills.find(skill => (skill.catalogName ?? skill.name) === bundle.name)
       }
+      return previewLoaded({ kit, bundle, revision, sampleSource }, retained.source, compiled, panelSource)
+    } catch (error) { return failure('preview.definition', error instanceof Error ? error.message : String(error)) }
+  }
+  const previewLoaded = ({ kit, bundle, revision, sampleSource }, source, compiled, panelSource) => {
+    const failure = (code, message) => previewFailure(code, message, panelSource)
+    try {
+      panelSource ??= panelText(source)
       if (!compiled) return failure('preview.bundle_pin', 'The source does not match the selected Bundle version.')
       if (typeof compiled.metadata?.panelYaml !== 'string') return failure('preview.not_declarative', 'Only an existing declarative Panel can be previewed.')
       let sample = sampleSource
       if (sample === undefined) {
-        const example = retained.source.entries.find(file => file.path === 'reference/preview.json')
-        if (example) sample = retained.source.text(example.path)
+        const example = source.entries.find(file => file.path === 'reference/preview.json')
+        if (example) sample = source.text(example.path)
         else if (compiled.metadata.panelManifest?.initial_values !== undefined) sample = JSON.stringify(compiled.metadata.panelManifest.initial_values)
         else return failure('preview.sample_missing', 'Add reference/preview.json, Panel initial_values, or explicit isolated sample JSON.')
       }
       return finalizeStudioPanelPreview({ compiled, bundle: { ...bundle, version: String(compiled.version) }, ...(kit === undefined ? {} : { kit }), revision, sampleSource: sample, panelSource,
-        readSampleResource: path => retained.source.entries.some(file => file.path === path) ? retained.source.text(path) : undefined })
+        readSampleResource: path => source.entries.some(file => file.path === path) ? source.text(path) : undefined })
     } catch (error) { return failure('preview.definition', error instanceof Error ? error.message : String(error)) }
   }
   const catalog = {
@@ -229,24 +264,30 @@ export function createStudioInstanceAdapters(trusted) {
       return result
     },
     async captureBundle(value) {
-      const pin = pinOf(value), raw = await trusted.captureBundle(pin)
-      const { source, content } = await loadBundle(raw.files, raw.sourceId, pin)
-      return { files: source.entries, sourceId: raw.sourceId, title: { ...content.skill.title }, runtimeName: content.skill.name,
+      const { source, content } = await captureBundle(value)
+      return { files: source.entries, sourceId: content.sourceId, definitionHash: bundleDefinitionHash(content.skill),
+        title: { ...content.skill.title }, runtimeName: content.skill.name,
         ...(typeof content.skill.description === 'string' ? { description: content.skill.description } : {}),
         ...(content.skill.pickerDescription ? { displayDescription: { ...content.skill.pickerDescription } } : {}),
       }
     },
     async captureKit(value) {
-      const kit = pinOf(value), raw = await trusted.captureKit(kit), source = memorySource(raw.files)
-      if (source.entries.some(file => file.path.startsWith('skills/'))) throw new Error('Kit capture must not contain embedded Bundle trees.')
-      const mounts = parseKitMounts(source.text('kit.yaml'))
-      await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: pin => trusted.captureBundle(pin) })
+      const { raw, source, mounts, compiled } = await captureKit(value)
       // A trusted caller may supply existing localized picker copy. Do not invent a new title authority.
-      return { files: source.entries, mounts, ...(raw.title === undefined ? {} : { title: raw.title }) }
+      return { files: source.entries, mounts, definitionHash: projectKitContentHash(compiled),
+        ...(raw.title === undefined ? {} : { title: raw.title }) }
     },
   }
   const composition = {
+    previewInstalled,
     loadKit: compileKit,
+    async composeProjectKit(installed, replacements) {
+      const budget = { bytes: 0, files: 0 }, bundles = []
+      for (const { files, sourceId, bundle } of replacements) {
+        bundles.push((await loadBundle(files, sourceId, bundle, budget)).content)
+      }
+      return composeDesignKitBundles(installed, bundles)
+    },
     async forkBundle({ files, from, to, runtimeName }) {
       from = pinOf(from); to = pinOf(to)
       if (to.name === from.name || to.version !== from.version) throw new Error('A fork requires a new catalog identity and preserves its source version.')

@@ -38,12 +38,12 @@ export function validateDesignSourceReference(reference: DesignSourceReference):
 export function validateDesignSourceReferenceSubject(reference: DesignSourceReference, owner: unknown): void {
   validateDesignSourceReference(reference)
   if (reference.subject_pointer === undefined) return
-  const subject = locate(owner, reference.subject_pointer)
+  const subject = locateDesignSourceValue(owner, reference.subject_pointer)
   if (!subject.found) throw new Error('source reference: subject pointer does not exist in its owning record')
   if (subject.positional) throw new Error('source reference: subject must not use a positional array identity')
 }
 
-function locate(root: unknown, pointer: string): { found: boolean; value?: unknown; positional: boolean } {
+export function locateDesignSourceValue(root: unknown, pointer: string): { found: boolean; value?: unknown; positional: boolean } {
   let value = root, positional = false
   for (const part of pointerParts(pointer)) {
     if (Array.isArray(value)) {
@@ -79,7 +79,7 @@ export async function readDesignSourceReference(
     signal?.throwIfAborted()
     if (content === undefined) return undefined
     if (reference.pointer === undefined) return { found: true, value: content, positional: false }
-    return locate(JSON.parse(content), reference.pointer)
+    return locateDesignSourceValue(JSON.parse(content), reference.pointer)
   }
   let historical
   try { historical = await load(reference.revision) }

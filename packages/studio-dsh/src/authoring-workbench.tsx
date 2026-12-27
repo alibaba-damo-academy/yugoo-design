@@ -1,5 +1,6 @@
 /** Browser projection only: native execution, candidate preparation and saving keep their existing owners. */
-import { createContext, useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createContext, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { InstanceWorkbench, StudioFeedback, ConversationMessage, ConversationMessages, type AgentConversationRow, type InstanceWorkbenchProps, type StudioInstance, type StudioInstanceClient } from 'dsh-design-studio-ui'
 import { PanelSamplePreview } from 'dsh-design-panel/sample-preview'
 import type { StudioPageAuthoringClient, StudioPageAuthoringStart } from './authoring.page-rpc.ts'
@@ -10,6 +11,7 @@ import type { StudioPreparedLocator } from './authoring-host.types.ts'
 export interface StudioAuthoringWorkbenchProps extends Omit<InstanceWorkbenchProps, 'client' | 'renderSupplement' | 'embedded' | 'initialView' | 'sourceChanges'> {
   /** Already scoped to the native parent by the page. Identity changes invalidate this open editor. */
   client: StudioPageAuthoringClient
+  toolbarTarget?: HTMLElement | null
   presentation?: 'content-only' | 'full'
   preparedLocator?: StudioPreparedLocator
   initialPrompt?: string
@@ -78,7 +80,7 @@ export function StudioAuthoringWorkbench(props: StudioAuthoringWorkbenchProps) {
 }
 
 function Workbench({ client, id, locale, onBack, onChanged, onDirtyChange, renderPreview, initialSelection, onExport,
-  presentation = 'full', preparedLocator, initialPrompt }: StudioAuthoringWorkbenchProps) {
+  toolbarTarget, presentation = 'full', preparedLocator, initialPrompt }: StudioAuthoringWorkbenchProps) {
   const contextPrompt = useContext(StudioAuthoringPromptContext)
   const prefill = initialPrompt ?? contextPrompt
   const zh = locale === 'zh'
@@ -268,9 +270,9 @@ function Workbench({ client, id, locale, onBack, onChanged, onDirtyChange, rende
     } catch (failure) { update(value.request.invocationId, old => ({ ...old, uncertain: true, owned: false, error: message(failure) })) }
     finally { if (active() && token === sequence.current) { busyRef.current = false; setBusy(false) } }
   }
-  const preview: NonNullable<InstanceWorkbenchProps['renderPreview']> = (value, _adopt, options) => renderPreview
-    ? renderPreview(value, () => {}, { ...options, readOnly: true })
-    : <PanelSamplePreview skill={value.bundle.name} panelYaml={value.panelYaml} sample={value.sample} locale={zh ? 'zh-CN' : 'en-US'} />
+  const preview: NonNullable<InstanceWorkbenchProps['renderPreview']> = renderPreview ?? ((value, _adopt, options) =>
+    <PanelSamplePreview skill={value.runtimeName} panelYaml={value.panelYaml} sample={value.sample}
+      artifacts={value.artifacts} readOnly={options.readOnly} locale={zh ? 'zh-CN' : 'en-US'} />)
   const contentMatches = (value: Editor) => {
     const record = value.record, locator = preparedLocator
     if (!record || !locator || !contentCandidate || record.id !== locator.id || record.revision !== locator.expectedRevision
@@ -325,7 +327,7 @@ function Workbench({ client, id, locale, onBack, onChanged, onDirtyChange, rende
     setReview(structuredClone(prepared)); setReviewSaved(false)
   }, [presentation, fullCandidateKey, review, attempt, snapshot, busy, active, instances])
   return <main className={`ygd-studio-main${presentation === 'full' ? ' ygd-studio-authoring-layout' : ''}`}>
-    {presentation === 'full' && <AuthoringControls snapshot={snapshot} zh={zh} intent={intent} setIntent={value => { intentVersion.current++; setIntent(value) }}
+    {presentation === 'full' && <AuthoringControls toolbarTarget={toolbarTarget} snapshot={snapshot} zh={zh} intent={intent} setIntent={value => { intentVersion.current++; setIntent(value) }}
       attempt={attempt} history={history} busy={busy || contentLoading} connected={connected} error={error} hasSave={!!instances.saveChanges} saved={reviewSaved} reviewing={!!review}
       canReopen={!!fullCandidateKey && openedFullCandidates.current.has(fullCandidateKey)} newerCandidate={newerCandidate}
       begin={() => { void begin(editor.current) }} cancel={() => { void cancel() }} check={() => { if (attempt) void reconcile(attempt) }}
@@ -368,16 +370,18 @@ function EditorSnapshot({ value, onChange }: { value: Editor; onChange: (value: 
   return null
 }
 
-function AuthoringControls({ snapshot, zh, intent, setIntent, attempt, history, busy, connected, error, hasSave, saved, reviewing, canReopen, newerCandidate, begin, cancel, check, review }: {
-  snapshot: Editor; zh: boolean; intent: string; setIntent: (value: string) => void
+function AuthoringControls({ toolbarTarget, snapshot, zh, intent, setIntent, attempt, history, busy, connected, error, hasSave, saved, reviewing, canReopen, newerCandidate, begin, cancel, check, review }: {
+  toolbarTarget?: HTMLElement | null; snapshot: Editor; zh: boolean; intent: string; setIntent: (value: string) => void
   attempt?: Attempt; history: ConversationEntry[]; busy: boolean; connected: boolean; error: string; hasSave: boolean; saved: boolean; reviewing: boolean; canReopen: boolean; newerCandidate: boolean
   begin: () => void; cancel: () => void; check: () => void; review: () => void
 }) {
   const log = useRef<HTMLDivElement>(null), composer = useRef<HTMLTextAreaElement>(null), followTail = useRef(true)
+  const [collapsed, setCollapsed] = useState(false)
+  const id = useId()
   useEffect(() => { if (log.current) log.current.scrollTop = log.current.scrollHeight }, [attempt?.request.invocationId])
   useLayoutEffect(() => {
-    if (followTail.current && log.current) log.current.scrollTop = log.current.scrollHeight
-  }, [JSON.stringify(attempt?.observation?.conversation), attempt?.observation?.status])
+    if (!collapsed && followTail.current && log.current) log.current.scrollTop = log.current.scrollHeight
+  }, [collapsed, JSON.stringify(attempt?.observation?.conversation), attempt?.observation?.status])
   const t = (en: string, cn: string) => zh ? cn : en
   const record = snapshot.record, count = record?.files?.filter(file => file.editable).length ?? 0
   const unavailable = !connected ? t('The connection changed. Input is retained; reopen this working copy to reconnect.', '连接已变化，输入已保留；请重新打开此副本以连接。')
@@ -443,8 +447,20 @@ function AuthoringControls({ snapshot, zh, intent, setIntent, attempt, history, 
       </>}
     </div>
   </div>
-  return <section className="ygd-studio-conversation" aria-label={t('AI changes', '智能修改')}>
-    <header className="ygd-studio-conversation-header"><h2>{t('Conversation', '对话')}</h2><p>{t('Describe your intent and review the result alongside it.', '表达修改诉求，对照右侧内容逐步完善。')}</p></header>
+  const toggleLabel = collapsed ? t('Expand conversation', '展开对话') : t('Collapse conversation', '收起对话')
+  return <section id={id} hidden={collapsed} className="ygd-studio-conversation" aria-label={t('AI changes', '智能修改')}>
+    {toolbarTarget && createPortal(
+      <button type="button" className="ygd-studio-btn-link ygd-studio-conversation-toggle" title={toggleLabel}
+        aria-expanded={!collapsed} aria-controls={id} onClick={() => setCollapsed(value => !value)}>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
+          <path d="M20 14a3 3 0 0 1-3 3H9l-5 4V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z" />
+        </svg>
+        {t('AI Chat', 'AI 对话')}
+      </button>, toolbarTarget)}
+    <header className="ygd-studio-conversation-header">
+      <h2>{t('Conversation', '对话')}</h2>
+      <p>{t('Describe your intent and review the result alongside it.', '表达修改诉求，对照右侧内容逐步完善。')}</p>
+    </header>
     <div ref={log} className="ygd-studio-conversation-log" onScroll={event => { const el = event.currentTarget; followTail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32 }} role="log" aria-live="off" aria-label={t('Requests in this editor', '本次编辑中的对话')}>
       {!entry && <div className="ygd-studio-conversation-welcome"><strong>{record?.kind === 'kit'
         ? t('What would make this Kit work better for you?', '你希望怎样调整这个设计套件？')
@@ -462,9 +478,8 @@ function AuthoringControls({ snapshot, zh, intent, setIntent, attempt, history, 
       {!reviewing && (snapshot.dirty || snapshot.busy) && <p className="ygd-studio-conversation-note">{t('Save or discard source edits before requesting or reviewing changes.', '请先保存或放弃原始文件编辑，再请求或审阅修改。')}</p>}
       {stale && <p className="ygd-studio-conversation-note">{t('The source has changed since this candidate. Reopen to verify the saved source, or explicitly continue with a new intent.', '此候选生成后原始文件已变化。请重新打开核对已保存内容，或明确用新意图继续。')}</p>}
       {error && <StudioFeedback feedbackId={`dispatch:${error}`} tone="error" locale={zh ? 'zh' : 'en'} title={t('Request could not be sent', '未能发送请求')} message={error} />}
-      <label className="ygd-studio-field"><span>{t('What would you like to change?', '你希望修改什么？')}</span>
-        <textarea ref={composer} className="ygd-studio-text-input ygd-studio-textarea" rows={3} value={intent} placeholder={t('Describe a change…', '描述希望如何修改…')} onChange={event => setIntent(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) begin() } }} />
-      </label>
+      <textarea ref={composer} className="ygd-studio-text-input ygd-studio-textarea" rows={3} value={intent} aria-label={t('What would you like to change?', '你希望修改什么？')}
+        placeholder={t('Describe a change…', '描述希望如何修改…')} onChange={event => setIntent(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) begin() } }} />
       <div className="ygd-studio-conversation-send"><span className="ygd-studio-conversation-note">{t('Ctrl / ⌘ + Enter to send', 'Ctrl / ⌘ + Enter 发送')}</span>{stoppable
         ? <button type="button" className="ygd-studio-btn-primary" disabled={busy} onClick={cancel}>{t('Stop', '停止')}</button>
         : <button type="submit" className="ygd-studio-btn-primary" disabled={!canSend}>{t('Send', '发送')}</button>}</div>

@@ -4,6 +4,7 @@ import type { StudioDraftSources, StudioPanelDraftRepository, StudioSourceSnapsh
 import type { DesignBundleVersionPin, DesignKitVersionPin } from '../types.ts'
 import type { StudioInstanceCandidate, StudioInstanceChangeRequest, StudioInstanceChangeReceipt, StudioInstanceFileChange, StudioInstanceSaveChanges } from '../instance-changes.ts'
 import type { StudioContentArchive } from '../content-archive.ts'
+import type { DesignKit, LocalKitBaseline, LocalKitFreshness } from 'dsh-design-core'
 
 export type StudioAwaitable<T> = T | Promise<T>
 export interface StudioSourceEntry { readonly path: string; readonly base64: string }
@@ -50,6 +51,8 @@ export interface StudioInstanceStoredRecord {
   readonly runtimeName?: string
   readonly sourceId?: string
   readonly baseSnapshot: string
+  /** Existing captured source provenance; not an installed-content permission. */
+  readonly baseline?: LocalKitBaseline
   readonly overlays: Readonly<Record<string, string>>
   readonly mounts: readonly StudioInstanceMount[]
   readonly current?: boolean
@@ -104,6 +107,8 @@ export interface StudioInstanceDescription extends Omit<StudioInstanceStoredReco
   readonly displayDescription?: StudioDisplayTitle
   readonly files?: readonly { readonly path: string; readonly bytes: number; readonly editable: boolean }[]
   readonly availableBundles?: readonly StudioInstanceBundleChoice[]
+  /** Read-only installed-source comparison when supplied; never a save/copy gate. */
+  readonly freshness?: LocalKitFreshness
 }
 export interface StudioBundleCapture { readonly files: readonly StudioSourceEntry[]; readonly sourceId: string }
 export type StudioBundleResolver = (pin: DesignBundleVersionPin) => StudioAwaitable<StudioBundleCapture | undefined>
@@ -123,6 +128,7 @@ export interface StudioInstanceCatalog {
   captureKit(pin: DesignKitVersionPin): Promise<{ readonly files: readonly StudioSourceEntry[]; readonly title?: StudioDisplayTitle; readonly mounts: readonly (DesignBundleVersionPin & { readonly bindingKey: string })[] }>
 }
 export interface StudioInstanceComposition {
+  composeProjectKit?(installed: DesignKit, replacements: readonly (StudioBundleCapture & { readonly bundle: DesignBundleVersionPin })[]): Promise<DesignKit>
   loadKit?(input: StudioKitCompositionInput): Promise<import('dsh-design-core').DesignKit>
   forkBundle(input: { readonly files: readonly StudioSourceEntry[]; readonly from: DesignBundleVersionPin; readonly to: DesignBundleVersionPin; readonly runtimeName: string }): Promise<readonly StudioSourceEntry[]>
   /** Draft projection is allowed for Node-owned blank sources and still-incomplete imported Kits. */
@@ -131,6 +137,7 @@ export interface StudioInstanceComposition {
   projectSourceIdentity?(input: { readonly kind: 'kit' | 'bundle'; readonly files: readonly StudioSourceEntry[]; readonly identity: DesignBundleVersionPin | DesignKitVersionPin }): StudioAwaitable<readonly StudioSourceEntry[]>
   validateBundle?(input: { readonly bundle: DesignBundleVersionPin; readonly bundleFiles: readonly StudioSourceEntry[]; readonly sourceId: string; readonly runtimeName: string }): Promise<void>
   validateKit(input: StudioKitCompositionInput): Promise<void>
+  previewInstalled?(input: { readonly kit?: DesignKitVersionPin; readonly bundle: DesignBundleVersionPin; readonly revision: number; readonly sampleSource?: string }): Promise<StudioPanelPreviewResult>
   preview?(input: StudioInstancePreviewInput): Promise<StudioPanelPreviewResult>
 }
 export interface StudioInstanceTrustedCaptures {
@@ -180,6 +187,12 @@ export interface StudioInstanceImportRequest {
   readonly files: readonly StudioSourceEntry[]
   readonly title?: StudioDisplayTitle
 }
+/** Host-only source selection for initial project copies. Never forwarded as an editor RPC. */
+export interface StudioProjectKitSource {
+  list(installedNames: readonly string[]): Promise<readonly StudioInstanceDescription[]>
+  load(name: string, installed?: DesignKit): Promise<DesignKit | undefined>
+}
+
 export interface StudioInstances {
   editCurrent(input: { readonly kind: 'kit' | 'bundle'; readonly kit?: DesignKitVersionPin; readonly bundle?: DesignBundleVersionPin }): Promise<StudioInstanceDescription>
   captureKit(input: { readonly id: string; readonly expectedRevision?: number }): Promise<StudioKitCompositionInput>

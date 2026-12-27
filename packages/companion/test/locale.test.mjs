@@ -3,7 +3,37 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 const { register } = await import('tsx/esm/api')
 register()
-const { createCompanionLocale, COMPANION_LANGUAGE_KEY, companionChromeText, companionDocumentLanguage } = await import('../src/locale.ts')
+const { createCompanionLocale, loadCompanionPreferences, COMPANION_LANGUAGE_KEY, companionChromeText, companionDocumentLanguage } = await import('../src/locale.ts')
+
+test('Studio inherits the saved Companion language without writing browser settings or applying panel appearance', async () => {
+  const writes = []
+  const storage = { getItem: () => 'en', setItem: (...args) => writes.push(args) }
+  const studio = createCompanionLocale(storage, 'en-US')
+  const panel = createCompanionLocale(storage, 'en-US')
+  const settings = Promise.resolve({ language: 'zh', appearance: 'dark' })
+  const selections = []
+  loadCompanionPreferences(studio, settings)
+  loadCompanionPreferences(panel, settings, { setLanguage: value => selections.push(value), setError: assert.fail })
+  await settings
+  assert.deepEqual(studio.getSnapshot(), { active: 'zh', appearance: 'system' })
+  assert.deepEqual(panel.getSnapshot(), { active: 'zh', appearance: 'dark' })
+  assert.deepEqual(selections, ['zh'])
+  assert.deepEqual(writes, [])
+})
+
+test('a late initial settings read respects a Studio selection or a closed window', async () => {
+  const studio = createCompanionLocale(undefined, 'en-US')
+  const closed = createCompanionLocale(undefined, 'en-US')
+  const settings = Promise.resolve({ language: 'zh' })
+  loadCompanionPreferences(studio, settings)
+  const dispose = loadCompanionPreferences(closed, settings)
+  studio.setPreference('zh')
+  studio.setPreference('en')
+  dispose()
+  await settings
+  assert.equal(studio.getPreference(), 'en')
+  assert.equal(closed.getPreference(), 'auto')
+})
 
 test('trial-bound locale updates UI without overwriting browser preference', () => {
   const writes = []

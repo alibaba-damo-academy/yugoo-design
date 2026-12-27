@@ -30,7 +30,7 @@ const event = async (type, message) => appendFile(transcriptPath, JSON.stringify
 const server = await startCompanion({ projectRoot, nativeCwd: projectRoot, stateRoot, kitRoot, transcriptPath,
   staticRoot: resolve('packages/companion/dist'), indexPath: resolve('packages/companion/index.html'), browserAccess: 'local',
   knowledgeAutoRefresh: false, embedding: { provider: 'disabled' }, knowledgeRuntime: async () => { throw Error('No KAG runtime in this fixture.') }, host: 'codex',
-  connection: { host: 'codex', threadId, send: async (_text, metadata) => {
+  connection: { host: 'codex', threadId, probe: async () => ({ status: 'available' }), send: async (_text, metadata) => {
     captured.add(metadata.requestId)
     await event('user_message', '[隔离工程测试] 请求已进入脚本化宿主投递边界；这不是一次真实模型调用。')
     await event('agent_message', '[脚本化宿主] 已记录本次请求。候选由测试操作员另行通过 MCP 准备，不声称原生 Agent 已完成工作。')

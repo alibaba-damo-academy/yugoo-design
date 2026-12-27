@@ -31,7 +31,7 @@ export async function createDshStudioAuthoringHost(options: DshStudioAuthoringHo
   const references = await createStudioAuthoringReferenceStore({ stateRoot })
   const shared = await createStudioInstances({ stateRoot, ...createDshStudioInstanceAdapters({ design, fs }) })
   const content = await createDshStudioContent({ instances: shared })
-  const stopCurrentSource = registerDshStudioCurrentKitSource(design, shared)
+  const stopCurrentSource = registerDshStudioCurrentKitSource(design, shared.projectKitSource)
   const parents = new Map<Agent, DshStudioAuthoringParent>()
   const closing = new Set<Promise<void>>(), cleanupFailures = new Set<unknown>()
   let closed = false, disposing: Promise<void> | undefined

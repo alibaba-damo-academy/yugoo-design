@@ -1,8 +1,12 @@
-import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2 } from 'lucide-react'
+import { preferredNavigationIds } from './navigation-order.ts'
+import { useColorScheme } from './use-color-scheme.ts'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
+import { PageReturnToolbar } from './page-preview-toolbar.tsx'
+import { Map as MapIcon, Link2, MousePointerClick, Unlink, Trash2, Maximize } from 'lucide-react'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
 import { sidebarIcon } from './sidebar-icon.tsx'
-import { Children, useEffect, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { ReactFlow, Background, Controls, ConnectionMode, applyNodeChanges, type Node, type ReactFlowInstance } from '@xyflow/react'
+import { Children, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
+import { ReactFlow, Background, Controls, ControlButton, BaseEdge, type EdgeProps, ConnectionMode, applyNodeChanges, type Node, type ReactFlowInstance } from '@xyflow/react'
 import type { ComponentNode, PanelManifest } from './dsl.ts'
 import type { RenderOptions } from './interpreter.ts'
 import { navigationPreviewLinks, bindNavigationHotspot, unbindNavigationHotspot } from './navigation-map-state.ts'
@@ -10,7 +14,7 @@ import { freshRecordId, pathGet, recordIdentityOf, recordsAtPath } from './recor
 import { navigationFormUpdates, translateNavigationFrame } from './navigation-map-edits.ts'
 import { PanelWorkspace, PanelWorkspaceTree, PanelWorkspaceTreeGroup, PanelWorkspaceTreeItem, PanelWorkspaceTreeAdd, PanelWorkspaceCover, PanelWorkspaceCanvasToggle, PanelCanvasToolbar, PanelRecordId } from './panel-workspace.tsx'
 import { ComponentTabs } from './component-tabs.tsx'
-import { RELATION_GRAPH_AUTO_FIT } from './relation-graph-layout.ts'
+import { RELATION_GRAPH_AUTO_FIT, relationGraphFitViewport, routedPath, type RelationRoute, type GraphSize } from './relation-graph-layout.ts'
 import { usePanelI18n } from './panel-i18n.tsx'
 import { canvasAriaLabels } from './canvas-i18n.ts'
 import { NavigationPreview } from './navigation-preview.tsx'
@@ -19,22 +23,32 @@ import { NavigationRecordNode } from './navigation-record-node.tsx'
 import { navigationNodeExecution } from './navigation-node-state.ts'
 import { useNavigationStylesheet } from './use-navigation-stylesheet.ts'
 import { projectNavigationWorkspace, moveNavigationWorkspaceRecord } from './navigation-workspace-projection.ts'
-import { navigationEdge } from './navigation-edge.ts'
+import { navigationEdge, navigationRoutes } from './navigation-edge.ts'
 import { NavigationFrameNode } from './navigation-frame-node.tsx'
 import { centeredNavigationPosition } from './navigation-viewport.ts'
 import { canCreateNavigationConnection, newNavigationConnectionLabel } from './navigation-connection.ts'
 import { navigationFrameDragPositions, previewNavigationFrameMembers } from './navigation-frame-drag.ts'
 import type { PreviewNavigationContext } from './preview-navigation-context.ts'
 
+function RoutedEdge(props: EdgeProps) {
+  const route = props.data!.route as RelationRoute
+  const path = routedPath(route, { x: props.sourceX, y: props.sourceY }, { x: props.targetX, y: props.targetY })
+  return <BaseEdge id={props.id} path={path} markerEnd={props.markerEnd} style={props.style}
+    label={props.label} labelX={route.labels.main?.x} labelY={route.labels.main?.y} labelStyle={props.labelStyle}
+    labelShowBg={props.labelShowBg} labelBgStyle={props.labelBgStyle} labelBgPadding={props.labelBgPadding} labelBgBorderRadius={props.labelBgBorderRadius} />
+}
+const edgeTypes = { routed: RoutedEdge }
+
 const types = { 'navigation-frame': NavigationFrameNode, 'navigation-record': NavigationRecordNode }
 const point = (value: unknown, fallback: { x: number; y: number }) => value && typeof value === 'object'
   && Number.isFinite((value as { x: number }).x) && Number.isFinite((value as { y: number }).y) ? value as { x: number; y: number } : fallback
 
 /** Host-independent diagram; all canonical ownership comes from explicit bindings. */
-export function NavigationWorkspace({ node, manifest, data, options, render, children, specificationTitle }: {
+export function NavigationWorkspace({ node, manifest, data, options, render, children, specificationTitle, specificationOwnsWorkspace }: {
   node: ComponentNode; manifest: PanelManifest; data: Record<string, unknown>; options?: RenderOptions
   render: (section: string, id: string, options?: RenderOptions, displayData?: Record<string, unknown>) => ReactElement
   children?: ReactNode
+  specificationOwnsWorkspace?: boolean
   /** Localized heading for the shared content view, independent of Page selection. */
   specificationTitle?: string
 }): ReactElement {
@@ -67,7 +81,9 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   const [restoreProjection, setRestoreProjection] = useState(0)
   const [flow, setFlow] = useState<ReactFlowInstance>()
   const mapElement = useRef<HTMLDivElement>(null)
-  useFlowContainerFit(mapElement, flow)
+  const colorScheme = useColorScheme(mapElement)
+  const bounds = useRef<{ x: number; y: number; width: number; height: number }>()
+  useFlowContainerFit(mapElement, flow, bounds, 'all')
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({})
   const [error, setError] = useState('')
   const [preview, setPreview] = useState(artifactMode)
@@ -172,8 +188,48 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
   }, [dragToken, restoreProjection])
   const sections = artifactMode ? [binding.nodes.path] : [binding.nodes.path, binding.edges.path, binding.frames.path]
   const livePositions = new Map(nodes.map(item => [item.id, item.position]))
-  const orderedIds = (section: string) => section === binding.nodes.path ? map.nodes.map(item => item.id)
-    : section === binding.edges.path ? map.edges.map(item => item.id) : map.frames.map(item => item.id)
+  const links = map.edges.filter(edge => !map.invalidEdges.includes(edge.id))
+  const [sizes, setSizes] = useState(new Map<string, GraphSize>())
+  const layout = useMemo(() => navigationRoutes(nodes, links, sizes), [nodes, fingerprint, sizes])
+  const fitAll = () => {
+    const canvas = mapElement.current
+    if (canvas && bounds.current) void flow?.setViewport(relationGraphFitViewport(bounds.current, canvas.clientWidth, canvas.clientHeight))
+    else void flow?.fitView(RELATION_GRAPH_AUTO_FIT)
+  }
+  const fitted = useRef<ReactFlowInstance>()
+  useLayoutEffect(() => {
+    bounds.current = layout?.bounds
+    if (!layout?.bounds || !flow || fitted.current === flow) return
+    const frame = requestAnimationFrame(() => { fitAll(); fitted.current = flow })
+    return () => cancelAnimationFrame(frame)
+  }, [flow, layout])
+  useEffect(() => {
+    if (!flow || !layout || !mapElement.current) return
+    // SVG geometry is in graph units. Include the edge background padding.
+    const labels = mapElement.current.querySelectorAll<SVGTextElement>('.react-flow__edge-text')
+    const measure = () => {
+      const next = new Map<string, GraphSize>()
+      for (const text of labels) {
+        const id = text.closest('.react-flow__edge')?.getAttribute('data-id')
+        const box = text.getBBox?.()
+        if (id && box?.width && box.height) next.set(id, { width: Math.ceil(box.width) + 12, height: Math.ceil(box.height) + 8 })
+      }
+      if (next.size) setSizes(previous => previous.size === next.size && [...next].every(([id, size]) =>
+        previous.get(id)?.width === size.width && previous.get(id)?.height === size.height) ? previous : next)
+    }
+    const observer = new ResizeObserver(measure)
+    labels.forEach(text => observer.observe(text))
+    measure()
+    return () => observer.disconnect()
+  }, [flow, fingerprint, !!layout])
+  const orderedIds = (section: string) => preferredNavigationIds(options, section, section === binding.nodes.path ? map.nodes.map(item => item.id)
+    : section === binding.edges.path ? map.edges.map(item => item.id) : map.frames.map(item => item.id))
+  const sidebarSiblings = (section: string, id: string) => {
+    const ids = orderedIds(section), parent = section === binding.nodes.path ? binding.nodes.parent : undefined
+    if (!parent) return ids
+    const records = recordsAtPath(data, section)
+    return ids.filter(candidate => records[candidate]?.[parent] === records[id]?.[parent])
+  }
   const selectedRecord = selection?.section === binding.nodes.path ? recordsAtPath(data, binding.nodes.path)[selection.id] : undefined
   const execution = selectedRecord && selection ? navigationNodeExecution(selection.id, selectedRecord, binding, options) : undefined
   const previewAvailable = Boolean(selectedRecord && binding.nodes.artifact
@@ -209,7 +265,7 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
         })
   }
   const mapCanvas = (<div ref={mapElement} className="dsh-navigation-map" style={{ height: '100%', minHeight: 0, ...(artifactMode ? {} : preview && selectedRecord && binding.nodes.artifact ? { display: 'none' } : {}) }}>
-        <ReactFlow ariaLabelConfig={canvasAriaLabels(t)} nodes={nodes.map(item => item.type !== 'navigation-record' ? item : { ...item, data: { ...item.data,
+        <ReactFlow colorMode={colorScheme} ariaLabelConfig={canvasAriaLabels(t)} nodes={nodes.map(item => item.type !== 'navigation-record' ? item : { ...item, data: { ...item.data,
           caption: (binding.nodes.caption_fields ?? []).flatMap(key => {
             const field = manifest.fields.find(field => field.key === key && field.applies_to?.includes(binding.nodes.path))
             const value = recordsAtPath(data, binding.nodes.path)[String(item.data.record)]?.[key]
@@ -222,11 +278,11 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
             artifactId={String(item.data.record)} artifactKind={binding.nodes.artifact_kind}
             path={recordsAtPath(data, binding.nodes.path)[String(item.data.record)]?.[binding.nodes.artifact]}
             title={String(item.data.label)} options={options} stylesheet={binding.stylesheet} sharedStylesheet={sharedStylesheet} /> : undefined,
-        } })} nodeTypes={types} edges={map.edges.filter(edge => !map.invalidEdges.includes(edge.id)).map(edge => navigationEdge({ ...edge,
+        } })} nodeTypes={types} edgeTypes={edgeTypes} edges={links.map(edge => navigationEdge({ ...edge,
           ariaLabel: `${map.nodes.find(item => item.id === edge.source)?.label} → ${map.nodes.find(item => item.id === edge.target)?.label}${edge.label ? ` · ${edge.label}` : ''}` },
           livePositions.get(`node:${edge.source}`) ?? { x: 0, y: 0 },
           livePositions.get(`node:${edge.target}`) ?? { x: 0, y: 0 },
-          selection?.section === binding.edges.path && selection.id === edge.id))}
+          selection?.section === binding.edges.path && selection.id === edge.id, layout?.routes.get(edge.id)))}
           fitView fitViewOptions={RELATION_GRAPH_AUTO_FIT} minZoom={0.15} maxZoom={2.5} onInit={setFlow} nodesDraggable={editable} nodesConnectable={editable} deleteKeyCode={null}
           elevateNodesOnSelect={false}
           // A visible port can receive a directed link as well as start one.
@@ -314,7 +370,9 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
                   { width: item.measured?.width ?? 320, height: item.measured?.height ?? 228 }))
               } catch (failure) { setRestoreProjection(value => value + 1); setError(String(failure)) }
             }
-          }}><Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} /></ReactFlow>
+          }}><Background /><Controls showInteractive={false} fitViewOptions={RELATION_GRAPH_AUTO_FIT} showFitView={false}>
+            <ControlButton className="react-flow__controls-fitview" onClick={fitAll} title={t('fitAll')} aria-label={t('fitAll')}><Maximize /></ControlButton>
+          </Controls></ReactFlow>
       </div>)
   const edgeLabelField = manifest.fields?.find(field => field.key === binding.edges.label && field.applies_to?.includes(binding.edges.path))
   const selectedEdge = selection?.section === binding.edges.path ? map.edges.find(edge => edge.id === selection.id) : undefined
@@ -345,15 +403,16 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
     }}><Unlink size={16} aria-hidden="true" /></button> : null}
   </div> : null}{entryAction}</>
   const workspace = <PanelWorkspace guidance={node.guidance} className={artifactMode ? "dsh-navigation-frame dsh-navigation-artifact" : "dsh-navigation-frame"} autoSaveId={`navigation:${node.id}`} sidebar={<PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={artifactMode ? manifest.sections.find(item => item.id === binding.nodes.path)?.title ?? node.title ?? '' : node.title ?? ''}>
-    {artifactMode ? map.nodes.map(item => {
+    {artifactMode ? orderedIds(binding.nodes.path).map(id => {
+      const item = map.nodes.find(item => item.id === id)!
       const status = navigationNodeExecution(item.id, recordsAtPath(data, binding.nodes.path)[item.id] ?? {}, binding, options)?.status ?? 'pending'
-      return <PanelWorkspaceTreeItem key={item.id} ariaLabel={String(item.label)} selected={selection?.section === binding.nodes.path && selection.id === item.id}
+      return <PanelWorkspaceTreeItem key={item.id} reorder={sectionNavigationReorder(() => ({ manifest, ...latest.current }), binding.nodes.path, item.id, sidebarSiblings(binding.nodes.path, item.id), binding.nodes.order)} ariaLabel={String(item.label)} selected={selection?.section === binding.nodes.path && selection.id === item.id}
         trailing={<>{entryIds.includes(item.id) ? <span className="dsh-navigation-entry-badge">{t('navigationEntry')}</span> : null}
           <ArtifactStatusIcon status={status} label={t(`artifact_${status}`)} /></>}
         onSelect={() => select({ section: binding.nodes.path, id: item.id })}>{String(item.label)}</PanelWorkspaceTreeItem>
     }) : sections.map(section => <PanelWorkspaceTreeGroup key={section} label={manifest.sections.find(item => item.id === section)?.title ?? section}
       expanded={!collapsed[section]} onToggle={() => setCollapsed(current => ({ ...current, [section]: !current[section] }))}>
-      {orderedIds(section).map(id => <PanelWorkspaceTreeItem key={id}
+      {orderedIds(section).map(id => <PanelWorkspaceTreeItem key={id} reorder={sectionNavigationReorder(() => ({ manifest, ...latest.current }), section, id, sidebarSiblings(section, id), section === binding.nodes.path ? binding.nodes.order : section === binding.edges.path ? binding.edges.order : undefined)}
         selected={selection?.section === section && selection.id === id} onSelect={() => select({ section, id })}>
         {String(recordsAtPath(displayData, section)[id]?.[section === binding.nodes.path ? binding.nodes.label : section === binding.edges.path ? binding.edges.label : binding.frames.label] ?? id)}
       </PanelWorkspaceTreeItem>)}
@@ -370,7 +429,9 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
         artifactId={selection!.id} artifactKind={binding.nodes.artifact_kind}
         recordId={recordIdentityOf(manifest, manifest.sections.find(section => (section.records_path ?? section.id) === binding.nodes.path)?.id ?? binding.nodes.path, selectedRecord)?.value}
         titleBadge={artifactMode && entryIds.includes(selection!.id) ? <span className="dsh-navigation-entry-badge">{t('navigationEntry')}</span> : undefined}
-        actions={artifactMode ? <>{previewActions}<button type="button" onClick={() => setPreview(false)}>{t('details')}</button></> : undefined}
+        actions={artifactMode && ((binding.edges.hotspot && activeEdge) || entryAction) ? previewActions : undefined}
+        onDetails={artifactMode ? () => setPreview(false) : undefined}
+        editing={!!activePick} onCancelPick={() => setBindingPick(undefined)}
         stylesheet={binding.stylesheet} sharedStylesheet={sharedStylesheet}
         path={selectedRecord[binding.nodes.artifact]} title={String(selectedRecord[binding.nodes.label] ?? selection!.id)} options={options}
         links={navigationPreviewLinks(data, binding, selection!.id)}
@@ -400,9 +461,11 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
       {!artifactMode ? mapCanvas : null}
       {artifactMode && previewAvailable && preview ? <>{error ? <p role="alert">{error}</p> : null}{activePick ? <div className="dsh-navigation-binding-hint" role="status">{t('pickHotspot')}</div> : null}</> : null}
       {artifactMode && !selectedRecord ? <div className="dsh-navigation-detail-header"><p role="status">{node.description ?? t('emptyFilter')}</p></div> : null}
+      {artifactMode && selectedRecord && previewAvailable && !preview
+        ? <PageReturnToolbar onReturn={() => setPreview(true)} /> : null}
       {!artifactMode || selectedRecord ? <aside hidden={artifactMode && previewAvailable && preview} className="dsh-navigation-inspector">{error ? <p role="alert">{error}</p> : null}
         <div className="dsh-navigation-actions">
-        {selectedRecord && selection && binding.entry_ids ? <label className="dsh-navigation-entry">
+        {(!artifactMode || !previewAvailable) && selectedRecord && selection && binding.entry_ids ? <label className="dsh-navigation-entry">
           <input type="checkbox" checked={entryIds.includes(selection.id)}
             disabled={!editable || (entryIds.includes(selection.id) && entryIds.length === 1)}
             onChange={event => commit({ [binding.entry_ids!]: event.target.checked
@@ -423,7 +486,7 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
             try { commit(unbindNavigationHotspot(latest.current.data, binding, selection.id)); setBindingPick(undefined) }
             catch (failure) { setError(String(failure)) }
           }}>{t('unbindHotspot')}</button> : null}
-        {previewAvailable ? <button type="button" aria-pressed={preview} onClick={() => setPreview(value => !value)}>{t('preview')}</button> : null}
+        {!artifactMode && previewAvailable ? <button type="button" aria-pressed={preview} onClick={() => setPreview(value => !value)}>{t('preview')}</button> : null}
         </div>
         {map.invalidEdges.length ? <p role="alert">{t('navigationInvalidEdges', { ids: map.invalidEdges.join(', ') })}</p> : null}
         {selection ? render(selection.section, selection.id, { ...options, onPanelUpdate: commit }, displayData) : node.description}</aside> : null}
@@ -471,6 +534,6 @@ export function NavigationWorkspace({ node, manifest, data, options, render, chi
       { id: 'map', component: 'text_block', title: node.title ?? t('mindMap') },
       { id: 'specification', component: 'text_block', title: specificationLabel },
     ] }} render={view => view.id === 'map' ? pageWorkspace : <section className="dsh-navigation-spec-page">
-      <div className="dsh-record-inspector dsh-navigation-spec-content">{children}</div>
+      <div className="dsh-record-inspector dsh-navigation-spec-content" data-layout={specificationOwnsWorkspace ? 'workspace' : undefined}>{children}</div>
     </section>} />
 }

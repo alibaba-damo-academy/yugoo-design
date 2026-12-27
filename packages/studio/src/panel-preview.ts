@@ -19,6 +19,8 @@ export interface StudioPanelPreview {
   /** Absent only for a real independently loaded Bundle preview. */
   readonly kit?: DesignKitVersionPin
   readonly bundle: DesignBundleVersionPin
+  /** The compiled skill owns sample paths even when a copy has a different catalog name. */
+  readonly runtimeName: string
   /** Loader-resolved YAML, including the installed Bundle's translations. */
   readonly panelYaml: string
   readonly sample: Readonly<Record<string, unknown>>
@@ -89,9 +91,9 @@ function finalizePreviewContent(input: Parameters<typeof finalizeStudioPanelPrev
           && !/[\\:\x00-\x20?#%]/u.test(path) && path.split('/').every(part => part !== ''
             && !['.', '..', '__proto__', 'constructor', 'prototype'].includes(part))
         for (const [path, resource] of Object.entries(parsed.files)) {
-          if (!safe(path) || !path.startsWith(`${compiled.name}/artifacts/`) || !/\.(?:html|svg)$/iu.test(path)
-            || !safe(resource) || !resource.startsWith('reference/preview-artifacts/') || !/\.(?:html|svg)$/iu.test(resource)) {
-            throw new Error('Sample artifacts must map Bundle HTML/SVG paths to confined preview resources.')
+          if (!safe(path) || !path.startsWith(`${compiled.name}/`) || !/\.(?:html|svg|css)$/iu.test(path)
+            || !safe(resource) || !resource.startsWith('reference/preview-artifacts/') || !/\.(?:html|svg|css)$/iu.test(resource)) {
+            throw new Error('Sample artifacts must map Bundle HTML/SVG/CSS paths to confined preview resources.')
           }
           const content = input.readSampleResource?.(resource)
           const size = typeof content === 'string' ? new TextEncoder().encode(content).length : 0
@@ -100,7 +102,7 @@ function finalizePreviewContent(input: Parameters<typeof finalizeStudioPanelPrev
         }
       }
     } catch (error) { return failure('preview.sample_artifacts', error instanceof Error ? error.message : String(error)) }
-    return { preview: { revision, ...(kit === undefined ? {} : { kit }), bundle, panelYaml,
+    return { preview: { revision, ...(kit === undefined ? {} : { kit }), bundle, runtimeName: compiled.name, panelYaml,
       sample: sample as Record<string, unknown>, ...(artifacts === undefined ? {} : { artifacts }) }, diagnostics: [] }
   } catch (error) { return failure('preview.definition', error instanceof Error ? error.message : String(error)) }
 }

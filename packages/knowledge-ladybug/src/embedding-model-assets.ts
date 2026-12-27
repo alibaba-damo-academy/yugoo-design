@@ -122,19 +122,26 @@ export async function prepareEmbeddingAssetSet(root: string, files: Asset[], loc
 }) {
   validateAssets(files)
   options.signal.throwIfAborted()
-  await mkdir(root, { recursive: true })
   const compromised = new AbortController()
   let release: (() => Promise<void>) | undefined
   let network: Awaited<ReturnType<typeof assetNetwork>> | undefined
   try {
-    try { release = await lock(root, { retries: 0, stale: 600000, update: 10000, onCompromised: () => compromised.abort() }) }
-    catch { throw new EmbeddingAssetError('busy') }
     const signal = AbortSignal.any([options.signal, compromised.signal, AbortSignal.timeout(600000)])
     for (const asset of files) {
       signal.throwIfAborted()
       const target = join(root, asset.path)
       if (await valid(target, asset, signal)) continue
       if (localOnly) throw new EmbeddingAssetError('missing')
+      // Only writers need the cache lock. Another writer can finish between the read and acquisition.
+      if (!release) {
+        await mkdir(root, { recursive: true })
+        try { release = await lock(root, { retries: 0, stale: 600000, update: 10000, onCompromised: () => compromised.abort() }) }
+        catch (error) {
+          if ((error as NodeJS.ErrnoException).code === 'ELOCKED') throw new EmbeddingAssetError('busy')
+          throw error
+        }
+        if (await valid(target, asset, signal)) continue
+      }
       await mkdir(dirname(target), { recursive: true })
       const staged = target + '.yugoo-download.part'
       let offset = await size(staged)

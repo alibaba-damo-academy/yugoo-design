@@ -267,17 +267,8 @@ export class DshStudioManagementService extends TypertRemoteService {
     const request = STUDIO_INSTALLED_PREVIEW_REQUEST.parse(input)
     return this.run(async () => {
       try {
-        const { catalog, composition } = createDshStudioInstanceAdapters({ design: this.host.design, fs: this.host.fs })
-        const { bundle, kit, revision, sampleSource } = request
-        if (kit) {
-          const captured = await catalog.captureKit(kit)
-          return await composition.preview!({ kind: 'kit', kit, kitFiles: captured.files,
-            mounts: captured.mounts.map(({ bindingKey, name, version }) => ({ bindingKey, bundle: { name, version } })),
-            resolveBundle: pin => catalog.captureBundle(pin), bundle, revision, sampleSource })
-        }
-        const captured = await catalog.captureBundle(bundle)
-        return await composition.preview!({ kind: 'bundle', bundle, bundleFiles: captured.files,
-          sourceId: captured.sourceId, runtimeName: captured.runtimeName, revision, sampleSource })
+        const { composition } = createDshStudioInstanceAdapters({ design: this.host.design, fs: this.host.fs })
+        return await composition.previewInstalled!(request)
       } catch (error) { return sourceUnavailable(request.bundle.name, error) }
     })
   }

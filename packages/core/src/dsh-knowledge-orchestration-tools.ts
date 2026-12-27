@@ -10,12 +10,13 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { defineTool } from '@deepseek-ai/dsh-tools'
 import type DesignService from './design-service.ts'
+import { DESIGN_REVIEW_SELECTION_DESCRIPTION } from './design-advisory.ts'
 
 /** Register the KAG/GRA orchestration tools for the main Agent. */
 export function registerKnowledgeOrchestrationTools(ctx: Context, design: DesignService): void {
   ctx.tools.register(defineTool({
     name: 'design_read_review_action',
-    description: 'Read the complete findings, references and existing acceptance/action receipts for one exact advisoryId (the full run/result identity, never an item id or entityRefs). Grounding and fixed-target advice are readable too; only review-choice advice includes Kit catalog candidate hints for a subsequent choice. Revalidate the specific accepted finding and current evidence, never substitute another issue in the same Bundle. This read does not accept advice, mint receipts or grant execution authority.',
+    description: 'Read the complete findings, references, current disposition and existing acceptance/action receipts for one exact advisoryId (the full run/result identity, never an item id or entityRefs). Grounding and fixed-target advice are readable too. Only accepted advice includes acceptance instructions; only accepted review-choice advice includes Kit catalog candidate hints. Revalidate the specific accepted finding and current evidence, never substitute another issue in the same Bundle. This read does not accept advice, mint receipts or grant execution authority.',
     parameters: { advisoryId: { type: 'string', required: true } },
     output: { schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
       render: (_args, result) => [{ type: 'text', text: result.content }] },
@@ -26,7 +27,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
   }))
   ctx.tools.register(defineTool({
     name: 'design_select_review_action',
-    description: 'After reading options and revalidating a user-accepted advisory, select one suitable Bundle or host-question/host-research/no-action with a reason. Markers are hints, not bindings. Only a Bundle choice returns an exact action receipt for run_design_skill. Host choices never authorize Design File writes. Selection does not itself execute or complete the work.',
+    description: DESIGN_REVIEW_SELECTION_DESCRIPTION,
     parameters: {
       advisoryId: { type: 'string', required: true }, acceptanceReceiptId: { type: 'string', required: true },
       kind: { type: 'string', enum: ['bundle', 'host-question', 'host-research', 'no-action'], required: true },
@@ -35,7 +36,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
       projectId: { type: 'string', required: true },
       selectionRevision: { type: 'number', required: true, description: 'Copy selectionRevision from the same design_read_review_action response: the selected-project binding revision, not the Design or Journal revision.' },
       kitName: { type: 'string', required: true }, kitVersion: { type: 'string', required: true },
-      skillName: { type: 'string' },
+      skillName: { type: 'string', description: 'Required only for kind=bundle. Omit for host-question, host-research and no-action.' },
     },
     output: { schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
       render: (_args, result) => [{ type: 'text', text: result.content }] },
@@ -76,7 +77,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
   }))
   ctx.tools.register(defineTool({
     name: 'design_request_reviews',
-    description: 'Trigger only the GRA review profiles that are due for the latest settled Design revision. Optional profiles list (grounding/reflection/alignment ids); omitted means every due profile. Returns accepted with the triggered profiles, noop when nothing is due or the same revision is already scheduled/running, or rejected with a reason. Reviews run detached against the published Git commit, never block the conversation, and publish advice through the ordinary advisory inbox; they are worth triggering when newly settled design content may carry cross-file inconsistencies, doubtful domain knowledge, or decisions only the user can clarify — not after every trivial save.',
+    description: 'Trigger only the GRA review profiles that are due for the latest settled Design revision. Omit profiles for all due reviews or copy exact profile IDs from <design-knowledge-status>. Returns accepted with the triggered profiles, noop when nothing is due or the same revision is already scheduled/running, or rejected with a reason. Reviews run detached against the published Git commit, never block the conversation, and publish advice through the ordinary advisory inbox; they are worth triggering when newly settled design content may carry cross-file inconsistencies, doubtful domain knowledge, or decisions only the user can clarify — not after every trivial save.',
     parameters: {
       profiles: { type: 'array', items: { type: 'string' } },
     },
@@ -92,7 +93,7 @@ export function registerKnowledgeOrchestrationTools(ctx: Context, design: Design
   }))
   ctx.tools.register(defineTool({
     name: 'design_recheck_reviews',
-    description: 'Use ONLY when the user explicitly asks to check or recheck the current Design with GRA. Unlike design_request_reviews, this can re-examine an already completed revision. Supply a fresh portable requestId for each distinct user request and reuse exactly that id for any retry of the same request. Optional profiles limit grounding/reflection/alignment; omitted means all configured profiles. A same-target active review returns a no-op without consuming this requestId or starting a duplicate. The review remains detached and never requires a current KAG snapshot.',
+    description: 'Use ONLY when the user explicitly asks to check or recheck the current Design with GRA. Unlike design_request_reviews, this can re-examine an already completed revision. Supply a fresh portable requestId for each distinct user request and reuse exactly that id for any retry of the same request. Omit profiles for all configured reviews or copy exact profile IDs from <design-knowledge-status>. A matching active scope and target skip that profile without consuming a fresh ID. The review remains detached and never requires a current KAG snapshot.',
     parameters: {
       requestId: { type: 'string', required: true },
       profiles: { type: 'array', items: { type: 'string' } },

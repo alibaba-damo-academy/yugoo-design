@@ -2,6 +2,7 @@ import { validateQwenWorkRuntime, configureQwenWorkPackage, qwenWorkNativeExecut
 /** Package already-built assets, without touching a personal plugin installation. */
 import { cp, mkdir, mkdtemp, lstat, readdir, readFile, writeFile, appendFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
+import { readProductRelease } from '../../scripts/product-release.mjs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { execFile } from 'node:child_process'
@@ -47,7 +48,12 @@ export async function copyNativeHookModules(target, { host, sourceDirectory = jo
   if (!['qoder', 'claude-code', 'qwenwork'].includes(host)) throw new Error('Native Hook package host required.')
   const prefix = host === 'qwenwork' ? 'qwenwork' : host === 'qoder' ? 'qoder' : 'claude'
   await mkdir(join(target, 'scripts'), { recursive: true })
-  for (const name of ['native-hook-transport.mjs', 'windows-private-storage.mjs', 'windows-native-platform.mjs', `${prefix}-hook-transport.mjs`, `${prefix}-connection.mjs`]) {
+  if (host === 'qoder') {
+    await mkdir(join(target, 'native'), { recursive: true })
+    await copyTree(join(sourceDirectory, 'qoder-session-client.mjs'), join(target, 'native/qoder-session-client.mjs'))
+    await copyTree(join(sourceDirectory, 'qoder-desktop-notification.mjs'), join(target, 'scripts/qoder-desktop-notification.mjs'))
+  }
+  for (const name of ['native-hook-transport.mjs', 'native-process.mjs', 'windows-private-storage.mjs', 'windows-native-platform.mjs', `${prefix}-hook-transport.mjs`, `${prefix}-connection.mjs`]) {
     // Repository compatibility entries cannot be relocated into a plugin.
     const owner = name.startsWith('windows-') ? join(sourceDirectory, '../../studio/src/node') : sourceDirectory
     await copyTree(join(owner, name), join(target, 'scripts', name))
@@ -59,7 +65,10 @@ export async function copyNativeExecutionReference(target, { host, companionRoot
   if (!['qoder', 'claude-code', 'qwenwork'].includes(host)) throw new Error('Native execution reference host required.')
   const shared = await readFile(join(companionRoot, 'plugin/design-system/skills/design-panel/native-execution.md'), 'utf8')
   const text = host === 'qoder'
-    ? '# Qoder identity supplement\n\nRead SKILL.md native execution specifics for Qoder taskPath and agent IDs. The operations below are shared; Qoder does not use Codex transcript metadata.\n\n' + shared.replaceAll('Codex', 'Qoder CLI').replace('`codex exec`', '`qodercli -p`')
+    ? '# Qoder identity supplement\n\n'
+      + 'Follow `SKILL.md` for Qoder’s native `Agent`/`Task` tool. Bind the child’s `agentId` as `runId` with its matching `taskPath`. '
+      + 'Do not use `qodercli -p` to simulate delegation. Skip instructions specific to other hosts, including Codex CLI, Codex Desktop and their transcript metadata.\n\n'
+      + shared
     : host === 'qwenwork' ? qwenWorkNativeExecutionReference(shared) : shared
   const path = join(target, 'skills/yugoo/native-execution.md')
   try {
@@ -75,6 +84,7 @@ export async function copyNativeExecutionReference(target, { host, companionRoot
 
 export async function packagePlugin(destination, { host = 'codex', qwenworkRuntime, nativeGitArtifactRoot, nodeExecutable } = {}) {
   if (!['codex', 'codex-desktop', 'qoder', 'claude-code', 'qwenwork'].includes(host)) throw new Error('Unsupported package host.')
+  const product = await readProductRelease(join(here, '../..'))
   const overlayHost = host === 'codex-desktop' ? 'codex' : host
   if (nodeExecutable && host !== 'codex-desktop') throw new Error('Explicit package Node mapping is only supported by --codex-desktop.')
   if (host === 'qwenwork') validateQwenWorkRuntime(qwenworkRuntime)
@@ -98,7 +108,7 @@ export async function packagePlugin(destination, { host = 'codex', qwenworkRunti
   await copyOwnLicenseMaterials(join(here, '../..'), target)
   const manifestPath = join(target, manifestDirectory, 'plugin.json')
   const manifest = JSON.parse(await readFile(manifestPath, 'utf8'))
-  manifest.version = `${manifest.version.split('+')[0]}+${host}.${Date.now()}-${randomUUID().slice(0, 8)}`
+  manifest.version = `${product.version}+${host}.${Date.now()}-${randomUUID().slice(0, 8)}`
   await writeFile(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
   if (host === 'codex') await cp(join(here, 'install-codex.mjs'), join(target, 'install-codex.mjs'))
   else if (overlayHost !== 'codex') {

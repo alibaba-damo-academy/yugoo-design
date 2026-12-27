@@ -10,12 +10,17 @@ const scene = service.split('<design_experience>')[1]?.split('</design_experienc
 
 test('scene action shares the existing optional selector, never a Bundle alias', () => {
   assert.ok(scene)
-  assert.match(progression, /Advice review and scene actions are not Bundle aliases/)
-  assert.match(progression, /same one-to-three choices, preserving that advice option/)
-  assert.match(progression, /an explicitly offered scene action to its open\/refresh\/create route/)
+  assert.match(progression, /Advice review, reminder revisits and scene actions are not Bundle aliases/)
+  assert.match(progression, /Scene actions share the next-step choice/)
+  assert.doesNotMatch(progression, /preserving that advice option|reserve one option|leaving at most two/)
+  assert.match(progression, /an explicitly offered scene's open\/refresh\/create route/)
   assert.doesNotMatch(progression, /sole non-catalog option/)
   assert.match(scene, /existing 'dsh-design-next-step' question/)
-  assert.match(scene, /never open a competing selector or override a pending Bundle user-continue gate/)
+  assert.match(progression, /without a competing question or a guaranteed slot/)
+  assert.match(scene, /Once the foreground Bundle is complete and the user has left the next action open/)
+  assert.match(scene, /Honor a direct request for a scene at any time/)
+  assert.match(scene, /An unfinished Bundle retains its own handoff when the user changes focus/)
+  assert.doesNotMatch(scene, /preserving the advisory option|preserving that advice option/)
 })
 
 test('published identity, artifact availability and source bytes precede readiness', () => {

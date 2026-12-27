@@ -7,7 +7,7 @@
   "name": "dsh-design-core",
   "version": "0.0.0",
   "engines": {
-    "dsh": "0.2.0-rc.2 || ^0.2.1-rc.3"
+    "dsh": ">=0.1.7-alpha.1 <0.3.0-0 || ^0.3.0-rc.4"
   },
   "license": "Apache-2.0",
   "type": "module",
@@ -77,6 +77,9 @@
     }
   },
   "scripts": {
+    "test:bundle-execution-outcome": "node --import tsx --test test/bundle-execution-outcome.test.mjs",
+    "test:clarity-request-binding": "node --import tsx --test test/dsh-clarity-input-binding.test.mjs test/clarity-scope-promotion.test.mjs",
+    "test:clarity-request-sdk": "node --import tsx --test test/dsh-clarity-input-sdk.test.mjs",
     "test:project-content-retention": "TSX_TSCONFIG_PATH=./tsconfig.json node --import tsx --test test/dsh-project-content-retention.test.mjs",
     "test:advisory-readonly": "node --import tsx --test test/advisory-evidence.test.mjs test/dsh-advisory-agent-sdk.test.mjs",
     "test:dsh-message-source": "node --import tsx --test test/dsh-message-source.test.mjs test/dsh-message-source-lifecycle.test.mjs",
@@ -89,9 +92,11 @@
     "test:sidebar-icons": "node --import tsx --test test/sidebar-icon-contract.test.mjs",
     "test:bundle-contributions": "node --test smoke-bundle-contributions.mjs",
     "test:execution-delegation": "node smoke-dsh-design-execution-delegation.mjs",
+    "test:assigned-file-worker": "node --import tsx --test test/assigned-file-worker.test.mjs test/main-assigned-file-worker.test.mjs test/producer-invocation-context.test.mjs test/dsh-run-design-skill-session.test.mjs",
     "test:execution-provenance": "node --import tsx --test test/dsh-execution-provenance.test.mjs test/dsh-run-design-skill-session.test.mjs",
     "test:advisory-execution-start": "node --test test/advisory-execution-start.test.mjs",
     "test:session-compat": "node --test --test-concurrency=1 test/dsh-child-session-meta.test.mjs test/dsh-session-events.test.mjs test/dsh-design-resume.test.mjs test/dsh-run-design-skill-session.test.mjs test/knowledge-recovery-progress.test.mjs test/advisory-knowledge-warmup.test.mjs test/execution-log-session-api.test.mjs test/file-worker-delegation.test.mjs",
+    "test:migration-review-boundary": "node --test test/migration-review-boundary.test.mjs",
     "test:panel-handoff": "node --test --test-concurrency=1 test/design-execution-handoff-authority.test.mjs test/panel-must-edit-save.test.mjs test/auto-panel-remote-save.test.mjs",
     "test:git-versioning": "node smoke-git-versioning.mjs",
     "test:publication-integrity": "node --test test/git-publication-integrity.test.mjs",
@@ -106,23 +111,23 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.2",
     "@deepseek-ai/schemastery": "^3.18.1",
-    "@deepseek-ai/dsh-agent": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-api-gateway": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-brand": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-commands": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-jobs": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-llm": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-scope": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-session": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-session-projection": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-settings": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-subagent": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-subprocess": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-subprocess-local": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-system-prompt": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-tools": "0.2.0-rc.2 || ^0.2.1-rc.3",
-    "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.3",
-    "@deepseek-ai/dsh-typert-protocol": "0.2.0-rc.2 || ^0.2.1-rc.3"
+    "@deepseek-ai/dsh-agent": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-api-gateway": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-brand": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-commands": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-jobs": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-llm": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-scope": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-session": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-session-projection": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-settings": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-subagent": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-subprocess": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-subprocess-local": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-system-prompt": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-tools": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-tool-executor-native": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4",
+    "@deepseek-ai/dsh-typert-protocol": "^0.1.7-alpha.1 || ^0.2.0-0 || ^0.2.1-0 || ^0.2.2-0 || ^0.2.3-0 || ^0.3.0-rc.4"
   },
   "peerDependenciesMeta": {
     "@deepseek-ai/dsh-tool-executor-native": {

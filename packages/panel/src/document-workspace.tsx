@@ -5,6 +5,7 @@ import { pathGet, type DesignData } from './record-state.ts'
 import type { RenderOptions } from './interpreter.ts'
 import { PanelRecordHeader, PanelWorkspace, PanelWorkspaceTree, PanelWorkspaceTreeItem } from './panel-workspace.tsx'
 import { secureDesignSrcDoc } from './client/srcdoc-security.ts'
+import { useStaticHtmlImages } from './client/panels/artifact-html-images.ts'
 import { panelText, usePanelI18n } from './panel-i18n.tsx'
 import { PanelContentState } from './panel-content-state.tsx'
 import { projectRootExecution } from './artifact-execution.ts'
@@ -54,7 +55,8 @@ export function DocumentWorkspace({ node, data, options }: { node: ComponentNode
     setChapters([]); setActive(undefined)
     return () => cleanup.current?.()
   }, [content, working])
-  const srcDoc = useMemo(() => working || content === undefined || !content.trim() ? undefined : secureDesignSrcDoc(content, 'static-document'), [content, working])
+  const imageHtml = useStaticHtmlImages(working ? undefined : path, working ? undefined : content, options, reload)
+  const srcDoc = useMemo(() => working || imageHtml === undefined || !imageHtml.trim() ? undefined : secureDesignSrcDoc(imageHtml, 'static-document'), [imageHtml, working])
   const rawReferences = config.references_path ? pathGet(data, config.references_path) : undefined
   const ids = useMemo(() => {
     const references = Array.isArray(rawReferences) ? rawReferences : rawReferences && typeof rawReferences === 'object' ? Object.values(rawReferences) : []

@@ -29,7 +29,10 @@ export function useSourceCandidate(options?: SourceCandidateOptions) {
   // A host cannot mutate the captured text after the user has seen it.
   const prepared = useMemo(() => options ? structuredClone(options.prepared) : undefined, [key])
   const [record, setRecord] = useState<StudioInstance>()
-  const [error, setError] = useState(''), [busy, setBusy] = useState(false), [saved, setSaved] = useState(false)
+  const [failure, setError] = useState<string | { message: string; retryRead: () => void }>('')
+  const error = typeof failure === 'string' ? failure : failure.message
+  const retryRead = typeof failure === 'string' ? undefined : failure.retryRead
+  const [busy, setBusy] = useState(false), [saved, setSaved] = useState(false)
   const [saveUnverified, setSaveUnverified] = useState(false)
   const generation = useRef(0), callbacks = useRef(options); callbacks.current = options
   const submitted = useRef(false), selected = useRef<string>(), readOwner = useRef(client)
@@ -59,15 +62,30 @@ export function useSourceCandidate(options?: SourceCandidateOptions) {
       setError(zh ? '保存期间连接已改变，请重新打开副本核对结果。' : 'The connection changed after save was submitted. Reopen the working copy to verify the result.')
     } else setError('')
     callbacks.current?.onDirtyChange?.(true)
-    if (!matches) setError(zh ? '候选与这次修改不一致，请重新准备。' : 'The candidate does not match these changes. Prepare it again.')
-    else void client.read({ id: prepared.request.id }).then(value => {
-      if (!isCurrent()) return
-      if (value.id !== prepared.request.id || value.revision !== prepared.request.expectedRevision || value.deletedAt) {
-        setError(zh ? '工作副本已改变，请基于当前内容重新准备修改。' : 'The working copy changed. Prepare changes against its current contents.')
-        return
+    // Re-read only this proposal's base. A submitted write belongs to verifySave.
+    const readBase = async () => {
+      try {
+        const value = await client.read({ id: prepared.request.id })
+        if (!isCurrent()) return
+        if (value.id !== prepared.request.id || value.revision !== prepared.request.expectedRevision || value.deletedAt) {
+          setError(zh ? '工作副本已改变，请基于当前内容重新准备修改。' : 'The working copy changed. Prepare changes against its current contents.')
+          return
+        }
+        if (!submitted.current) setError('')
+        setRecord(value)
+      } catch (cause) {
+        if (!isCurrent() || submitted.current) return
+        setError({ message: cause instanceof Error ? cause.message : String(cause), retryRead: retry })
       }
-      setRecord(value)
-    }, failure => { if (isCurrent()) setError(String(failure instanceof Error ? failure.message : failure)) })
+    }
+    const retry = async () => {
+      if (!isCurrent() || submitted.current) return
+      setBusy(true)
+      await readBase()
+      if (isCurrent()) setBusy(false)
+    }
+    if (!matches) setError(zh ? '候选与这次修改不一致，请重新准备。' : 'The candidate does not match these changes. Prepare it again.')
+    else void readBase()
     return () => { ++generation.current; callbacks.current?.onDirtyChange?.(false) }
   }, [client, prepared, instanceId])
 
@@ -134,5 +152,5 @@ export function useSourceCandidate(options?: SourceCandidateOptions) {
       if (isCurrent()) setError(failure instanceof Error ? failure.message : String(failure))
     } finally { if (isCurrent()) setBusy(false) }
   }
-  return prepared ? { prepared, record: currentRecord, error, busy, saved, saveUnverified, matches, canSave, save, verifySave, isSaveSubmitted } : undefined
+  return prepared ? { prepared, record: currentRecord, error, retryRead, busy, saved, saveUnverified, matches, canSave, save, verifySave, isSaveSubmitted } : undefined
 }

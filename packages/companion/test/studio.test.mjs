@@ -1,9 +1,10 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile, readdir, writeFile, rm } from 'node:fs/promises'
+import { cp, mkdtemp, readFile, readdir, realpath, writeFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { parse } from 'yaml'
+import { parse, stringify } from 'yaml'
 import { fixture } from './fixture.mjs'
 import { callCompanion } from '../src/connection-file.mjs'
 import { createCompanionStudio } from '../src/studio.mjs'
@@ -28,26 +29,38 @@ test('installed-source previews retain only registered synthetic chart bytes fro
   }
 })
 
-test('official declarative Bundle previews load without caller-authored JSON', async () => {
+test('official declarative Bundle previews load without caller-authored JSON', async t => {
   const packageRoot = fileURLToPath(new URL('../../skills-web-app/', import.meta.url))
   const root = join(packageRoot, 'kits/web_app')
   const metadata = parse((await readFile(join(root, 'mindset.md'), 'utf8')).split('---')[1])
   const kit = { name: metadata.name, version: String(metadata.version) }
   const fs = { readText: async path => readFile(path, 'utf8').catch(error => { if (error.code === 'ENOENT') return undefined; throw error }), listDir: path => readdir(path) }
-  const installed = await loadDesignKit(fs, root, { sourceId: 'companion:explicit-kit', resolveBundle: createDirectoryBundleResolver(fs, [{ rootDir: join(packageRoot, 'bundles'), sourceId: 'companion:explicit-kit' }]) })
+  const options = { sourceId: 'companion:explicit-kit', resolveBundle: createDirectoryBundleResolver(fs, [{ rootDir: join(packageRoot, 'bundles'), sourceId: 'companion:explicit-kit' }]) }
+  const installed = await loadDesignKit(fs, root, options)
   const service = await createCompanionStudio(installed, root)
-  let count = 0
-  for (const name of await readdir(join(packageRoot, 'bundles'))) {
-    const manifest = parse(await readFile(join(packageRoot, 'bundles', name, 'skill.yaml'), 'utf8'))
-    if (manifest.presentation?.mode !== 'declarative') continue
-    const result = await service.previewInstalledPanel({ kit, bundle: { name, version: String(manifest.version) }, revision: 1 })
+  const check = async (studio, bundle) => {
+    const { name } = bundle
+    const result = await studio.previewInstalledPanel({ kit, bundle, revision: 1 })
     assert.deepEqual(result.diagnostics, [], `${name}: default preview must compile`)
     assert.ok(result.preview, `${name}: no manual JSON prerequisite`)
     assert.equal(result.panelSource, await readFile(join(packageRoot, 'bundles', name, 'panel.yaml'), 'utf8'), `${name}: original installed source survives compilation`)
     assert.notEqual(result.panelSource, result.preview.panelYaml, `${name}: compiled locale messages are renderer input, not the saved source`)
-    count++
   }
-  assert.equal(count, 15, 'cover all official declarative Bundles explicitly')
+  assert.equal(installed.skills.length, 14)
+  for (const skill of installed.skills) await check(service, { name: skill.catalogName ?? skill.name, version: String(skill.version) })
+
+  // Current Kits use page_design. Existing Kits can still mount design_style.
+  const legacy = { name: 'design_style', version: '1.0' }
+  const unavailable = await service.previewInstalledPanel({ kit, bundle: legacy, revision: 1 })
+  assert.equal(unavailable.diagnostics[0].code, 'preview.bundle_pin')
+  const custom = await realpath(await mkdtemp(join(tmpdir(), 'studio-style-kit-')))
+  t.after(() => rm(custom, { recursive: true, force: true }))
+  await cp(root, custom, { recursive: true })
+  const file = join(custom, 'kit.yaml')
+  const manifest = parse(await readFile(file, 'utf8'))
+  manifest.mounts.push({ ...legacy, bindingKey: legacy.name })
+  await writeFile(file, stringify(manifest))
+  await check(await createCompanionStudio(await loadDesignKit(fs, custom, options), custom), legacy)
 })
 
 test('Studio reuses installed Kit catalog and byte-exact sources through authenticated read-only methods', async () => {
@@ -125,7 +138,7 @@ test('installed preview is confined sample-only inspection, not a retained draft
     assert.deepEqual(await readdir(join(f.options.projectRoot, 'design_files')), projectBefore)
     assert.equal(f.messages.length, 0)
     // This path works without any draft storage configuration.
-    const service = await createCompanionStudio(() => ({ ...kit, skills: [] }), f.options.kitRoot)
+    const service = await createCompanionStudio(() => f.server.project.contentLibrary.loadInstalled(), f.options.kitRoot)
     assert.deepEqual((await service.previewInstalledPanel(input)).diagnostics, [])
     // Existing declared initialization is used, not a guessed Bundle-name fixture.
     await writeFile(sourceFile, `${original}\ninitial_values: {}\n`)

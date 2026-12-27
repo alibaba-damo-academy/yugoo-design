@@ -249,6 +249,7 @@ export class LadybugDesignKnowledgeProvider implements LadybugDesignKnowledgeSer
   #closeTail: Promise<void> = Promise.resolve()
   #operationTail: Promise<void> = Promise.resolve()
   #writeTransaction = false
+  #semanticCacheReady = false
   // A complete read pages one immutable revision through query(). Repeating
   // the historical-version scan for every page dominates Graph loading time.
   // Keep only one small decoded snapshot; never cache across a write boundary.
@@ -494,22 +495,53 @@ export class LadybugDesignKnowledgeProvider implements LadybugDesignKnowledgeSer
     return this.#serialized(() => this.#applyDelta(delta))
   }
 
+  // Call inside #serialized. Reset deletes rows, so the table lives for this connection.
+  async #ensureSemanticCache(): Promise<void> {
+    if (this.#semanticCacheReady) return
+    await this.#fixed('CREATE NODE TABLE IF NOT EXISTS DesignSemanticCacheV1(key STRING, payload STRING, PRIMARY KEY(key));')
+    this.#semanticCacheReady = true
+  }
+
   /** Disposable vector cache in the same project DB, outside fact revisions/journal. */
   async readSemanticCache(key: string): Promise<string | undefined> {
-    if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error('Invalid semantic cache key')
+    return (await this.readSemanticCacheBatch([key])).get(key)
+  }
+
+  async readSemanticCacheBatch(keys: readonly string[]): Promise<Map<string, string>> {
+    const params: Record<string, string> = {}
+    const ids = [...new Set(keys)].map((key, i) => {
+      if (!/^[a-f0-9]{64}$/u.test(key)) throw new Error('Invalid semantic cache key')
+      params[`k${i}`] = key
+      return `$k${i}`
+    })
+    if (!ids.length) return new Map()
     return this.#serialized(async () => {
       this.#assertProject(this.#projectId)
-      await this.#fixed('CREATE NODE TABLE IF NOT EXISTS DesignSemanticCacheV1(key STRING, payload STRING, PRIMARY KEY(key));')
-      const rows = await this.#rows('MATCH (c:DesignSemanticCacheV1 {key: $key}) RETURN c.payload AS payload;', { key })
-      return rows.length ? String(rows[0].payload) : undefined
+      await this.#ensureSemanticCache()
+      const rows = await this.#rows(`UNWIND [${ids.join(', ')}] AS cacheKey MATCH (c:DesignSemanticCacheV1 {key: cacheKey}) RETURN c.key AS id, c.payload AS payload;`, params)
+      return new Map(rows.map(row => [String(row.id), String(row.payload)]))
     })
   }
+
   async writeSemanticCache(key: string, value: string): Promise<void> {
-    if (!/^[a-f0-9]{64}$/u.test(key) || Buffer.byteLength(value) > 250_000) throw new Error('Invalid semantic cache entry')
+    await this.writeSemanticCacheBatch(new Map([[key, value]]))
+  }
+
+  async writeSemanticCacheBatch(entries: ReadonlyMap<string, string>): Promise<void> {
+    // Only parameter names depend on batch size. Bind every key and payload
+    // before entering the queue so a batch is one immutable database operation.
+    const params: Record<string, string> = {}
+    const items = [...entries].map(([key, value], i) => {
+      if (!/^[a-f0-9]{64}$/u.test(key) || Buffer.byteLength(value) > 250_000) throw new Error('Invalid semantic cache entry')
+      params[`k${i}`] = key
+      params[`v${i}`] = value
+      return `{id: $k${i}, val: $v${i}}`
+    })
+    if (!items.length) return
     await this.#serialized(async () => {
       this.#assertProject(this.#projectId)
-      await this.#fixed('CREATE NODE TABLE IF NOT EXISTS DesignSemanticCacheV1(key STRING, payload STRING, PRIMARY KEY(key));')
-      await this.#rows('MERGE (c:DesignSemanticCacheV1 {key: $key}) SET c.payload = $payload;', { key, payload: value })
+      await this.#ensureSemanticCache()
+      await this.#rows(`UNWIND [${items.join(', ')}] AS entry MERGE (c:DesignSemanticCacheV1 {key: entry.id}) SET c.payload = entry.val;`, params)
     })
   }
 
@@ -786,7 +818,7 @@ export class LadybugDesignKnowledgeProvider implements LadybugDesignKnowledgeSer
   async resetCache(projectId: DesignProjectId): Promise<void> {
     return this.#serialized(async () => {
       this.#assertProject(projectId)
-      await this.#fixed('CREATE NODE TABLE IF NOT EXISTS DesignSemanticCacheV1(key STRING, payload STRING, PRIMARY KEY(key));')
+      await this.#ensureSemanticCache()
       await rm(this.#visibleSidecarPath(), { force: true })
       await this.#beginWrite()
       try {

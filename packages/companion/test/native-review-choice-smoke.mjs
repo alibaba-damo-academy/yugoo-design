@@ -24,7 +24,7 @@ const f=await fixture({smartQuestionsMode:'main',serverOptions:{host:'claude-cod
 try {
   const profile=officialAdvisoryProfile(OFFICIAL_ALIGNMENT_PROFILE)
   const advice=profile.project({schemaVersion:1,runId:'native-choice',resultId:'audience',pins:[{source:'design-state',revision:'initial'}],facetRefs:['smart_questions']},
-    {schemaVersion:1,questions:[{id:'audience',facets:['smart_questions'],decision:'Target audience',question:'Who is the primary audience?',rationale:'User preference is unresolved',impact:'Determines scope'}]})
+    {schemaVersion:1,questions:[{id:'audience',facets:['smart_questions'],decision:'Target audience',question:'Who is the primary audience?',rationale:'User preference is unresolved',impact:'Determines scope'}]}).advisories[0]
   const journal=new DesignAdvisoryJournal(new DesignJournalStorage(join(f.options.stateRoot,f.server.project.project.metadata.id,'reviews')))
   const conversation=`claude-code:${threadId}`
   await journal.publish(conversation,advice)

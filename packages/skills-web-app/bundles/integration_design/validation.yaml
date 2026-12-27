@@ -23,7 +23,7 @@ rules:
     scope: [completion]
     code: integration_design.incomplete
     message: "integration {key}: `prompt_content` is empty"
-    repair_hint: "Tell the Agent when and how to use this connection and what result to return."
+    repair_hint: "Explain the actual consumer, when and how it uses this connection, and the useful result."
     check: { for_each_in_map: integrations, non_empty_string: prompt_content }
 
   # Product-side notes (business_rules) are optional. Absence or an empty string

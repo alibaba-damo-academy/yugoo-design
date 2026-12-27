@@ -6,8 +6,11 @@
  * set facts remain readable through the journal fold but have no live writer.
  * Nothing here writes Design Files or grants authority to apply advice.
  */
-import { randomUUID } from 'node:crypto'
-import { DesignAdvisoryId, parseDesignAdvisory, type DesignAdvisoryDecision } from './design-advisory.ts'
+import type { DesignChangedPayload, DesignKit } from './types.ts'
+import { isDeepStrictEqual } from 'node:util'
+import { locateDesignSourceValue } from './design-source-reference.ts'
+import { createHash, randomUUID } from 'node:crypto'
+import { DesignAdvisoryId, REVIEW_HOST_KIND, officialAdvisoryAttemptIds, parseDesignAdvisory, parseDesignAdvisoryReview, type DesignAdvisoryDecision, type DesignAdvisoryReview } from './design-advisory.ts'
 import { DesignExecutionInvocationId } from './design-execution-runtime.ts'
 import {
   parseAdvisoryReviewCompletion,
@@ -19,10 +22,139 @@ import {
   type DesignAdvisorySelectionKind,
   type DesignJournalAdvisoryActionEntry,
   type DesignJournalAdvisoryEntry,
+  type DesignJournalAdvisoryReviewCompletion,
   type DesignJournalAdvisoryReviewCompletionEntry,
 } from './design-journal.ts'
-import type { DesignJournalStorage } from './design-journal-storage.ts'
-import { suppressRepeatedAdvisoryItems } from './advisory-review-memory.ts'
+import type { DesignJournalMutator, DesignJournalRead, DesignJournalStorage } from './design-journal-storage.ts'
+import { advisoryItemActionKey, suppressRepeatedAdvisoryItems } from './advisory-review-memory.ts'
+import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
+
+/** Model-facing read, not a publication or acceptance. Keep stored advice intact. */
+export function projectAdvisoryActionRead(entry: DesignJournalAdvisoryEntry) {
+  const { advisory, ...disposition } = entry
+  if (entry.status === 'accepted' && advisory.schemaVersion === 2
+    && advisory.actionSpec.kind === 'review-choice') {
+    const { profile } = advisory.actionSpec
+    let instruction = entry.selection
+      ? 'Keep the recorded selection. Do not select again or repeat an answered question.'
+      : `For ${profile}, choose bundle, ${REVIEW_HOST_KIND[profile]} or no-action after revalidating the need.`
+    if (profile === 'alignment') {
+      instruction += ' Combine current evidence to rule out apparent conflicts. '
+        + (entry.selection ? '' : 'If already answered, choose no-action unless the user explicitly reopens the decision. ')
+        + 'Ask only about the remaining trade-off. Check every option and recommendation against all settled constraints.'
+    }
+    // Keep the choice and its receipt ahead of potentially long findings.
+    return { instruction, entry: { ...disposition, advisory } }
+  }
+  // Legacy v1 entries use their execution state as status after acceptance.
+  if (entry.status !== 'pending' && entry.status !== 'deferred'
+    && entry.status !== 'rejected' && entry.status !== 'invalidated') return { entry: { ...disposition, advisory } }
+  const { acceptanceInstruction: _acceptanceInstruction, ...findings } = advisory
+  return {
+    entry: { ...disposition, advisory: findings },
+    instruction: `This advisory is ${entry.status}. Reading it does not accept it or initiate its proposed follow-up. Respond to the current user request without treating this advisory as an accepted task.`,
+  }
+}
+
+/**
+ * Resolve a caller's request from one durable snapshot. Validate the whole
+ * group before writing any repairs. The same check at dispatch handles a
+ * publication that became durable while the caller was awaiting admission.
+ */
+export function manualReviewPlan(journal: DesignJournalRead, target: { revision: number; checkpoint: string },
+  projectId: string, kit: Pick<DesignKit, 'name' | 'version'>, requestId: string, profiles: readonly string[],
+): { error: 'request-id-target-mismatch' | 'published-attempt-pin-mismatch' }
+  | { repairs: DesignJournalAdvisoryReviewCompletion[]; pending: string[] } {
+  const completed = new Set<string>()
+  for (const record of journal.records) {
+    if (record.type !== 'design/advisory-review-completed' || record.data.attemptId !== requestId) continue
+    if (record.data.designRevision !== target.revision || record.data.commit !== target.checkpoint) {
+      return { error: 'request-id-target-mismatch' }
+    }
+    completed.add(record.data.profile)
+  }
+  // Publication alone binds a request across versions, even after a crash.
+  const publications = journal.snapshot.advisories ?? []
+  for (const advisory of [...publications.map(entry => entry.advisory), ...(journal.snapshot.advisoryPublications ?? [])]) {
+    const revision = Number(advisory.inputs.find(pin => pin.source === 'design-revision')?.revision)
+    if (revision !== target.revision && Number.isSafeInteger(revision)
+      && advisory.id === officialAdvisoryAttemptIds(advisory.profile, revision, requestId).advisoryId) {
+      return { error: 'request-id-target-mismatch' }
+    }
+  }
+  const repairs: DesignJournalAdvisoryReviewCompletion[] = [], pending: string[] = []
+  for (const profile of profiles) {
+    if (completed.has(profile)) continue
+    const { advisoryId } = officialAdvisoryAttemptIds(profile, target.revision, requestId)
+    const batch = journal.snapshot.advisoryPublications?.find(entry => entry.id === advisoryId)
+    const existing = batch ?? publications.find(entry => entry.advisory.id === advisoryId)?.advisory
+    if (!existing) {
+      pending.push(profile)
+      continue
+    }
+    const pin = (source: string) => existing.inputs.find(entry => entry.source === source)?.revision
+    const kitPin = existing.inputs.find(entry => entry.source.startsWith('kit:'))
+    const fallback = pin('knowledge-fallback')
+    if (existing.profile !== profile || pin('design-revision') !== String(target.revision)
+      || pin('design-commit') !== target.checkpoint || pin('design-project') !== projectId
+      || kitPin?.source !== `kit:${kit.name}` || kitPin.revision !== kit.version
+      || (pin('design-knowledge-source') === undefined && fallback === undefined)) {
+      return { error: 'published-attempt-pin-mismatch' }
+    }
+    repairs.push({
+      profile, attemptId: requestId, designRevision: target.revision, commit: target.checkpoint,
+      itemCount: 'itemCount' in existing ? existing.itemCount : existing.items.length, kit: kit.name, kitVersion: kit.version,
+      vocabularyRevision: pin('relation-vocabulary') ?? 'legacy-unavailable',
+      // Source pins prove snapshot identity but cannot prove consumption.
+      knowledgeUsed: false, fallbackReason: fallback ?? 'usage-not-observed',
+    })
+  }
+  return { repairs, pending }
+}
+
+/** Compare the cited evidence inside the same atomic publication read. A change
+ * retires this late result from the inbox, never an earlier human disposition. */
+function historicalFindings(review: DesignAdvisoryReview, current: DesignJournalRead): Set<string> {
+  const ids = new Set<string>()
+  const pin = (source: string) => review.inputs.find(item => item.source === source)?.revision
+  const revision = Number(pin('design-revision'))
+  const anchor = current.records[revision - 1]
+  if (!review.advisories.length
+    || !anchor || anchor.type !== 'design/changed' || String(anchor.revision) !== pin('design-revision')
+    || !anchor.data.commit || anchor.data.commit !== pin('design-commit')
+    || pin('kit:' + anchor.data.kit) !== anchor.data.version
+    || revision === current.snapshot.latestDesignChange?.journalRevision) return ids
+
+  const before = new Map<string, DesignChangedPayload>(), after = new Map<string, DesignChangedPayload>()
+  for (const record of current.records) {
+    if (record.type === 'design/kit-selected') {
+      if (record.revision > revision) return ids
+      before.clear()
+    }
+    if (record.type !== 'design/changed') continue
+    const target = record.revision <= revision ? before : after
+    target.set(record.data.skill, record.data)
+  }
+  const committed = (change?: DesignChangedPayload) => change?.commit && change.execution?.stateStatus !== 'pending'
+    && change.kit === anchor.data.kit && change.version === anchor.data.version
+  const changed = (reference: string) => {
+    // A leading source locator may be followed by notes. Never interpret the
+    // notes, a file name alone or an array position as a record identity.
+    const match = /^(?:design_files\/)?([^/\s]+)\/\1\.json#(\/[^\s]+)(?:\s|$)/u.exec(reference)
+    if (!match) return false
+    const old = before.get(match[1]!), latest = after.get(match[1]!)
+    if (!old || !latest || !committed(old) || !committed(latest) || old.commit === latest.commit) return false
+    try {
+      const a = locateDesignSourceValue(old.state, match[2]!)
+      const b = locateDesignSourceValue(latest.state, match[2]!)
+      return a.found && b.found && !a.positional && !b.positional && !isDeepStrictEqual(a.value, b.value)
+    } catch { return false } // An unresolvable locator cannot prove change.
+  }
+  for (const child of review.advisories) {
+    if (child.items[0]!.references.some(changed)) ids.add(child.id)
+  }
+  return ids
+}
 
 /** Canonical advisory JSON used to detect conflicting republishes. */
 function canonical(value: unknown): string {
@@ -99,8 +231,19 @@ export class DesignAdvisoryJournal {
    * @returns frozen entries in publication order after the operation.
    */
   async publish(conversation: string, advisory: unknown): Promise<readonly DesignJournalAdvisoryEntry[]> {
+    return (await this.publishReview(conversation, advisory)).snapshot.advisories
+  }
+
+  /** Check a review's binding at the storage decision, after the queued read.
+   * Once accepted here, the fact belongs to this journal even if delivery stops. */
+  private mutateReview(conversation: string, current: (() => boolean) | undefined, decide: DesignJournalMutator) {
+    return this.storage.atomicMutate(conversation, read => current && !current() ? undefined : decide(read))
+  }
+
+  /** Return the post-decision fold so a publisher need not race a later read. */
+  async publishReview(conversation: string, advisory: unknown, scope?: () => boolean): Promise<DesignJournalRead> {
     const parsed = parseDesignAdvisory(advisory)
-    const { read } = await this.storage.atomicMutate(conversation, (current) => {
+    const { read } = await this.mutateReview(conversation, scope, current => {
       const existing = current.snapshot.advisories.find((entry) => entry.advisory.id === parsed.id)
       if (existing !== undefined) {
         if (canonical(existing.advisory) !== canonical(parsed)) {
@@ -112,7 +255,53 @@ export class DesignAdvisoryJournal {
       if (parsed.items.length > 0 && filtered.items.length === 0) return undefined
       return { type: 'design/advisory-published', data: filtered }
     })
-    return read.snapshot.advisories
+    return read
+  }
+
+  /** Publish one complete analysis atomically, including its independent decisions.
+   * Replay compares the original result before filtering, so a changed human
+   * disposition cannot turn a retry into another publication. */
+  async publishAnalysis(conversation: string, value: unknown, scope?: () => boolean): Promise<DesignJournalRead> {
+    const review = parseDesignAdvisoryReview(value)
+    const fingerprint = createHash('sha256').update(canonical(review)).digest('hex')
+    const { read } = await this.mutateReview(conversation, scope, current => {
+      const previous = current.snapshot.advisoryPublications?.find(entry => entry.id === review.id)
+      if (previous) {
+        if (previous.fingerprint !== fingerprint) throw new Error('design advisory journal: review id was republished with different content')
+        return undefined
+      }
+      // An upgrade may retry a result whose old aggregate publication reached
+      // disk before its completion receipt. Preserve that exact old decision;
+      // do not split or re-publish historical cards during recovery.
+      const legacy = current.snapshot.advisories.find(entry => entry.advisory.id === review.id)?.advisory
+      if (legacy) {
+        const same = legacy.schemaVersion === 2 && legacy.profile === review.profile
+          && legacy.resultRef === review.resultRef && canonical(legacy.inputs) === canonical(review.inputs)
+          && legacy.items.length === review.advisories.length && review.advisories.every(child => {
+            const item = legacy.items.find(item => item.id === child.items[0]!.id)
+            return item && child.kind === legacy.kind && canonical(item) === canonical(child.items[0])
+              && advisoryItemActionKey(legacy, item) === advisoryItemActionKey(child, child.items[0]!)
+          })
+        if (!same) throw new Error('design advisory journal: legacy review id was republished with different content')
+        return undefined
+      }
+      const historical = historicalFindings(review, current)
+      const entries = [...current.snapshot.advisories]
+      const advisories = review.advisories.filter(advisory => {
+        if (entries.some(entry => entry.advisory.id === advisory.id)
+          || current.snapshot.advisoryPublications?.some(entry => entry.id === advisory.id || entry.historicalOnlyIds?.includes(advisory.id))) {
+          throw new Error('design advisory journal: independent advisory id already published')
+        }
+        if (historical.has(advisory.id)) return true
+        if (suppressRepeatedAdvisoryItems(advisory, entries).items.length === 0) return false
+        entries.push({ advisory, status: 'pending', publicationId: review.id })
+        return true
+      })
+      return { type: 'design/advisory-review-published', data: { ...review,
+        advisories, fingerprint, itemCount: review.advisories.length,
+        ...(historical.size ? { historicalOnlyIds: [...historical] } : {}) } }
+    })
+    return read
   }
 
   /**
@@ -203,7 +392,14 @@ export class DesignAdvisoryJournal {
         }
         return undefined
       }
-      if (expectedJournalRevision !== undefined && current.snapshot.revision !== expectedJournalRevision) {
+      // The read binds this acceptance and the Design inputs. Other cards and
+      // background review receipts can advance the log without changing either.
+      if (expectedJournalRevision !== undefined && (expectedJournalRevision > current.revision
+        || current.records.slice(expectedJournalRevision).some(record =>
+          record.type === 'design/changed' || record.type === 'design/kit-selected'
+          || ('advisoryId' in record.data && record.data.advisoryId === parsed.advisoryId)
+          || (record.type === 'design/advisory-set-published'
+            && record.data.invalidations.some(item => item.advisoryId === parsed.advisoryId))))) {
         throw new Error(`design advisory journal: journal revision changed before selection (expected ${expectedJournalRevision}, current ${current.snapshot.revision}). Call design_read_review_action for this advisory again, revalidate, and copy its top-level revision (DesignJournal), not the advisory's design-revision; waiting or retrying the same stale value cannot resolve this conflict.`)
       }
       return { type: 'design/advisory-action-selected', data: parsed }
@@ -228,9 +424,10 @@ export class DesignAdvisoryJournal {
   async recordReviewCompletion(
     conversation: string,
     completion: unknown,
+    scope?: () => boolean,
   ): Promise<{ readonly recorded: boolean; readonly entry: DesignJournalAdvisoryReviewCompletionEntry | undefined }> {
     const parsed = parseAdvisoryReviewCompletion(completion)
-    const mutation = await this.storage.atomicMutate(conversation, (current) => {
+    const mutation = await this.mutateReview(conversation, scope, (current) => {
       if (parsed.attemptId !== undefined) {
         const prior = current.records.find((record) => {
           if (record.type !== 'design/advisory-review-completed') return false
@@ -250,12 +447,50 @@ export class DesignAdvisoryJournal {
         // completion remains the profile's read-model truth.
         if (existing.designRevision > parsed.designRevision) return undefined
         const { journalRevision: _existingRevision, ...existingCompletion } = existing
-        if (canonical(existingCompletion) === canonical(parsed)) return undefined
+        // Equal results are idempotent only within one uninterrupted pass.
+        // A publication in between can still acquire its missing receipt.
+        // Keep the newer pass (even empty) ordered after that publication.
+        if (canonical(existingCompletion) === canonical(parsed)
+          && !current.snapshot.advisories.some(({ advisory, publishedRevision }) =>
+            publishedRevision !== undefined && publishedRevision > existing.journalRevision && advisory.profile === parsed.profile
+            && advisory.inputs.some(pin => pin.source === 'design-revision' && pin.revision === String(parsed.designRevision)))
+          && !current.snapshot.advisoryPublications?.some(publication => publication.journalRevision > existing.journalRevision
+            && publication.profile === parsed.profile && publication.inputs.some(pin =>
+              pin.source === 'design-revision' && pin.revision === String(parsed.designRevision)))) {
+          return undefined
+        }
       }
       return { type: 'design/advisory-review-completed', data: parsed }
     })
     const entry = mutation.read.snapshot.reviewCompletions.find((candidate) => candidate.profile === parsed.profile)
     return { recorded: mutation.changed, entry }
+  }
+
+  /** Append delivered-source observations once, without changing review state. */
+  async recordEvidence(
+    conversation: string,
+    evidence: unknown,
+    scope?: () => boolean,
+  ): Promise<{ readonly recorded: boolean; readonly batch: AdvisoryEvidenceBatch }> {
+    const batch = parseAdvisoryEvidenceBatch(evidence)
+    const mutation = await this.mutateReview(conversation, scope, current => {
+      const prior = current.records.find(record => record.type === 'design/advisory-evidence-observed'
+        && record.data.projectId === batch.projectId && record.data.profile === batch.profile && record.data.runId === batch.runId)
+      if (prior?.type === 'design/advisory-evidence-observed') {
+        if (canonical(prior.data) !== canonical(batch)) {
+          throw new Error('design advisory journal: evidence run cannot change its observed input')
+        }
+        return undefined
+      }
+      return { type: 'design/advisory-evidence-observed', data: batch }
+    })
+    return { recorded: mutation.changed, batch }
+  }
+
+  /** Read original-source observations; no completion or coverage is inferred. */
+  async readEvidence(conversation: string): Promise<readonly AdvisoryEvidenceBatch[]> {
+    const read = await this.storage.read(conversation)
+    return Object.freeze(read.records.flatMap(record => record.type === 'design/advisory-evidence-observed' ? [record.data] : []))
   }
 
   /** Advance one accepted receipt with compare-and-set lifecycle semantics. */

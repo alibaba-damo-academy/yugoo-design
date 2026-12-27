@@ -61,6 +61,25 @@ async function fixture(t, format = 'sha1') {
     reader: adapter => new GitVersioning(adapter ?? subprocess, root, 'design_files') }
 }
 
+test('one tree walk yields scoped workspace paths and the full project evidence revision', async t => {
+  const f = await fixture(t)
+  const calls = []
+  const reader = new GitVersioning(request => { calls.push(request); return subprocess(request) }, f.root, 'design_files', false, 'cli')
+  const before = await reader.designSnapshotAt(f.commit)
+  assert.deepEqual(before.paths, [...f.files.keys()].sort())
+  assert.equal(before.evidenceRevision, await reader.designEvidenceRevisionAt(f.commit))
+  assert.equal(calls.length, 1)
+  const oid = await f.command('rev-parse', f.commit + ':design_files/sample/raw.bin')
+  await f.command('update-index', '--add', '--cacheinfo', '100644,' + oid + ',project.json')
+  const tree = await f.command('write-tree')
+  const next = await f.command('-c', 'user.name=test', '-c', 'user.email=test@local', 'commit-tree', tree, '-m', 'Project metadata')
+  const after = await reader.designSnapshotAt(next)
+  assert.deepEqual(after.paths, before.paths)
+  assert.notEqual(after.evidenceRevision, before.evidenceRevision)
+  assert.equal(calls.length, 2)
+  await assert.rejects(reader.designSnapshotAt(tree))
+})
+
 test('one immutable path list validates the commit in a single Git command', async t => {
   const f = await fixture(t)
   const calls = []

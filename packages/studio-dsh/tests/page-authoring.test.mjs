@@ -27,7 +27,7 @@ const { JSDOM, VirtualConsole } = requirePanel('jsdom')
 const virtualConsole = new VirtualConsole()
 virtualConsole.on('jsdomError', error => { if (error.type !== 'css parsing') throw error })
 const dom = new JSDOM('<!doctype html><html lang="en"><body><div id="root"></div></body></html>', { url: 'https://studio.test/design-studio/', virtualConsole })
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'location']) {
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'HTMLFormElement', 'HTMLSelectElement', 'DocumentFragment', 'getComputedStyle', 'Element', 'Node', 'Event', 'MouseEvent', 'location']) {
   Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
 }
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
@@ -155,6 +155,7 @@ test('unscoped full page retains shared read-only browsing and no copy or AI con
     assert.equal(button('Copy'), undefined)
     assert.equal(button('New Kit'), undefined)
     assert.equal(button('New Bundle'), undefined)
+    assert.equal(button('AI Chat'), undefined)
     assert.equal(document.querySelector('section[aria-label="AI changes"]') === null, true)
     assert.ok(document.querySelector('.ygd-studio-workspace .ygd-studio-body'), 'the shared workspace owns the shell')
   } finally { await React.act(async () => root.unmount()) }
@@ -177,8 +178,18 @@ test('scoped shared page creates both blank kinds through the actual same-origin
     try {
       await React.act(async () => root.render(React.createElement(DshStudioPageWorkspace, { client, authoring, desktop: false })))
       await until(() => button(tab)); await click(tab)
-      await until(() => button(label)); await click(label)
+      await until(() => button(label))
+      assert.equal(button('AI Chat'), undefined, 'catalog has no conversation action even with an authoring client')
+      await click(label)
       await until(() => document.querySelector('.ygd-studio-instance') && button('Source Files'))
+      const toolbar = document.querySelector('.ygd-studio-topbar-actions')
+      const toggle = button('AI Chat', toolbar)
+      assert.ok(toggle)
+      await click('AI Chat', toolbar)
+      assert.ok(document.querySelector('.ygd-studio-conversation').hidden)
+      await click('AI Chat', toolbar)
+      assert.equal(button('AI Chat', toolbar), toggle)
+      assert.equal(document.querySelector('.ygd-studio-conversation').hidden, false)
       await click('Source Files'); await until(() => button(file)); await click(file)
       await until(() => document.querySelector(`textarea[aria-label="${file}"]`))
       const records = await service.list({ kind })
@@ -237,6 +248,7 @@ test('a validated blank Bundle reopens from durable storage with its read-only s
     assert.ok(open); await React.act(async () => open.click())
     await until(() => button('Panel Preview'))
     assert.equal(button('Save'), undefined, 'catalog Open stays in the ordinary read-only view')
+    assert.equal(button('AI Chat'), undefined)
     await click('Panel Preview'); await until(() => previews.length > 0)
     assert.ok(previews[0].preview, 'the unchanged S2/Core preview succeeds after fresh-service reopen')
     const panel = document.querySelector('.dsh-panel-sample-preview')
@@ -289,7 +301,7 @@ test('native scoped page imports ZIP next to New and exports the exact saved car
     assert.equal(calls.some(call => call.method !== 'list'), false, 'invalid ZIP bytes fail before RPC or adoption')
     const zip = encodeStudioContentZip(source)
     await selectImportFile({ name: 'saved-bundle.zip', size: zip.byteLength, arrayBuffer: async () => zip.buffer })
-    await until(() => calls.some(call => call.method === 'importSources') && !document.body.textContent.includes('Importing'))
+    await until(() => document.body.textContent.includes('Imported “'))
     const imported = (await service.list()).find(record => record.id !== copy.id)
     assert.ok(imported)
     assert.equal(registered.length, 0, 'source imports do not register executable or immutable content')
@@ -334,7 +346,7 @@ test('the complete editor opens the exact host candidate inline and saves only o
     if (method === 'readPrepared') { assert.deepEqual(args.request, locator); reads++; value = { prepared } }
     else if (method === 'exportContentArchive') {
       exports.push(args.request)
-      if (exports.length === 1) return new Response(JSON.stringify({ type: 'server-response', rpcId: frame.rpcId,
+      if (args.request.expectedRevision === 1 && exports.length === 1) return new Response(JSON.stringify({ type: 'server-response', rpcId: frame.rpcId,
         result: { ok: false, error: { code: 'EXPORT_UNAVAILABLE', message: 'Export unavailable', details: null } } }))
       value = exported = await service.exportArchive(args.request)
     }
@@ -360,7 +372,11 @@ test('the complete editor opens the exact host candidate inline and saves only o
     await click('Source Files')
     await click('Diff')
     assert.ok(document.querySelector('.ygd-studio-inline-diff'), 'the exact proposal uses inline differences in the existing source view')
-    assert.equal(button('Export').disabled, true, 'unsaved candidates cannot export')
+    await click('Export'); await until(() => downloads.length === 1)
+    assert.deepEqual(exports.shift(), { id: record.id, expectedRevision: 0 })
+    const original = JSON.parse(decodeStudioContentZip(new Uint8Array(await downloads.shift().blob.arrayBuffer())))
+    assert.deepEqual(original.files, JSON.parse(await service.exportArchive({ id: record.id, expectedRevision: 0 })).files,
+      'export uses only the saved bytes even with an unsaved proposal in the editor')
     await click('Panel Preview')
     assert.ok(document.querySelector('.dsh-panel-sample-preview'))
     assert.equal(saves, 0)
@@ -458,7 +474,7 @@ test('scoped full page copies exact catalog content, reviews native fixture cand
     await click('Diff')
     assert.ok(document.querySelector('.ygd-studio-workspace .ygd-studio-inline-diff'))
     await click('Panel Preview'); await until(() => document.querySelector('.dsh-panel-sample-preview'))
-    await click('Save'); await until(() => document.body.textContent.includes('Candidate saved to the working copy.'))
+    await click('Save'); await until(() => document.body.textContent.includes('Changes saved to the working copy.'))
     await React.act(async () => {
       const reopened = await createStudioInstances(storage)
       assert.equal((await reopened.read({ id: copied.id })).revision, 1)

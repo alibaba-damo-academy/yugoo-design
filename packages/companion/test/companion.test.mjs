@@ -73,7 +73,7 @@ test('Codex native notification binds exact thread and returned queue ID without
         } }
     }, { remote })
     assert.deepEqual(await connection.send('a message; $(not-a-shell)'), {
-      accepted: true, threadId, queuedSubmissionId: 'exact-native-id', status: 'queued',
+      accepted: true, threadId, queuedSubmissionId: 'exact-native-id', clientUserMessageId: calls.at(-1).params.clientUserMessageId, status: 'queued',
     })
     assert.deepEqual(calls.map(c => c.method), ['initialize', 'initialized', 'thread/queue/add'])
     assert.equal(calls.at(-1).params.threadId, threadId)
@@ -307,13 +307,13 @@ test('real files, native Kit validation, atomic save and failed notification rec
     assert.equal(f.messages.length, 1)
     assert.match(f.messages[0], /本地保存后的答案/)
     assert.match(f.messages[0], /Do not call a write tool/)
-    assert.match(f.messages[0], /After this Panel save, read design_status once\./)
+    assert.match(f.messages[0], /Read design_status only when current review or Host capability evidence is needed\./)
     assert.ok(f.messages[0].includes(`Exact Companion connection file: ${JSON.stringify(f.server.connectionPath)}`))
-    assert.match(f.messages[0], /Pass the path only; do not read, print, or copy its token or file contents/)
-    assert.ok(f.messages[0].includes(`node ${JSON.stringify(statusEntryPath)} call --connection ${JSON.stringify(f.server.connectionPath)} --request /absolute/temporary-status-request.json`))
-    assert.ok(f.messages[0].includes('The temporary request must contain {"method":"readWorkspace","params":{}}'))
+    assert.match(f.messages[0], /Pass the path only; do not read its contents/)
+    assert.ok(!f.messages[0].includes(statusEntryPath), 'ordinary/save messages rely on the installed CLI method instead of duplicating its full launch command')
+    assert.ok(!f.messages[0].includes('temporary-status-request'), 'CLI fallback stays at the installed execution entry')
     assert.ok(!f.messages[0].includes(f.server.token), 'notification carries the exact path, not connection secrets')
-    assert.match(f.messages[0], /do not wait for background GRA, busy-poll, or automatically retry failed reviews/)
+    assert.match(f.messages[0], /do not wait for background GRA, busy-poll, or automatically retry failed reviews/i)
     assert.equal(await api.store.head(), saved.commit, 'notification-only recovery never writes again')
     const reopened = await openCompanionProject(f.options)
     assert.deepEqual(await reopened.savePanel(event), saved, 'Core Git event ID prevents a repeated commit after restart')
@@ -321,7 +321,7 @@ test('real files, native Kit validation, atomic save and failed notification rec
     assert.deepEqual((await reopened.readWorkspace()).design.smart_questions.state, changed)
     await api.sendPrompt({ text: 'Invoke run_design_skill exactly once' })
     assert.match(f.messages.at(-1), /native-execution/)
-    assert.doesNotMatch(f.messages.at(-1), /After this Panel save/, 'save reminder is consumed with its successfully delivered diff')
+    assert.doesNotMatch(f.messages.at(-1), /next move is open|Read design_status only when current review/, 'save reminder is consumed with its successfully delivered diff')
     assert.ok(f.messages.at(-1).includes(`Exact Companion connection file: ${JSON.stringify(f.server.connectionPath)}`), 'ordinary continuation retains its exact connection after the saved diff is consumed')
   } finally { await f.close() }
 })

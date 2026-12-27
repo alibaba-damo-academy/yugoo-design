@@ -95,6 +95,11 @@ the role is already allowed to act.
 
 ### Optional single-parent inheritance
 
+When inheritance is evidenced or an existing chain is affected, read the
+[inheritance method](permission-inheritance.md). It explains when an edge is
+justified, how to preserve sourced grants, and how to handle uncertain overlaps
+without inventing policy or redesigning observed access.
+
 Old `schema_version: 5` state without `inheritances`, or with an empty map,
 remains flat. Do not insert edges merely to populate the canvas. The optional
 map uses stable edge keys equal to `id`; each edge has `id`, readable `title`,
@@ -188,7 +193,9 @@ project member; removal alone does not imply that prompt.
 
 Use stable IDs and keep map keys equal to each record's `id`. Keep every live ID exactly once in its order list. Order lists replace wholesale, so the canonical state carries the complete changed order list when adding, removing, or reordering records; a removal also drops the record from its map.
 
-## Quality gates
+## Quality checks
+
+Check the whole permission design for a new design, or affected roles and policies for a scoped revision. The existing full-state validation still applies.
 
 - Every role is a distinct permission set with one clear local assignment rule and at least one material local or explicitly inherited permission.
 - Every policy names one existing role, one effect, and one user-understandable capability.
@@ -219,3 +226,74 @@ Right: salesperson gets “View assigned orders”; manager gets a separate “V
 Wrong: generate denies for every omitted operation
 Right: omit unavailable operations; add an explicit deny only for a grounded prohibition such as “Approve one's own request”
 ```
+
+## Overlapping allow and deny
+
+Compare one concrete operation on the same resource, by the same role, with
+the same target and current conditions. These meanings come from the actual
+design/source evidence, not a textual match or a new technical resource/action
+field. Different operations or roles do not conflict just because their labels
+look similar. Check same-role local policies as well as an evidenced ancestor
+chain, retaining each original owner and condition.
+
+The following is a **synthetic, deliberately unresolved** example. It is valid
+schema data, not a resolved authorization design or a policy to copy into a
+project. The design permits a member to edit an owned open task, but also records
+a broad prohibition of that very operation:
+
+```json
+{
+  "schema_version": 5,
+  "title": "Synthetic overlapping decisions",
+  "summary": "The intended allowed case overlaps a broad deny; priority is not established.",
+  "roles": {
+    "member": {"id": "member", "title": "Project Member", "assignment_rule": "Granted on joining the workspace"}
+  },
+  "role_order": ["member"],
+  "policies": {
+    "edit-own-open": {
+      "id": "edit-own-open", "title": "Edit tasks", "role_ref": "member",
+      "capability": "Edit tasks", "effect": "allow",
+      "applies_when": "The task belongs to the acting member and is open",
+      "requirements": [], "custom_requirement": ""
+    },
+    "edit-wide-deny": {
+      "id": "edit-wide-deny", "title": "Edit tasks", "role_ref": "member",
+      "capability": "Edit tasks", "effect": "deny", "applies_when": "",
+      "requirements": [], "custom_requirement": ""
+    }
+  },
+  "policy_order": ["edit-own-open", "edit-wide-deny"]
+}
+```
+
+For the example's established meaning of “open” and ownership, reason through
+both the positive path and meaningful negative cases:
+
+| Concrete case | Conditional allow | Broad deny | Review conclusion |
+| --- | --- | --- | --- |
+| Member edits their own open task | Applies | Applies | Real overlap on the intended success path; outcome is unresolved. |
+| Member edits their own closed task | Does not apply | Applies | Deny only; this negative case does not resolve the first row. |
+| Member edits another member's open task | Does not apply | Applies | Deny only. |
+| Another role edits a task, or the member views it | Outside this pair's role/operation | Outside this pair's role/operation | Inspect the relevant policies; do not infer their result from this pair. |
+
+A source-backed prohibition applying only when the task is not owned **or** is
+not open would be disjoint from the allow above. That is a non-conflicting
+contrast, not an automatic rewrite: only after the user or authoritative source
+establishes that exception may the affected `applies_when` be clarified to
+“The task belongs to another member or is not open.” Then recheck the owned/open
+case as allow-only, and the other/closed cases as deny-only. Keep both policy
+IDs and owners, the complete orders and any established verification steps.
+
+Do not select a winner because a policy comes first/last, sounds more specific,
+says deny, or belongs to a child. `policy_order` is display order, not precedence.
+An explicit priority/exception needs its actual source: identify the relevant
+user decision or design record, configuration clause or observed behavior and
+explain its effect in the existing review/handoff. A different observed source
+policy must be preserved during reconstruction, not replaced by this example.
+When the source does not decide, retain the supported facts and original
+wording, identify the overlapping policy IDs and concrete case, and return that
+authorization choice through the existing conversation. Do not invent an
+effective-permission result, priority field, unresolved-state collection or
+extra verification step. Saving an unfinished proposal remains available;
+schema success does not certify that this semantic conflict is resolved.

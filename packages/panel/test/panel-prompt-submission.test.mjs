@@ -1,6 +1,111 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { submitDesignPanelPrompt } from '../src/client/panel-prompt-submission.ts'
+import { captureDesignSaveQuestion, DESIGN_NEXT_STEP_QUESTION_ID } from '../src/client/next-step-question.ts'
+
+for (const draft of ['', 'Keep the current approach']) {
+  for (const dismissal of ['legacy', 'cancel', 'hide']) test(`saving preserves a ${dismissal} next-step question with ${draft ? 'a draft' : 'no answer'}`, async () => {
+    const actions = []
+    const question = {
+      kind: 'question', questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID }], draft,
+      ...(dismissal === 'legacy'
+        ? { async cancel() { actions.push('cancel') } }
+        : { dismissal, async dismiss() { actions.push('dismiss') } }),
+    }
+    const pending = new Map([['a', question]])
+    const captured = captureDesignSaveQuestion({ getSnapshot: () => pending }, 'a')
+    const context = ['saved diff']
+    const steps = []
+    const session = { getSnapshot: () => ({ subagent: null }), async prompt(content, mode, _signal, id) {
+      assert.equal(mode, 'steer')
+      assert.equal(id, 'save')
+      context.push(content[0].text)
+      return { ok: true }
+    } }
+    await submitDesignPanelPrompt(session, 'continue', 'save', undefined, captured)
+    assert.equal(pending.get('a'), question, 'the same Host question remains available')
+    assert.equal(question.draft, draft, 'unsubmitted input remains owned by the Host')
+    assert.deepEqual(actions, [])
+    assert.deepEqual(steps, [], 'admission does not resolve the pending question')
+    // Only the user answering the Host question releases the held step.
+    context.push('user answer')
+    pending.delete('a')
+    steps.push(context.splice(0))
+    assert.deepEqual(steps, [['saved diff', 'continue', 'user answer']])
+  })
+}
+
+test('neither the original question nor a replacement is cancelled during admission', async () => {
+  const cancellations = []
+  const question = id => ({ kind: 'question', questions: [{ id }], async cancel() { cancellations.push(id) } })
+  const pending = new Map([['a', question(DESIGN_NEXT_STEP_QUESTION_ID)]])
+  const captured = captureDesignSaveQuestion({ getSnapshot: () => pending }, 'a')
+  const replacement = question('grounding')
+  const session = { getSnapshot: () => ({ subagent: null }), async prompt(_content, mode) {
+    assert.equal(mode, 'steer')
+    pending.set('a', replacement)
+    return { ok: true }
+  } }
+  await submitDesignPanelPrompt(session, 'regenerate', 'request', undefined, captured)
+  assert.deepEqual(cancellations, [])
+  assert.equal(pending.get('a'), replacement)
+})
+
+test('a saved diff and its prompt share the held step without answering a clarification', async () => {
+  const cancelled = []
+  const pending = new Map([['a', { kind: 'question', questions: [{ id: 'choose-owner' }],
+    async cancel() { cancelled.push('a') } }]])
+  const captured = captureDesignSaveQuestion({ getSnapshot: () => pending }, 'a')
+  const deliveries = []
+  const session = { getSnapshot: () => ({ subagent: null }),
+    async prompt(content, mode, _signal, id) {
+      deliveries.push([mode, content[0].text, id])
+      return { ok: true }
+    } }
+  const admitted = []
+  for (const id of ['first', 'second']) {
+    await submitDesignPanelPrompt(session, 'continue', id, value => admitted.push(value), captured)
+  }
+  assert.deepEqual(deliveries, [['steer', 'continue', 'first'], ['steer', 'continue', 'second']])
+  assert.deepEqual(admitted, ['first', 'second'])
+  assert.deepEqual(cancelled, [])
+})
+
+test('only a question in the saved root session can join its held step', async () => {
+  const pending = new Map([['a', { kind: 'question', questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID }, { id: 'other' }],
+    async cancel() { assert.fail('grouped questions remain open') } }],
+    ['b', { kind: 'plan-review' }]])
+  const capture = id => captureDesignSaveQuestion({ getSnapshot: () => pending }, id)
+  const modes = []
+  const session = subagent => ({ getSnapshot: () => ({ subagent }),
+    async prompt(_content, mode) { modes.push(mode); return { ok: true } } })
+  await submitDesignPanelPrompt(session(null), 'continue', 'a', undefined, capture('a'))
+  for (const other of ['b', 'absent']) {
+    await submitDesignPanelPrompt(session(null), 'continue', other, undefined, capture(other))
+  }
+  for (const subagent of [{}, undefined]) {
+    await submitDesignPanelPrompt(session(subagent), 'continue', 'a', undefined, capture('a'))
+  }
+  assert.deepEqual(modes, ['steer', 'queue', 'queue', 'queue', 'queue'])
+})
+
+for (const failure of ['refused', 'throws']) test(`${failure} admission keeps the native question and does not resubmit`, async () => {
+  let attempts = 0
+  const question = { kind: 'question', questions: [{ id: DESIGN_NEXT_STEP_QUESTION_ID }], draft: 'unsent answer',
+    async cancel() { assert.fail('save must not cancel the question') } }
+  const pending = new Map([['a', question]])
+  const captured = captureDesignSaveQuestion({ getSnapshot: () => pending }, 'a')
+  const session = { getSnapshot: () => ({ subagent: null }), async prompt() {
+    attempts++
+    if (failure === 'throws') throw Error('transport failed')
+    return { ok: false }
+  } }
+  if (failure === 'throws') await assert.rejects(submitDesignPanelPrompt(session, 'continue', 'save', undefined, captured), /transport failed/)
+  else assert.equal((await submitDesignPanelPrompt(session, 'continue', 'save', undefined, captured)).ok, false)
+  assert.equal(attempts, 1)
+  assert.equal(pending.get('a'), question)
+  assert.equal(question.draft, 'unsent answer')
+})
 
 test('Host echo precedes the pending queue RPC and one real request id is preserved', async () => {
   const calls = []

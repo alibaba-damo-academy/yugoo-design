@@ -16,5 +16,6 @@
   "verificationHelp": "Add a method only when it is not obvious. Test code is not required.",
   "workspace": "Acceptance criteria",
   "group": "Group",
-  "groupExample": "For example: Business flow, AI capabilities"
+  "groupExample": "For example: Business flow, AI capabilities",
+  "parent": "Parent acceptance item"
 }

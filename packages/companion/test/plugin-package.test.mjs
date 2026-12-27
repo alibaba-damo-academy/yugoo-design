@@ -6,11 +6,11 @@ import { join } from 'node:path'
 import { spawn, spawnSync, execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { DesignProjectManager } from '../../core/lib/index.js'
 import { packagePlugin } from '../build-plugin.mjs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { chromium } from 'playwright'
+import { expectedMcpTools } from './fixture.mjs'
 
 const run = promisify(execFile)
 const thread = '00000000-0000-4000-8000-000000000001'
@@ -65,14 +65,10 @@ test('relocated plugin runs without repo modules; real files/save plus exact que
     await assert.rejects(packagePlugin(packageRoot), /EEXIST/)
     assert.ok(!(await readdir(packageRoot)).includes('node_modules'))
     const entry = join(packageRoot, 'scripts/design.mjs')
-    const project = join(root, 'project')
-    await new DesignProjectManager().create({ root: project, name: 'Portable fixture', kit: { name: 'web_app', version: '1.1' }, knowledge: { provider: 'ladybug-wasm' } })
-    const statePath = join(project, 'design_files/smart_questions/smart_questions.json')
-    await mkdir(join(project, 'design_files/smart_questions'))
-    const state = { questions: { overview: { prompt: '目标是什么？', kind: 'text', answer: '可迁移的文件面板', detail: '' } } }
-    await writeFile(statePath, JSON.stringify(state))
     // Empty cwd outside repository; bundled imports must resolve without node_modules.
     const options = { cwd: root, env: { ...process.env, NODE_PATH: '', NODE_OPTIONS: '' } }
+    delete options.env.CODEX_THREAD_ID
+    delete options.env.CODEX_APP_TOOLS_PIPE_PATH
     // Execute the standalone Kit entry too: bundling design.mjs alone cannot
     // supply imports to scripts copied as static resources.
     const flowScripts = join(packageRoot, 'bundles/flow_design/scripts')
@@ -132,11 +128,21 @@ test('relocated plugin runs without repo modules; real files/save plus exact que
     assert.equal((await command(`open ${fresh.selected.root}`)).selected.projectId, fresh.selected.projectId)
     assert.equal((await command('delete Portable new project')).selected, undefined)
     assert.ok(await readFile(join(fresh.selected.root, 'project.json'), 'utf8'))
+    // Select the packaged Kit before checking read-only operations. The first
+    // open of a legacy metadata-only project initializes its design_kit tree.
+    const project = (await command('new Portable fixture')).selected.root
+    assert.equal((await command('kit web_app')).selected.root, project)
+    const statePath = join(project, 'design_files/smart_questions/smart_questions.json')
+    await mkdir(join(project, 'design_files/smart_questions'))
+    const state = { questions: { overview: { prompt: '目标是什么？', kind: 'text', answer: '可迁移的文件面板', detail: '' } } }
+    await writeFile(statePath, JSON.stringify(state))
     const common = ['--project', project, '--state-root', join(root, 'journal')]
     const before = (await run('git', ['status', '--porcelain'], { cwd: project })).stdout
     const inspected = JSON.parse((await run(process.execPath, [entry, 'inspect', ...common], options)).stdout)
-    assert.equal(inspected.kitRoot, join(packageRoot, 'kits/web_app'))
-    assert.equal(inspected.bundles.find(x => x.name === 'smart_questions').hasState, true)
+    assert.equal(inspected.kitRoot, join(project, 'design_kit/kit'))
+    const questions = inspected.bundles.find(x => x.name === 'smart_questions')
+    assert.equal(questions.directory, join(project, 'design_kit/bundles/smart_questions'))
+    assert.equal(questions.hasState, true)
     assert.ok(inspected.bundles.length > 5)
     assert.equal(JSON.parse((await run(process.execPath, [entry, 'validate', ...common, '--skill', 'smart_questions'], options)).stdout).valid, true)
     assert.equal((await run('git', ['status', '--porcelain'], { cwd: project })).stdout, before, 'inspect/validate do not mutate project')
@@ -163,17 +169,7 @@ test('relocated plugin runs without repo modules; real files/save plus exact que
     const mcpTransport = new StdioClientTransport({ ...mcpConfig, cwd: join(packageRoot, mcpConfig.cwd), env: options.env, stderr: 'pipe' })
     try {
       await mcp.connect(mcpTransport)
-      // Pin the public tool surface, not just its count. Packaging must neither
-      // lose existing project/review tools nor introduce additional authority.
-      assert.deepEqual((await mcp.listTools()).tools.map(tool => tool.name).sort(), [
-        'design_command', 'design_status', 'design_prepare_bundle',
-        'design_knowledge_context', 'design_knowledge_status', 'design_refresh_knowledge',
-        'design_query_knowledge', 'design_begin_main_bundle', 'design_finish_main_bundle',
-        'design_register_run', 'design_finish_run', 'design_prepare_review',
-        'design_recheck_reviews', 'design_bind_review', 'design_prepare_reviews',
-        'design_read_review', 'design_bind_reviews', 'design_submit_review',
-        'design_claim_action', 'design_settle_action',
-      ].sort())
+      assert.deepEqual((await mcp.listTools()).tools.map(tool => tool.name).sort(), expectedMcpTools)
       const result = await mcp.callTool({ name: 'design_prepare_bundle', arguments: { connection: ready.connection, skill: 'smart_questions' } })
       assert.ok(!result.isError, JSON.stringify(result))
     } finally { await mcp.close(); await mcpTransport.close() }
@@ -287,28 +283,14 @@ test('relocated plugin runs without repo modules; real files/save plus exact que
       if (process.env.COMPANION_GRAPH_ONLY) await call('sendPrompt', { text: '请查看浏览器编辑后的事实' })
     } else await call('sendPrompt', { text: '请查看刚保存的答案' })
     const calls = (await readFile(queueFile, 'utf8')).trim().split('\n').map(JSON.parse)
-    // Automatic GRA may deliver its separate rule notice while the package
-    // checks run. Every message must retain the exact native/project binding;
-    // the user's saved-file notification must still occur exactly once.
-    for (const args of calls) {
-      assert.equal(args.length, 5)
-      assert.deepEqual(args.slice(0, 4), ['queue', '--thread', thread, '--message'])
-      assert.ok(args[4].includes(project))
-    }
-    const ruleNotices = calls.filter(args => args[4].includes('Background GRA rule notice;'))
-    const userNotices = calls.filter(args => !args[4].includes('Background GRA rule notice;'))
-    assert.equal(userNotices.length, 1)
-    assert.match(userNotices[0][4], /浏览器编辑后的事实/)
-    assert.match(userNotices[0][4], /<panel_save_context>/)
-    assert.ok(ruleNotices.length <= (withBrowser && !process.env.COMPANION_GRAPH_ONLY ? 2 : 1))
-    const noticeCheckpoints = ruleNotices.map(args => {
-      assert.match(args[4], /Exact prepared review references:/)
-      const checkpoint = args[4].match(/Published checkpoint: ([a-f0-9]{40,64})\./)?.[1]
-      assert.ok(checkpoint)
-      if (!withBrowser || process.env.COMPANION_GRAPH_ONLY) assert.equal(checkpoint, saved.commit)
-      return checkpoint
-    })
-    assert.equal(new Set(noticeCheckpoints).size, noticeCheckpoints.length, 'no duplicate automatic delivery for one publication')
+    // Automatic GRA never uses the main thread's message queue.
+    assert.equal(calls.length, 1)
+    const [args] = calls
+    assert.equal(args.length, 5)
+    assert.deepEqual(args.slice(0, 4), ['queue', '--thread', thread, '--message'])
+    assert.ok(args[4].includes(project))
+    assert.match(args[4], /浏览器编辑后的事实/)
+    assert.match(args[4], /<panel_save_context>/)
     service.child.kill('SIGTERM')
     assert.equal(await service.exited, 0)
     service = undefined

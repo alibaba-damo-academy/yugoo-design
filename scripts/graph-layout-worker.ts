@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { build } from 'tsdown'
 
 /** Inline a self-contained Worker so both DSH's factory loader and Companion
@@ -10,7 +11,7 @@ export function graphLayoutWorker() {
     async load(id: string) {
       if (id !== '\0design-graph-layout-worker-source') return null
       compiled ??= (async () => {
-        const result = await build({ config: false, entry: new URL('../packages/panel/src/client/graph-layout-worker.mjs', import.meta.url).pathname,
+        const result = await build({ config: false, entry: fileURLToPath(new URL('../packages/panel/src/client/graph-layout-worker.mjs', import.meta.url)),
           write: false, format: 'iife', platform: 'browser', tsconfig: false, dts: false, clean: false,
           plugins: [{ name: 'elk-nested-worker-shim', transform(code, id) {
             // ELK's UMD worker detects self + no document and installs its own

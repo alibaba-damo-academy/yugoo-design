@@ -77,7 +77,7 @@ export function LivePreview({ html, imageHtml, variables, title, designWidth = 1
           ownedImages.set(node,patch.source);node.removeAttribute('srcset');if(node.getAttribute('src')!==patch.url)node.setAttribute('src',patch.url);
         }
       });
-      document.addEventListener('click',event=>{if(event.target instanceof Element && event.target.closest('a[href]'))event.preventDefault()},true);
+      document.addEventListener('DOMContentLoaded',()=>window.addEventListener('click',event=>{if(event.target instanceof Element && event.target.closest('a[href]'))event.preventDefault()}),{once:true});
     })()</script>`
     try {
       const context = previewNavigationContextMarkup(html, navigationContext)

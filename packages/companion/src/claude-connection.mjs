@@ -1,5 +1,5 @@
-/** Linux native Claude Hook ancestry. Never infer identity from a process name alone. */
-import { readFile, readlink } from 'node:fs/promises'
+/** Native Claude Hook ancestry. Never infer identity from a process name alone. */
+import { findNativeAncestor, readNativeProcess } from './native-process.mjs'
 
 export function isClaudeExecutable(exe) {
   if (typeof exe !== 'string' || !exe.startsWith('/') || exe.includes('/../') || exe.endsWith(' (deleted)')) return false
@@ -8,20 +8,15 @@ export function isClaudeExecutable(exe) {
 }
 
 export async function claudeProcess(pid) {
-  if (!Number.isSafeInteger(pid) || pid < 2) throw new Error('Invalid native PID.')
-  const [exe, stat] = await Promise.all([readlink(`/proc/${pid}/exe`), readFile(`/proc/${pid}/stat`, 'utf8')])
-  const fields = stat.slice(stat.lastIndexOf(')') + 2).trim().split(/\s+/)
-  const parent = Number(fields[1]), procStart = fields[19]
-  if (!Number.isSafeInteger(parent) || parent < 0 || !/^\d+$/.test(procStart ?? '')) throw new Error('Invalid native process identity.')
-  return { pid, parent, procStart, claude: isClaudeExecutable(exe) }
+  const identity = await readNativeProcess(pid)
+  return { pid, parent: identity.parent, procStart: identity.procStart, claude: isClaudeExecutable(identity.exe) }
 }
 
 export async function nativeClaudeHookProcess() {
-  let pid = process.ppid
-  for (let i = 0; i < 8 && pid > 1; i++) {
-    const current = await claudeProcess(pid)
-    if (current.claude) return { pid, procStart: current.procStart }
-    pid = current.parent
+  try {
+    const found = await findNativeAncestor(process.ppid, readNativeProcess, identity => isClaudeExecutable(identity.exe) ? identity : undefined)
+    return { pid: found.pid, procStart: found.procStart }
+  } catch {
+    throw new Error('Hook is not running under a supported native Claude Code process.')
   }
-  throw new Error('Hook is not running under a supported native Claude Code process (Linux).')
 }

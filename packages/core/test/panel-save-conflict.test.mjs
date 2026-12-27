@@ -23,8 +23,10 @@ const conflict = error => error.code === 'PANEL_SAVE_CONFLICT' && /PANEL_SAVE_CO
 
 test('strict Remote codec accepts optional before envelopes, legacy arrays and the existing auto contract', () => {
   const descriptor = remoteContract.descriptors.find(d => d.method === 'savePanel')
+  const receipt = { commit: 'a'.repeat(40), superseded: true }
+  assert.deepEqual(descriptor.result.create().parse(receipt), receipt)
   const codec = descriptor.parameters.find(p => p.name === 'artifacts').codec.create()
-  for (const value of [undefined, [], { before: initial }, { before: null, artifacts: [] }, { autoBefore: initial, definitionRevision: 'revision' }]) {
+  for (const value of [undefined, [], { before: initial }, { before: initial, beforeCheckpoint: 'a'.repeat(40), artifacts: [] }, { before: null, artifacts: [] }, { autoBefore: initial, definitionRevision: 'revision' }]) {
     assert.equal(codec.safeParse(value).success, true)
   }
   for (const value of [{}, { artifacts: [] }, { before: initial, autoBefore: initial }, { before: initial, artifacts: 'bad' }]) {
@@ -97,6 +99,7 @@ test('an exact audited save replays without overwriting a later Native change', 
   const head = await f.store.head()
   const replay = await f.save(draft, initial)
   assert.equal(replay.commit, saved.commit)
+  assert.equal(replay.superseded, true)
   assert.deepEqual(await f.store.read('sample'), changed)
   assert.equal(await readFile(join(f.root, 'sample/note.md'), 'utf8'), 'Later Native attachment')
   assert.equal(await f.store.head(), head)
@@ -148,4 +151,22 @@ test('DSH Remote forwards the optional canonical envelope and keeps legacy saves
   assert.ok((await save({ before: changed }, 'remote-current')).commit)
   await f.store.write('sample', changed, { origin: 'agent', settleEvent: async () => {} })
   assert.ok((await save([], 'remote-legacy')).commit, 'old clients retain the existing save contract')
+})
+
+test('a stale draft compares only the attachments it writes, even when the index is unchanged', async t => {
+  const f = await fixture(t)
+  const a = 'sample/A.json', b = 'sample/B.json'
+  const save = (artifacts, eventId, beforeCheckpoint) => applyPanelEdit(f.store,
+    { skill: 'sample', before: initial, state: initial, beforeCheckpoint }, f.settle, undefined,
+    artifacts, [a, b], undefined, { eventId, kind: 'panel-save' })
+  const { commit } = await save({ [a]: 'original A', [b]: 'original B' }, 'base')
+  const newer = await save({ [a]: 'other window' }, 'concurrent', commit)
+  await assert.rejects(save({ [a]: 'stale A', [b]: 'new B' }, 'both', commit), conflict)
+  assert.equal(await f.store.head(), newer.commit)
+  assert.equal(await readFile(join(f.root, b), 'utf8'), 'original B')
+  const onlyB = () => save({ [b]: 'new B' }, 'only-b', commit)
+  const saved = await onlyB()
+  assert.equal((await onlyB()).commit, saved.commit)
+  assert.equal(await readFile(join(f.root, a), 'utf8'), 'other window')
+  assert.equal(await readFile(join(f.root, b), 'utf8'), 'new B')
 })

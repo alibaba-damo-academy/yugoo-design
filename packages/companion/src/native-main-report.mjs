@@ -17,6 +17,6 @@ export function mainReportOperation(tool, args, { host } = {}) {
     try { args = JSON.parse(args) } catch { return undefined }
   }
   if (!args || typeof args !== 'object' || Array.isArray(args) || typeof args.connection !== 'string') return undefined
-  const { connection, input, summary, u, s, t, nextGap } = args
-  return { connection, input, assessment: { summary, u, s, t, ...(nextGap === undefined ? {} : { nextGap }) } }
+  const { connection, input, summary, u, s, t, nextGap, nextAction } = args
+  return { connection, input, assessment: { summary, u, s, t, ...(nextGap === undefined ? {} : { nextGap }), ...(nextAction === undefined ? {} : { nextAction }) } }
 }

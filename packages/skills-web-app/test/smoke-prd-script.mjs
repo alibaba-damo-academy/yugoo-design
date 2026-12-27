@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict'
 import { readFile, writeFile, mkdtemp, mkdir, rm } from 'node:fs/promises'
+import { readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile, spawnSync } from 'node:child_process'
 import { createServer } from 'node:http'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { createHash } from 'node:crypto'
 import { buildPrdScript } from '../build.mjs'
 
@@ -17,7 +18,7 @@ async function dependencyBoundary() {
     const renderer = join(scriptRoot, 'visual-renderer.mjs')
     await writeFile(renderer, await readFile(new URL('../bundles/web_app_prd_assembly/scripts/visual-renderer.mjs', import.meta.url)))
     const prd = join(scriptRoot, 'prd.mjs')
-    await buildPrdScript(new URL('../bundles/web_app_prd_assembly/scripts/prd.mjs', import.meta.url).pathname, scriptRoot)
+    await buildPrdScript(fileURLToPath(new URL('../bundles/web_app_prd_assembly/scripts/prd.mjs', import.meta.url)), scriptRoot)
     // The relocated script retains its complete Bundle-relative template.
     await mkdir(join(root, 'reference'))
     await writeFile(join(root, 'reference/prd-template.html'), await readFile(new URL('../bundles/web_app_prd_assembly/reference/prd-template.html', import.meta.url)))
@@ -149,8 +150,62 @@ const script = testBundleRoot ? pathToFileURL(join(testBundleRoot, 'scripts/prd.
 const template = await readFile(testBundleRoot ? join(testBundleRoot, 'reference/prd-template.html') : new URL('../bundles/web_app_prd_assembly/reference/prd-template.html', import.meta.url), 'utf8')
 
 function run(action, html, context) {
-  const result = spawnSync(process.execPath, [script.pathname, action], { input: `${JSON.stringify(context)}\n${html}`, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 })
+  const result = spawnSync(process.execPath, [fileURLToPath(script), action], { input: `${JSON.stringify(context)}\n${html}`, encoding: 'utf8', maxBuffer: 128 * 1024 * 1024 })
   return { ...result, output: action === 'validate-html-file' || result.status !== 0 ? JSON.parse(result.stdout) : result.stdout }
+}
+
+const reviewPayload = 'Ab12+'.repeat(20_000)
+const reviewImage = `<figure class="prd-visual-figure" data-prd-source-ref="page_design/pages/detail.html" data-prd-source-digest="digest"><figcaption>Detail preview</figcaption><img src="data:image/png;base64,${reviewPayload}"></figure>`
+const reviewDocument = [
+  '<h2>Delivery rules</h2>',
+  '<!-- prd-visual-item: page_design/pages/detail.html -->',
+  `<p>Ship available items first.</p>${reviewImage}<p>Show both delivery dates.</p>`,
+  '<figure class="prd-visual-figure" data-prd-source-ref="flow_design/P-001.bpmn"><figcaption>Delivery flow</figcaption><svg viewBox="0 0 2 2">',
+  '<g><svg><path d="M0 1"/></svg></g>',
+  '</svg><p>Keep this explanation.</p><svg><path d="M2 1"/></svg></figure><p>Ask before cancelling.</p>',
+  '<!-- end prd-visual-item -->',
+  '<p class="ai-provenance">Confirm the exception.</p>',
+].join('\n') + '\n'
+const reviewed = run('review-text', reviewDocument, { offset: 2, limit: 6 })
+assert.equal(reviewed.status, 0, reviewed.stderr)
+assert.equal(reviewed.output.includes(reviewPayload), false)
+assert.ok(reviewed.output.length < 1200)
+assert.ok(reviewed.output.includes('2: <!-- prd-visual-item: page_design/pages/detail.html -->'))
+assert.ok(reviewed.output.includes('3: <p>Ship available items first.</p>'))
+assert.ok(reviewed.output.includes('data-prd-source-digest="digest"><figcaption>Detail preview</figcaption>'))
+assert.ok(reviewed.output.includes('data:image/png;base64,[generated image payload omitted]'))
+assert.ok(reviewed.output.includes('</figure><p>Show both delivery dates.</p>'))
+assert.ok(reviewed.output.includes('4: <figure class="prd-visual-figure" data-prd-source-ref="flow_design/P-001.bpmn"><figcaption>Delivery flow</figcaption><svg viewBox="0 0 2 2">[generated SVG content omitted]'))
+assert.ok(reviewed.output.includes('6: </svg><p>Keep this explanation.</p><svg>[generated SVG content omitted]</svg></figure><p>Ask before cancelling.</p>'))
+assert.ok(reviewed.output.includes('7: <!-- end prd-visual-item -->'))
+assert.ok(!reviewed.output.includes('Confirm the exception.'))
+assert.ok(!reviewed.output.includes('<path d="M0 1"/>'))
+const reviewedInsideFigure = run('review-text', reviewDocument, { offset: 5, limit: 4 })
+assert.equal(reviewedInsideFigure.status, 0, reviewedInsideFigure.stderr)
+assert.ok(reviewedInsideFigure.output.includes('5: \n6: </svg><p>Keep this explanation.</p>'))
+assert.ok(reviewedInsideFigure.output.includes('8: <p class="ai-provenance">Confirm the exception.</p>'))
+assert.equal(run('review-text', reviewDocument, { offset: 0 }).status, 1)
+assert.equal(run('review-text', reviewDocument, { offset: 1, script_io: { output_file: 'web_app_prd_assembly/prd.html' } }).status, 1)
+
+// Older exports can have incomplete figure markup or wrapped image bytes.
+for (const image of [
+  reviewImage.replace(' class="prd-visual-figure"', ''),
+  reviewImage.replace('</figure>', ''),
+  reviewImage.replace('src="data:', 'src=" data:'),
+  reviewImage.replace('<img ', '<img alt="A > B" '),
+  reviewImage.replace('<img ', `<img alt="Example src='data:image/png;base64,ABCD' A > B" `),
+  reviewImage.replace(reviewPayload, `AAAA\r\n  ${reviewPayload}`),
+]) {
+  const prose = '<p>Example prefix: data:image/png;base64,ABCD</p>'
+  const excerpt = run('review-text', `${image}\n${prose}`, {})
+  assert.equal(excerpt.status, 0)
+  assert.ok(excerpt.output.includes('<figcaption>Detail preview</figcaption>'))
+  assert.ok(excerpt.output.includes('[generated image payload omitted]'))
+  assert.ok(!excerpt.output.includes('Ab12+'))
+  if (!image.includes('\n')) {
+    assert.ok(excerpt.output.includes(`1: ${image.replace(reviewPayload, '[generated image payload omitted]')}\n`))
+  }
+  assert.ok(excerpt.output.endsWith(`${image.split('\n').length + 1}: ${prose}\n`))
 }
 
 async function htmlInitializationBoundary() {
@@ -196,12 +251,12 @@ async function htmlInitializationBoundary() {
     const regions = [...new Set([...template.matchAll(/<!--\s*prd-visual:([A-Za-z0-9_-]+):start\s*-->/gu)].map(match => match[1]))]
     const skeleton = `<!doctype html><html><body>${regions.map(name => `<!-- prd-visual:${name}:start -->${name === 'all_page_prototypes'
       ? paths.map(path => `<!-- prd-visual-item:${path}:start --><!-- prd-visual-item:${path}:end -->`).join('') : ''}<!-- prd-visual:${name}:end -->`).join('')}</body></html>`
-    const materialize = input_files => new Promise((resolve, reject) => {
-      const child = execFile(process.execPath, [script.pathname, 'materialize-visuals'], { maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
+    const materialize = (input_files, draft = skeleton) => new Promise((resolve, reject) => {
+      const child = execFile(process.execPath, [fileURLToPath(script), 'materialize-visuals'], { maxBuffer: 8 * 1024 * 1024 }, (error, stdout, stderr) => {
         if (error) reject(new Error(`${error.message}\n${stderr}\n${stdout.slice(0, 1500)}`))
         else resolve(stdout)
       })
-      child.stdin.end(`${JSON.stringify({ input_files })}\n${skeleton}`)
+      child.stdin.end(`${JSON.stringify({ input_files })}\n${draft}`)
     })
     const images = html => new Map([...html.matchAll(/<figure\b([^>]*)>([\s\S]*?)<\/figure>/giu)].flatMap(match => {
       const path = /data-prd-source-ref="([^"]+)"/u.exec(match[1])?.[1]
@@ -232,6 +287,14 @@ async function htmlInitializationBoundary() {
     contextual['page_design/page_design.json'] = JSON.stringify(pageIndex)
     const firstProjection = await materialize(contextual)
     assert.equal(images(firstProjection).get(paths[0]), expected.get(paths[0]), 'canonical first arrival initializes the target before owner JS')
+    const detailOnly = skeleton
+      .replace('<body>', '<body><h2 data-prd-section-id="pages_interactions" data-prd-record-ids="page-0">Pages</h2>')
+      .replace(`<!-- prd-visual-item:${paths[1]}:start --><!-- prd-visual-item:${paths[1]}:end -->`, '')
+    const selected = { ...contextual }
+    delete selected[paths[1]]
+    const detail = images(await materialize(selected, detailOnly))
+    assert.deepEqual([...detail.keys()], [paths[0]])
+    assert.equal(detail.get(paths[0]), expected.get(paths[0]), 'the omitted entry page still supplies the selected object')
     assert.ok(firstProjection.includes(`data-prd-source-dependencies="design_style/tokens.css,page_design/page_design.json"`))
     pageIndex.connection_order.reverse()
     contextual['page_design/page_design.json'] = JSON.stringify(pageIndex)
@@ -294,6 +357,7 @@ async function htmlInitializationBoundary() {
     await rm(root, { recursive: true, force: true })
   }
 }
+const fixedStyle = /<style\b[^>]*\bdata-prd-document-style\b[^>]*>[\s\S]*?<\/style\s*>/iu.exec(template)?.[0]
 if (process.argv.includes('--html-initialization-only')) {
   await htmlInitializationBoundary()
   process.exit(0)
@@ -310,15 +374,20 @@ const sections = sectionMatches.map((match, index) => {
   }
 })
 const sourceText = '{"answers":{"audience":"researchers"}}'
-const body = sections.map((section, index) => `<h2 data-prd-section-id="${section.id}" data-prd-sources="${index === 0 ? 'smart_questions' : 'user'}" data-prd-provenance-ids="">${section.title}</h2>${section.id === 'capability_architecture' ? '<h3>Core capability</h3><section class="prd-function"><h4>F-001 Example</h4><p class="prd-function-summary">Grounded product content.</p><ul class="prd-function-meta"><li>Actor and entry.</li></ul><ol class="prd-function-flow"><li>Core step.</li></ol><ul class="prd-function-notes"><li>Rule and exception.</li></ul></section>' : '<p>Grounded product content.</p>'}${section.visuals.map(name => `<!-- prd-visual:${name}:start --><!-- prd-visual:${name}:end -->`).join('')}`).join('')
-const fixedStyle = /<style\b[^>]*\bdata-prd-document-style\b[^>]*>[\s\S]*?<\/style\s*>/iu.exec(template)?.[0]
+const chapterAuthority = {
+  business_information: 'business_data', rules_controls: 'business_rules', roles_security_audit: 'role_access',
+  integrations: 'integration_design', notifications_communications: 'notification_design', quality_acceptance: 'quality_acceptance',
+}
+const body = sections.map((section, index) => `<h2 data-prd-section-id="${section.id}" data-prd-sources="${index === 0 ? 'smart_questions' : chapterAuthority[section.id] ?? 'user'}" data-prd-provenance-ids="">${section.title}</h2>${section.id === 'capability_architecture' ? '<h3>Core capability</h3><section class="prd-function"><h4>F-001 Example</h4><p class="prd-function-summary">Grounded product content.</p><ul class="prd-function-meta"><li>Actor and entry.</li></ul><ol class="prd-function-flow"><li>Core step.</li></ol><ul class="prd-function-notes"><li>Rule and exception.</li></ul></section>' : '<p>Grounded product content.</p>'}${section.visuals.map(name => `<!-- prd-visual:${name}:start --><!-- prd-visual:${name}:end -->`).join('')}`).join('')
 assert.ok(fixedStyle)
 assert.match(fixedStyle, /\.prd-page-image\s*\{[^}]*width:\s*100%[^}]*height:\s*auto/)
 assert.doesNotMatch(fixedStyle, /\.prd-page-image\s*\{[^}]*aspect-ratio:/)
 assert.doesNotMatch(fixedStyle, /\.prd-page-image\s*\{[^}]*height:\s*640px/)
 const html = `<!doctype html><html><head><meta charset="utf-8">${fixedStyle}</head><body class="prd-document"><main class="prd-container">${body}</main></body></html>`
 const state = { schema_version: 8, title: 'Product PRD', detail_level: 'concise', ai_provenance: [], html_file: 'web_app_prd_assembly/prd.html' }
-const authorityFiles = Object.fromEntries(['business_data', 'business_rules', 'role_access', 'integration_design', 'notification_design', 'quality_acceptance'].map(owner => [`${owner}/${owner}.json`, '{}']))
+const authorityFiles = Object.fromEntries(['business_data', 'business_rules', 'role_access', 'integration_design', 'notification_design', 'quality_acceptance'].map(owner => [`${owner}/${owner}.json`, owner === 'quality_acceptance'
+      ? JSON.stringify({ schema_version: 4, requirements: { AC1: { id: 'AC1', title: 'Review the request' } } })
+      : readFileSync(new URL(`../bundles/${owner}/reference/preview.json`, import.meta.url), 'utf8')]))
 const input_files = { 'smart_questions/smart_questions.json': sourceText, ...authorityFiles }
 
 const prepared = run('validate-html-file', html, { state, template, input_files })
@@ -411,12 +480,16 @@ const inlineStyled = run('validate-html-file', html.replace('<p>Grounded product
 assert.equal(inlineStyled.status, 1)
 assert.match(inlineStyled.output.diagnostics.join('\n'), /must not use inline style/)
 
-const temporaryHtml = html
+function withPendingTrace(document, id, decision) {
+  return document.replace(/(<h2 data-prd-section-id="assembly_traceability"[^>]*data-prd-provenance-ids=")(".*?<\/h2>)/u,
+    `$1${id}$2<div class="ai-provenance" data-provenance-id="${id}"><p>${decision}</p></div>`)
+}
+const temporaryHtml = withPendingTrace(html, 'AI-001', 'Pending decision')
   .replace('data-prd-provenance-ids=""', 'data-prd-provenance-ids="AI-001"')
   .replace('<p>Grounded product content.</p>', '<div class="ai-provenance" data-provenance-id="AI-001"><p>Temporary decision.</p></div>')
 const temporary = {
   id: 'AI-001',
-  section_ids: [sections[0].id],
+  section_ids: [sections[0].id, 'assembly_traceability'],
   operation: 'completion',
   description: 'Temporary structural completion',
   source_refs: [],
@@ -490,12 +563,13 @@ const missingWhiteboard = run('finalize-html-file', html, { state, template, inp
 } })
 assert.equal(missingWhiteboard.status, 1)
 assert.match(missingWhiteboard.output.diagnostics.join('\n'), /whiteboard.*missing/)
-const pathOnlyImage = run('finalize-html-file', html, { state, template, input_files: {
-  ...input_files, 'whiteboard/whiteboard.json': JSON.stringify(whiteboardIndex),
-  'whiteboard/boards/idea.json': JSON.stringify({ elements: [{ type: 'image', fileId: 'img' }], appState: {}, files: { img: { path: 'whiteboard/attachments/img.png', mimeType: 'image/png' } } }),
-} })
+const attachmentPath = 'whiteboard/attachments/img.png'
+const imageScene = JSON.stringify({ elements: [{ id: 'picture', type: 'image', x: 0, y: 0, width: 1, height: 1, fileId: 'img' }],
+  appState: { viewBackgroundColor: '#ffffff' }, files: { img: { id: 'img', path: attachmentPath, mimeType: 'image/png', created: 1 } } })
+const imageSources = { ...input_files, 'whiteboard/whiteboard.json': JSON.stringify(whiteboardIndex), 'whiteboard/boards/idea.json': imageScene }
+const pathOnlyImage = run('finalize-html-file', html, { state, template, input_files: imageSources })
 assert.equal(pathOnlyImage.status, 1)
-assert.match(pathOnlyImage.output.diagnostics.join('\n'), /needs exact image bytes.*path-only attachments/)
+assert.match(pathOnlyImage.output.diagnostics.join('\n'), /needs exact image bytes.*whiteboard\/attachments\/img\.png/)
 // Synthetic empty-scene projection checks the persisted source/dimension
 // binding only; it is not evidence that a native browser rendered a scene.
 const emptyScene = JSON.stringify({ elements: [], appState: {}, files: {} })
@@ -507,6 +581,21 @@ const whiteboardHtml = html.replace('data-prd-section-id="design_explanations" d
   .replace('<!-- prd-visual:all_whiteboards:start --><!-- prd-visual:all_whiteboards:end -->', `<!-- prd-visual:all_whiteboards:start -->${whiteboardFigure}<!-- prd-visual:all_whiteboards:end -->`)
 const boardValidation = run('validate-html-file', whiteboardHtml, { state, template, input_files: whiteboardSources })
 assert.equal(boardValidation.status, 0, boardValidation.stdout)
+// Direct native CLI and Host file-mode supply the same exact attachment table.
+const imageBytes = Buffer.from(emptyPng.split(',')[1], 'base64')
+const imageDigest = sha(JSON.stringify([imageScene, [[attachmentPath, createHash('sha256').update(imageBytes).digest('hex')]]]))
+const imageHtml = whiteboardHtml.replace(`data-prd-source-digest="${sha(emptyScene)}"`, `data-prd-source-digest="${imageDigest}" data-prd-source-dependencies="${attachmentPath}"`)
+const withAttachment = { ...imageSources, [attachmentPath]: { encoding: 'base64', content: imageBytes.toString('base64') } }
+assert.equal(run('validate-html-file', imageHtml, { state, input_files: withAttachment }).status, 0)
+const wrongBytes = run('validate-html-file', imageHtml, { state, input_files: { ...withAttachment,
+  [attachmentPath]: { encoding: 'base64', content: Buffer.from('not an image').toString('base64') } } })
+assert.equal(wrongBytes.status, 1)
+assert.match(wrongBytes.output.diagnostics.join('\n'), /needs exact image bytes of type image\/png/)
+const changedImageBytes = Buffer.concat([imageBytes, Buffer.from([0])])
+const staleImage = run('validate-html-file', imageHtml, { state, input_files: { ...withAttachment,
+  [attachmentPath]: { encoding: 'base64', content: changedImageBytes.toString('base64') } } })
+assert.equal(staleImage.status, 1)
+assert.match(staleImage.output.diagnostics.join('\n'), /stale relative to its owner scene or image attachments/)
 const omittedSavedBoard = run('validate-html-file', withoutWhiteboardChapter, { state, input_files: whiteboardSources })
 assert.equal(omittedSavedBoard.status, 1)
 assert.match(omittedSavedBoard.output.diagnostics.join('\n'), /one ordered all_whiteboards visual region/)
@@ -526,6 +615,39 @@ if (process.argv.includes('--format-only')) {
   console.log('PRD format/finalization/source boundaries OK (no browser rendering)')
   process.exit(0)
 }
+
+// Real image projection: a native Excalidraw element references a separate
+// 4x4 red PNG. Validate the final source binding and inspect rendered pixels.
+const renderScene = JSON.parse(imageScene)
+Object.assign(renderScene.elements[0], { width: 40, height: 40, angle: 0, strokeColor: '#000000', backgroundColor: 'transparent',
+  fillStyle: 'solid', strokeWidth: 1, strokeStyle: 'solid', roughness: 0, opacity: 100, seed: 1, version: 1, versionNonce: 1,
+  isDeleted: false, groupIds: [], frameId: null, roundness: null, boundElements: [], updated: 1, link: null, locked: false,
+  status: 'saved', scale: [1, 1], crop: null })
+const renderSources = { ...imageSources, 'whiteboard/boards/idea.json': JSON.stringify(renderScene),
+  [attachmentPath]: { encoding: 'base64', content: 'iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAIAAAAmkwkpAAAAFElEQVR4nGN8LS/GAANMDEgANwcAOhkBKJjfPYcAAAAASUVORK5CYII=' } }
+const renderedBoard = run('finalize-html-file', whiteboardHtml, { state, input_files: renderSources })
+assert.equal(renderedBoard.status, 0, renderedBoard.stdout + renderedBoard.stderr)
+assert.match(renderedBoard.output, /data-prd-source-dependencies="whiteboard\/attachments\/img\.png"/)
+assert.equal(run('validate-html-file', renderedBoard.output, { state, input_files: renderSources }).status, 0)
+const boardPng = /class="prd-whiteboard-image"[^>]*src="([^"]+)"/.exec(renderedBoard.output)[1]
+const { chromium: whiteboardChromium } = await import('playwright')
+const whiteboardBrowser = await whiteboardChromium.launch({ headless: true })
+try {
+  const page = await whiteboardBrowser.newPage()
+  const center = await page.evaluate(async src => {
+    const image = new Image()
+    image.src = src
+    await image.decode()
+    const canvas = document.createElement('canvas')
+    canvas.width = image.width; canvas.height = image.height
+    const context = canvas.getContext('2d')
+    context.drawImage(image, 0, 0)
+    return [...context.getImageData(Math.floor(image.width / 2), Math.floor(image.height / 2), 1, 1).data]
+  }, boardPng)
+  assert.deepEqual(center, [235, 31, 22, 255], 'the projected PNG contains the source image, not an empty scene')
+} finally { await whiteboardBrowser.close() }
+console.log('PRD native Whiteboard image projection and pixel/source binding PASS')
+if (process.argv.includes('--whiteboard-image-only')) process.exit(0)
 
 const bpmn = `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:bpmndi="http://www.omg.org/spec/BPMN/20100524/DI" xmlns:dc="http://www.omg.org/spec/DD/20100524/DC" xmlns:di="http://www.omg.org/spec/DD/20100524/DI">
@@ -557,7 +679,7 @@ const visualOwners = {
   pages_interactions: 'page_design',
   visual_experience: 'design_style',
 }
-const visualBody = sections.map(section => `<h2 data-prd-section-id="${section.id}" data-prd-sources="${visualOwners[section.id] ?? 'user'}" data-prd-provenance-ids="">${section.title}</h2><p>Grounded product content.</p>${section.visuals.map(name => `<!-- prd-visual:${name}:start --><!-- prd-visual:${name}:end -->`).join('')}`).join('')
+const visualBody = sections.map(section => `<h2 data-prd-section-id="${section.id}" data-prd-sources="${visualOwners[section.id] ?? chapterAuthority[section.id] ?? 'user'}" data-prd-provenance-ids="">${section.title}</h2><p>Grounded product content.</p>${section.visuals.map(name => `<!-- prd-visual:${name}:start --><!-- prd-visual:${name}:end -->`).join('')}`).join('')
 function withDistributedMarkers(html, name, paths) {
   const markers = paths.map(path => `<section data-prd-entity-ref="${path}"><h3>说明 ${path}</h3><p>该实体的目标、行为、边界和异常说明。</p><!-- prd-visual-item:${path}:start --><!-- prd-visual-item:${path}:end --></section>`).join('\n')
   return html.replace(`<!-- prd-visual:${name}:start --><!-- prd-visual:${name}:end -->`, `<!-- prd-visual:${name}:start -->${markers}<!-- prd-visual:${name}:end -->`)
@@ -614,11 +736,37 @@ const manyPageSkeleton = withDistributedMarkers(
   'all_page_prototypes',
   manyPageState.page_order.map(id => manyPageState.pages[id].artifact_file),
 )
-const manyPages = run('materialize-visuals', manyPageSkeleton, { input_files: manyPageSources })
+const manyPages = run('finalize-html-file', manyPageSkeleton, { state, input_files: manyPageSources })
 assert.equal(manyPages.status, 0, manyPages.stderr || manyPages.stdout)
 for (let index = 1; index <= 12; index += 1) assert.match(manyPages.output, new RegExp(`data-prd-source-ref="page_design/pages/page-${index}\\.html"`))
 const manyPagesValidation = run('validate-html-file', manyPages.output, { state, template, input_files: manyPageSources })
 assert.equal(manyPagesValidation.status, 0, manyPagesValidation.stderr || manyPagesValidation.stdout)
+
+// Reopen the assembled multi-page document and revise one description between
+// embedded figures. Validate without re-rendering and compare all other bytes.
+const revisionRoot = await mkdtemp(join(tmpdir(), 'prd-single-page-revision-'))
+try {
+  const target = join(revisionRoot, 'prd.html')
+  await writeFile(target, manyPages.output)
+  const saved = await readFile(target, 'utf8')
+  const heading = '<h3>说明 page_design/pages/page-7.html</h3>'
+  const passage = heading + '<p>该实体的目标、行为、边界和异常说明。</p>'
+  const revision = heading + '<p>第七页展示研究进展，供研究者核对。</p>'
+  const start = saved.indexOf(passage)
+  assert.ok(start >= 0 && saved.lastIndexOf(passage) === start, 'page description is uniquely addressable')
+  const before = saved.slice(0, start)
+  const after = saved.slice(start + passage.length)
+  assert.ok(before.includes('data:image/png;base64,') && after.includes('data:image/png;base64,'))
+  await writeFile(target, saved.replace(passage, revision))
+  const reopened = await readFile(target, 'utf8')
+  const checked = run('validate-html-file', reopened, { state, input_files: manyPageSources })
+  assert.equal(checked.status, 0, checked.output.diagnostics.join('\n'))
+  assert.equal(reopened.indexOf(revision), start)
+  assert.equal(sha(reopened.slice(0, start)), sha(before), 'earlier chapters and figures retain their bytes')
+  assert.equal(sha(reopened.slice(start + revision.length)), sha(after), 'later chapters and figures retain their bytes')
+} finally {
+  await rm(revisionRoot, { recursive: true, force: true })
+}
 
 const missingPageTokensSources = { ...visualSources }
 delete missingPageTokensSources['design_style/tokens.css']
@@ -627,6 +775,43 @@ delete missingPageTokensSources['design_style/preview_home.html']
 const missingPageTokens = run('materialize-visuals', visualSkeleton, { input_files: missingPageTokensSources })
 assert.equal(missingPageTokens.status, 1)
 assert.match(missingPageTokens.output.diagnostics.join('\n'), /required by page prototype/)
+
+// Unified Page owns its tokens; retained Style data must not replace that source.
+const unifiedPageSources = { ...visualSources,
+  'page_design/page_design.json': JSON.stringify({ ...JSON.parse(visualSources['page_design/page_design.json']), config: { colors: { primary: '#145238' } }, sample_page_id: 'home' }),
+  'page_design/tokens.css': ':root{--ds-primary:#145238}',
+}
+delete unifiedPageSources['design_style/design_style.json']
+delete unifiedPageSources['design_style/preview_home.html']
+delete unifiedPageSources['design_style/tokens.css']
+const unifiedSkeleton = visualSkeleton.replace('data-prd-sources="design_style"', 'data-prd-sources="page_design"')
+const unifiedProjection = run('materialize-visuals', unifiedSkeleton, { input_files: unifiedPageSources })
+assert.equal(unifiedProjection.status, 0, unifiedProjection.stderr || unifiedProjection.stdout)
+assert.match(unifiedProjection.output, /data-prd-source-dependencies="page_design\/tokens.css"/)
+assert.doesNotMatch(unifiedProjection.output, /data-prd-source-dependencies="design_style\/tokens.css/)
+const pagePng = /<img\b[^>]*class="prd-page-image"[^>]*src="(data:image\/png;base64,[^"]+)"/u
+const recolored = { ...unifiedPageSources, 'page_design/tokens.css': ':root{--ds-primary:#cc0000}' }
+assert.equal(run('validate-html-file', unifiedProjection.output, { state, input_files: unifiedPageSources }).status, 0)
+const staleColor = run('validate-html-file', unifiedProjection.output, { state, input_files: recolored })
+assert.equal(staleColor.status, 1)
+assert.match(staleColor.output.diagnostics.join('\n'), /HTML visual "page_design\/pages\/home.html" is stale/)
+const recoloredPage = run('finalize-html-file', unifiedProjection.output, { state, input_files: recolored })
+assert.equal(recoloredPage.status, 0, recoloredPage.stderr || recoloredPage.output.diagnostics?.join('\n'))
+assert.notEqual(sha(pagePng.exec(recoloredPage.output)[1]), sha(pagePng.exec(unifiedProjection.output)[1]))
+assert.equal(run('validate-html-file', recoloredPage.output, { state, input_files: recolored }).status, 0)
+
+// Legacy pages and the linked Style preview share the same injected source.
+const legacyColor = run('validate-html-file', materialized.output, { state,
+  input_files: { ...visualSources, 'design_style/tokens.css': ':root{--ds-primary:#cc0000}' } })
+assert.equal(legacyColor.status, 1)
+assert.match(legacyColor.output.diagnostics.join('\n'), /HTML visual "page_design\/pages\/home.html" is stale/)
+assert.match(legacyColor.output.diagnostics.join('\n'), /HTML visual "design_style\/preview_home.html" is stale/)
+
+const missingUnifiedTokens = { ...unifiedPageSources, 'design_style/tokens.css': ':root{--ds-primary:#wrong}' }
+delete missingUnifiedTokens['page_design/tokens.css']
+const missingUnifiedProjection = run('materialize-visuals', visualSkeleton, { input_files: missingUnifiedTokens })
+assert.equal(missingUnifiedProjection.status, 1)
+assert.match(missingUnifiedProjection.output.diagnostics.join('\n'), /page_design\/tokens\.css.*required by page prototype/)
 
 const visualValidation = run('validate-html-file', materialized.output, { state, template, input_files: visualSources })
 assert.equal(visualValidation.status, 0, visualValidation.stderr || visualValidation.stdout)
@@ -664,6 +849,17 @@ const tamperedOwnerHtml = run('validate-html-file', materialized.output, { state
 assert.equal(tamperedOwnerHtml.status, 1)
 assert.match(tamperedOwnerHtml.output.diagnostics.join('\n'), /stale relative to its owner artifact/)
 
+const revisedPageSources = {
+  ...visualSources,
+  'page_design/pages/home.html': visualSources['page_design/pages/home.html']
+    .replace('<h1>研究首页</h1>', '<h1>更新后的研究首页</h1>'),
+}
+const refreshedPage = run('finalize-html-file', materialized.output, { state, input_files: revisedPageSources })
+assert.equal(refreshedPage.status, 0, refreshedPage.stderr || refreshedPage.output.diagnostics?.join('\n'))
+assert.notEqual(sha(pagePng.exec(refreshedPage.output)[1]), sha(pagePng.exec(materialized.output)[1]))
+const refreshedValidation = run('validate-html-file', refreshedPage.output, { state, input_files: revisedPageSources })
+assert.equal(refreshedValidation.status, 0, refreshedValidation.output.diagnostics.join('\n'))
+
 const extraFrame = run('validate-html-file', materialized.output.replace('</body>', '<iframe sandbox=""></iframe></body>'), { state, template, input_files: visualSources })
 assert.equal(extraFrame.status, 1)
 assert.match(extraFrame.output.diagnostics.join('\n'), /must not rely on iframe previews/)
@@ -675,12 +871,13 @@ assert.equal(unmarkedAcceptance.status, 1)
 assert.match(unmarkedAcceptance.output.diagnostics.join('\n'), /quality_acceptance.*authority Bundle.*quality_acceptance/)
 
 const qualityCompletion = {
-  id: 'AI-QA-001', section_ids: ['quality_acceptance'], operation: 'completion', description: 'Temporary quality targets', source_refs: [],
+  id: 'AI-QA-001', section_ids: ['quality_acceptance', 'assembly_traceability'], operation: 'completion', description: 'Temporary quality targets', source_refs: [],
   assumption: { decision: 'Temporary acceptance targets', reason: 'Quality design is absent', impact: 'Targets require confirmation', decision_owner: 'Product owner' },
 }
-const qualityHeading = '<h2 data-prd-section-id="quality_acceptance" data-prd-sources="user" data-prd-provenance-ids="">质量与验收</h2><p>Grounded product content.</p>'
+const qualityHeading = '<h2 data-prd-section-id="quality_acceptance" data-prd-sources="quality_acceptance" data-prd-provenance-ids="">质量与验收</h2><p>Grounded product content.</p>'
 const markedQualityHeading = '<h2 data-prd-section-id="quality_acceptance" data-prd-sources="user" data-prd-provenance-ids="AI-QA-001">质量与验收</h2><div class="ai-provenance" data-provenance-id="AI-QA-001"><p>Grounded product content.</p></div>'
-const markedAcceptance = run('validate-html-file', html.replace(qualityHeading, markedQualityHeading), { state: { ...state, ai_provenance: [qualityCompletion] }, template, input_files: missingAcceptanceAuthority })
+const acceptanceHtml = withPendingTrace(html.replace(qualityHeading, markedQualityHeading), qualityCompletion.id, qualityCompletion.assumption.decision)
+const markedAcceptance = run('validate-html-file', acceptanceHtml, { state: { ...state, ai_provenance: [qualityCompletion] }, template, input_files: missingAcceptanceAuthority })
 assert.equal(markedAcceptance.status, 0, markedAcceptance.stderr || markedAcceptance.stdout)
 
 const missingArtifactSources = { ...visualSources }

@@ -1,7 +1,7 @@
 /**
  * Prototype-host injection and message validation for the page_design preview.
  *
- * The preview iframe renders untrusted artifact HTML under `sandbox='allow-scripts'`
+ * The preview iframe renders untrusted artifact HTML in an opaque sandbox
  * (no `allow-same-origin`, no top navigation). A host-authored script — trusted
  * head markup placed after the restrictive CSP meta — marks bound elements,
  * intercepts clicks, posts structured bind/navigate messages to the panel, and
@@ -15,7 +15,7 @@
  * through this host script's `window.parent.postMessage`.
  */
 
-import { validatePreviewNavigationContext, type PreviewNavigationContext } from 'dsh-design-panel/client-api';
+import { PREVIEW_NAVIGATION_EVENTS, validatePreviewNavigationContext, type PreviewNavigationContext } from 'dsh-design-panel/client-api';
 import type { IPageConnection, IPageNode } from './pageDesignTypes.ts';
 
 /** Resolve selection only from an outgoing canonical edge, never frame data. */
@@ -114,18 +114,30 @@ export function prototypeHostMarkup(config: PrototypeHostConfig): string {
     'function findByPrototypeId(id){return Array.prototype.find.call(document.querySelectorAll(\'[data-prototype-id]\'),function(item){return item.getAttribute(\'data-prototype-id\')===id})}' +
     'function prepare(){document.body.dataset.prototypeBindMode=config.bindingConnectionId?\'true\':\'false\';config.bindings.forEach(function(binding){var item=findByPrototypeId(binding.elementId);if(item){item.setAttribute(\'data-prototype-bound\',\'true\')}})}' +
     'if(document.readyState===\'loading\'){document.addEventListener(\'DOMContentLoaded\',prepare)}else{prepare()}' +
-    'document.addEventListener(\'click\',function(event){' +
-    'var target=event.target&&event.target.closest?event.target.closest(\'[data-prototype-id]\'):null;' +
-    'if(config.bindingConnectionId){event.preventDefault();event.stopImmediatePropagation();if(!target){return}' +
-    'window.parent.postMessage({source:\'page-design-prototype\',type:\'bind-hotspot\',connectionId:config.bindingConnectionId,elementId:target.getAttribute(\'data-prototype-id\')||\'\',elementLabel:target.getAttribute(\'data-prototype-label\')||target.getAttribute(\'aria-label\')||(target.textContent||\'\').trim().slice(0,40)},\'*\');return}' +
-    'if(target){var elementId=target.getAttribute(\'data-prototype-id\')||\'\';var binding=config.bindings.find(function(item){return item.elementId===elementId});' +
-    'if(binding){event.preventDefault();event.stopImmediatePropagation();window.parent.postMessage({source:\'page-design-prototype\',type:\'navigate\',connectionId:binding.connectionId},\'*\');return}}' +
-    'var pageLink=event.target&&event.target.closest?event.target.closest(\'[data-prototype-page]\'):null;' +
-    'if(pageLink){event.preventDefault();event.stopImmediatePropagation();window.parent.postMessage({source:\'page-design-prototype\',type:\'navigate-page\',pageId:pageLink.getAttribute(\'data-prototype-page\')||\'\'},\'*\');return}' +
-    'var link=event.target&&event.target.closest?event.target.closest(\'a[href]\'):null;' +
-    'if(link){event.preventDefault();event.stopImmediatePropagation()}' +
-    '},true);' +
-    'document.addEventListener(\'submit\',function(event){event.preventDefault()},true);' +
+    `if(config.bindingConnectionId){
+      document.addEventListener('click',event=>{
+        event.preventDefault();event.stopImmediatePropagation();
+        const target=event.target.closest?.('[data-prototype-id]');
+        if(!target)return;
+        window.parent.postMessage({source:'page-design-prototype',type:'bind-hotspot',connectionId:config.bindingConnectionId,
+          elementId:target.getAttribute('data-prototype-id')||'',
+          elementLabel:target.getAttribute('data-prototype-label')||target.getAttribute('aria-label')||(target.textContent||'').trim().slice(0,40)},'*');
+      },true);
+    }else{
+      (${PREVIEW_NAVIGATION_EVENTS})((event,target)=>{
+        const binding=target&&config.bindings.find(item=>item.elementId===target.getAttribute('data-prototype-id'));
+        if(binding){
+          event.preventDefault();
+          window.parent.postMessage({source:'page-design-prototype',type:'navigate',connectionId:binding.connectionId},'*');
+          return;
+        }
+        const pageLink=(event.submitter||event.target).closest?.('[data-prototype-page]');
+        if(pageLink){
+          event.preventDefault();
+          window.parent.postMessage({source:'page-design-prototype',type:'navigate-page',pageId:pageLink.getAttribute('data-prototype-page')||''},'*');
+        }else if(event.target.closest?.('a[href]'))event.preventDefault();
+      });
+    }` +
     'window.open=function(){return null};' +
     'function hasVisibleBox(element){var current=element;while(current){var style=window.getComputedStyle(current);if(style.display===\'none\'||style.visibility===\'hidden\'||style.visibility===\'collapse\'||style.contentVisibility===\'hidden\'||Number(style.opacity)===0){return false}if(current===document.body){break}current=current.parentElement}return Array.prototype.some.call(element.getClientRects(),function(rect){return rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.left<window.innerWidth&&rect.top<window.innerHeight})}' +
     'function hasVisibleBodyContent(body){var walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);var textNode;while((textNode=walker.nextNode())){if((textNode.nodeValue||\'\').trim()&&textNode.parentElement&&hasVisibleBox(textNode.parentElement)){var range=document.createRange();range.selectNodeContents(textNode);if(Array.prototype.some.call(range.getClientRects(),function(rect){return rect.width>0&&rect.height>0&&rect.bottom>0&&rect.right>0&&rect.left<window.innerWidth&&rect.top<window.innerHeight})){return true}}}return Array.prototype.some.call(body.querySelectorAll(\'*\'),function(element){return !/^(SCRIPT|STYLE|LINK|META|TEMPLATE|TITLE)$/.test(element.tagName)&&hasVisibleBox(element)})}' +

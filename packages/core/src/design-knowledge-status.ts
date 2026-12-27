@@ -227,18 +227,21 @@ export interface DesignReviewJournalFacts {
 /**
  * Derive per-profile review freshness from durable journal facts, overlaid
  * with the real scheduler loop phases. A profile is `completed` only when a
- * durable completion covers the latest Design change's revision AND commit;
+ * durable completion covers the latest Design change, or the owner proves
+ * its source evidence and actual inputs equivalent without changing that pin;
  * legacy journals without completion facts keep every profile honestly
  * `never-reviewed` (due once a reviewable change exists).
  * @param journal - folded journal facts of the conversation.
  * @param profiles - configured advisory profile ids.
  * @param loops - real runtime loop phases; only genuine loops appear.
+ * @param currentInputs - owner-proved equivalence for the same selected completion; false requires a new review.
  * @returns frozen per-profile statuses in the configured profile order.
  */
 export function deriveReviewStatuses(
   journal: DesignReviewJournalFacts,
   profiles: readonly string[],
   loops?: readonly DesignAdvisoryProfileRuntimeStatus[],
+  currentInputs?: ReadonlyMap<string, boolean>,
 ): readonly DesignReviewProfileStatusSnapshot[] {
   return Object.freeze(profiles.map((profile) => {
     const completion = journal.reviewCompletions.find((entry) => entry.profile === profile)
@@ -247,7 +250,8 @@ export function deriveReviewStatuses(
     if (change === undefined) review = 'no-design-yet'
     else if (change.commit === undefined) review = 'not-reviewable'
     else if (completion === undefined) review = 'never-reviewed'
-    else if (completion.designRevision >= change.journalRevision && completion.commit === change.commit) review = 'completed'
+    else if (currentInputs?.get(profile) === false) review = 'due'
+    else if ((completion.designRevision >= change.journalRevision && completion.commit === change.commit) || currentInputs?.get(profile) === true) review = 'completed'
     else review = 'due'
     const loop = loops?.find((entry) => entry.profile === profile)
     const runtime = loop !== undefined && loop.phase !== 'idle' ? loop.phase : undefined
@@ -291,11 +295,15 @@ export function renderDesignKnowledgeStatusReminder(
   const lines: string[] = []
   lines.push(`project: ${knowledge.project}`)
   lines.push(`KAG: ${knowledge.state} (freshness=${knowledge.freshness}, semantic=${knowledge.semanticLayer})`)
-  if (knowledge.head !== undefined) lines.push(`design head: ${knowledge.head}`)
+  // A matching publication already pins the exact Design sources. Changes
+  // to journal or assessment metadata alone need not replace the context.
+  if (knowledge.head !== undefined && knowledge.freshness !== 'matching') lines.push(`design head: ${knowledge.head}`)
   if (knowledge.latestComplete !== undefined) {
     lines.push(`latest-complete: checkpoint ${knowledge.latestComplete.checkpoint}, revision ${knowledge.latestComplete.revision}`)
   }
-  if (knowledge.phase !== undefined) lines.push(`phase: ${knowledge.phase}`)
+  // Internal index phases are diagnostic detail in design_knowledge_status.
+  // They do not change which evidence a model can use. Even one changing
+  // line here causes DSH to reattach the entire runtime context.
   if (knowledge.recovery !== undefined) lines.push(`recovery: ${knowledge.recovery.state} — ${knowledge.recovery.message.slice(0, REMINDER_FAILURE_LIMIT)}`)
   if (knowledge.lastFailure !== undefined) lines.push(`last failure: ${knowledge.lastFailure.message.slice(0, REMINDER_FAILURE_LIMIT)}`)
   for (const review of reviews) {
@@ -303,7 +311,11 @@ export function renderDesignKnowledgeStatusReminder(
     if (review.completedAt !== undefined) {
       parts.push(`last completed at revision ${review.completedAt.designRevision} (${review.completedAt.itemCount} items, knowledge ${review.completedAt.knowledgeUsed ? 'used' : `fallback:${review.completedAt.fallbackReason ?? 'unspecified'}`})`)
     }
-    if (review.runtime !== undefined) parts.push(`runtime: ${review.runtime}${review.runtimeError === undefined ? '' : ` — ${review.runtimeError.slice(0, REMINDER_FAILURE_LIMIT)}`}`)
+    // The foreground reuses either phase. Starting a queued review changes
+    // no evidence or action here. The status tool still reports the exact phase.
+    const runtime = review.runtime === 'scheduled' || review.runtime === 'running'
+      ? 'scheduled or running' : review.runtime
+    if (runtime !== undefined) parts.push(`runtime: ${runtime}${review.runtimeError === undefined ? '' : ` — ${review.runtimeError.slice(0, REMINDER_FAILURE_LIMIT)}`}`)
     lines.push(parts.join(', '))
   }
   return `<design-knowledge-status>\n${lines.join('\n')}\n</design-knowledge-status>`

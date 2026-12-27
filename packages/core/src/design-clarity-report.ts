@@ -5,14 +5,14 @@
  * host UI.
  *
  * One report carries the model-authored evidence (summary, U/S/T scores with
- * evidence, optional next gap), exact Kit pin, and any actual optional Host
+ * evidence, optional gap and main-Agent recommendation), exact Kit pin, and any actual optional Host
  * metadata. Native turn/call identity is not required. The project clarity.json carries the latest assessment; the
  * journal fact audits every promotion. The digest lets hosts verify that
  * presentation metadata and the ordinary tool result describe that same
  * record.
  */
 import { createHash } from 'node:crypto'
-import { DesignKitVersion, DesignClarityDigest, type DesignClarityDimensionInput, type DesignClarityReportedPayload } from './types.ts'
+import { DesignKitVersion, DesignClarityDigest, type DesignClarityDimensionInput, type DesignClarityInput, type DesignClarityReportedPayload } from './types.ts'
 
 /** Meta discriminator: only this kind is a clarity report payload. */
 export const DESIGN_CLARITY_META_KIND = 'design/clarity' as const
@@ -40,6 +40,7 @@ export const DESIGN_CLARITY_TEXT_LIMITS = Object.freeze({
   summaryMaxBytes: 65_536,
   evidenceMaxBytes: 65_536,
   nextGapMaxBytes: 65_536,
+  nextActionMaxBytes: 65_536,
 })
 
 /**
@@ -57,14 +58,10 @@ function canonicalJson(value: unknown): string {
   return `{${Object.keys(record).sort().map((key) => `${JSON.stringify(key)}:${canonicalJson(record[key])}`).join(',')}}`
 }
 
+type ReportContent = DesignClarityInput & Pick<DesignClarityReportedPayload, 'nextAction'>
+
 /** The assessed content the digest commits to (identity fields excluded). */
-function digestContent(input: {
-  readonly summary: string
-  readonly u: DesignClarityDimensionInput
-  readonly s: DesignClarityDimensionInput
-  readonly t: DesignClarityDimensionInput
-  readonly nextGap?: string
-}, kit: string, version: DesignKitVersion): Record<string, unknown> {
+function digestContent(input: ReportContent, kit: string, version: DesignKitVersion): Record<string, unknown> {
   return {
     kit,
     version: String(version),
@@ -73,6 +70,7 @@ function digestContent(input: {
     s: { score: input.s.score, evidence: input.s.evidence },
     t: { score: input.t.score, evidence: input.t.evidence },
     ...(input.nextGap === undefined ? {} : { nextGap: input.nextGap }),
+    ...(input.nextAction === undefined ? {} : { nextAction: input.nextAction }),
   }
 }
 
@@ -84,7 +82,7 @@ function digestContent(input: {
  * @returns the lowercase SHA-256 hex digest.
  */
 export function designClarityDigest(
-  input: { readonly summary: string; readonly u: DesignClarityDimensionInput; readonly s: DesignClarityDimensionInput; readonly t: DesignClarityDimensionInput; readonly nextGap?: string },
+  input: ReportContent,
   kit: string,
   version: DesignKitVersion,
 ): DesignClarityDigest {
@@ -129,7 +127,7 @@ export function parseDesignClarityReported(value: unknown): DesignClarityReporte
   const keys = Object.keys(data).sort()
   const required = ['digest', 'kit', 'version', 's', 'summary', 't', 'u']
   const missing = required.filter((field) => !Object.hasOwn(data, field))
-  const extra = keys.filter((field) => !required.includes(field) && !['callId', 'turn', 'nextGap', 'origin', 'scopeDigest', 'kitContentHash'].includes(field))
+  const extra = keys.filter((field) => !required.includes(field) && !['callId', 'turn', 'nextGap', 'nextAction', 'origin', 'scopeDigest', 'kitContentHash'].includes(field))
   if (missing.length > 0 || extra.length > 0) {
     throw new Error(`design clarity report: invalid fields (missing: ${missing.join(', ') || 'none'}; extra: ${extra.join(', ') || 'none'})`)
   }
@@ -161,7 +159,12 @@ export function parseDesignClarityReported(value: unknown): DesignClarityReporte
   const nextGap = data.nextGap === undefined
     ? undefined
     : boundedText(data.nextGap, '$.nextGap', DESIGN_CLARITY_TEXT_LIMITS.nextGapMaxBytes)
-  const expected = designClarityDigest({ summary, u, s, t, ...(nextGap === undefined ? {} : { nextGap }) }, kit, version)
+  const nextAction = data.nextAction === undefined
+    ? undefined
+    : boundedText(data.nextAction, '$.nextAction', DESIGN_CLARITY_TEXT_LIMITS.nextActionMaxBytes)
+  if (nextAction !== undefined && origin !== 'main-agent') throw new Error('$.nextAction: expected main-agent origin')
+  const expected = designClarityDigest({ summary, u, s, t, ...(nextGap === undefined ? {} : { nextGap }),
+    ...(nextAction === undefined ? {} : { nextAction }) }, kit, version)
   if (expected !== digest) {
     throw new Error('design clarity report: digest does not match the assessed content')
   }
@@ -179,6 +182,7 @@ export function parseDesignClarityReported(value: unknown): DesignClarityReporte
     s,
     t,
     ...(nextGap === undefined ? {} : { nextGap }),
+    ...(nextAction === undefined ? {} : { nextAction }),
   })
 }
 
@@ -194,7 +198,7 @@ export function parseDesignClarityMeta(meta: unknown): DesignClarityReportedPayl
   const candidate = meta as Record<string, unknown>
   if (candidate.kind !== DESIGN_CLARITY_META_KIND) return undefined
   const required = ['digest', 'kit', 'version', 's', 'summary', 't', 'u', 'v', 'kind']
-  const allowed = [...required, 'callId', 'turn', 'nextGap', 'origin', 'scopeDigest', 'kitContentHash']
+  const allowed = [...required, 'callId', 'turn', 'nextGap', 'nextAction', 'origin', 'scopeDigest', 'kitContentHash']
   const keys = Object.keys(candidate)
   const missing = required.filter((field) => !Object.hasOwn(candidate, field))
   const extra = keys.filter((field) => !allowed.includes(field))
@@ -218,6 +222,7 @@ export function parseDesignClarityMeta(meta: unknown): DesignClarityReportedPayl
     ...(candidate.scopeDigest === undefined ? {} : { scopeDigest: candidate.scopeDigest }),
     ...(candidate.kitContentHash === undefined ? {} : { kitContentHash: candidate.kitContentHash }),
     ...(candidate.nextGap === undefined ? {} : { nextGap: candidate.nextGap }),
+    ...(candidate.nextAction === undefined ? {} : { nextAction: candidate.nextAction }),
   })
   return report
 }

@@ -175,9 +175,10 @@ function subject(bytes: Buffer): Buffer {
 }
 
 /** Literal child/subtree history, optionally paged from one immutable full commit. */
-export function nativeHistory(repo: Repository, limit: number, pathPrefix?: string, path?: string, from?: string, offset = 0): readonly GitHistoryEntry[] {
+export function nativeHistory(repo: Repository, limit: number, pathPrefix?: string, path?: string, from?: string, offset = 0, messageMarker?: string): readonly GitHistoryEntry[] {
   if (!Number.isSafeInteger(limit) || limit < 1) throw new NativeGitError('invalid-request')
   if (!Number.isSafeInteger(offset) || offset < 0) throw new NativeGitError('invalid-request')
+  if (messageMarker !== undefined && (messageMarker === '' || /[\r\n\0]/u.test(messageMarker))) throw new NativeGitError('invalid-request')
   if (pathPrefix !== undefined) safePath(pathPrefix)
   if (path !== undefined) safePath(path)
   const selected = path === undefined ? pathPrefix : pathPrefix === undefined ? path : `${pathPrefix}/${path}`
@@ -186,6 +187,7 @@ export function nativeHistory(repo: Repository, limit: number, pathPrefix?: stri
   const output = outputEncoding(repo), records: Buffer[] = []
   let skipped = 0
   for (const commit of walk(repo, head, selected)) {
+    if (messageMarker !== undefined && !messageBytes(commit, output).includes(Buffer.from(messageMarker, 'utf8'))) continue
     if (skipped < offset) { skipped++; continue }
     const record = Buffer.concat([Buffer.from(`${commit.id()}\t${committedAt(commit)}\t`), subject(messageBytes(commit, 'UTF-8'))])
     records.push(reencode(record, 'UTF-8', output), Buffer.from('\n'))

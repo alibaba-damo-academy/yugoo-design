@@ -13,7 +13,7 @@ import * as candidateAssembly from './companion-npm-candidate.mjs'
 import { BUNDLED_LICENSE_PINS, BUNDLED_JS_LICENSE_NOTICE, BROWSER_LICENSE_NOTICE } from './companion-bundled-license.mjs'
 import { preparePanelAuthoringMaterial } from './companion-authoring-material.mjs'
 import { prepareStudioAuthoringMaterial, writeStudioAuthoringMaterial } from './studio-authoring-material.mjs'
-import { copyNativeExecutionReference } from '../packages/companion/build-plugin.mjs'
+import { copyNativeExecutionReference, copyNativeHookModules } from '../packages/companion/build-plugin.mjs'
 import { stageNativeInventoryFixture } from './test-fixtures/companion-native-inventory.mjs'
 import { PREBUILT_EMBEDDING_INPUTS, prebuiltEmbeddingManifest } from './prebuilt-embedding-runtime.mjs'
 
@@ -121,6 +121,19 @@ test('candidate installer bin carries the closed shared Windows helpers outside 
   assert.notEqual(missing.status, 0)
   assert.match(missing.stderr, /ERR_MODULE_NOT_FOUND/)
   assert.match(missing.stderr, /windows-native-platform\.mjs/)
+})
+
+test('release manifest carries the reviewed content identity when supplied', async t => {
+  const { root, options } = await setup(t)
+  const releaseContent = { content: { schemaVersion: 1, bundles: {}, kits: { web_app: { version: '1.2', revision: 'a'.repeat(64) } } }, contentRevision: 'b'.repeat(64) }
+  const { target, inventory } = await buildCompanionCandidate({ ...options, releaseContent })
+  assert.deepEqual(inventory.content, releaseContent.content)
+  assert.equal(inventory.contentRevision, releaseContent.contentRevision)
+  const manifest = JSON.parse(await readFile(join(target, 'release-manifest.json'), 'utf8'))
+  assert.deepEqual(manifest.content, releaseContent.content)
+  assert.equal(manifest.contentRevision, releaseContent.contentRevision)
+  await assert.rejects(buildCompanionCandidate({ ...options, releaseContent: { content: {}, contentRevision: releaseContent.contentRevision },
+    destination: join(root, 'invalid content identity') }), /Release content identity schema is required/)
 })
 
 test('explicit pinned release map emits a local successor without changing the maintained default', async t => {
@@ -501,8 +514,22 @@ test('copied registration imports the fixed npm root and receipt matches entry, 
   }
 })
 
+async function setupNativeOverlays(t) {
+  const fixture = await setup(t)
+  for (const host of ['claude-code', 'qoder']) {
+    const prefix = host === 'claude-code' ? 'claude' : 'qoder'
+    const original = join(workspace, 'packages/companion', `plugin-${prefix}`, 'design-system')
+    const overlay = join(fixture.source, 'overlays', host)
+    for (const dir of host === 'qoder' ? ['hooks', 'scripts', 'commands', 'native'] : ['hooks', 'scripts']) {
+      await cp(join(original, dir), join(overlay, dir), { recursive: true })
+    }
+    await copyNativeHookModules(overlay, { host })
+  }
+  return fixture
+}
+
 test('real overlay MCP metadata launches relative and copied registrations from another cwd', async t => {
-  const { root, options } = await setup(t)
+  const { root, options } = await setupNativeOverlays(t)
   const { target } = await buildCompanionCandidate(options)
   const relocated = join(root, 'metadata npm root with spaces')
   await rename(target, relocated)
@@ -522,7 +549,7 @@ test('real overlay MCP metadata launches relative and copied registrations from 
 })
 
 test('public bin returns the native DSH action and retains explicit CLI transaction inputs', async t => {
-  const { root, options } = await setup(t)
+  const { root, options } = await setupNativeOverlays(t)
   const { target } = await buildCompanionCandidate({ ...options, version: productVersion })
   const relocated = join(root, 'installer relocated with spaces')
   await rename(target, relocated)
@@ -539,15 +566,7 @@ test('public bin returns the native DSH action and retains explicit CLI transact
     '@yugoo-design/dsh-design-system-dsh@' + productVersion)
   // Exercise the shipped bin, retaining the existing host overlays and shared shim.
   for(const host of ['claude-code','qoder']) {
-    const prefix=host==='claude-code'?'claude':'qoder'
     const pluginRoot=join(relocated,'payload/overlays',host)
-    const original=join(workspace,'packages/companion',`plugin-${prefix}`,'design-system')
-    await cp(join(original,'hooks'),join(pluginRoot,'hooks'),{recursive:true})
-    await cp(join(original,'scripts'),join(pluginRoot,'scripts'),{recursive:true})
-    if(host==='qoder')await cp(join(original,'commands'),join(pluginRoot,'commands'),{recursive:true})
-    for(const file of ['native-hook-transport.mjs', 'windows-private-storage.mjs', 'windows-native-platform.mjs',`${prefix}-connection.mjs`,`${prefix}-hook-transport.mjs`])
-      await cp(join(workspace,'packages/companion/src',file),join(pluginRoot,'scripts',file))
-    await writeFile(join(pluginRoot,'skills/yugoo/native-execution.md'),'fixture shared contract')
     const result=execute(bin,['plugin-directory','--host',host],root)
     assert.equal(result.status,'plugin-directory-ready')
     assert.deepEqual(result.launch.args,['--plugin-dir',pluginRoot])

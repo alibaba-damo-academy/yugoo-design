@@ -9,7 +9,7 @@ import { readFile, readdir, stat } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { parse } from 'yaml'
 import { DESIGN_CORE_PROGRESSION_PROMPT, renderDesignSkillCatalog } from '../packages/core/lib/index.js'
-import { loadDesignKit } from '../packages/core/lib/kit-loader.js'
+import { loadDesignBundle, loadDesignKit, resolveDesignKitPackage } from '../packages/core/lib/kit-loader.js'
 
 const loadFixtureKit = (fs, root) => loadDesignKit(fs, root, { sourceId: 'fixture:smoke-kit-load' })
 
@@ -22,9 +22,15 @@ const fs = {
 }
 
 const kit = await loadFixtureKit(fs, kitDir)
+// Existing projects and custom Kits can still use Style independently.
+const { bundlesDir } = await resolveDesignKitPackage(fs, kitDir)
+const legacyStyle = await loadDesignBundle(fs, {
+  rootDir: `${bundlesDir}/design_style`, sourceId: 'fixture:smoke-kit-load',
+}, { name: 'design_style', version: '1.0' })
+const checkedSkills = [...kit.skills, legacyStyle.skill]
 console.log('kit name:', kit.name)
 console.log('skills:', kit.skills.map((s) => s.name).join(', '))
-for (const skill of kit.skills) {
+for (const skill of checkedSkills) {
   const expected = ['smart_questions', 'research'].includes(skill.name) ? 'main' : 'subagent'
   if ((skill.execution.mode ?? 'subagent') !== expected) throw new Error(`unexpected execution mode for ${skill.name}`)
 }
@@ -38,29 +44,31 @@ for (const deadReference of ['<design_decision_policy>', '<design_loop>']) {
   if (kit.mindset.includes(deadReference)) throw new Error(`mindset references absent host section ${deadReference}`)
 }
 for (const coreRule of [
-  'A completed run_design_skill result is saved.',
+  'A completed run_design_skill confirms only that Bundle’s save.',
   'intrinsic completion requirement of the requested output',
-  'one to three genuine alternatives',
-  'Use one native ask_user_question',
-  'exactly one conversation-language catalog title',
-  'Never invent, translate, rename or concatenate Bundle ids into visible options',
-  'mapping an exact catalog title to its id',
-  'No match means no selection; never guess',
+  'one to three useful alternatives',
+  'When a next-step recommendation is due, use one native ask_user_question',
+  'Never offer a pending user-continue control as a next step.',
+  'Only the existing control or a direct user message can resume it.',
+  'Describe each option through the concrete matter and action',
+  'A Bundle action uses its exact pinned id',
+  'Map the selected offered label back to its established action',
+  'Do not guess routes from display text',
   'An answered native question is a valid visible decision receipt even without a new user message',
   'Keep the user oriented during authorized Design work with concise progress updates in the conversation language',
   'Communication wording and its placement are guidance, not an execution prerequisite or another permission step',
-  'do not fabricate a duplicate human message',
-  'reserve one option for “审阅设计建议（N 条）” / “Review design suggestions (N)”',
-  'Advice review and scene actions are not Bundle aliases',
+  'Do not fabricate a duplicate human message',
+  'Reviewing relevant advice remains an available action, with its actual current count when used, but it has no reserved seat',
+  'Advice review, reminder revisits and scene actions are not Bundle aliases',
   'Validator findings, advisory items, recovery suggestions, ordinary dependencies and discovered inconsistencies alone do not authorize an additional persistent result outside the current request',
   'diagnosis and repair of the current authorized result need no new selection',
   'Within existing authorization, diagnose and repair known failures or continue independent requested work',
   'Respect actual Host permission refusals, user cancellation and declared handoffs',
   'never assume the submission did not happen and automatically replay it',
-  'do not ask again',
-  'When the active Kit has a question Bundle, use it for durable grounding questions',
-  'including a singleton about background, users, goals, scenarios, scope, constraints or concrete content',
-  'Direct conversation or one concise native blocking question is allowed only for a transient non-Design prerequisite',
+  'Do not ask again when the user already chose the action',
+  'Use conversation and native questions when they help the user make a decision',
+  'A question Bundle can organize a coherent set of editable questions and answers',
+  'Reuse the user\'s actual answers and their context',
   'or run_design_skill before activation',
   "Never use a previous project's Kit/catalog as current",
   'installed Kit resources, not Design Project WorkingCopy files',
@@ -72,20 +80,19 @@ for (const coreRule of [
 for (const obsoleteRule of ['A failed or refused skill ends the current turn', 'Follow the outcome without automatic failure retries']) {
   if (DESIGN_CORE_PROGRESSION_PROMPT.includes(obsoleteRule)) throw new Error(`Design Core retains superseded failure guidance: ${obsoleteRule}`)
 }
-for (const mindsetRule of [
-  'These relations never impose a fixed execution order',
-  'its result is a set of high-fidelity pages, never unstyled wireframes',
-  'first run `design_style` with a brief to derive a product-appropriate, unconfirmed baseline',
-]) {
-  if (!kit.mindset.includes(mindsetRule)) throw new Error(`mindset missing Kit calibration rule: ${mindsetRule}`)
+if (!kit.mindset.includes('When more than one artifact would help, weigh what each would clarify now')
+  || !kit.mindset.includes('Honor an explicit choice or deferral')) {
+  throw new Error('mindset missing guidance on evidence and execution order')
+}
+if (!kit.mindset.includes('`page_design`') || kit.mindset.includes('first run `design_style`')) {
+  throw new Error('Web App visual guidance must use the mounted Page Bundle')
 }
 
 // Installed content must not resurrect obsolete Host instructions or fixed score gains.
 if (/先做构思|想再构思一下|开始构思/.test(kit.mindset)) throw new Error('Mindset retains legacy ideation trigger copy')
 const roles = kit.skills.find(skill => skill.name === 'role_access')
 if (roles.content.includes('The host appends the exact generated schema')) throw new Error('role method promises absent schema injection')
-const style = kit.skills.find(skill => skill.name === 'design_style')
-if (/\+\d+\.\.\+\d+/.test(style.content)) throw new Error('style method prescribes fixed score gains')
+if (/\+\d+\.\.\+\d+/.test(legacyStyle.skill.content)) throw new Error('style method prescribes fixed score gains')
 
 // Capability copy has one owner: the mounted Bundle's SKILL.md frontmatter.
 // The Mindset retains domain reasoning, rather than duplicating catalog prose.
@@ -101,18 +108,23 @@ for (const rule of [
 
 const pageSkill = kit.skills.find(skill => skill.name === 'page_design')
 if (pageSkill === undefined) throw new Error('web_app Kit missing page_design')
-for (const rule of [
-  'A valid Design Style result is required before Page HTML generation',
-  'Script success does not replace',
-  'Never create a provisional map',
-]) {
-  if (!pageSkill.content.includes(rule)) throw new Error(`page_design missing visual-baseline rule: ${rule}`)
+if (pageSkill.content.includes('A valid Design Style result is required before Page HTML generation')) {
+  throw new Error('Page still requires a separate Style result')
+}
+if (pageSkill.execution.handoff !== 'user_continue' || pageSkill.execution.resumeAction?.routeId !== 'execute_plan') {
+  throw new Error('Page must resume the reviewed map and sample through execute_plan')
+}
+const pageFields = parse(pageSkill.metadata.schemaYaml).properties
+const visualFields = pageFields.config?.properties
+if (!visualFields?.component_patterns || !visualFields.icons || visualFields.preview_page || visualFields.preview_pages
+  || pageFields.sample_page_id?.knowledge?.target !== '#/pages' || !pageFields.pages.value.properties.artifact_file) {
+  throw new Error('Page must own its visual configuration and refer to one real page for the sample')
 }
 
 const catalog = renderDesignSkillCatalog(kit)
 for (const catalogRule of [
   'run_design_skill always takes the exact id',
-  'maps back to its id only through this same pinned catalog',
+  'resolve its owning Bundle through this same pinned catalog before offering it',
 ]) {
   if (!catalog.includes(catalogRule)) throw new Error(`skill catalog missing mapping rule: ${catalogRule}`)
 }
@@ -141,11 +153,10 @@ if (!reformattedSkill?.metadata?.skillYaml?.startsWith('\n')) throw new Error('w
 // Identity is the declared name+version: every Bundle pins the explicit
 // version its skill.yaml declares, and content edits never move it
 // (same-version hot update).
-// Web App 1.2 pins revised Research 1.1 and corrected Flow 1.1.
-// Other Bundle pins remain 1.0; ordinary resource edits below do not retarget them.
-if (kit.version !== '1.2') throw new Error(`kit version ${kit.version} does not match the declared 1.2`)
+if (kit.version !== '1.4') throw new Error(`kit version ${kit.version} does not match the declared 1.4`)
+const revisedVersions = new Map([['flow_design', '1.2'], ['research', '1.1'], ['smart_questions', '1.1'], ['web_app_prd_assembly', '1.1']])
 for (const skill of kit.skills) {
-  const expectedVersion = ['flow_design', 'research'].includes(skill.name) ? '1.1' : '1.0'
+  const expectedVersion = revisedVersions.get(skill.name) ?? '1.0'
   if (skill.version !== expectedVersion) throw new Error(`skill ${skill.name} version ${skill.version} does not match ${expectedVersion}`)
 }
 
@@ -236,7 +247,7 @@ await rejectLoad(
 await rejectLoad(
   (readText) => async (path) => {
     const text = await readText(path)
-    return text !== undefined && path.endsWith('/smart_questions/skill.yaml') ? text.replace(/^version: "1\.0"\n/m, '') : text
+    return text !== undefined && path.endsWith('/smart_questions/skill.yaml') ? text.replace(/^version: "1\.1"\n/m, '') : text
   },
   /smart_questions\/skill\.yaml must declare a top-level version/,
   'missing Bundle version',
@@ -244,7 +255,7 @@ await rejectLoad(
 await rejectLoad(
   (readText) => async (path) => {
     const text = await readText(path)
-    return text !== undefined && path.endsWith('/smart_questions/skill.yaml') ? text.replace(/^version: "1\.0"/m, 'version: "one.zero"') : text
+    return text !== undefined && path.endsWith('/smart_questions/skill.yaml') ? text.replace(/^version: "1\.1"/m, 'version: "one.zero"') : text
   },
   /invalid Bundle version/,
   'malformed Bundle version',
@@ -320,7 +331,6 @@ const expected = [
   'function_modules',
   'ai_agent_capabilities',
   'flow_design',
-  'design_style',
   'business_data',
   'business_rules',
   'role_access',
@@ -336,12 +346,12 @@ const extensionPrerequisites = {
   business_rules: ['function_modules', 'flow_design'],
   role_access: ['function_modules', 'flow_design'],
   integration_design: ['research', 'function_modules'],
-  notification_design: ['flow_design', 'design_style'],
+  notification_design: ['flow_design', 'page_design'],
   quality_acceptance: ['smart_questions', 'flow_design'],
-  page_design: ['function_modules', 'design_style'],
 }
 const postWriteSelfCheckSkills = new Set([
   ...Object.keys(extensionPrerequisites),
+  'page_design',
   'web_app_prd_assembly',
 ])
 const forbiddenModelToolNames = [
@@ -360,9 +370,8 @@ const forbiddenModelToolNames = [
 if (kit.skills.map((skill) => skill.name).join(',') !== expected.join(',')) {
   throw new Error(`unexpected Web App catalog: ${kit.skills.map((skill) => skill.name).join(', ')}`)
 }
-for (const name of expected) {
-  const skill = kit.skills.find((s) => s.name === name)
-  if (skill === undefined) throw new Error(`missing skill ${name}`)
+for (const skill of checkedSkills) {
+  const { name } = skill
   if (skill.content.length < 100) throw new Error(`skill ${name} has no SKILL.md body`)
   const prerequisites = extensionPrerequisites[name]
   if (prerequisites !== undefined) {
@@ -374,16 +383,18 @@ for (const name of expected) {
     }
   }
   if (postWriteSelfCheckSkills.has(name)) {
+    const document = name === 'web_app_prd_assembly'
     for (const required of name === 'page_design' ? [
       'Script success does not replace this review',
       'report the checks actually performed plus remaining gaps',
     ] : [
-      name === 'web_app_prd_assembly' ? 'pinned owner evidence' : 'revision-pinned Design projection',
+      document ? 'pinned owner evidence' : 'current WorkingCopy before publication',
       'Repair source-proven',
       'within the requested scope',
       'Ask the user when',
-      'non-blocking evidence gap',
-      'retrying indefinitely',
+      document ? 'optional evidence as a gap and continue' : 'without undoing a valid save or editing another Bundle',
+      document ? 'preserve the draft' : 'already-saved records when reviewing a user save',
+      document ? 'Do not edit the owner Bundle or repeat an unchanged attempt' : 'recheck the affected result',
       'G/R/A owns ongoing cross-Bundle drift checks',
     ]) {
       if (!skill.content.replace(/\s+/gu, ' ').includes(required)) throw new Error(`skill ${name} missing post-write self-check policy: ${required}`)
@@ -410,9 +421,11 @@ for (const name of expected) {
   }
   if (skill.metadata.rendererMd !== undefined) throw new Error(`skill ${name} retains a retired renderer.md instead of skill.yaml.summary`)
 }
-for (const [path, content] of Object.entries(kit.resources)) {
-  for (const toolName of forbiddenModelToolNames) {
-    if (content.includes(toolName)) throw new Error(`Bundle resource ${path} exposes removed model tool ${toolName}`)
+for (const resources of [kit.resources, legacyStyle.resources]) {
+  for (const [path, content] of Object.entries(resources)) {
+    for (const toolName of forbiddenModelToolNames) {
+      if (content.includes(toolName)) throw new Error(`Bundle resource ${path} exposes removed model tool ${toolName}`)
+    }
   }
 }
 
@@ -429,8 +442,7 @@ if (!('findings_file' in directionSchema.properties) || !('conclusion_file' in r
 // Common slots and presentation-specific files use the resolved Bundle root,
 // never the transport package's retired skills/ directory.
 const REQUIRED_SLOTS = ['SKILL.md', 'skill.yaml', 'schema.yaml', 'validation.yaml']
-for (const name of expected) {
-  const base = kit.skills.find(skill => skill.name === name)?.resourceRoot
+for (const { name, resourceRoot: base } of checkedSkills) {
   if (!base) throw new Error(`missing resolved resource root for ${name}`)
   for (const slot of REQUIRED_SLOTS) {
     const text = await fs.readText(`${base}/${slot}`)
@@ -489,20 +501,29 @@ for (const name of expected) {
 }
 
 // References stay Bundle-relative even when Kit and Bundle roots are separate.
-const referenceFiles = [
-  'research/reference/trusted_sources.md',
-  'flow_design/reference/bpmn_authoring.md',
-  'design_style/reference/aesthetic_index.yaml',
-  'design_style/reference/quality_rubric.md',
-]
-for (const rel of referenceFiles) {
-  const [name, ...parts] = rel.split('/')
-  const root = kit.skills.find(skill => skill.name === name)?.resourceRoot
-  const text = root ? await fs.readText(`${root}/${parts.join('/')}`) : undefined
-  if (text === undefined || text.trim() === '') throw new Error(`missing reference asset ${rel}`)
-  if (kit.resources[rel] !== text) throw new Error(`retained reference bytes differ for ${rel}`)
+async function checkResource(skill, path) {
+  const rel = `${skill.name}/${path}`
+  const text = await fs.readText(`${skill.resourceRoot}/${path}`)
+  if (!text?.trim()) throw new Error(`missing reference asset ${rel}`)
+  const retained = skill === legacyStyle.skill ? legacyStyle.resources[path] : kit.resources[rel]
+  if (retained !== text) throw new Error(`retained reference bytes differ for ${rel}`)
+  return text
 }
-const icons = await fs.listDir(`${kit.skills.find(skill => skill.name === 'design_style').resourceRoot}/assets/icons`)
-if (!icons.some((f) => f.endsWith('.svg'))) throw new Error('design_style icon assets missing')
+await checkResource(researchSkill, 'reference/trusted_sources.md')
+await checkResource(kit.skills.find(skill => skill.name === 'flow_design'), 'reference/bpmn_authoring.md')
+const cooperationPath = 'reference/cooperation-guide.md'
+const cooperation = await checkResource(pageSkill, cooperationPath)
+if (!pageSkill.content.includes(cooperationPath)) throw new Error('Page method does not link the cooperation guide')
+for (const owner of ['function_modules', 'flow_design']) {
+  if (!cooperation.includes(`\`${owner}\``)) throw new Error(`Page cooperation guide missing evidence owner ${owner}`)
+}
+for (const script of ['page-design.mjs', 'page-style.mjs']) await checkResource(pageSkill, `scripts/${script}`)
+await checkResource(legacyStyle.skill, 'scripts/design-style.mjs')
+for (const skill of [pageSkill, legacyStyle.skill]) {
+  await checkResource(skill, 'reference/aesthetic_index.yaml')
+  await checkResource(skill, 'reference/quality_rubric.md')
+  const icons = await fs.listDir(`${skill.resourceRoot}/assets/icons`)
+  if (!icons.some(file => file.endsWith('.svg'))) throw new Error(`${skill.name} icon assets missing`)
+}
 
 console.log('KIT LOAD OK')

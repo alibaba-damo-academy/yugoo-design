@@ -2,6 +2,7 @@
  * DSH adapter for one foreground-attached Design Producer engagement. Each run
  * owns a fresh Agent until complete publication, pending-state pause, or cancel.
  */
+import { scopedDesignTool } from './dsh-subagent-backend.ts'
 import { randomUUID } from 'node:crypto'
 import type { Agent, AgentHandle } from '@deepseek-ai/dsh-agent'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
@@ -27,7 +28,7 @@ import {
   type DesignProducerSkillScriptPort,
   type ProducerProjectWorkspacePort,
 } from './dsh-producer-design-tools.ts'
-import type { DshProducerDesignDelegation } from './dsh-producer-delegation.ts'
+import { assignedFileWorkerContext, type DshProducerDesignDelegation } from './dsh-producer-delegation.ts'
 import type { DesignExecutionAttemptPayload } from './types.ts'
 
 /** Inputs for one attached Producer Agent engagement. */
@@ -113,7 +114,7 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
   // definitions before creation; a global allowlist cannot name parent-local
   // tools, and joining a preset does not copy every parent-local capability.
   const evidenceTools = [...new Set(request.allowedInheritedTools)].map(name => {
-    const definition = request.parent.ctx.tools.get(name, request.parent)
+    const definition = scopedDesignTool(request.parent, name)
     if (definition === undefined) throw new Error(`design producer: parent evidence tool is unavailable: ${name}`)
     return definition
   })
@@ -168,6 +169,9 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
         applyChildComposition(producerCtx, request.parent, {
           toolFilter: { allow: [] },
         })
+        // The invocation already carries its selected project's Mindset. The
+        // inherited main entry evaluates this unbound child as a new session.
+        producerCtx.systemPrompt.section({ name: 'design:mindset', order: 550, text: '' })
         for (const definition of evidenceTools) producerCtx.tools.register(definition)
         tools = registerDshProducerDesignTools(
           producerCtx,
@@ -240,10 +244,13 @@ export async function runDshProducerAgent(request: DshProducerAgentRequest): Pro
     // closes the handoff window for an abort between publication and listener.
     if (request.signal.aborted) onAbort()
     if (!cancelled) {
-      producer.followup(createYugooDesignMessage({
-        content: [{ type: 'text', text: request.prompt }],
-      }))
-      await producer.whenIdle()
+      const assigned = await request.delegation?.startAssigned?.(producer, request.signal)
+      if (!cancelled) {
+        producer.followup(createYugooDesignMessage({
+          content: [{ type: 'text', text: request.prompt + assignedFileWorkerContext(assigned) }],
+        }))
+        await producer.whenIdle()
+      }
     }
     if (tools === undefined) throw new Error('design producer: scoped Design tools were not installed')
     let receipt = tools.finished()

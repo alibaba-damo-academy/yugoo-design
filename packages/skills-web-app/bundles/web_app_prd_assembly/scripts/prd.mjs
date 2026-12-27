@@ -59,6 +59,19 @@ const escapeHtml = value => String(value ?? '')
   .replaceAll("'", '&#39;')
 
 const digest = value => createHash('sha256').update(String(value ?? '')).digest('hex')
+const imageExtensions = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' }
+
+function binarySourceBytes(value) {
+  if (!isRecord(value) || value.encoding !== 'base64' || typeof value.content !== 'string') return undefined
+  const bytes = Buffer.from(value.content, 'base64')
+  return bytes.length > 0 && bytes.toString('base64') === value.content ? bytes : undefined
+}
+
+function matchesImageType(bytes, mimeType) {
+  if (mimeType === 'image/png') return bytes.subarray(0, 8).toString('hex') === '89504e470d0a1a0a'
+  if (mimeType === 'image/jpeg') return bytes.subarray(0, 3).toString('hex') === 'ffd8ff'
+  return mimeType === 'image/webp' && bytes.subarray(0, 4).toString('ascii') === 'RIFF' && bytes.subarray(8, 12).toString('ascii') === 'WEBP'
+}
 const compactLabel = (value, limit = 24) => {
   const text = String(value ?? '').trim()
   return text.length <= limit ? text : `${text.slice(0, limit - 1)}…`
@@ -107,17 +120,43 @@ function orderedRecords(container, order) {
   })
 }
 
-function visualPlan(sourceFiles) {
-  const diagnostics = []
+// Scope belongs to this document. Keep the source and its ordering intact.
+function chapterOwner(owner, key, chapter, diagnostics) {
+  const selection = chapter?.attrs['data-prd-record-ids']
+  if (selection === undefined) return owner
+  const ids = new Set(splitIds(decodeEntities(selection)))
+  if (!ids.size) diagnostics.push(`${chapter.id}: specify the selected record IDs or omit data-prd-record-ids for full coverage`)
+  const selected = Object.entries(record(owner?.[key])).filter(([id, item]) => {
+    if (!isRecord(item) || (key === 'functions' && item.rejected === true) || (key === 'processes' && item.deleted === true)) return false
+    return ids.delete(id)
+  })
+  for (const id of ids) diagnostics.push(`${chapter.id}: unavailable ${key} record ${JSON.stringify(id)}`)
+  return owner && { ...owner, [key]: Object.fromEntries(selected) }
+}
+
+function visualPlan(sourceFiles, chapters, diagnostics) {
   const plan = Object.fromEntries(VISUAL_REGIONS.map(name => [name, []]))
+  function projectedOwner(id, path, owner, key) {
+    const chapter = chapters.get(id)
+    // Omit only the projection. The cited source and record scope still apply.
+    const selected = key ? chapterOwner(owner, key, chapter, diagnostics) : owner
+    if (selected === undefined || chapter?.attrs['data-prd-visuals'] !== 'none') return selected
+    const source = sourceOwner(path)
+    if (!splitIds(chapter.attrs['data-prd-sources']).includes(source)) {
+      diagnostics.push(`${id}: cite ${source} in data-prd-sources when omitting its visuals`)
+    }
+    return undefined
+  }
+
   const tokensPath = 'design_style/tokens.css'
-  const tokensCss = sourceFiles[tokensPath]
   const functionsPath = 'function_modules/function_modules.json'
-  const functionsState = parseSourceJson(sourceFiles, functionsPath, diagnostics)
+  const functionsState = projectedOwner('capability_architecture', functionsPath,
+    parseSourceJson(sourceFiles, functionsPath, diagnostics), 'functions')
   if (functionsState !== undefined) plan.function_scope_map.push({ path: functionsPath, kind: 'function-map', state: functionsState })
 
   const flowPath = 'flow_design/flow_design.json'
-  const flowState = visualOwnerSource(sourceFiles, flowPath, /^flow_design\/.*\.bpmn$/u, diagnostics)
+  const flowState = projectedOwner('journeys_processes', flowPath,
+    visualOwnerSource(sourceFiles, flowPath, /^flow_design\/.*\.bpmn$/u, diagnostics), 'processes')
   if (flowState !== undefined) {
     for (const [id, process] of orderedRecords(flowState.processes, flowState.process_order)) {
       if (process.deleted === true || typeof process.bpmn_file !== 'string' || process.bpmn_file.trim() === '') continue
@@ -129,8 +168,13 @@ function visualPlan(sourceFiles) {
   }
 
   const pagesPath = 'page_design/page_design.json'
-  const pageState = visualOwnerSource(sourceFiles, pagesPath, /^page_design\/.*\.html$/u, diagnostics)
+  const pageIndex = visualOwnerSource(sourceFiles, pagesPath, /^page_design\/.*\.html$/u, diagnostics)
+  const pageState = projectedOwner('pages_interactions', pagesPath, pageIndex, 'pages')
   if (pageState !== undefined) {
+    // Current Page owns its visual configuration and projection. Legacy project
+    // definitions without config still use their retained Style source.
+    const pageTokensPath = isRecord(pageState.config) ? 'page_design/tokens.css' : tokensPath
+    const tokensCss = sourceFiles[pageTokensPath]
     plan.page_map.push({ path: pagesPath, kind: 'page-map', state: pageState })
     for (const [id, page] of orderedRecords(pageState.pages, pageState.page_order)) {
       if (typeof page.artifact_file !== 'string' || page.artifact_file.trim() === '') continue
@@ -139,10 +183,10 @@ function visualPlan(sourceFiles) {
       else if (typeof sourceFiles[path] !== 'string') diagnostics.push(`visual source ${JSON.stringify(path)} referenced by page ${JSON.stringify(id)} is missing`)
       else {
         const content = sourceFiles[path]
-        // A static Page projection represents one existing bound arrival, in
-        // the same canonical connection order used by the navigation map.
-        const arrival = orderedRecords(pageState.connections, pageState.connection_order).find(([, edge]) =>
-          edge.target_page_id === id && Object.hasOwn(record(pageState.pages), edge.source_page_id)
+        // An entry page can supply the selected object even when the PRD
+        // only shows its destination. Keep the original arrival order.
+        const arrival = orderedRecords(pageIndex.connections, pageIndex.connection_order).find(([, edge]) =>
+          edge.target_page_id === id && Object.hasOwn(record(pageIndex.pages), edge.source_page_id)
           && typeof edge.source_element_id === 'string' && edge.source_element_id.trim() !== ''
           && Object.hasOwn(edge, 'preview_context'))
         let previewContext
@@ -151,15 +195,16 @@ function visualPlan(sourceFiles) {
           catch (error) { diagnostics.push(`connection ${JSON.stringify(arrival[0])}: ${error.message}`); continue }
         }
         const usesDesignTokens = /var\(\s*--ds-|<link\b[^>]*href\s*=\s*(["'])[^"']*tokens\.css\1/iu.test(content)
-        if (usesDesignTokens && typeof tokensCss !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(tokensPath)} required by page prototype ${JSON.stringify(path)} is missing`)
+        if (usesDesignTokens && typeof tokensCss !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(pageTokensPath)} required by page prototype ${JSON.stringify(path)} is missing`)
         else plan.all_page_prototypes.push({
           path,
-          dependencies: [...(typeof tokensCss === 'string' ? [tokensPath] : []), ...(previewContext === undefined ? [] : [pagesPath])],
+          dependencies: [...(typeof tokensCss === 'string' ? [pageTokensPath] : []), ...(previewContext === undefined ? [] : [pagesPath])],
           kind: 'html',
           id,
           title: String(page.name ?? id),
           content,
           tokensCss: typeof tokensCss === 'string' ? tokensCss : undefined,
+          tokensPath: pageTokensPath,
           ...(previewContext === undefined ? {} : { previewContext, contextLabel: String(arrival[1].label ?? '') }),
         })
       }
@@ -167,7 +212,8 @@ function visualPlan(sourceFiles) {
   }
 
   const stylePath = 'design_style/design_style.json'
-  const styleState = visualOwnerSource(sourceFiles, stylePath, /^design_style\/.*\.html$/u, diagnostics)
+  const styleState = projectedOwner('visual_experience', stylePath,
+    visualOwnerSource(sourceFiles, stylePath, /^design_style\/.*\.html$/u, diagnostics))
   if (styleState !== undefined) {
     const config = record(styleState.config)
     const primaryPreview = record(config.preview_page)
@@ -183,10 +229,12 @@ function visualPlan(sourceFiles) {
       if (!path.startsWith('design_style/') || path.includes('..') || !path.endsWith('.html')) diagnostics.push(`design style has unsafe preview artifact path ${JSON.stringify(path)}`)
       else if (typeof sourceFiles[path] !== 'string') diagnostics.push(`visual source ${JSON.stringify(path)} referenced by design style is missing`)
       else if (typeof sourceFiles[tokensPath] !== 'string') diagnostics.push(`visual dependency ${JSON.stringify(tokensPath)} required by design style preview ${JSON.stringify(path)} is missing`)
-      else plan.design_preview.push({ path, dependencies: [tokensPath], kind: 'html', id: String(preview.name ?? path), title: String(preview.title ?? preview.name ?? path), content: sourceFiles[path], tokensCss: sourceFiles[tokensPath] })
+      else plan.design_preview.push({ path, dependencies: [tokensPath], kind: 'html', id: String(preview.name ?? path), title: String(preview.title ?? preview.name ?? path), content: sourceFiles[path], tokensCss: sourceFiles[tokensPath], tokensPath })
     }
   }
-  const whiteboardState = visualOwnerSource(sourceFiles, 'whiteboard/whiteboard.json', /^whiteboard\/boards\/.*\.json$/u, diagnostics)
+  const boardsPath = 'whiteboard/whiteboard.json'
+  const whiteboardState = projectedOwner('design_explanations', boardsPath,
+    visualOwnerSource(sourceFiles, boardsPath, /^whiteboard\/boards\/.*\.json$/u, diagnostics), 'boards')
   if (whiteboardState !== undefined) {
     for (const [id, board] of orderedRecords(whiteboardState.boards, whiteboardState.board_order)) {
       const path = board.artifact_file
@@ -205,15 +253,37 @@ function visualPlan(sourceFiles) {
         continue
       }
       const neededImages = [...new Set(scene.elements.filter(element => isRecord(element) && element.type === 'image' && !element.isDeleted).map(element => element.fileId))]
-      const missingImages = neededImages.filter(id => typeof record(record(scene.files)[id]).dataURL !== 'string')
-      if (missingImages.length > 0) {
-        diagnostics.push(`whiteboard scene ${JSON.stringify(path)} needs exact image bytes for ${missingImages.join(', ')}; path-only attachments are not available through this text-file script input`)
-        continue
+      const files = { ...record(scene.files) }
+      const attachments = []
+      const beforeImages = diagnostics.length
+      for (const imageId of neededImages) {
+        const file = record(files[imageId])
+        // Preserve previously embedded image inputs; current Whiteboards keep
+        // the exact bytes in separate attachments, outside their saved scene.
+        if (typeof file.dataURL === 'string') continue
+        const extension = imageExtensions[file.mimeType]
+        if (typeof imageId !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/u.test(imageId)
+          || ['__proto__', 'constructor', 'prototype'].includes(imageId) || file.id !== imageId
+          || !extension || file.path !== `whiteboard/attachments/${imageId}.${extension}`) {
+          diagnostics.push(`whiteboard scene ${JSON.stringify(path)} has an invalid image reference ${JSON.stringify(imageId)}`)
+          continue
+        }
+        const bytes = binarySourceBytes(sourceFiles[file.path])
+        if (!bytes || !matchesImageType(bytes, file.mimeType)) {
+          diagnostics.push(`whiteboard scene ${JSON.stringify(path)} needs exact image bytes of type ${file.mimeType} from ${JSON.stringify(file.path)}`)
+          continue
+        }
+        attachments.push([file.path, createHash('sha256').update(bytes).digest('hex')])
+        files[imageId] = { ...file, dataURL: `data:${file.mimeType};base64,${sourceFiles[file.path].content}` }
       }
-      plan.all_whiteboards.push({ path, kind: 'whiteboard', id, title: String(board.title ?? id), content: sourceFiles[path], scene })
+      if (diagnostics.length !== beforeImages) continue
+      const content = sourceFiles[path]
+      plan.all_whiteboards.push({ path, kind: 'whiteboard', id, title: String(board.title ?? id), content,
+        scene: { ...scene, files }, dependencies: attachments.map(([path]) => path),
+        sourceDigest: attachments.length === 0 ? digest(content) : digest(JSON.stringify([content, attachments])) })
     }
   }
-  return { plan, diagnostics }
+  return plan
 }
 
 function svgDocument(content, viewBox) {
@@ -341,17 +411,17 @@ function pageMapSvg(state, copy) {
 
 const OWNER_PREVIEW_CSP = "default-src 'none'; base-uri 'none'; connect-src 'none'; form-action 'none'; frame-src 'none'; object-src 'none'; img-src data: blob:; media-src data: blob:; font-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'"
 
-function confinedOwnerHtml(html, tokensCss, previewContext) {
+function confinedOwnerHtml(html, tokensCss, previewContext, tokensPath) {
   let content = html
   let tokenStyle = ''
   if (typeof tokensCss === 'string') {
-    if (/<\/style/iu.test(tokensCss)) throw new Error('design_style/tokens.css contains an unsafe closing style tag')
-    tokenStyle = `<style data-prd-source-ref="design_style/tokens.css">${tokensCss}</style>`
+    if (/<\/style/iu.test(tokensCss)) throw new Error(`${tokensPath} contains an unsafe closing style tag`)
+    tokenStyle = `<style data-prd-source-ref="${escapeHtml(tokensPath)}">${tokensCss}</style>`
     const link = /<link\b[^>]*href\s*=\s*(["'])[^"']*tokens\.css\1[^>]*>/iu
     if (link.test(content)) content = content.replace(link, tokenStyle)
   }
   const meta = `<meta http-equiv="Content-Security-Policy" content="${OWNER_PREVIEW_CSP}">`
-  const needsTokenStyle = tokenStyle !== '' && !content.includes('data-prd-source-ref="design_style/tokens.css"')
+  const needsTokenStyle = tokenStyle !== '' && !content.includes(`data-prd-source-ref="${escapeHtml(tokensPath)}"`)
   const headContent = `${meta}${needsTokenStyle ? tokenStyle : ''}${previewNavigationContextDataMarkup(previewContext)}`
   if (/<head(?:\s[^>]*)?>/iu.test(content)) return content.replace(/<head(?:\s[^>]*)?>/iu, open => `${open}${headContent}`)
   if (/<html(?:\s[^>]*)?>/iu.test(content)) return content.replace(/<html(?:\s[^>]*)?>/iu, open => `${open}<head>${headContent}</head>`)
@@ -360,7 +430,11 @@ function confinedOwnerHtml(html, tokensCss, previewContext) {
 
 function htmlSourceDigest(item) {
   const context = previewNavigationContextDataMarkup(item.previewContext)
-  const capture = JSON.stringify({ initialViewport: PAGE_VIEWPORT, viewportHeight: 'document', screenshot: PAGE_SCREENSHOT_OPTIONS })
+  // The same owner path can supply new CSS without any change to the HTML.
+  const capture = JSON.stringify({
+    initialViewport: PAGE_VIEWPORT, viewportHeight: 'document', screenshot: PAGE_SCREENSHOT_OPTIONS,
+    tokensCss: item.tokensCss,
+  })
   return digest(`${item.content}\n${context}\n${capture}`)
 }
 
@@ -385,7 +459,8 @@ function renderVisual(item, copy) {
   if (item.kind === 'page-map') return `<figure class="prd-visual-figure" data-prd-source-ref="${escapeHtml(item.path)}"><figcaption class="prd-visual-caption">${escapeHtml(copy.pageMap)}</figcaption>${pageMapSvg(item.state, copy)}</figure>`
   if (item.kind === 'whiteboard') {
     if (!item.image?.dataURL) throw new Error(`Whiteboard visual ${JSON.stringify(item.path)} has not been rendered`)
-    return `<figure class="prd-visual-figure" data-prd-source-ref="${escapeHtml(item.path)}" data-prd-source-digest="${digest(item.content)}" data-prd-projection-digest="${digest(item.image.dataURL)}"><figcaption class="prd-visual-caption">${escapeHtml(item.title)}</figcaption><img class="prd-whiteboard-image" data-prd-whiteboard-renderer="${WHITEBOARD_RENDERER}" alt="${escapeHtml(item.title)}" width="${item.image.width}" height="${item.image.height}" src="${item.image.dataURL}"></figure>`
+    const dependencies = item.dependencies.length > 0 ? ` data-prd-source-dependencies="${escapeHtml(item.dependencies.join(','))}"` : ''
+    return `<figure class="prd-visual-figure" data-prd-source-ref="${escapeHtml(item.path)}" data-prd-source-digest="${item.sourceDigest}" data-prd-projection-digest="${digest(item.image.dataURL)}"${dependencies}><figcaption class="prd-visual-caption">${escapeHtml(item.title)}</figcaption><img class="prd-whiteboard-image" data-prd-whiteboard-renderer="${WHITEBOARD_RENDERER}" alt="${escapeHtml(item.title)}" width="${item.image.width}" height="${item.image.height}" src="${item.image.dataURL}"></figure>`
   }
   if (item.kind === 'bpmn') {
     if (typeof item.renderedSvg !== 'string') throw new Error(`BPMN visual ${JSON.stringify(item.path)} has not been rendered`)
@@ -427,7 +502,9 @@ function replaceDistributedVisualRegion(html, name, items, diagnostics, copy) {
 
 async function materializeVisuals(html, sourceFiles) {
   const copy = visualCopy(html)
-  const { plan, diagnostics } = visualPlan(sourceFiles)
+  const diagnostics = []
+  const chapters = new Map(documentChapters(html, diagnostics).map(chapter => [chapter.id, chapter]))
+  const plan = visualPlan(sourceFiles, chapters, diagnostics)
   if (diagnostics.length > 0) return { html, diagnostics }
   try {
     const bpmnItems = plan.all_bpmn
@@ -436,7 +513,7 @@ async function materializeVisuals(html, sourceFiles) {
     const rendered = await renderPrdVisuals({
       bpmnItems,
       whiteboardItems,
-      htmlItems: htmlItems.map(item => ({ ...item, ownerHtml: confinedOwnerHtml(item.content, item.tokensCss, item.previewContext) })),
+      htmlItems: htmlItems.map(item => ({ ...item, ownerHtml: confinedOwnerHtml(item.content, item.tokensCss, item.previewContext, item.tokensPath) })),
     })
     bpmnItems.forEach((item, index) => { item.renderedSvg = rendered.bpmnSvgs[index] })
     htmlItems.forEach((item, index) => { item.screenshot = rendered.htmlScreenshots[index] })
@@ -466,8 +543,72 @@ function output(value, ok = true) {
   if (!ok) process.exitCode = 1
 }
 
+// Only attributes on this opening tag count. Quoted values may contain
+// spaces, ">" and examples of other attributes. HTML keeps the first value.
+function attributesOf(tag) {
+  const attributes = Object.create(null)
+  for (const match of tag.matchAll(/[\t\n\f\r ]+([^\t\n\f\r />=]+)(?:[\t\n\f\r ]*=[\t\n\f\r ]*(?:"([^"]*)"|'([^']*)'|([^\t\n\f\r >]+)))?/gu)) {
+    const name = match[1].toLowerCase()
+    attributes[name] ??= match[2] ?? match[3] ?? match[4] ?? ''
+  }
+  return attributes
+}
+
 function attribute(tag, name) {
-  return new RegExp(`\\b${name}\\s*=\\s*(["'])(?<value>[\\s\\S]*?)\\1`, 'iu').exec(tag)?.groups?.value
+  return attributesOf(tag)[name]
+}
+
+const authoredTags = /<!--[\s\S]*?-->|<(\/?)([a-z][^\t\n\f\r />]*)(?:[^<>"']|"[^"]*"|'[^']*')*>/giu
+const classNames = attrs => (attrs.class ?? '').split(/[\t\n\f\r ]+/u).filter(Boolean)
+
+function omittedVisualPayload(payload, label) {
+  return `[generated ${label} omitted]${(payload.match(/\r?\n/gu) ?? []).join('')}`
+}
+
+function reviewFigureSvg(body) {
+  // An SVG can contain nested SVGs. Keep prose between complete visuals intact.
+  let depth = 0
+  let start = 0
+  let cursor = 0
+  const sections = []
+  for (const match of body.matchAll(/<\/?svg\b[^>]*>/giu)) {
+    if (match[0].startsWith('</')) {
+      if (depth === 0) continue
+      depth -= 1
+      if (depth === 0) {
+        sections.push(body.slice(cursor, start), omittedVisualPayload(body.slice(start, match.index), 'SVG content'))
+        cursor = match.index
+      }
+    } else if (!match[0].endsWith('/>')) {
+      if (depth === 0) start = match.index + match[0].length
+      depth += 1
+    }
+  }
+  return sections.join('') + body.slice(cursor)
+}
+
+function reviewText(document, offset = 1, limit) {
+  if (!Number.isSafeInteger(offset) || offset < 1 ||
+      (limit !== undefined && (!Number.isSafeInteger(limit) || limit < 1))) {
+    throw new Error('offset and limit must be positive whole numbers')
+  }
+  // An older figure may lack its class or closing tag. Skip quoted attributes
+  // as units: an alt value can itself contain ">" or an example src attribute.
+  const withoutImages = document.replace(
+    /(<img\b(?:[^<>"']|"[^"]*"|'[^']*')*?\ssrc\s*=\s*(["'])\s*data:image\/[a-z0-9.+-]+;base64,)([a-z0-9+/=\s]+)\2/giu,
+    (_image, prefix, quote, payload) => `${prefix}${omittedVisualPayload(payload, 'image payload')}${quote}`,
+  )
+  const projected = withoutImages.replace(/(<figure\b[^>]*>)([\s\S]*?)(<\/figure\s*>)/giu, (figure, start, body, end) => {
+    if (!attribute(start, 'data-prd-source-ref')) return figure
+    return `${start}${reviewFigureSvg(body)}${end}`
+  })
+  const lines = projected.split('\n')
+  if (projected.endsWith('\n')) lines.pop()
+  const section = lines.slice(offset - 1, limit === undefined ? undefined : offset - 1 + limit)
+  return [
+    `PRD text review (${lines.length} original lines). Generated visual payloads are omitted; edit exact prose in the original file.`,
+    ...section.map((line, index) => `${offset + index}: ${line}`),
+  ].join('\n') + '\n'
 }
 
 function parseTemplate(template) {
@@ -488,7 +629,7 @@ function parseTemplate(template) {
     const visualEnds = [...body.matchAll(/<!--\s*prd-visual:([A-Za-z0-9_-]+):end\s*-->/gu)].map(item => item[1])
     if (id === '' || id !== match.groups?.headingId || !['required', 'conditional'].includes(policy) || sources.length === 0) throw new Error(`invalid prd-section metadata before ${JSON.stringify(visibleText(match.groups?.title ?? ''))}`)
     if (JSON.stringify(visualRegions) !== JSON.stringify(visualEnds)) throw new Error(`template chapter ${JSON.stringify(id)} has unpaired visual regions`)
-    return { id, policy, sources, visualRegions }
+    return { id, title: visibleText(match.groups.title), policy, sources, visualRegions }
   })
   if (sections.length === 0 || new Set(sections.map(section => section.id)).size !== sections.length) throw new Error('template must declare unique prd-section blocks')
   return sections
@@ -513,8 +654,9 @@ function documentShellDiagnostics(html, template) {
     'prd-verbatim-source', 'prd-function', 'prd-function-summary',
     'prd-function-meta', 'prd-function-flow', 'prd-function-notes',
   ])
-  for (const match of authored.matchAll(/\bclass\s*=\s*(["'])(?<classes>.*?)\1/giu)) {
-    for (const name of splitIds(match.groups?.classes)) if (!allowedClasses.has(name)) diagnostics.push(`prd.html authored content uses unsupported class ${JSON.stringify(name)}`)
+  for (const [token, closing, name] of authored.matchAll(authoredTags)) {
+    if (!name || closing) continue
+    for (const cls of classNames(attributesOf(token))) if (!allowedClasses.has(cls)) diagnostics.push(`prd.html authored content uses unsupported class ${JSON.stringify(cls)}`)
   }
   return diagnostics
 }
@@ -526,8 +668,12 @@ function sourceFileDiagnostics(sourceFiles) {
   let bytes = 0
   for (const [path, content] of entries) {
     if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9][A-Za-z0-9._/-]*$/u.test(path) || path.split('/').includes('..')) diagnostics.push(`input_files contains unsafe path ${JSON.stringify(path)}`)
-    if (typeof content !== 'string') diagnostics.push(`source file ${JSON.stringify(path)} must be text`)
-    else {
+    if (typeof content !== 'string') {
+      const attachment = /^whiteboard\/attachments\/[A-Za-z0-9_-]{1,128}\.(png|jpg|webp)$/u.exec(path)
+      const imageBytes = attachment ? binarySourceBytes(content) : undefined
+      if (!imageBytes) diagnostics.push(`source file ${JSON.stringify(path)} must be text or an exact Whiteboard image attachment`)
+      else bytes += imageBytes.length
+    } else {
       const size = Buffer.byteLength(content, 'utf8')
       bytes += size
       if (size > 512 * 1024) diagnostics.push(`source file ${JSON.stringify(path)} exceeds 524288 bytes`)
@@ -556,14 +702,123 @@ function visibleText(value) {
   return decodeEntities(String(value).replace(/<style\b[\s\S]*?<\/style>/giu, ' ').replace(/<[^>]+>/gu, ' ')).replace(/\s+/gu, ' ').trim()
 }
 
-function protectedBlocks(body) {
-  const matches = []
-  const expression = /<(?<tag>div|p|li|td|th|section|article|blockquote)\b(?<attrs>[^>]*)>(?<body>[\s\S]*?)<\/\k<tag>\s*>/giu
-  for (const match of body.matchAll(expression)) {
-    const classes = splitIds(attribute(match[0], 'class'))
-    if (classes.includes('ai-provenance') || classes.includes('prd-verbatim-source')) matches.push({ ...match.groups, full: match[0] })
+// The template owns chapter names. Preserve the English document labels
+// without making a translated heading another place to write product rules.
+const englishHeadings = {
+  文档状态: 'Document status',
+  产品定义: 'Product definition',
+  '用户、场景与范围': 'Users, scenarios and scope',
+  产品方案与功能需求: 'Product plan and functional requirements',
+  业务对象与信息: 'Business objects and information',
+  业务流程: 'Business processes',
+  业务规则与控制: 'Business rules and controls',
+  '角色、权限与安全': 'Roles, permissions and security',
+  页面与交互: 'Pages and interaction',
+  视觉与体验规范: 'Visual and experience standards',
+  设计说明与白板: 'Design notes and whiteboards',
+  系统集成: 'System integrations',
+  通知与沟通: 'Notifications and communication',
+  '指标、报表与输出': 'Metrics, reports and outputs',
+  质量与验收: 'Quality and acceptance',
+  上线与运营: 'Launch and operations',
+  '决策、待确认与追溯': 'Decisions, open questions and traceability',
+}
+const evidenceLabels = new Set(['用户原话', '待确认', 'User quote', 'Pending confirmation'])
+
+// Keep ancestor visibility across chapter boundaries. A marker or paragraph
+// belongs only to the chapter body in which it opened.
+function documentChapters(html, diagnostics) {
+  const chapters = [], stack = [], headings = []
+  let documentTitle, chapter, offset = 0
+  function finishChapter(end) {
+    if (chapter) chapter.body = html.slice(chapter.bodyStart ?? chapter.titleStart, end)
   }
-  return matches
+  function observeText(end) {
+    const parent = stack.at(-1)
+    if (end <= offset || parent?.hidden) return
+    if (parent?.titleParts) parent.titleParts.push(html.slice(offset, end))
+    if (chapter?.bodyStart === undefined) return
+    const text = decodeEntities(html.slice(offset, end)).trim()
+    if (!text) return
+    chapter.visible.push(text)
+    if (parent?.chapter === chapter && parent.paragraph) chapter.prose = true
+    if (parent?.chapter === chapter && parent.marker) parent.marker.hasText = true
+    else if (!(['h3', 'h4'].includes(parent?.tag) && evidenceLabels.has(text))) chapter.outside = true
+  }
+  const voidTags = new Set(['area','base','br','col','embed','hr','img','input','link','meta','param','source','track','wbr'])
+  for (const match of html.matchAll(authoredTags)) {
+    const [token, closing, name] = match
+    observeText(match.index)
+    offset = match.index + token.length
+    if (!name) continue
+    const tag = name.toLowerCase()
+    if (closing) {
+      const at = stack.findLastIndex(entry => entry.tag === tag)
+      if (at < 0) continue
+      const entry = stack[at]
+      stack.length = at
+      if (entry.heading && entry.heading === chapter) {
+        chapter.title = decodeEntities(html.slice(chapter.titleStart, match.index)).trim().replace(/\s+/gu, ' ')
+        chapter.bodyStart = offset
+      }
+      if (entry.block && entry.chapter === chapter) entry.block.body = html.slice(entry.block.start, match.index)
+      continue
+    }
+    if (voidTags.has(tag)) continue
+    const attrs = attributesOf(token)
+    const parent = stack.at(-1)
+    const hidden = parent?.hidden || Object.hasOwn(attrs, 'hidden') || tag === 'template' ||
+      (tag === 'dialog' && !Object.hasOwn(attrs, 'open'))
+    if (tag === 'h2' && Object.hasOwn(attrs, 'data-prd-section-id')) {
+      finishChapter(match.index)
+      chapter = { id: attrs['data-prd-section-id'], attrs, hidden, titleStart: offset, blocks: [], visible: [], prose: false, outside: false }
+      chapters.push(chapter)
+      stack.push({ tag, hidden, heading: chapter })
+      continue
+    }
+    if (chapter?.bodyStart === undefined) {
+      let titleParts = parent?.titleParts
+      if (!chapter && tag === 'title' && parent?.tag === 'head' && !documentTitle) {
+        documentTitle = []
+        titleParts = documentTitle
+      } else if (!chapter && tag === 'h1') {
+        titleParts = []
+        headings.push(titleParts)
+      }
+      stack.push({ tag, hidden, titleParts })
+      continue
+    }
+    const local = parent?.chapter === chapter ? parent : undefined
+    const classes = classNames(attrs)
+    const ai = classes.includes('ai-provenance'), verbatim = classes.includes('prd-verbatim-source')
+    const block = ai || verbatim ? {
+      tag, attrs, ai, verbatim, hidden, nested: !!local?.marker, topLevel: !local, start: offset,
+    } : undefined
+    if (block) chapter.blocks.push(block)
+    stack.push({ tag, hidden, chapter, paragraph: tag === 'p' || local?.paragraph, marker: block ?? local?.marker, block })
+  }
+  observeText(html.length)
+  finishChapter(html.length)
+  // Older exports may have only an H1. Compare the two HTML titles when
+  // both exist. The canonical JSON title is a separate product field.
+  if (headings.length) {
+    const titleText = parts => decodeEntities(parts.join('')).trim().replace(/\s+/gu, ' ')
+    const heading = titleText(headings[0])
+    if (headings.length !== 1 || !heading || (documentTitle && heading !== titleText(documentTitle))) {
+      diagnostics.push('The PRD header must use one visible H1 matching the HTML title when present. Put product decisions in their sourced chapters.')
+    }
+  }
+  return chapters
+}
+
+// A complete answer proves what the file records, not who approved it.
+// Index it once, without admitting prompts, recommended choices or fragments.
+function textAnswers(source) {
+  let questions
+  try { questions = JSON.parse(source)?.questions } catch { return new Set() }
+  return new Set(Object.values(record(questions))
+    .filter(q => q?.kind === 'text' && typeof q.answer === 'string')
+    .map(q => q.answer.replace(/\s+/gu, ' ').trim()).filter(Boolean))
 }
 
 function htmlDiagnostics(state, html, template, sourceFiles) {
@@ -582,15 +837,16 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
   const templateSections = parseTemplate(template)
   const templateById = new Map(templateSections.map(section => [section.id, section]))
   const declaredVisuals = new Set(templateSections.flatMap(section => section.visualRegions))
-  const headingMatches = [...html.matchAll(/<h2\b[^>]*\bdata-prd-section-id\s*=\s*(["'])(?<id>.*?)\1[^>]*>/giu)]
   const actualSections = new Map()
-  for (const [index, match] of headingMatches.entries()) {
-    const id = match.groups?.id ?? ''
+  for (const chapter of documentChapters(html, diagnostics)) {
+    const { id, title, hidden } = chapter
     if (actualSections.has(id)) diagnostics.push(`prd.html repeats chapter ${JSON.stringify(id)}`)
-    const openingEnd = (match.index ?? 0) + match[0].length
-    const closing = html.indexOf('</h2>', openingEnd)
-    const bodyStart = closing < 0 ? openingEnd : closing + '</h2>'.length
-    actualSections.set(id, { tag: match[0], body: html.slice(bodyStart, headingMatches[index + 1]?.index ?? html.length) })
+    const expected = templateById.get(id)?.title
+    if (expected && (!title || hidden ||
+        (title !== expected && !(copy === VISUAL_COPY.en && title === englishHeadings[expected])))) {
+      diagnostics.push(`chapter ${JSON.stringify(id)} must keep its visible template heading ${JSON.stringify(expected)}. Put product content in the chapter body.`)
+    }
+    actualSections.set(id, chapter)
   }
   for (const section of templateSections.filter(section => section.policy === 'required')) if (!actualSections.has(section.id)) diagnostics.push(`prd.html is missing required chapter ${JSON.stringify(section.id)}`)
   for (const id of actualSections.keys()) if (!templateById.has(id)) diagnostics.push(`prd.html contains unknown chapter ${JSON.stringify(id)}`)
@@ -603,6 +859,8 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     else if (provenanceItems.has(id)) diagnostics.push(`ai_provenance id ${JSON.stringify(id)} is duplicated`)
     else provenanceItems.set(id, item)
     if (!Array.isArray(item.section_ids) || item.section_ids.length === 0) diagnostics.push(`ai_provenance ${JSON.stringify(id)} requires section_ids`)
+    else if (!item.section_ids.includes('assembly_traceability')) diagnostics.push(`ai_provenance ${JSON.stringify(id)} must include assembly_traceability and repeat the pending decision there with the same ID`)
+    if (typeof item.description !== 'string' || !item.description.trim()) diagnostics.push(`ai_provenance ${JSON.stringify(id)} requires a nonempty description`)
     if (!Array.isArray(item.source_refs)) diagnostics.push(`ai_provenance ${JSON.stringify(id)} requires source_refs`)
     if (item.operation !== 'completion') diagnostics.push(`ai_provenance ${JSON.stringify(id)} must be a temporary completion`)
     if (!isRecord(item.assumption)) diagnostics.push(`ai_provenance ${JSON.stringify(id)} requires a pending assumption`)
@@ -611,15 +869,15 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     }
   }
 
-  const globallyVisible = new Set()
+  let answers
   for (const [id, actual] of actualSections) {
     const policy = templateById.get(id)
     if (policy === undefined) continue
-    const listedSources = new Set(splitIds(attribute(actual.tag, 'data-prd-sources')))
-    const listedProvenance = new Set(splitIds(attribute(actual.tag, 'data-prd-provenance-ids')))
+    const listedSources = new Set(splitIds(actual.attrs['data-prd-sources']))
+    const listedProvenance = new Set(splitIds(actual.attrs['data-prd-provenance-ids']))
     if (listedSources.size === 0) diagnostics.push(`chapter ${JSON.stringify(id)} must declare data-prd-sources`)
-    if (attribute(actual.tag, 'data-prd-provenance-ids') === undefined) diagnostics.push(`chapter ${JSON.stringify(id)} must declare data-prd-provenance-ids`)
-    if (NARRATIVE_SECTIONS.has(id) && !/<p\b[^>]*>[\s\S]*?\S[\s\S]*?<\/p\s*>/iu.test(actual.body)) diagnostics.push(`chapter ${JSON.stringify(id)} requires explanatory prose; tables and lists may only support the narrative`)
+    if (actual.attrs['data-prd-provenance-ids'] === undefined) diagnostics.push(`chapter ${JSON.stringify(id)} must declare data-prd-provenance-ids`)
+    if (NARRATIVE_SECTIONS.has(id) && !actual.prose) diagnostics.push(`chapter ${JSON.stringify(id)} requires explanatory prose in a visible paragraph; tables and lists may only support the narrative`)
     for (const owner of listedSources) {
       if (!policy.sources.includes(owner)) diagnostics.push(`chapter ${JSON.stringify(id)} uses disallowed source owner ${JSON.stringify(owner)}`)
       if (owner !== 'user' && owner !== 'upload') {
@@ -632,42 +890,57 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     for (const provenanceId of expectedIds) if (!listedProvenance.has(provenanceId)) diagnostics.push(`chapter ${JSON.stringify(id)} omits provenance ${JSON.stringify(provenanceId)} from data-prd-provenance-ids`)
     for (const provenanceId of listedProvenance) if (!expectedIds.has(provenanceId)) diagnostics.push(`chapter ${JSON.stringify(id)} lists undeclared provenance ${JSON.stringify(provenanceId)}`)
 
+    const authorityOwner = OWNER_GATED_SECTIONS[id]
     const visibleHere = new Set()
-    for (const block of protectedBlocks(actual.body)) {
-      const classes = splitIds(attribute(block.full, 'class'))
-      if (classes.includes('ai-provenance')) {
-        const provenanceId = attribute(block.full, 'data-provenance-id')?.trim() ?? ''
-        if (provenanceId === '') diagnostics.push(`chapter ${JSON.stringify(id)} has an ai-provenance rail without data-provenance-id`)
-        else { visibleHere.add(provenanceId); globallyVisible.add(provenanceId) }
+    for (const block of actual.blocks) {
+      if (block.body === undefined || block.hidden || block.nested || (block.ai && block.verbatim)) {
+        diagnostics.push(`chapter ${JSON.stringify(id)} requires separate visible, complete provenance and quotation blocks`)
+        continue
       }
-      if (classes.includes('prd-verbatim-source')) {
-        const ref = attribute(block.full, 'data-prd-source-ref')?.trim() ?? ''
+      let covered = false
+      if (block.ai) {
+        const provenanceId = block.attrs['data-provenance-id']?.trim() ?? ''
+        if (provenanceId === '') diagnostics.push(`chapter ${JSON.stringify(id)} has an ai-provenance rail without data-provenance-id`)
+        else if (block.tag !== 'div' || !block.hasText) diagnostics.push(`chapter ${JSON.stringify(id)} requires a visible ai-provenance div for ${JSON.stringify(provenanceId)}`)
+        else {
+          visibleHere.add(provenanceId)
+          covered = expectedIds.has(provenanceId) && listedProvenance.has(provenanceId)
+        }
+      } else {
+        const ref = block.attrs['data-prd-source-ref']?.trim() ?? ''
         const owner = sourceOwner(ref)
         const source = sourceFiles[ref]
+        const allowed = policy.sources.includes(owner) && listedSources.has(owner)
         if (ref === '' || typeof source !== 'string') diagnostics.push(`chapter ${JSON.stringify(id)} has an unverifiable verbatim source ${JSON.stringify(ref)}`)
-        else if (!visibleText(source).includes(visibleText(block.body))) diagnostics.push(`chapter ${JSON.stringify(id)} verbatim text is absent from fixed source ${JSON.stringify(ref)}`)
-        if (!policy.sources.includes(owner) || !listedSources.has(owner)) diagnostics.push(`chapter ${JSON.stringify(id)} verbatim source ${JSON.stringify(ref)} is not allowed and listed`)
+        else if (authorityOwner && ref === 'smart_questions/smart_questions.json') {
+          answers ??= textAnswers(source)
+          const quoted = block.topLevel && block.tag === 'p' && !block.body.includes('<') && answers.has(visibleText(block.body))
+          if (!quoted) diagnostics.push(`chapter ${JSON.stringify(id)} verbatim text is absent from complete free-text answers in ${JSON.stringify(ref)}. Quote the full answer as a plain paragraph.`)
+          else covered = allowed
+        } else if (!visibleText(source).includes(visibleText(block.body))) diagnostics.push(`chapter ${JSON.stringify(id)} verbatim text is absent from fixed source ${JSON.stringify(ref)}`)
+        if (!allowed) diagnostics.push(`chapter ${JSON.stringify(id)} verbatim source ${JSON.stringify(ref)} is not allowed and listed`)
       }
+      if (!covered && block.hasText) actual.outside = true
     }
+    for (const provenanceId of expectedIds) if (!visibleHere.has(provenanceId)) diagnostics.push(`chapter ${JSON.stringify(id)} has no visible rail for provenance ${JSON.stringify(provenanceId)}`)
     for (const provenanceId of visibleHere) if (!expectedIds.has(provenanceId)) diagnostics.push(`chapter ${JSON.stringify(id)} visibly uses undeclared provenance ${JSON.stringify(provenanceId)}`)
-    if (id === 'quality_acceptance' && typeof sourceFiles['quality_acceptance/quality_acceptance.json'] === 'string') {
-      const quality = parseSourceJson(sourceFiles, 'quality_acceptance/quality_acceptance.json', diagnostics)
-      const chapterText = visibleText(actual.body)
-      for (const [requirementId, requirement] of orderedRecords(record(quality).requirements, record(quality).requirement_order)) {
+    const authorityPath = authorityOwner && `${authorityOwner}/${authorityOwner}.json`
+    const authority = authorityPath && (listedSources.has(authorityOwner) || id === 'quality_acceptance')
+      ? parseSourceJson(sourceFiles, authorityPath, diagnostics) : undefined
+    if (id === 'quality_acceptance') {
+      const scoped = chapterOwner(authority, 'requirements', actual, diagnostics)
+      const chapterText = actual.visible.join(' ').replace(/\s+/gu, ' ')
+      for (const [requirementId, requirement] of orderedRecords(scoped?.requirements, scoped?.requirement_order)) {
         const verification = record(requirement).verification
         if (typeof verification === 'string' && verification.trim() !== '' && !chapterText.includes(visibleText(escapeHtml(verification)))) {
           diagnostics.push(`acceptance requirement ${JSON.stringify(requirementId)} verification must be retained from quality_acceptance/quality_acceptance.json in the quality_acceptance chapter; a condition/pass summary does not retain its verification steps`)
         }
       }
     }
-    const authorityOwner = OWNER_GATED_SECTIONS[id]
-    if (authorityOwner !== undefined && typeof sourceFiles[`${authorityOwner}/${authorityOwner}.json`] !== 'string') {
-      const outsideRails = actual.body
-        .replace(/<div\b(?=[^>]*\bclass\s*=\s*(["'])[^"']*\bai-provenance\b[^"']*\1)[^>]*>[\s\S]*?<\/div\s*>/giu, '')
-        .replace(/<figure\b[^>]*>[\s\S]*?<\/figure\s*>/giu, '')
-        .replace(/<h[34]\b[^>]*>[\s\S]*?<\/h[34]\s*>/giu, '')
-        .replace(/<!--[\s\S]*?-->/gu, '')
-      if (visibleText(outsideRails) !== '') diagnostics.push(`chapter ${JSON.stringify(id)} authority Bundle ${JSON.stringify(authorityOwner)} was not supplied in input_files. Read the current owner and include it before editing this chapter. Only evidence actually absent from the project can justify a temporary completion; do not invent absence or remove source annotations to repair omitted input.`)
+    if (authorityOwner && actual.outside && (!listedSources.has(authorityOwner) || !Object.keys(record(authority)).length)) {
+      const missing = typeof sourceFiles[authorityPath] !== 'string' ? 'was not supplied in input_files'
+        : !listedSources.has(authorityOwner) ? 'was not cited by the chapter' : 'is empty or invalid'
+      diagnostics.push(`chapter ${JSON.stringify(id)} authority Bundle ${JSON.stringify(authorityOwner)} ${missing}. Cite and supply it only if it supports this passage. Verify a permitted answer quotation or report the missing evidence. Mark only genuine temporary decisions as completions. Check inputs first and do not invent absence or remove source annotations.`)
     }
     for (const name of policy.visualRegions) {
       const starts = [...actual.body.matchAll(new RegExp(`<!--\\s*prd-visual:${name}:start\\s*-->`, 'giu'))]
@@ -680,13 +953,15 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
   }
 
   for (const [provenanceId, item] of provenanceItems) {
-    if (!globallyVisible.has(provenanceId)) diagnostics.push(`ai_provenance ${JSON.stringify(provenanceId)} has no visible rail in prd.html`)
+    for (const sectionId of Array.isArray(item.section_ids) ? item.section_ids : []) {
+      if (!actualSections.has(sectionId)) diagnostics.push(`ai_provenance ${JSON.stringify(provenanceId)} has no visible rail in missing chapter ${JSON.stringify(sectionId)}`)
+    }
     for (const ref of Array.isArray(item.source_refs) ? item.source_refs : []) {
       const owner = sourceOwner(ref)
       for (const sectionId of Array.isArray(item.section_ids) ? item.section_ids : []) {
         const policy = templateById.get(String(sectionId))
         const actual = actualSections.get(String(sectionId))
-        const listed = new Set(splitIds(attribute(actual?.tag ?? '', 'data-prd-sources')))
+        const listed = new Set(splitIds(actual?.attrs['data-prd-sources']))
         if (policy === undefined || !policy.sources.includes(owner)) diagnostics.push(`ai_provenance ${JSON.stringify(provenanceId)} uses source ${JSON.stringify(ref)} outside chapter policy`)
         if (!listed.has(owner)) diagnostics.push(`ai_provenance ${JSON.stringify(provenanceId)} source owner ${JSON.stringify(owner)} is absent from chapter data-prd-sources`)
       }
@@ -694,22 +969,21 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     }
   }
 
-  const visual = visualPlan(sourceFiles)
-  diagnostics.push(...visual.diagnostics)
+  const plan = visualPlan(sourceFiles, actualSections, diagnostics)
   const requiredVisuals = new Set(templateSections
     .filter(section => section.policy === 'required' || actualSections.has(section.id))
     .flatMap(section => section.visualRegions))
   for (const name of declaredVisuals) {
     const starts = [...html.matchAll(new RegExp(`<!--\\s*prd-visual:${name}:start\\s*-->`, 'giu'))]
     const ends = [...html.matchAll(new RegExp(`<!--\\s*prd-visual:${name}:end\\s*-->`, 'giu'))]
-    if (!requiredVisuals.has(name) && (visual.plan[name] ?? []).length === 0 && starts.length === 0 && ends.length === 0) continue
+    if (!requiredVisuals.has(name) && (plan[name] ?? []).length === 0 && starts.length === 0 && ends.length === 0) continue
     if (starts.length !== 1 || ends.length !== 1 || (starts[0]?.index ?? 0) >= (ends[0]?.index ?? 0)) diagnostics.push(`prd.html must keep one ordered ${name} visual region`)
   }
   for (const match of html.matchAll(/<!--\s*prd-visual:([A-Za-z0-9_-]+):(?:start|end)\s*-->/giu)) if (!declaredVisuals.has(match[1])) diagnostics.push(`prd.html contains unsupported visual region ${JSON.stringify(match[1])}`)
 
   for (const name of declaredVisuals) {
     const region = new RegExp(`<!--\\s*prd-visual:${name}:start\\s*-->(?<body>[\\s\\S]*?)<!--\\s*prd-visual:${name}:end\\s*-->`, 'iu').exec(html)?.groups?.body ?? ''
-    const expected = visual.plan[name] ?? []
+    const expected = plan[name] ?? []
     const expectedRefs = expected.map(item => item.path)
     if (!DISTRIBUTED_VISUAL_REGIONS.has(name) && !expected.some(item => item.kind === 'html')) {
       const expectedMarkup = expected.map(item => renderVisual(item, copy)).join('\n')
@@ -735,7 +1009,7 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     }
     const expectedDependencies = expected.flatMap(item => Array.isArray(item.dependencies) ? item.dependencies : [])
     const sectionPolicy = templateSections.find(section => section.visualRegions.includes(name))
-    const sectionSources = new Set(splitIds(attribute(actualSections.get(sectionPolicy?.id ?? '')?.tag ?? '', 'data-prd-sources')))
+    const sectionSources = new Set(splitIds(actualSections.get(sectionPolicy?.id ?? '')?.attrs['data-prd-sources']))
     const actualRefs = [...region.matchAll(/\bdata-prd-source-ref\s*=\s*(["'])(?<ref>.*?)\1/giu)].map(match => decodeEntities(match.groups?.ref ?? ''))
     const actualDependencies = [...region.matchAll(/\bdata-prd-source-dependencies\s*=\s*(["'])(?<refs>.*?)\1/giu)].flatMap(match => splitIds(decodeEntities(match.groups?.refs ?? '')))
     for (const ref of expectedRefs) {
@@ -762,7 +1036,7 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
         const png = source.startsWith('data:image/png;base64,') ? Buffer.from(source.slice('data:image/png;base64,'.length), 'base64') : Buffer.alloc(0)
         if (attribute(image, 'data-prd-whiteboard-renderer') !== WHITEBOARD_RENDERER || png.length < 24 || png.subarray(0, 8).toString('hex') !== '89504e470d0a1a0a') diagnostics.push(`Whiteboard visual ${JSON.stringify(ref)} must be a native rendered PNG`)
         else if (attribute(image, 'width') !== String(png.readUInt32BE(16)) || attribute(image, 'height') !== String(png.readUInt32BE(20))) diagnostics.push(`Whiteboard visual ${JSON.stringify(ref)} must preserve its native image ratio and dimensions`)
-        if (attribute(figureTag, 'data-prd-source-digest') !== digest(item.content)) diagnostics.push(`Whiteboard visual ${JSON.stringify(ref)} is stale relative to its owner scene`)
+        if (attribute(figureTag, 'data-prd-source-digest') !== item.sourceDigest) diagnostics.push(`Whiteboard visual ${JSON.stringify(ref)} is stale relative to its owner scene or image attachments`)
         if (attribute(figureTag, 'data-prd-projection-digest') !== digest(source)) diagnostics.push(`Whiteboard visual ${JSON.stringify(ref)} projection integrity check failed`)
       } else if (item?.kind === 'bpmn') {
         const svg = /<svg\b[^>]*\bdata-prd-bpmn-renderer\s*=\s*(["'])bpmn-js@18\.24\.0\1[^>]*>[\s\S]*?<\/svg\s*>/iu.exec(figure)?.[0]
@@ -786,11 +1060,11 @@ function htmlDiagnostics(state, html, template, sourceFiles) {
     if (expected.length > 0 && visibleText(region) === '' && !/<(?:svg|iframe)\b/iu.test(region)) diagnostics.push(`visual region ${JSON.stringify(name)} is empty despite available owner artifacts`)
     if (expected.length === 0 && region.replace(/<!--\s*prd-visual-item:[\s\S]*?-->/giu, '').trim() !== '') diagnostics.push(`visual region ${JSON.stringify(name)} must be empty because no owner artifact was provided`)
   }
-  const expectedImageCount = Object.values(visual.plan).flat().filter(item => item.kind === 'html').length
+  const expectedImageCount = Object.values(plan).flat().filter(item => item.kind === 'html').length
   const previewImages = [...html.matchAll(/<img\b[^>]*\bclass\s*=\s*(["'])prd-page-image\1[^>]*>/giu)]
   if (previewImages.length !== expectedImageCount) diagnostics.push(`prd.html must contain exactly ${expectedImageCount} rendered owner-artifact preview image(s) inside visual regions`)
   const whiteboardImages = [...html.matchAll(/<img\b[^>]*\bclass\s*=\s*(["'])prd-whiteboard-image\1[^>]*>/giu)]
-  if (whiteboardImages.length !== visual.plan.all_whiteboards.length) diagnostics.push(`prd.html must contain exactly ${visual.plan.all_whiteboards.length} rendered Whiteboard image(s) inside visual regions`)
+  if (whiteboardImages.length !== plan.all_whiteboards.length) diagnostics.push(`prd.html must contain exactly ${plan.all_whiteboards.length} rendered Whiteboard image(s) inside visual regions`)
   const iframeTags = [...html.matchAll(/<iframe\b[^>]*>/giu)]
   if (iframeTags.length > 0) diagnostics.push('PRD must not rely on iframe previews; render owner HTML to a static image during assembly')
   return [...new Set(diagnostics)]
@@ -833,7 +1107,14 @@ function documentDiagnostics(candidateHtml) {
   return [...new Set(diagnostics)]
 }
 
-if (validationHasOutput) {
+if (action === 'review-text') {
+  if (record(input.script_io).output_file != null) {
+    output({ valid: false, diagnostics: ['review-text returns a read-only excerpt; omit output_file'] }, false)
+  } else {
+    try { process.stdout.write(reviewText(inputHtml, input.offset, input.limit)) }
+    catch (error) { output({ valid: false, diagnostics: [error instanceof Error ? error.message : String(error)] }, false) }
+  }
+} else if (validationHasOutput) {
   output({ valid: false, diagnostics: ['validate-html-file returns JSON diagnostics, not an HTML artifact; omit output_file so the document is not overwritten'] }, false)
 } else if (action === 'finalize-html-file') {
   // Reuse the Host's existing exit-0 output write: no partial projection lands
@@ -848,11 +1129,14 @@ if (validationHasOutput) {
   }
   if (diagnostics.length > 0) output({ valid: false, diagnostics: [...new Set(diagnostics)] }, false)
 } else if (action === 'materialize-visuals') {
-  const prepared = await materializeVisuals(html, sourceFiles)
-  const diagnostics = [...sourceFileDiagnostics(sourceFiles), ...prepared.diagnostics]
+  let diagnostics = sourceFileDiagnostics(sourceFiles)
   if (html === '') diagnostics.push('prd.html is missing or empty')
+  if (diagnostics.length === 0) {
+    const prepared = await materializeVisuals(html, sourceFiles)
+    diagnostics = prepared.diagnostics
+    if (diagnostics.length === 0) process.stdout.write(prepared.html)
+  }
   if (diagnostics.length > 0) output({ valid: false, diagnostics: [...new Set(diagnostics)] }, false)
-  else process.stdout.write(prepared.html)
 } else if (action !== 'validate-html-file') {
   output({ valid: false, diagnostics: [`unknown PRD script action: ${action}`] }, false)
 } else {

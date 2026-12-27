@@ -65,9 +65,9 @@ test('a selected project with unavailable Kit source replaces the previous Panel
     projects: registry, hostInstanceId: 'source-recovery-test',
     bindings: new ConversationDesignBindingStore({ root: join(root, 'bindings') }),
     workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap(), workspaceContentEpochs: new WeakMap(), projectContentEpochs: new Map(),
-    selectedAgents: new Set(), selectedAgentRefs: new WeakMap(), workspaceChangeListeners: new Set(),
+    selectedAgents: new Set(), selectedAgentRefs: new WeakMap(), workspaceChangeListeners: new Set(), foregroundObservations: new WeakMap(),
     conversationMutations: new WeakMap(), journalMutations: new Map(),
     projectMutationScope: new AsyncLocalStorage(), projectMutations: new Map(),
     journals: new DesignJournalRegistry(state => join(state, 'journal')),
@@ -108,6 +108,16 @@ test('a selected project with unavailable Kit source replaces the previous Panel
   const changed = await remote.pollWorkspace(agent, previous.revision, signal)
   assert.equal(changed.unchanged, false)
   assert.equal(design.projectKits.has(missing.root), false, 'unavailable current definitions cannot reuse a previously cached Kit')
+  // Journal history and pinned blob observations belong to the selected
+  // project, including when its current authoring files need repair.
+  const history = await design.readDesignJournal(agent)
+  assert.equal(history.revision, changed.workspace.journalRevision)
+  const checkpoint = await new GitVersioning(spawn, missing.root).head(signal)
+  const observations = await design.reusableAdvisoryEvidence(agent, checkpoint, signal,
+    { profile: 'grounding', depth: 'standard', paths: [] })
+  assert.deepEqual(observations.reads, [])
+  await design.automaticReviewFeedback(agent, { policy: { mode: 'off' }, maxSuggestions: 3, now: Date.now() })
+  await assert.rejects(design.projectForAgent(agent, signal), /original Kit source unavailable/)
   for (const observed of [changed.workspace, await (async () => {
     design.activeWorkspaces = new WeakMap()
     return remote.readWorkspace(agent, signal)
@@ -143,11 +153,11 @@ test('unchanged panel reads share one bounded HEAD probe; edits and external com
   const design = Object.create(DesignService.prototype)
   Object.assign(design, {
     projects: registry, workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 }, values: {} }]]),
     workspaceContentEpochs: new WeakMap([[agent, 0]]), projectContentEpochs: new Map(), contentPanelGuards: new Map(),
     selectedAgents: new Set(), selectedAgentRefs: new WeakMap(),
-    journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
+    conversationMutations: new WeakMap(), journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
     resolveKit: () => kit, resolveProjectKit: () => kit, latestKit: () => kit, spawnAdapter: () => spawn, executionAttemptsFor: () => [],
   })
   design.readClarityAuthority = async id => {
@@ -296,11 +306,11 @@ test('workspace projects only real edit gates with the exact owner and invalidat
   const design = Object.create(DesignService.prototype)
   Object.assign(design, {
     projects: registry, workspaceReadScope: new AsyncLocalStorage(), workspaceGitReaders: new Map(),
-    projectKits: new Map(), contributions: new DesignBundleContributionRegistry(),
+    projectKits: new Map(), kitChecks: new Map(), contributions: new DesignBundleContributionRegistry(),
     activeWorkspaces: new WeakMap([[agent, { project, binding: { revision: 1 }, values: {} }]]),
     workspaceContentEpochs: new WeakMap([[agent, 0]]), projectContentEpochs: new Map(), contentPanelGuards: new Map(),
     selectedAgents: new Set(), selectedAgentRefs: new WeakMap(),
-    journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
+    conversationMutations: new WeakMap(), journalMutations: new Map(), journals: new DesignJournalRegistry(state => join(state, 'journal')),
     resolveKit: () => kit, resolveProjectKit: () => kit, latestKit: () => kit, spawnAdapter: () => spawn,
     executionAttemptsFor: () => [], readClarityAuthority: async () => undefined,
   })
@@ -362,6 +372,32 @@ test('read scope deduplicates concurrently, detects identity changes and never e
     controller.abort()
     await registry.require(project.projectId, controller.signal)
   }, controller.signal), { name: 'AbortError' })
+}))
+
+test('project file views reuse pinned paths without mixing Design Files scope or enabling an uncached reader', async () => fixture(async ({ project, spawn, calls }) => {
+  await mkdir(join(project.designFilesRoot, 'research'))
+  await writeFile(join(project.designFilesRoot, 'research/research.json'), '{"title":"original"}')
+  await mkdir(join(project.root, 'scenarios'))
+  await writeFile(join(project.root, 'scenarios/example.json'), '{}')
+  for (const argv of [['add', 'design_files', 'scenarios'], ['-c', 'user.name=Test', '-c', 'user.email=test@local', 'commit', '-qm', 'Fixture files']]) {
+    const result = await spawn({ argv: ['git', ...argv], cwd: project.root })
+    assert.equal(result.exitCode, 0, result.stderr)
+  }
+  const scoped = new GitVersioning(spawn, project.root, 'design_files', true, 'cli')
+  const head = await scoped.head()
+  assert.ok(head)
+  const projectPaths = await scoped.projectFiles().listPathsAt(head)
+  assert.ok(projectPaths.includes('design_files/research/research.json'))
+  assert.ok(projectPaths.includes('scenarios/example.json'))
+  assert.deepEqual(await scoped.listPathsAt(head), ['research/research.json'], 'root and Design Files lists have separate cache namespaces')
+  calls.length = 0
+  assert.deepEqual(await scoped.projectFiles().listPathsAt(head), projectPaths)
+  assert.deepEqual(await scoped.listPathsAt(head), ['research/research.json'])
+  assert.equal(calls.length, 0, 'both immutable views retain their warmed path lists')
+  const uncached = new GitVersioning(spawn, project.root, 'design_files', false, 'cli')
+  await uncached.projectFiles().listPathsAt(head)
+  await uncached.projectFiles().listPathsAt(head)
+  assert.equal(calls.filter(argv => argv[1] === 'ls-tree').length, 2, 'deriving a project view preserves disabled caching')
 }))
 
 test('pinned cache is bounded, isolated and does not retain errors or mutable HEAD', async () => {

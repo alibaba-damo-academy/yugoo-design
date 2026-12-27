@@ -97,7 +97,7 @@ export function createCompanionKnowledge({ project, stateRoot, loadRuntime = run
       // Observable operational phase only; shared vocabulary with the DSH panel.
       report: phase => { maintenancePhase = phase },
       persist: publication => persistRecords(publication),
-      ...(compute && embedding.provider !== 'disabled' ? { compute: (graph, signal) => index.compute(projectId, graph, service, signal) } : {}),
+      ...(compute && embedding.provider !== 'disabled' ? { compute: (graph, signal) => index.compute(projectId, graph, service, signal, { retryFailed: true }) } : {}),
     })
   }
   const api = {
@@ -222,6 +222,10 @@ export function createCompanionKnowledge({ project, stateRoot, loadRuntime = run
         await api.retryRecovery()
         return { outcome: 'accepted', reason: 'recovery-retry-accepted', target }
       }
+      // A lock or runtime failure can reject open() before any recovery event.
+      // Only an explicit retry may discard that rejection. Readers and concurrent
+      // refreshes keep sharing the pending open or the established provider.
+      if (status.state === 'failed' && lastOpenError !== undefined && !provider && !maintenanceTask) opening = undefined
       void api.notify().catch(error => console.error('Knowledge refresh:', String(error.message ?? error)))
       return {
         outcome: 'accepted',

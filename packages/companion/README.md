@@ -130,16 +130,24 @@ Its right sidebar starts collapsed. The workspace omits the project metadata
 header. Its existing language and light/dark icon controls sit in the right sidebar
 beside Settings, including while the sidebar is collapsed; they do not reserve a
 separate row above the workspace.
-A "Current project" entry in the right sidebar
-opens on hover/focus and pins on click, showing the shared U/S/T assessment,
-project name and full wrapping path. Score explanations remain keyboard accessible;
-Escape, the close button and outside click dismiss the information popover.
-This is an embedded-browser scene-specific layout, not the default
-for DSH, full Companion or Studio. Native/full header layout remains unchanged.
+The "Current project" entry shows project and conversation identity on hover or
+focus. Click to pin it. Escape, the close button and outside click dismiss it.
+This layout applies to the embedded browser. DSH, full Companion and Studio keep
+their existing headers.
 
-Design suggestions use that same sidebar's lightbulb: the existing inbox opens
-beside the actual button in a bounded, non-modal popover, without a full-workspace
-backdrop. The design stays visible and usable. Outside click or Escape closes
+The sidebar lightbulb opens the design suggestions inbox, including the U/S/T
+assessment and its keyboard-accessible score explanations. The main Agent can
+include a next step and its reason in the same report using `nextAction`. The
+inbox shows this recommendation while it applies. It leaves the space empty
+when the Agent omits it and keeps `nextGap` internal.
+
+The lightbulb shows pending suggestions separately from waiting, running and
+failed background reviews. A native reviewer that stops without submitting
+a result counts as failed until it resumes or submits. Review details retain
+the specific status. Both sidebar layouts use the existing workspace feed.
+Viewing the status never starts or retries a review.
+The inbox opens beside the button in a bounded, non-modal popover. The design
+stays visible and usable. Outside click or Escape closes
 the popover; an open review-settings dialog handles its own Escape first.
 
 The adapter default applies only when `view` is absent; explicit Studio and
@@ -219,7 +227,7 @@ command result; redirect stdout to an artifact only when that operation returns
 artifact bytes. Companion shell calls do not add DSH's structured `script_io`
 metadata or its script-side output-target checks.
 
-Model-facing MCP and CLI `call` responses are compact views, not new authorities.
+Model-facing MCP and CLI `call` responses are compact views, not new authorities. The main Agent's `design_list_bundles` discovery result includes the active Kit's `runMode` and shared `interactionGuidance`, once alongside its catalog. DSH consumes the same Core guidance; Companion does not copy DSH's selector IDs or execution APIs. The guidance keeps handoffs local to their Bundle, lets new user instructions change direction, and ranks relevant gaps, project revisits, advice and scenes without reserved source slots.
 Status carries one full assessment under `services.ust.assessment` and one review
 list, without conversation history or canonical Design Files. Execution attempts
 retain their identities, phases, diagnostics and commit/artifact receipts; nested
@@ -271,6 +279,12 @@ writing any files. A changed, deleted or unparsable canonical file rejects the
 new save with `PANEL_SAVE_CONFLICT`, preserving current content and artifacts.
 Formatting and unrelated Bundle commits do not conflict. Legacy artifact lists
 and the existing `autoBefore` contract retain their behavior.
+
+The native editor already owns the working files. For main and Producer
+completion, Companion captures the Bundle JSON and attachments once. Core
+validates and commits those bytes without writing them back to the project.
+An edit made after capture stays in the working tree for the next revision.
+Use the returned commit to inspect the published result.
 
 Every `prepareBundle` response includes the same shared `executionContract` and
 prefixes its `method` with that contract before the unchanged, version-pinned
@@ -396,8 +410,11 @@ Studio does not create a model, another conversation, or a source repository.
 Candidate review uses the original request ID plus the exact working-copy
 revision and preview pin. The Host prepares it with `design_studio_customize`'s
 top-level `authoringRequestId`; ordinary conversation-side preparation may omit
-that optional locator. The service retains only bounded, temporary correlation
-metadata and the original S2 receipt, not another source or execution history.
+that optional locator. A revised proposal for the same target and base revision
+can reuse its request ID. A failed preparation leaves the previous proposal
+available. An open editor keeps the snapshot being reviewed. Saving checks
+its exact content digest and working-copy revision. The service reclaims
+obsolete revisions when its temporary request store reaches capacity.
 Preparing never saves, and message acceptance is separate from Agent consumption
 and persistence. Unsupported Host submission remains visible; an emitted page or
 registered MCP tool alone does not establish actual native-host acceptance.
@@ -469,6 +486,25 @@ missing. A new project's initial Kit reads the current library closure.
   Companion does not start a daemon or restart the host. Once queue insertion
   has been attempted, a lost or invalid receipt remains unknown and is never
   automatically retried.
+- The conversation composer shows a send receipt and a separate **Message
+  delivery** area. Delivery and Agent reception are distinct: Codex `queued`
+  remains pending until the exact native user-message `clientId` appears in the
+  original conversation. A missing queue entry alone does not prove reception.
+  Claude Code and Qoder CLI report **Host received** after their native Hook receipt.
+  Qoder Desktop uses the original session ID for **Save and continue** and
+  accepted suggestions. Install the complete plugin ZIP in Qoder Desktop and
+  grant `chatSessions.read` and `chatSessions.submit` when prompted. The SDK
+  receipt confirms submission. Agent reception requires a matching host event.
+  When an accepted suggestion has been saved, **Retry notification** reuses
+  that receipt if the host reports no submission. If delivery is uncertain,
+  check the original conversation. Companion does not resend the notification.
+  Status reads never resubmit input. The display reuses native queued items after
+  reconnecting; it is not another durable outbox or completion log.
+  CLI messages keep the actual project, files, Kit, access and exact connection,
+  plus a compact native-execution reminder and CLI status access when needed.
+  Installed Skills retain the detailed Bundle, U/S/T and GRA methods. Saved-file
+  diffs, assessment context and Studio authoring instructions remain attached
+  when relevant.
 - A failed notification leaves the file save intact. The notification
   action can be used after checking the original conversation; it does not
   rewrite files. There are no automatic delivery retries.
@@ -502,13 +538,37 @@ missing. A new project's initial Kit reads the current library closure.
   not wait for project, Panel or knowledge reads. Workspace/tool reads retain
   their full projections. The reader keeps an incremental offset and at most 200
   rows from after that boundary.
+  Native compaction and other unobserved envelopes are discarded incrementally
+  before their payload is buffered or parsed. They can contain a complete model
+  context and are not displayed conversation records. Their size must not clear
+  existing rows, reset the session cursor or replay the design conversation.
+  The bounded read size and limits for observed records remain independent.
   This is a retention ceiling, not a request to synchronize 200 historical turns.
   If native metadata is initially unavailable, the UI reports a pending boundary;
   messages before the first verifiable boundary are not guaranteed to be included.
-- Public summaries and Markdown messages are shown with top-level tool entries,
-  not tool parameters/results or raw reasoning. Turn status is explicitly a
+- Public summaries and Markdown messages are shown alongside collapsed tool entries.
+  Each tool entry can expand its native arguments and result. Command entries
+  include a short command summary and show the original command, working
+  directory, exit code and output when the Host records them. Missing arguments
+  or results are identified explicitly; long details scroll without replacing
+  the native record. Structured command argv is formatted only in the summary;
+  expanded details retain the original value. Results without an observed call
+  wait for the same native call ID instead of creating unrelated tool entries.
+  Native question controls retain their existing bounded question projection;
+  their private answers are not repeated as generic tool results.
+  Tool details stay separate from ordinary message text and
+  internal evidence metadata. Raw reasoning is not displayed. Turn status is explicitly a
   **recent recorded event**, not process liveness. API disconnect shows unknown
   while retaining the last received rows; successful polling restores the view.
+
+The source regression for bounded-history identity is run from the repository root:
+
+```sh
+TSX_TSCONFIG_PATH=packages/studio-ui/tsconfig.json node --import tsx --test-force-exit --test packages/companion/test/conversation-retention.test.mjs
+```
+
+It reuses the Panel's existing test DOM and React 18 dependencies. Browser layout,
+native output scrolling and Host delivery are verified separately.
 
 Adapter tests must distinguish simulated transport from actual native conversation delivery. Verify the acquired host version, project binding, durable save and Agent consumption separately.
 
@@ -1724,11 +1784,149 @@ save-first ordering, and finite attempts without busy-polling or automatic retri
 Each project's Design advisories settings provide GRA `continuous`, `auto`, and `off`,
 plus `autoMergeWindowMs` (default 30 seconds) and `continuousIntervalMs` (default
 10 minutes, configurable 1–1440 minutes). The lightbulb entry opens settings even
-with no pending suggestions. Continuous runs online only, skips busy rounds, and
-never accumulates catch-up jobs. Clarity and KAG are independent. Reviewers receive
+with no pending suggestions. Continuous scheduling runs online without
+accumulating catch-up jobs. Native dispatch skips overlapping GRA work. An
+independent `clarity` request in `prepared` or `running` state does not block
+the next eligible GRA cycle. Clarity and KAG are independent. Reviewers receive
 bounded existing disposition records; rejection does not expire automatically or
 forbid findings supported by new evidence. Exact repeated evidence/actions are
 suppressed at the shared journal boundary; semantic similarity is not a discard rule.
+
+On Codex Desktop, the main Agent can dispatch eligible reviewers for an explicit human request. Bind each
+request to the actual launch. Prefer its `runId`, then an exact `launchCallId`
+or a unique `agentPath`. Resolve ambiguity from the same launch receipt.
+The [Desktop adapter](HOSTS.md#native-integration-is-a-core-product-capability)
+uses the current thread's paginated history only when the specific lookup needs
+it. Ordinary dispatch and submission with an existing binding need no history
+probe. If background work would occupy the conversation, follow the
+[manual review choice](#explicit-foreground-gra-fallback) below.
+
+Light/standard preparation can discover related original-source locators through
+the existing pinned Knowledge query, independently of receipt reuse. It locates
+source seeds, incident relationships and necessary endpoints in separate bounded
+queries rather than traversing the captured first page as a whole graph. Light
+uses direct file references; standard also labels semantic/Agent candidates.
+The complete locator block, including its guidance, stays within the existing
+32 KiB Knowledge UTF-8 budget. Oversized entries are omitted intact with partial
+coverage; file references take priority and later short entries remain eligible.
+Only current validated historical raw reads may be preloaded. Unread paths and
+JSON pointers remain locators for ordinary source reading; partial, unavailable
+or empty discovery does not establish missing dependencies or block a review.
+
+For a current user task that explicitly names saved subjects, the main Agent can
+supply `investigationFocus: {projectId, taskId, paths}` alongside `userContext`
+through the existing prepare/recheck tools. Paths are exact project-relative
+`design_files/<Bundle>/...` locators, resolved from that task rather than earlier
+reviewer reads. The service admits only paths present in the request's pinned
+project/Kit; missing paths are disclosed and ordinary reading remains available.
+The normalized scope participates in request identity, including default-batch
+reuse and the managed queue. Omission does not inherit an earlier task's scope;
+a retry with the same manual request ID retains its original request. No model
+classifier, synthetic active work or additional KAG maintenance is introduced.
+The main-Agent entry instructions describe how to supply this input. Automatic
+publication notices have no invented task focus. This Companion input does not
+add an equivalent structured input to the separate DSH Agent adapter.
+When task scope changes at the same checkpoint, existing automatic request
+currentness checks still apply: an obsolete unbound publication request cannot
+bind, and main reads its exact status before native launch. Managed execution
+coalesces pending task scopes and rechecks before calling the Host executor.
+When a new publication enters the queue during an automatic pass, it replaces
+the unstarted automatic reviews and gets all three profiles. Already executing
+children settle normally. Explicit per-publication and restored unknown-origin
+work keep their pending coverage. Admission origin survives policy changes
+and is never inferred from a missing manual ID. An explicit manual retry
+resolves its own request before joining another running pass.
+
+For native review preparation, launch only requests with `dispatch: true`.
+Single and batch calls both distinguish a new request from an existing one.
+When the foreground is waiting for an edit or a direct reply, or Auto is
+grouping work on the current parent turn, GRA preparation returns
+`outcome: deferred` with `feedback.reason: foreground-waiting`. A batch may
+still return an independent clarity request. Without a direct executor,
+ending the wait does not start a reviewer. A later request checks the current
+handoff again. Explicit human rechecks use `design_recheck_reviews`.
+An intervening knowledge archive alone need not trigger another automatic
+review of the same evidence. Changed live files, scope or review depth still
+matter. If a batch reports `revisionChanged`, none of its new IDs were issued.
+The main Agent's status lists grounding, reflection and alignment under GRA.
+An independent clarity review appears only after it is requested. For managed
+reviews, `accepted` means the service admitted work. Check its status for the
+actual run and outcome.
+
+Companion additionally budgets optional locators and revalidated excerpts against
+a 48 KiB target for the complete serialized initial MCP text response, including
+JSON escaping, methods, schema, pins and guidance. Locators take priority; only
+complete source ranges that fit are preloaded and counted as hits. Omitted ranges
+remain available through ordinary pinned reads. This target is not a universal
+Host limit: required methods, schema and input are never cut or refused to meet
+it, even when they alone exceed the target. Receipt reuse on/off retains the
+same locator selection before optional raw input is considered.
+
+Native and foreground full reads place those originals in `evidenceReuse.reads`,
+including source and range pins; the prompt points to that field. Consume the
+whole response, not just its prompt or evidence counters. Check the supplied originals
+against the request's source and range pins. Service-managed executors
+currently receive only prompt/schema and therefore keep their originals inline.
+Neither representation crops an observed range or changes the preload budget.
+
+Reviewers initially call `design_read_review` with its default/full view to
+consume the complete method, schema and pinned input themselves. Later
+`view: "status"` reads return only lifecycle, revision/pins, current changed and
+superseded flags, and the registered `nativeRun`. They neither preload evidence
+nor qualify as initial request consumption. An explicit full read remains
+available for recovery; stale status never triggers a hidden full response.
+Existing exact-project access, native binding and submission checks still apply.
+A reviewer needs a complete, parseable request before investigating. Report a
+clipped or incomplete response to the parent and stop. Do not reconstruct the
+method from a status receipt or repeat the model run. Desktop uses the actual
+launch for binding and the stored binding for submission. The reviewer still
+needs to read the complete request when the parent registered the launch.
+
+Publication-pinned native GRA reviewers read original Design evidence through
+`design_git_read` with the request's project, checkpoint and exact Companion
+connection. Live `cat`/`sed`/filesystem or shell Git reads do not replace that
+bound source contract. Service-owned reviews retain their immutable snapshot.
+Ordinary current-worktree checks continue inspecting current files, including
+unpublished edits; checkpoint-cached excerpts are not injected into those
+requests, and live shell reads do not mint immutable-source receipts. Source
+limitations remain local to the review, leaving foreground work available.
+
+Native reviewers also bound the combined visible output of source-read batches.
+Successful individual replies may still be clipped when printed together. Where
+the Host already retains same-run results, reviewers can display missing relevant
+text from those exact replies instead of repeating source calls. This adds no
+product cache or Host API: unchanged pins and ranges remain mandatory, and stored
+metadata or a complete source page does not prove omitted text was visible.
+Reviewers retain the evidence needed for their findings and follow the actual
+returned continuation rather than guessing another offset.
+
+Original-source observations may be shared across review profiles; each run still
+selects its current relevant paths/depth and revalidates every blob and range.
+Review methods, conclusions and dispositions remain independent.
+
+For standard-depth automatic publication reviews, current changed fields can
+also locate uniquely named records with explicit owner-qualified references in
+other current records. These textual candidates retain source pointers and do
+not establish dependencies or findings. Ordinary source reading remains necessary
+when names are ambiguous, references are absent or the bounded inventory is partial.
+This optional discovery does not inherit previous review focus or change light,
+manual or whole-project review policy.
+
+Reviews can reuse selected original text ranges whose current Git blob identity
+still matches a prior observed read. The observations live in the project's
+existing advisory Journals; they contain locators and ranges, not saved AI
+conclusions or full-file copies. Each run retains current methods, depth and
+source discovery, including new dependencies and changed search results.
+On Desktop, a `design_git_read` text request can include the review's optional
+`reviewId`. Only actual matching pages returned by the service count towards
+reuse. An unassociated read can still inform the review. Service-managed
+shell reads and other formats without verifiable returned pages remain
+unknown. For a controlled same-build comparison,
+`YUGOO_ADVISORY_EVIDENCE_REUSE=off` skips original-excerpt preparation and
+injection while retaining successful-read capture, current methods and ordinary
+read tools. This does not alter scheduling or profile depth. A missing observation or optional
+reuse failure leaves ordinary source reads and settled advice available.
+
 
 Shared defaults on every host (DSH and Companion):
 
@@ -1740,14 +1938,26 @@ Shared defaults on every host (DSH and Companion):
 - **Successful save settlement auto-indexes.** Panel saves and successful Bundle
   publications admit bounded KAG maintenance even without graph visualization.
   Worker drafts, status reads and advice publication do not trigger maintenance.
-- **GRA follows the user policy.** Auto coalesces publication rules over its
-  configurable quiet window, with useful Agent initiative allowed immediately;
-  continuous checks the latest published version every configurable N minutes (default 10), even unchanged; off forbids autonomous GRA but
-  explicit human `design_recheck_reviews` remains available. Active work is not
-  cancelled on each publication. Historical results cannot update current KAG.
-  Managed Codex owns process execution; other native adapters queue exact review
-  notices to their bound main Agent, which launches native children when supported.
-  Notification acceptance is not execution; uncertain delivery is not replayed.
+- **GRA follows the user policy.** Bundle publication and the save in Save and
+  continue notify the same scheduler. Auto merges publications during the quiet
+  window. Continuous checks the latest published version at the configured
+  interval. Off still allows an explicit human `design_recheck_reviews` request.
+  Optional Panel preparation, the continuation message and KAG run independently.
+  Historical results cannot update current KAG.
+  In Auto, the first review and later reviews use the same three conditions.
+  A publication is pending, the current foreground handoff needs no user
+  input, and no multi-Bundle group is running on the same parent turn.
+  A matching Panel edit releases `must_edit`. A new direct reply releases
+  `user_continue`. A migration, an explicit `multiple_bundles` scope, or
+  two distinct admissions on the same turn group pending work until the
+  parent ends. A single publication can be reviewed without a second Bundle.
+  Releasing a wait only rechecks the existing queue and its timing policy.
+- **Automatic review needs a direct executor.** Companion calls the configured
+  `reviewExecutor` when a review is due. Without one, `automaticReviews` is false
+  even if the main Agent can run a manual review. The ordinary conversation
+  transport carries no automatic review notices. The installed entry reports
+  `backgroundReviewBackend`. A configured backend can still fail at execution
+  time if the account is signed out or lacks quota. Check the review result.
 - **Explicit bounded entries remain.** `design_refresh_knowledge` (MCP) /
   `refreshKnowledge` (HTTP) admits at most one maintenance pass for the
   current generation and returns a structured `accepted | noop | rejected`
@@ -1768,6 +1978,61 @@ Shared defaults on every host (DSH and Companion):
 - **`knowledgeAutoRefresh: true`** is an explicit host opt-in that restores
   the legacy on-open indexing behavior. The default is `false`. It never
   waits for the open response and never sends an implicit prompt.
+
+### Bounded native media evidence
+
+Use the existing native Host to read media evidence when a design review needs
+actual pixels or audio. The optional local adapter prepares derivatives only:
+
+```sh
+node /absolute/plugin/scripts/design.mjs inspect-media \
+  --project /absolute/design-project --request /private/selectors.json \
+  --media-decoder /absolute/available/ffmpeg --state-root /private/derived-state
+```
+
+The selectors bind the real project id, full commit and Design Files-relative
+path, for example `{ "project": "exact-project-id", "checkpoint": "full-commit",
+"path": "example/source.mp4", "frames": [{ "time": 1.5 }],
+"audio": { "start": 1, "end": 3 } }`. Omit unneeded frames/audio; omitting both
+reads source metadata only. An optional frame `crop` is `{x,y,width,height}` in
+source pixels. The current adapter supports MP4/MOV, Matroska/WebM, MP3, WAV and
+Ogg through an explicitly selected FFmpeg with the seekable `fd` protocol. It
+does not install software, allow container network/file references or fall back
+to a broader parser. Missing capabilities are reported without blocking Design.
+If more than one video or audio track is available, supply its absolute input
+index in `videoStream` or `audioStream`; the receipt records the selected codec,
+language and available audio layout. Attached pictures are not selected as video
+by default. This entry is a supported native command, including for a bound GRA
+review; it does not authorize calling Companion internals or bypassing the
+review's pinned read and submit tools.
+
+Each call admits at most eight frame selectors and a thirty-second audio range,
+with 1280-pixel maximum image dimensions and 8 MiB per PNG or PCM WAV. Audio keeps
+the source rate and channel count while converting to PCM16; the receipt gives
+the actual decoded interval and marks a shortened interval incomplete. Images
+record crop/resize, source sample aspect ratio and RGB24 conversion. An unknown
+sample aspect ratio uses raw-pixel geometry with an explicit fidelity limitation.
+The CLI
+has a 120-second preparation cancellation signal. These are inspection-operation
+budgets, not project/media storage limits or GRA model deadlines. A failed sample
+does not discard its successful siblings. The receipt retains exact source
+identity, actual decoded PTS, crop/resize, derivative hashes and audio transforms.
+All derivatives stay in private machine state outside the Design Project.
+
+Read returned images with native image tools; listen only with a verified native
+audio capability. The adapter always starts with inspected/listened/accepted
+coverage false. It never certifies the whole video or feeds derivatives into KAG
+as independent facts. A current workspace file is usable for an old pin only
+after its complete streamed Git blob hash matches. Review revision capture uses
+content SHA256 for artifacts up to 64 MiB and a tagged Git object identity plus
+byte count above that size, consistently for committed and live evidence. A
+large artifact is not omitted and its Git OID is never labeled a content SHA256.
+Existing large-media projects can receive a one-time evidence revision change;
+previous review requests and results remain historical. Identifying a large
+committed source does not decode it: if its bytes no longer match the workspace,
+this adapter reports unavailable evidence rather than substituting a live file.
+Small-blob immutable read limits and source-mutation checks remain. Native/installed/GRA
+acceptance remains separate from decoder or source tests.
 
 ### Explicit foreground GRA fallback
 
@@ -1819,13 +2084,22 @@ and [current fallback status](../../docs/wiki/hosts.md#后台能力与评审降�
   logs or starts/resumes a thread. Missing, malformed or mismatched logs show
   unknown/unavailable, not completed. Approvals and questions remain in Codex.
 - Native Producer/Worker binding, per-artifact recorded logs, Bundle settlement,
-  background GRA/U/S/T results and accepted-action receipts are implemented.
-  The plugin's native-execution reference coordinates actual Codex children;
-  by default the companion does not launch a model. Opt-in `serve
-  --background-reviews` uses service-owned Codex evaluations after settlements,
-  without main-conversation prepare/spawn/bind/wait calls. This consumes the CLI
-  account's quota. `--review-model` selects the evaluator explicitly; it does not
-  inherit a model temporarily selected in the interactive conversation.
+  background GRA results and accepted-action receipts are implemented.
+  The main Agent assesses U/S/T. Companion automatically selects the current
+  host's review runtime at startup. Codex Desktop uses the app's bundled
+  executable, Codex CLI uses `codex`, and Qoder uses `qodercli`. On macOS,
+  QwenWork uses its bundled `flash-cli` with an explicitly configured model
+  and tools disabled. Without a configured model, automatic review stays
+  unavailable and the panel remains usable. These independent
+  runs use their own runtime's login and quota. The desktop conversation does
+  not gain child threads. `serve --background-reviews` requires an available
+  runtime. The project's GRA policy controls when reviews run. Each review reads a
+  committed snapshot and returns its result to the service independently of
+  the original conversation's save notification. A Hook receipt alone cannot
+  confirm that the conversation resumed. Publication, recovery and default
+  preparation cover grounding, reflection and alignment. Request the separate
+  `clarity` profile explicitly when needed. On Codex, `--review-model` selects the
+  evaluator independently of the interactive conversation's model.
   API tests use native-format fixtures, not real model fanout.
   Real end-to-end native generation/review is still an acceptance gate.
 - Project commands reuse Core selection and lifecycle operations through the
@@ -1978,8 +2252,9 @@ qodercli --plugin-dir /absolute/path/from/build/yugoo-design
 Then use `/yugoo-design:yugoo new My Project`. The skill creates/selects the
 project, selects a relevant mindset, and opens the existing Panel. Notifications
 use native Hooks; cross-session messaging is not required. Restart Qoder with the
-updated plugin and reopen the Panel when testing an update. The current native
-process-binding implementation is Linux/WSL, verified on Qoder CLI 1.1.48.
+updated plugin and reopen the Panel when testing an update. The adapter identifies a versioned
+Qoder CLI on Linux/WSL or the Qoder desktop main process on macOS and Windows.
+Verify native execution separately for the installed host version.
 Model selection remains yours; the plugin does not change it.
 
 The native cwd contains a small `.design-system-qoder-notify` signal file. Its
@@ -2218,3 +2493,29 @@ cases to measure. Performance reports distinguish cold/warm native verification,
 submit acknowledgement, host log availability, browser rendering and idle work;
 a fast helper probe alone is not an end-to-end host acceptance result. DSH native
 Remote and UI lifecycle remain owned by the DSH adapter.
+
+## Large project media
+
+The browser opens design records before cold media fingerprinting completes.
+Asset changes are verified separately; review freshness is shown only after the
+exact source check succeeds. Previously saved scores and advice remain visible
+as historical results while that check is pending or unavailable. A failed asset
+check leaves readable Panels open; failures belong to the affected preview,
+without adding a global notice or changing the workspace header. Invalid or
+oversized Bundle JSON and unreadable artifacts do not hide other readable records.
+
+Select a video or audio file in the shared artifact gallery to prepare playback,
+then use its native play/seek controls. Supported resource extensions are MP4,
+M4V, MOV, WebM, MP3, WAV and OGG; the embedded browser must also support the actual
+codec. Playback reads byte ranges and stops on disconnection. A changed file
+requires reopening that preview so old and new ranges cannot be mixed. No
+project-total media byte limit applies. Original files are never resized, moved
+or removed by this reading path.
+
+Image/PDF preview reads retain a 10 MiB limit per item; text preview reads are
+bounded at 1 MiB. These preview budgets are separate from original file storage.
+A large, unsupported or damaged preview reports its own failure; other records
+remain available. Safe thumbnail generation, arbitrary image pixel/codec budgets
+and media streaming in other Host adapters require separate implementations.
+Exact evidence, normal save/publication and installed-Host acceptance retain
+their existing owners and contracts.

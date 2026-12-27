@@ -32,7 +32,7 @@ for (const mode of ['native', 'managed']) test(`${mode}: an ownerless review loc
     await assert.rejects(callCompanion(server.connectionPath, { method: 'prepareReviews', params: { profiles: ['alignment'] } }), /Review storage is locked/, 'display recovery does not bypass review mutation locking')
     const origin = server.origin, connectionPath = server.connectionPath
     await server.close(); server = undefined
-    assert.ok(errors.some(error => /review recovery:.*Review storage is locked/.test(error)), 'the derived error remains visible')
+    assert.equal(errors.some(error => /review recovery:.*Review storage is locked/.test(error)), mode === 'managed', 'only an actual scheduler attempts recovery')
     await assert.rejects(fetch(origin))
     await assert.rejects(stat(connectionPath), { code: 'ENOENT' })
     assert.deepEqual(await readdir(lock), [])

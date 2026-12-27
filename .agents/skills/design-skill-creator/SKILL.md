@@ -18,6 +18,7 @@ description: 为 Design System Bundle 创建或修订 SKILL.md、可读取的输
 
 - 遵循[面向读者的文档原则](references/standards.md#面向读者的文档reader-focused)：运行方法面向下一位执行 Agent，说明它需要理解、判断和执行什么；用户说明面向人的操作和结果，不夹入作者的编辑、排期或调试过程。
 - 方法必须让一个没有上轮记忆的执行者知道：何时适用/不适用、读什么证据、拥有什么文件、如何得到符合格式的输出、如何修订、如何校验和交接。采用 [method-template.md](assets/method-template.md) 的信息结构作为起点，不要求照抄标题或段落数。
+- 按[信息层次与按需读取](references/standards.md#信息层次与按需读取)组织方法：主 SKILL 保留能力边界、当前判断、方法选择与执行收尾；专业 reference 保留适用情境、推理、实例、例外和失败处理，按实际需要读取；可读输出契约负责合法表达及两条入口共用的关键约束。主文写清何时读哪份资源，避免默认全读，也不强制把简洁连贯的方法拆文件。
 - 复杂状态将字段、枚举、引用和产物规则放入 Bundle 自己的可读资源（推荐 `reference/artifact-contract.md`），在方法入口明确要求读取。简单状态也可以内联完整说明。提供最小有意义的合法例子，注明示例不是用户事实；不要靠“检查 schema”四个字代替契约。
 - 含画布时按 [画布方法规范](../design-bundle-creator/references/canvas-authoring.md) 编写 `reference/canvas-guide.md`，从正文及输出契约链接；保留原专项方法，由统一入口索引。规范统一归属与内容覆盖，不统一图形种类，也不为没有画布的 Bundle 增加占位文件。
 - 有跨 Bundle 对齐/补充需求时按 [协作方法规范](../design-bundle-creator/references/cooperation-authoring.md) 编写 `reference/cooperation-guide.md`，从正文及输出契约链接。按真实需要填充，不要求空模板、全部 owner 或嵌套执行；当前 executor 仍只写自己拥有的 Bundle，补充回交调用方。

@@ -1,6 +1,6 @@
 import test,{after} from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp,rm,readFile,mkdir,writeFile} from 'node:fs/promises'
+import {mkdtemp,rm,readFile,mkdir,writeFile,stat} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
 import {fileURLToPath} from 'node:url'
@@ -64,6 +64,10 @@ for(const host of ['codex','qoder','claude-code'])test(`${host}: unconfigured Pa
     }
     await blocked()
     await registry.setKitPin(project.projectId,{name:'web_app',version:installedVersion})
+    const pending=await call('readWorkspace')
+    assert.equal(pending.access.mode,'recovery')
+    await assert.rejects(stat(join(project.root,'design_kit')),{code:'ENOENT'})
+    await call('reloadKit')
     const active=await call('readWorkspace')
     assert.equal(active.access.mode,'writable');assert.equal(active.access.writable,true)
     assert.ok((await call('listSkills')).skills.some(skill=>skill.id==='smart_questions'))

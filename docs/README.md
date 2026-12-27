@@ -2,7 +2,7 @@
 
 按你现在想完成的事情选择入口。使用指南、创作教程与技术参考各有用途，下面的链接指向各自维护的原文。
 
-[项目首页](../README.md) · [English README](../README.en.md) · [用户 Wiki](wiki/README.md) · [English Wiki](wiki/README.en.md) · [贡献指南](../CONTRIBUTING.md)
+[项目首页](../README.zh-CN.md) · [English README](../README.md) · [用户 Wiki](wiki/README.md) · [English Wiki](wiki/README.en.md) · [贡献指南](../CONTRIBUTING.md)
 
 ## 选择阅读路径
 

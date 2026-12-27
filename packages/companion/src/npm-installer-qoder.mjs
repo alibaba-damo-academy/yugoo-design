@@ -91,7 +91,7 @@ export async function installQoderPlugin({npmRoot,executable='qodercli',configDi
   assert.ok((await lstat(entry)).isFile(),'Shared Companion entry missing')
   // Require the actual shipped resources; copying does not create substitute methods or hooks.
   for(const path of ['.mcp.json','hooks/hooks.json','commands/yugoo.md','skills/yugoo/SKILL.md','skills/yugoo/native-execution.md',
-    'scripts/design.mjs','scripts/qoder-context.mjs','scripts/qoder-notification.mjs','scripts/qoder-connection.mjs','scripts/qoder-hook-transport.mjs','scripts/native-hook-transport.mjs'])
+    'scripts/design.mjs','scripts/qoder-context.mjs','scripts/qoder-notification.mjs','scripts/native-process.mjs','scripts/qoder-connection.mjs','scripts/qoder-hook-transport.mjs','scripts/native-hook-transport.mjs'])
     assert.ok((await lstat(join(overlay,path))).isFile(),`Missing Qoder asset: ${path}`)
   if((await readFile(join(overlay,'scripts/native-hook-transport.mjs'),'utf8')).includes('./windows-private-storage.mjs'))
     for(const path of ['scripts/windows-private-storage.mjs','scripts/windows-native-platform.mjs'])

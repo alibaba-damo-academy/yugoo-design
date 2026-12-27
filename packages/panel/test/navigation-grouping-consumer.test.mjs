@@ -8,6 +8,7 @@ globalThis.React = React
 
 test('derived frame selection uses projected inspector data without writing canonical state', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   globalThis.window = dom.window; globalThis.document = dom.window.document
   globalThis.HTMLElement = dom.window.HTMLElement; globalThis.Element = dom.window.Element
   globalThis.getComputedStyle = dom.window.getComputedStyle

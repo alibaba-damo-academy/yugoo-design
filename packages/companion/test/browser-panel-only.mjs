@@ -17,7 +17,7 @@ try{
  await new GitVersioning(nodeDesignProjectSpawn,f.options.projectRoot).commit('Initialize browser fixture',['design_files/smart_questions/smart_questions.json'])
  const assessment=await callCompanion(f.server.connectionPath,{method:'mainContext'})
  await callCompanion(f.server.connectionPath,{method:'reportMainClarity',params:{input:assessment.input,
-  summary:'UI fixture assessment',u:{score:80,evidence:'需求来源明确'},s:{score:60,evidence:'范围已记录'},t:{score:40,evidence:'仍需验证'}}})
+  summary:'UI fixture assessment',nextGap:'内部评估备注',nextAction:'确认预约取消规则，以便处理临时变更。',u:{score:80,evidence:'需求来源明确'},s:{score:60,evidence:'范围已记录'},t:{score:40,evidence:'仍需验证'}}})
  const context=await browser.newContext({viewport:{width:760,height:850},locale:'zh-CN'})
  // WorkBuddy's webview storage can be unavailable. Local entry must still reload/back.
  await context.addInitScript(()=>{Object.defineProperty(window,'sessionStorage',{get(){throw Error('storage unavailable')}})})
@@ -26,23 +26,40 @@ try{
  await page.goto(f.server.url+'?view=panel-only')
  await page.locator('.dsh-design-tabs').waitFor()
  await page.getByText('保留已保存内容',{exact:true}).waitFor()
- const layout=()=>page.evaluate(()=>{const sidebar=document.querySelector('.companion-sidebar').getBoundingClientRect(),tabs=document.querySelector('.dsh-design-tabs').getBoundingClientRect(),toolbar=document.querySelector('.dsh-design-dock-toolbar').getBoundingClientRect();return{right:Math.round(sidebar.right),width:innerWidth,sidebar:sidebar.width,tabsAfterPreferences:tabs.top===toolbar.bottom,preferencesAtTop:toolbar.top===0,header:!!document.querySelector('[data-testid=design-project-header]'),overflow:document.documentElement.scrollWidth>innerWidth,history:!!document.querySelector('.companion-conversation')}})
+ const layout=()=>page.evaluate(()=>{
+  const sidebar=document.querySelector('.companion-sidebar').getBoundingClientRect()
+  const tabs=document.querySelector('.dsh-design-tabs').getBoundingClientRect()
+  const preferences=[...document.querySelectorAll('[data-workspace-preference]')]
+  const inSidebar=preferences.every(button=>{
+   const r=button.getBoundingClientRect()
+   return button.closest('.companion-sidebar') && r.width>0 && r.height>0 && r.left>=sidebar.left && r.right<=sidebar.right && r.top>=0 && r.bottom<=innerHeight
+  })
+  return {right:Math.round(sidebar.right),width:innerWidth,sidebar:sidebar.width,tabsAtTop:tabs.top===0,
+   preferences:preferences.map(b=>b.dataset.workspacePreference).sort(),inSidebar,
+   toolbar:!!document.querySelector('.dsh-design-dock-toolbar'),header:!!document.querySelector('[data-testid=design-project-header]'),
+   overflow:document.documentElement.scrollWidth>innerWidth,history:!!document.querySelector('.companion-conversation')}
+ })
  for(const width of [760,360,420,1200]){
   await page.setViewportSize({width,height:850});const got=await layout()
-  assert.deepEqual(got,{right:width,width,sidebar:52,tabsAfterPreferences:true,preferencesAtTop:true,header:false,overflow:false,history:false})
+  assert.deepEqual(got,{right:width,width,sidebar:52,tabsAtTop:true,preferences:['appearance','language'],inSidebar:true,toolbar:false,header:false,overflow:false,history:false})
  }
+ const cardStyle=card=>card.evaluate(el=>{
+   const title=el.querySelector('header strong,header h2,.dsh-advisory-inbox-heading')
+   return [getComputedStyle(title).fontSize,getComputedStyle(el).borderRadius,el.scrollWidth<=el.clientWidth]
+ })
  const current=page.getByRole('button',{name:'当前项目',exact:true})
  const info=page.getByTestId('current-project-info')
  await current.hover();await info.waitFor()
+ const expectedStyle=await cardStyle(info)
+ assert.deepEqual(expectedStyle,['14px','12px',true])
  await page.mouse.move(20,500);await info.waitFor({state:'hidden'})
  await current.click();await info.waitFor()
  await page.mouse.move(20,500);assert.ok(await info.isVisible(),'click pins information for reading')
  assert.equal(await info.getByTestId('design-dock-meta-name').innerText(),'设计项目：Companion fixture')
  assert.equal(await info.getByTestId('design-dock-meta-name').getAttribute('title'),'Companion fixture')
  assert.equal(await info.getByTestId('design-dock-meta-path').count(),0,'project information no longer repeats a raw path')
- await page.getByTestId('design-clarity-dock-u').focus()
- await page.getByRole('tooltip').filter({hasText:'80/100'}).waitFor()
- await page.keyboard.press('Escape');assert.ok(await info.isVisible(),'nested explanation Escape keeps its owner open')
+ assert.equal(await info.getByRole('progressbar').count(),0,'UST is not duplicated in project information')
+ await info.getByText(f.options.threadId,{exact:true}).waitFor()
  await page.keyboard.press('Escape');await info.waitFor({state:'hidden'})
  await page.waitForFunction(()=>document.activeElement?.getAttribute('aria-label')==='当前项目')
  await page.keyboard.press('ArrowLeft');await info.waitFor()
@@ -54,8 +71,55 @@ try{
  }
  await info.getByRole('button',{name:'关闭当前项目信息'}).click();await info.waitFor({state:'hidden'})
  await current.click();await info.waitFor();await page.mouse.click(20,500);await info.waitFor({state:'hidden'})
+ // U/S/T and its nested explanation now belong to the advisory popover.
+ const bulb=page.locator('.companion-sidebar .dsh-advisory-sidebar-trigger')
+ const inbox=page.locator('.dsh-advisory-sidebar-popover')
+ await bulb.click();await inbox.waitFor()
+ assert.deepEqual(await cardStyle(inbox.locator('.companion-inbox')),expectedStyle)
+ assert.equal(await inbox.getByText('内部评估备注').count(),0)
+ await inbox.getByTestId('design-clarity-dock-u').focus()
+ const tip=page.getByRole('tooltip').filter({hasText:'80/100'})
+ await tip.waitFor()
+ assert.deepEqual(await inbox.getByRole('progressbar').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-valuenow'))),['80','60','40'])
+ if(evidence){await mkdir(evidence,{recursive:true});await page.screenshot({path:join(evidence,'ust-explanation.png')})}
+ await page.keyboard.press('Escape');await tip.waitFor({state:'hidden'})
+ assert.ok(await inbox.isVisible(),'nested explanation Escape keeps its owner open')
+ await page.keyboard.press('Escape');await inbox.waitFor({state:'hidden'})
+ assert.equal(await bulb.evaluate(el=>el===document.activeElement),true)
+
+ // Zero pending suggestions alone says nothing about the current review.
+ const call=(method,params)=>callCompanion(f.server.connectionPath,{method,params})
+ const {reviewId}=await call('prepareReview',{profile:'alignment'})
+ const expectBulb=label=>page.getByRole('button',{name:'设计建议 · 0 条设计建议待处理'+label,exact:true}).waitFor()
+ // This fixture binds a native run manually. With no automatic executor,
+ // preparing a request alone must not imply the host has scheduled it.
+ const prepared=await call('readWorkspace',{presentationOnly:true,includeConversation:false})
+ assert.equal(prepared.reviews.find(row=>row.reviewId===reviewId)?.status,'prepared')
+ assert.equal(prepared.hostCapabilities.automaticReviews,false)
+ assert.equal(prepared.advisoryRuntime,undefined)
+ await expectBulb('')
+ await bulb.click();await inbox.getByText('确认预约取消规则，以便处理临时变更。',{exact:true}).waitFor()
+ const runId='00000000-0000-4000-8000-000000000052'
+ const nativeRun={runId,parentRunId:f.options.threadId,transcriptPath:join(f.root,'reviewer.jsonl')}
+ const event=type=>JSON.stringify({type:'event_msg',payload:{type}})+'\n'
+ await writeFile(nativeRun.transcriptPath,JSON.stringify({type:'session_meta',payload:{id:runId,cwd:f.options.projectRoot,
+   source:{subagent:{thread_spawn:{parent_thread_id:f.options.threadId}}}}})+'\n'+event('task_started'))
+ await call('bindReviewRun',{reviewId,nativeRun})
+ await expectBulb(' · 正在评审 · 1 项')
+ for (const terminal of ['turn_aborted','task_complete','task_failed']) {
+  await appendFile(nativeRun.transcriptPath,event(terminal))
+  await expectBulb(' · 评审失败 · 1 项')
+  await appendFile(nativeRun.transcriptPath,event('task_started'))
+  await expectBulb(' · 正在评审 · 1 项')
+ }
+ await call('submitReview',{reviewId,nativeRun,result:{schemaVersion:1,questions:[]}})
+ await expectBulb('')
+ assert.deepEqual(await inbox.getByRole('progressbar').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('aria-valuenow'))),['80','60','40'])
+ await inbox.getByText('确认预约取消规则，以便处理临时变更。',{exact:true}).waitFor()
+ await page.keyboard.press('Escape');await inbox.waitFor({state:'hidden'})
  await page.getByRole('button',{name:'设计项目',exact:true}).click()
  await page.getByTestId('design-project-catalog').waitFor()
+ assert.deepEqual(await cardStyle(page.getByTestId('design-project-catalog')),expectedStyle)
  const popup=await page.getByTestId('design-project-catalog').boundingBox(),sidebar=await page.locator('.companion-sidebar').boundingBox()
  assert.ok(popup.x>=0&&popup.x+popup.width<=sidebar.x+1,JSON.stringify({popup,sidebar})) // Allow one CSS pixel at the shared border.
  await page.keyboard.press('Escape')
@@ -63,6 +127,7 @@ try{
  await page.mouse.move(20,500)
  await page.getByRole('button',{name:'设置',exact:true}).focus();await page.keyboard.press('Enter')
  const settings=page.getByRole('dialog',{name:'设计系统设置',exact:true});await settings.waitFor()
+ assert.deepEqual(await cardStyle(settings),expectedStyle)
  await page.keyboard.press('Escape');await settings.waitFor({state:'hidden'});await info.waitFor({state:'hidden'})
  await page.reload();await page.locator('.dsh-design-tabs').waitFor()
  await page.goto('about:blank');await page.goBack();await page.locator('.dsh-design-tabs').waitFor()
@@ -143,15 +208,19 @@ try{
 
  // The same local-browser admission must expose the integrated Studio archive
  // workspace without starting a trial or invoking the native conversation.
+ await call('updateSettings',{language:'en'}) // Deliberately differs from this browser's zh-CN.
  const studio=await context.newPage();studio.on('pageerror',error=>failures.push(error.message))
+ await studio.setViewportSize({width:1280,height:850})
  await studio.goto(f.server.url+'?view=studio')
+ await studio.getByRole('button',{name:'Import',exact:true}).waitFor()
+ await studio.getByRole('button',{name:'中文',exact:true}).click()
  await studio.getByRole('button',{name:'导入',exact:true}).waitFor()
  await studio.getByRole('button',{name:'导入',exact:true}).click()
  await studio.getByLabel('选择导入文件',{exact:true}).waitFor({state:'attached'})
  assert.equal(f.messages.length,0,'opening Studio archives never runs or notifies a native agent')
 
  assert.equal(failures.length,0,failures.join('\n'))
- console.log(JSON.stringify({localReloadAndBack:true,noStorage:true,panelOnly:{rightSidebar:52,header:false,tabsAfterPreferences:true,currentProject:'hover, pin, keyboard, nested explanation, close, project identity without raw path',noHistoryRequests:true,widths:[360,420,760,1200],catalogBounds:{popup,sidebar}},fullViewPreserved:true,historyReads:{...historyReads,waitPastFormerDeadlineMs:11000,recordedRowsRetained:true,draftRetained:true,nativeInputs:f.messages.length},studioArchivesReachable:true,errors:failures}))
+ console.log(JSON.stringify({localReloadAndBack:true,noStorage:true,panelOnly:{rightSidebar:52,header:false,tabsAtTop:true,sidebarPreferences:['appearance','language'],advisory:'UST 80/60/40, nested explanation, Escape and focus',currentProject:'hover, pin, keyboard, close, project identity without raw path',noHistoryRequests:true,widths:[360,420,760,1200],catalogBounds:{popup,sidebar}},fullViewPreserved:true,historyReads:{...historyReads,waitPastFormerDeadlineMs:11000,recordedRowsRetained:true,draftRetained:true,nativeInputs:f.messages.length},studioArchivesReachable:true,errors:failures}))
 }catch(error){
  if(evidence){
   await mkdir(evidence,{recursive:true})

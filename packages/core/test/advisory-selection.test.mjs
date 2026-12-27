@@ -142,3 +142,39 @@ test('historical invalidation blocks first selection and replay without a new le
     assert.throws(() => foldDesignJournal([...records, invalidation, selection]), /exact active acceptance/)
   }
 }))
+
+test('selection tolerates another decision and review publication, completion and evidence', () => fixture(async (journal, storage) => {
+  const conv = 'conv'
+  await storage.append(conv, { type: 'design/kit-selected', data: { kit: 'fixture', version: '1.0', operation: 'activate' } })
+  await storage.append(conv, { type: 'design/changed', data: { kit: 'fixture', version: '1.0', skill: 'facts', state: {}, origin: 'agent', commit: 'c1' } })
+  const entry = await accepted(journal)
+  const other = { ...advisory(), id: 'other', items: [{ ...advisory().items[0], title: 'Other question' }] }
+  await journal.publish(conv, other)
+  await journal.publish(conv, { ...other, id: 'third', items: [{ ...other.items[0], title: 'Third question' }] })
+  const {revision} = await storage.read(conv)
+  await journal.decide(conv, { advisoryId: 'other', decision: 'accepted' })
+  await journal.decide(conv, { advisoryId: 'third', decision: 'rejected' })
+  await journal.publishAnalysis(conv, {id:'empty', profile:other.profile, resultRef:other.resultRef, inputs:other.inputs, advisories:[]})
+  await journal.recordReviewCompletion(conv, {profile:other.profile, designRevision:2, commit:'c1', itemCount:0,
+    knowledgeUsed:false, fallbackReason:'checkpoint-mismatch', kit:'fixture', kitVersion:'1.0', vocabularyRevision:'v1'})
+  await journal.recordEvidence(conv, {projectId:'project', sourceCheckpoint:'a'.repeat(40), profile:other.profile, depth:'standard',
+    runId:'review', reads:[{path:'design_files/facts/facts.json', oid:'b'.repeat(40), offset:0, length:2, offsetUnit:'unicode-code-points', totalCharacters:2}]})
+  const choice = request(entry, 'host-question', {expectedJournalRevision: revision})
+  const selected = await journal.selectReviewAction(conv, choice)
+  assert.equal(selected.selection.kind, 'host-question')
+  assert.deepEqual(selected.actionReceipts, [])
+  assert.deepEqual(await journal.selectReviewAction(conv, choice), selected)
+}))
+
+test('new Design and Kit facts require a fresh read, and future revisions cannot select', () => fixture(async (journal, storage) => {
+  const entry = await accepted(journal)
+  const choose = expectedJournalRevision => journal.selectReviewAction('conv', request(entry, 'no-action', {expectedJournalRevision}))
+  const before = (await storage.read('conv')).revision
+  await assert.rejects(choose(before+1), /revision changed/)
+  await storage.append('conv', { type:'design/kit-selected', data:{kit:'fixture', version:'1.0', operation:'activate'} })
+  await assert.rejects(choose(before), /revision changed/)
+  const afterKit = (await storage.read('conv')).revision
+  await storage.append('conv', { type:'design/changed', data:{kit:'fixture', version:'1.0', skill:'facts', state:{}, origin:'agent', commit:'c1'} })
+  await assert.rejects(choose(afterKit), /revision changed/)
+  assert.equal((await choose((await storage.read('conv')).revision)).selection.kind,'no-action')
+}))

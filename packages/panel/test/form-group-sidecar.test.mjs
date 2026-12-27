@@ -13,6 +13,31 @@ const { localizePanelManifest } = await import('../../core/src/panel-dsl.ts')
 const { PanelContentGroup, PanelEditableTitle, PanelRecordId, PanelHelp } = await import('../src/panel-workspace.tsx')
 const { StandardQuestionList } = await import('../src/question-list.tsx')
 
+test('a plain inspector includes nested structured sections without changing neighboring group surfaces', async () => {
+  const root = createRoot(document.getElementById('root'))
+  const node = { component: 'structured_data', id: 'context', source: 'context', read_fields: [{ key: 'layout', label: 'Layout' }, { key: 'brand', label: 'Brand' }] }
+  const data = { context: { layout: 'A saved layout', brand: { name: 'A saved brand' } } }
+  try {
+    await React.act(async () => root.render(React.createElement('div', { className: 'dsh-design-panel' },
+      React.createElement(PanelContentGroup, { title: 'Inspector', surface: 'plain' },
+        React.createElement('div', { className: 'dsh-design-form-group-content' }, renderNode(node, { version: 1, fields: [], sections: [] }, data))),
+      React.createElement(PanelContentGroup, { title: 'Ordinary group', 'aria-label': 'outside' }, 'Unchanged'),
+    )))
+    const groups = [...document.querySelectorAll('.dsh-panel-content-group')]
+    assert.equal(groups.length, 4, 'test the real nested structured-data composition')
+    for (const group of groups.slice(0, 3)) {
+      assert.equal(group.classList.contains('is-plain'), true)
+      assert.equal(window.getComputedStyle(group).backgroundColor, 'rgba(0, 0, 0, 0)')
+    }
+    assert.equal(groups[3].classList.contains('is-plain'), false, 'plain styling stops at the owning inspector')
+    const nested = groups[1], body = nested.querySelector('.dsh-design-form-group-content')
+    await React.act(async () => { nested.querySelector('summary').click(); await new Promise(resolve => setTimeout(resolve, 0)) })
+    assert.equal(nested.open, false)
+    assert.equal(nested.querySelector('.dsh-design-form-group-content'), body, 'folding retains content')
+    assert.match(body.textContent, /A saved layout/)
+  } finally { await React.act(async () => root.unmount()) }
+})
+
 test('shared grey title slots fit plain text, editable names, actions and static groups without duplicate insets', async () => {
   const root = createRoot(document.getElementById('root'))
   const longTitle = 'A complete multi-line section title that must remain readable when the available content width becomes narrow. '.repeat(4)

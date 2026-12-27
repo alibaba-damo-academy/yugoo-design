@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { createRequire } from 'node:module'
 import { dirname, resolve, relative } from 'node:path'
 import { readdir, lstat } from 'node:fs/promises'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { build } from 'tsdown'
 import { regularFile, sha256, PICA_WORKER_PINS } from './pica-worker-evidence.mjs'
 import { readStaticPicaInput, compileStaticPicaWorkers, assertStaticPicaToolchain, analyzeStaticPicaWorker } from './pica-static-worker-compiler.mjs'
@@ -69,7 +69,28 @@ function cjsFactory(program, index) {
   return { factory, declaration }
 }
 
-function verifyParent(actual, expected, kind, runtimeFile) {
+async function runtimeHelpers(program) {
+  const reference = await regularFile(fileURLToPath(new URL('./test-fixtures/pica-worker/', import.meta.url)), 'rolldown-runtime-CEgmsyvS.js')
+  assert.equal(sha256(reference), PICA_WORKER_PINS.runtime, 'Reviewed runtime reference changed')
+  const expected = parse(reference.toString('utf8')), a = indexBrowserBindings(program), b = indexBrowserBindings(expected)
+  const aliases = {}
+  for (const name of ['__require', '__commonJSMin']) {
+    const actual = a.declarators.filter(node => node.id.type === 'Identifier' && node.id.name === name && a.parents.get(a.parents.get(node)) === program)
+    const original = b.declarators.find(node => node.id.name === name)
+    assert.equal(actual.length, 1, 'Missing/duplicate static runtime helper: ' + name)
+    assert.ok(sameBrowserBindings(actual[0].init, original.init, a, b), 'Static runtime helper AST drift: ' + name)
+    const token = a.binding(actual[0].id), references = a.refs(token)
+    assert.equal(token.declarations.length, 1, 'Repeated static runtime helper binding')
+    assert.equal(references.length, 1, 'Static runtime helper escaped or reassigned: ' + name)
+    const exported = a.parents.get(references[0]), owner = a.parents.get(exported)
+    assert.ok(exported?.type === 'ExportSpecifier' && exported.local === references[0] && exported.exported.type === 'Identifier'
+      && owner?.type === 'ExportNamedDeclaration' && !owner.source, 'Static runtime helper requires one direct export')
+    aliases[name] = exported.exported.name
+  }
+  return aliases
+}
+
+function verifyParent(actual, expected, kind, runtimeFile, helpers) {
   const a = indexBrowserBindings(actual), b = indexBrowserBindings(expected)
   if (kind === 'embedded') {
     assert.ok(sameBrowserBindings(actual, expected, a, b), 'Static embedded parent AST/binding drift')
@@ -79,15 +100,15 @@ function verifyParent(actual, expected, kind, runtimeFile) {
   const imp = actual.body[0]
   assert.ok(imp.type === 'ImportDeclaration' && imp.source.value === './' + runtimeFile && imp.specifiers.length === 2)
   const imports = new Map(imp.specifiers.map(s => { assert.equal(s.type, 'ImportSpecifier'); return [s.imported.name, s.local] }))
-  assert.deepEqual([...imports.keys()].sort(), ['i', 't'], 'Unknown standalone runtime helpers')
+  assert.deepEqual([...imports.keys()].sort(), [helpers.__require, helpers.__commonJSMin].sort(), 'Unknown standalone runtime helpers')
   const { factory: af, declaration } = cjsFactory(actual, a), { factory: bf } = cjsFactory(expected, b)
   assert.ok(actual.body[1].type === 'VariableDeclaration' && actual.body[1].kind === 'var'
     && actual.body[1].declarations.length === 1 && actual.body[1].declarations[0] === declaration
-    && a.binding(declaration.init.callee) === a.binding(imports.get('t')), 'Standalone CJS owner drift')
+    && a.binding(declaration.init.callee) === a.binding(imports.get(helpers.__commonJSMin)), 'Standalone CJS owner drift')
   const expectedRequire = b.binding((b.identifiers.get('__require') ?? [])[0])
   assert.ok(expectedRequire, 'Expected compiler runtime helper missing')
   const roots = new Map([[b.binding(bf.params[0]), a.binding(af.params[0])], [b.binding(bf.params[1]), a.binding(af.params[1])],
-    [expectedRequire, a.binding(imports.get('i'))]])
+    [expectedRequire, a.binding(imports.get(helpers.__require))]])
   assert.ok(sameBrowserBindings(af.body.body[0], bf.body.body[0], a, b, new Map(), roots), 'Static standalone parent AST/binding drift')
 }
 
@@ -170,9 +191,12 @@ export async function verifyStaticPicaEmission(webRoot, { moduleMap, sourceDirec
   const inputs = Object.fromEntries(await Promise.all(Object.keys(sourceEntries).map(async kind => [kind,
     await readStaticPicaInput({ kind, directory: sourceDirectories[kind] })])))
   const expected = await expectedParents(inputs), names = {}, pending = [], loaderProofs = {}
-  const runtime = mapping.outputs.filter(o => o.type === 'chunk' && o.sha256 === PICA_WORKER_PINS.runtime
-    && o.moduleIds?.some(id => id.rawId === '\0rolldown/runtime.js'))
+  // Normal tree shaking changes unused helpers and export aliases. The module
+  // map locates the runtime; only the two helpers this parent consumes are pinned.
+  const runtime = mapping.outputs.filter(o => o.type === 'chunk' && o.moduleIds?.length === 1
+    && o.moduleIds[0].rawId === '\0rolldown/runtime.js')
   assert.equal(runtime.length, 1, 'Missing/duplicate reviewed runtime')
+  const helpers = await runtimeHelpers(parse((await regularFile(webRoot, runtime[0].fileName)).toString('utf8')))
   for (const kind of ['standalone', 'embedded']) {
     const [name, version, entry] = sourceEntries[kind], record = manifest.sources.find(s => s.manifest.kind === kind)
     assert.deepEqual(record.source, { package: name, version, entry })
@@ -189,7 +213,7 @@ export async function verifyStaticPicaEmission(webRoot, { moduleMap, sourceDirec
     const code = (await regularFile(webRoot, row.fileName)).toString('utf8')
     assert.ok(Buffer.byteLength(code) <= 512 * 1024, 'Static parent budget exceeded')
     const actual = parse(code)
-    verifyParent(actual, program, kind, runtime[0].fileName)
+    verifyParent(actual, program, kind, runtime[0].fileName, helpers)
     loaderProofs[row.fileName] = loaderProof(actual, code)
     const scripts = actualScripts(actual, adapted, inputs[kind])
     pending.push({ file: row.fileName, kind: 'static-pica-worker-task', rule: STATIC_PICA_RULE, sourceKind: kind,

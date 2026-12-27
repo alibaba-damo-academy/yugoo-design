@@ -45,7 +45,7 @@ export function dshClientStyles(pluginId: string, configUrl: string, options: {
       if (!inline && !source.endsWith('.css')) return null
       const request = inline ? source.slice(0, -INLINE_QUERY.length) : source
       const file = request.startsWith('.')
-        ? resolve(dirname(importer ?? new URL(configUrl).pathname), request)
+        ? resolve(dirname(importer ?? fileURLToPath(configUrl)), request)
         : configRequire.resolve(request)
       // Bundlers may print virtual ids in emitted region comments. Keep the
       // physical checkout path private while retaining it for reads and HMR.

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm, readFile, mkdir } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { createStudioInstances } from '../src/node/studio-instances.mjs'
@@ -19,7 +19,7 @@ function researchFiles(version) {
     textOf(originalFiles, file.path).replaceAll('observations', 'research').replaceAll('Observations', 'Research').replaceAll('观察记录', '调研')
       .replace('version: "1.0"', 'version: "' + version + '"') + (file.path === 'SKILL.md' ? '\nResearch source ' + version + '.\n' : '')))
 }
-async function fixture(t) {
+async function fixture(t, edit = true) {
   const stateRoot = await mkdtemp(join(tmpdir(), 'studio-current-mount-'))
   t.after(() => rm(stateRoot, { recursive: true, force: true }))
   const old = researchFiles('1.0'), current = researchFiles('1.1')
@@ -36,10 +36,105 @@ async function fixture(t) {
     captureBundle,
   })
   const options = { stateRoot, ...adapters }, service = await createStudioInstances(options)
-  const questions = await service.editCurrent({ kind: 'bundle', bundle: pin })
-  await service.saveFile({ id: questions.id, expectedRevision: questions.revision, path: 'SKILL.md', content: textOf(originalFiles, 'SKILL.md') + '\n<!-- CURRENT_CONTENT_UI -->\n' })
+  if (edit) {
+    const questions = await service.editCurrent({ kind: 'bundle', bundle: pin })
+    await service.saveFile({ id: questions.id, expectedRevision: questions.revision, path: 'SKILL.md', content: textOf(originalFiles, 'SKILL.md') + '\n<!-- CURRENT_CONTENT_UI -->\n' })
+  }
   return { stateRoot, options, service, adapters, old, captures, captureBundle }
 }
+
+async function installation(f, version = '1.1', includeResearch = true) {
+  const source = await f.adapters.catalog.captureKit(kit)
+  const files = source.files.map(file => {
+    const text = textOf(source.files, file.path)
+    if (file.path === 'mindset.md') return entry(file.path, text.replace('version: "1.0"', 'version: "' + version + '"') + '\nInstalled method.\n')
+    return includeResearch ? file : entry(file.path, text.replace(/^.*bindingKey: research.*$/m, ''))
+  })
+  return f.adapters.composition.loadKit({ kit: { ...kit, version }, kitFiles: files,
+    mounts: source.mounts.filter(m => includeResearch || m.name !== 'research'), resolveBundle: f.captureBundle })
+}
+
+test('new projects use installed bytes without creating or refreshing Studio records, even for old pre-baseline captures', async t => {
+  const f = await fixture(t, false), source = f.service.projectKitSource
+  const installed = await installation(f), repack = await installation(f, kit.version)
+  const { repository } = await createStudioDraftPorts(f.options, 'instance')
+  assert.equal(await source.load(kit.name, installed), installed)
+  assert.equal(await source.load('unknown'), undefined)
+  assert.deepEqual(await repository.list(), [])
+  const local = await f.service.editCurrent({ kind: 'kit', kit })
+  assert.equal(await source.load(kit.name, repack), repack, 'a same-version replacement is still the actual installation')
+  const path = join(f.stateRoot, 'studio-instance-drafts', local.id + '.json')
+  const record = JSON.parse(await readFile(path, 'utf8'))
+  assert.equal(record.revision, 0)
+  assert.ok(record.mounts.every(m => m.bundle.source.snapshot && !m.bundle.instanceId))
+  delete record.baseline
+  await writeFile(path, JSON.stringify(record))
+  const before = await readFile(path)
+  assert.deepEqual(await source.list([kit.name]), [])
+  assert.equal(await source.load(kit.name, installed), installed)
+  assert.equal((await source.list([]))[0].id, local.id)
+  assert.equal((await source.load(kit.name)).version, kit.version)
+  assert.equal((await f.service.editCurrent({ kind: 'kit', kit: installed })).id, local.id)
+  assert.deepEqual(await readFile(path), before)
+  const changed = await f.service.rename({ id: local.id, expectedRevision: 0, title: { zh: '本地', en: 'Local' } })
+  assert.equal((await source.list([kit.name]))[0].title.en, 'Local')
+  assert.equal((await source.load(kit.name, installed)).version, kit.version, 'an old saved record without baseline is retained')
+  await f.service.updateMounts({ id: local.id, expectedRevision: changed.revision, bundles: [] })
+  await assert.rejects(source.load(kit.name, installed), /mount|catalog|Bundle/i, 'an incomplete edit is never silently replaced')
+})
+
+test('project capture composes only mounted custom Bundles with the actual installation, preserving independent projects', async t => {
+  const f = await fixture(t), source = f.service.projectKitSource
+  const installed = await installation(f), smaller = await installation(f, '1.2', false)
+  const research = await f.service.editCurrent({ kind: 'bundle', bundle: { name: 'research', version: '1.0' } })
+  const { repository } = await createStudioDraftPorts(f.options, 'instance')
+  const records = await repository.list()
+  f.captures.length = 0
+  const loaded = await source.load(kit.name, installed)
+  assert.equal(loaded.version, installed.version)
+  assert.match(loaded.mindsetSource, /Installed method/)
+  assert.match(loaded.skills[0].content, /CURRENT_CONTENT_UI/)
+  assert.equal(loaded.skills[1], installed.skills[1], 'an untouched older Bundle cannot shadow a registered source')
+  assert.deepEqual(f.captures, [], 'no second catalog capture or retention')
+  assert.deepEqual(await repository.list(), records)
+  const project = join(f.stateRoot, 'selected'); await mkdir(project)
+  const saved = await ensureProjectKit(project, { loadSource: () => source.load(kit.name, installed) })
+  assert.match(saved.kit.skills[0].content, /CURRENT_CONTENT_UI/)
+  assert.match(saved.kit.skills[1].content, /Research source 1\.1/)
+  const current = await f.service.editCurrent({ kind: 'kit', kit })
+  await f.service.saveFile({ id: research.id, expectedRevision: research.revision, path: 'SKILL.md',
+    content: textOf(f.old, 'SKILL.md') + '\nCustom research.\n' })
+  assert.match((await source.load(kit.name, installed)).skills[1].content, /Custom research/)
+  assert.deepEqual((await source.load(kit.name, smaller)).skills.map(s => s.name), [pin.name])
+  assert.doesNotMatch((await ensureProjectKit(project, { loadSource: () => assert.fail('existing project must stay independent') })).kit.skills[1].content, /Custom research/)
+  await f.service.saveFile({ id: current.id, expectedRevision: current.revision, path: 'mindset.md',
+    content: textOf(kitFiles, 'mindset.md') + '\nLocal method.\n' })
+  const customized = await source.load(kit.name, smaller)
+  assert.match(customized.mindsetSource, /Local method/)
+  assert.match(customized.skills[1].content, /Custom research/, 'a customized Kit retains its own bindings')
+})
+
+test('project selection retains uncertain local origins and surfaces errors in customized Bundles', async t => {
+  const f = await fixture(t, false), source = f.service.projectKitSource
+  const installed = await installation(f)
+  const local = await f.service.editCurrent({ kind: 'kit', kit })
+  const path = join(f.stateRoot, 'studio-instance-drafts', local.id + '.json')
+  const original = JSON.parse(await readFile(path, 'utf8'))
+  for (const change of [
+    { source: {} },
+    { baseline: { ...original.baseline, snapshot: '0'.repeat(64) } },
+    { overlays: { 'mindset.md': textOf(kitFiles, 'mindset.md') + '\nLocal method.\n' } },
+  ]) {
+    await writeFile(path, JSON.stringify({ ...original, ...change }))
+    assert.equal((await source.list([kit.name]))[0].id, local.id)
+    assert.equal((await source.load(kit.name, installed)).version, kit.version)
+  }
+  await writeFile(path, JSON.stringify(original))
+  const bundle = await f.service.editCurrent({ kind: 'bundle', bundle: pin })
+  await f.service.saveFile({ id: bundle.id, expectedRevision: bundle.revision, path: 'schema.yaml', content: 'type: [' })
+  await assert.rejects(source.load(kit.name, installed), /schema|yaml|flow sequence/i)
+  assert.equal((await f.service.readFile({ id: bundle.id, path: 'schema.yaml' })).content, 'type: [')
+})
 
 test('first Kit activation preserves its declared source when the catalog also contains an older version', async t => {
   const f = await fixture(t)
@@ -52,6 +147,28 @@ test('first Kit activation preserves its declared source when the catalog also c
   const saved = await ensureProjectKit(project, { loadSource: () => f.service.loadKit({ id: selected.id }) })
   assert.match(await readFile(join(saved.kit.skills.find(skill => skill.name === pin.name).resourceRoot, 'SKILL.md'), 'utf8'), /CURRENT_CONTENT_UI/)
   assert.match(await readFile(join(saved.kit.skills.find(skill => skill.name === 'research').resourceRoot, 'SKILL.md'), 'utf8'), /Research source 1\.1/)
+})
+
+test('Kit preview and preparation release the lock before Core and keep the captured live Bundle bytes', async t => {
+  const f = await fixture(t), selected = await f.service.editCurrent({ kind: 'kit', kit })
+  const local = await f.service.editCurrent({ kind: 'bundle', bundle: pin })
+  const target = { id: selected.id, expectedRevision: selected.revision, bundle: pin }
+  const method = await f.service.readFile({ id: selected.id, path: 'mindset.md' })
+  const request = { ...target, changes: [{ path: method.path, content: method.content + '\nReview the current source.\n' }] }
+  const composition = { ...f.adapters.composition, async preview(input) {
+    const file = await f.service.readFile({ id: local.id, path: 'SKILL.md' })
+    const current = await f.service.read(local.id)
+    await f.service.saveFile({ id: local.id, expectedRevision: current.revision, path: file.path, content: file.content + '\nA newer edit.\n' })
+    const captured = await input.resolveBundle(pin)
+    assert.equal(textOf(captured.files, file.path), file.content)
+    return f.adapters.composition.preview(input)
+  } }
+  const service = await createStudioInstances({ ...f.options, composition })
+  assert.ok((await service.preview(target)).preview)
+  const candidate = await service.prepareChanges(request)
+  assert.equal(candidate.valid, true, JSON.stringify(candidate.diagnostics))
+  await assert.rejects(service.saveChanges({ ...request, mode: 'validated', digest: candidate.digest }), /digest changed/)
+  assert.equal((await service.read(selected.id)).revision, selected.revision)
 })
 
 test('mounted display follows current local title and content without rewriting the Kit', async t => {

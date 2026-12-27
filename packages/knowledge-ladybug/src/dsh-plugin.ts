@@ -91,7 +91,7 @@ export function apply(ctx: Context, config: Config = {}): void {
       // The index reports bounded volatile caching; it never replaces Knowledge facts.
       return semantic.read(projectId, graph, provider)
     }, ...(semantic.config.provider === 'disabled' ? {} : { compute: async (projectId: string, graph: Parameters<DesignSemanticIndex['compute']>[1], signal?: AbortSignal) =>
-      semantic.compute(projectId + ':kag', graph, providers.get(projectId), signal) }) },
+      semantic.compute(projectId + ':kag', graph, providers.get(projectId), signal, { retryFailed: true }) }) },
   })
   ctx.effect(() => async () => {
     let failure: unknown

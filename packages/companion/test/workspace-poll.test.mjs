@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { appendFile, readFile, writeFile, mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
+import { DesignProjectManager } from '../../core/lib/index.js'
 import { fixture } from './fixture.mjs'
 import { callCompanion } from '../src/connection-file.mjs'
 
@@ -163,9 +164,20 @@ test('workspace HTTP reads retain owner freshness and browser writes retain proj
     const source = await readFile(sourcePath, 'utf8')
     await writeFile(sourcePath, '{')
     const invalidKit = await browserRequest(f, 'readWorkspace')
-    assert.equal(invalidKit.status, 400)
-    assert.match((await invalidKit.json()).error, /JSON|property name|Unexpected|position/i)
+    assert.equal(invalidKit.status, 200)
+    const recovery = await invalidKit.json()
+    assert.equal(recovery.access.mode, 'recovery')
+    assert.equal(recovery.access.writable, false)
+    assert.equal(recovery.kitReload.status, 'rejected')
+    assert.match(recovery.kitReload.error, /JSON|property name|Unexpected|position/i)
+    assert.equal((await browserRequest(f, 'sendPrompt', { text: 'Help me repair this project' })).status, 200)
+    assert.equal(f.messages.length, 1)
+    assert.equal(await readFile(sourcePath, 'utf8'), '{')
     await writeFile(sourcePath, source)
+    const restored = await (await browserRequest(f, 'readWorkspace')).json()
+    assert.equal(restored.projectId, recovery.projectId)
+    assert.equal(restored.access.writable, true)
+    assert.equal(restored.kitReload.status, 'ready')
 
     const changedIdentity = { ...currentMetadata, id: '00000000-0000-4000-8000-000000000002' }
     const pollHead = f.server.project.store.pollHead.bind(f.server.project.store)
@@ -188,8 +200,14 @@ test('workspace HTTP reads retain owner freshness and browser writes retain proj
     const rejectedRead = await browserRequest(f, 'readWorkspace')
     assert.equal(rejectedRead.status, 400)
     assert.match((await rejectedRead.json()).error, /project identity changed/i)
+    for (const [method, params] of [['sendPrompt', { text: 'Never deliver to the wrong project' }], ['reloadKit', {}]]) {
+      const response = await browserRequest(f, method, params)
+      assert.equal(response.status, 400)
+      assert.match((await response.json()).error, /project identity changed/i)
+    }
+    assert.equal(f.messages.length, 1)
     const rejectedWrite = await browserRequest(f, 'savePanel', {
-      skill: 'smart_questions', state: { ...state, questions: {} },
+      skill: 'smart_questions', state: { ...state, questions: {} }, eventId: 'wrong-project',
     })
     assert.equal(rejectedWrite.status, 400)
     assert.match((await rejectedWrite.json()).error, /project identity changed/i)
@@ -223,10 +241,10 @@ test('presentation does not wait for a review lock; browser workspace revisions 
   } finally { await f.close() }
 })
 
-test('workspace display ticks skip full Git-open while operation access remains strict', async () => {
+test('workspace and info use display reads while Bundle preparation opens the exact Git project once', async t => {
   const f = await fixture({ serverOptions: { browserAccess: 'local' } })
-  const refresh = f.server.project.refreshAccess, calls = []
-  f.server.project.refreshAccess = async (...args) => { calls.push(args[0] === true); return refresh(...args) }
+  const refresh = t.mock.method(f.server.project, 'refreshAccess')
+  const open = t.mock.method(DesignProjectManager.prototype, 'open')
   try {
     for (let n = 0; n < 3; n++) {
       const response = await fetch(f.server.url + 'api', { method: 'POST', headers: {
@@ -234,9 +252,16 @@ test('workspace display ticks skip full Git-open while operation access remains 
       }, body: JSON.stringify({ method: 'readWorkspace', params: { includeConversation: false } }) })
       assert.equal(response.status, 200); await response.json()
     }
-    assert.deepEqual(calls, [], 'workspace freshness is owned by the project read, without duplicate dispatcher checks')
-    calls.length = 0
-    await callCompanion(f.server.connectionPath, { method: 'info' })
-    assert.deepEqual(calls, [false], 'operation requests still use full project verification')
-  } finally { f.server.project.refreshAccess = refresh; await f.close() }
+    const path = join(f.options.projectRoot, 'project.json')
+    const metadata = JSON.parse(await readFile(path, 'utf8'))
+    await writeFile(path, JSON.stringify({ ...metadata, name: 'Updated project name' }))
+    const info = await callCompanion(f.server.connectionPath, { method: 'info' })
+    assert.equal(info.projectName, 'Updated project name')
+    assert.equal(open.mock.callCount(), 0, 'display requests only require fresh metadata')
+    const bundle = await callCompanion(f.server.connectionPath, { method: 'prepareBundle', params: { skill: 'smart_questions' } })
+    assert.equal(bundle.skill, 'smart_questions')
+    assert.equal(open.mock.callCount(), 1)
+    assert.equal(open.mock.calls[0].arguments[0], f.options.projectRoot)
+    assert.equal(refresh.mock.callCount(), 0, 'the dispatcher should not repeat the operation owner’s Kit check')
+  } finally { await f.close() }
 })

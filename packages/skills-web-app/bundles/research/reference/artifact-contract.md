@@ -22,10 +22,25 @@ plan and report views without creating a second plan document.
 
 Use `artifact_kind: "research_direction"`, round-scoped `artifact_id: "{round_id}/{direction_id}"` and the exact findings file for delegation or serial focus. Conclusion focus uses `research_conclusion`, round ID and the exact conclusion file. Each author writes/repairs its artifact; the executor reads findings for actual synthesis, updates the corresponding refs and sources, then validates and publishes the integrated round. A reference is accepted only after the file exists. Ordinary Bundle validation remains the state/publication authority; the read-only file check below does not transform or publish state.
 
+For a plan extension, preserve each existing direction and its accepted file
+refs and source URLs, add only the requested directions, and keep the complete
+order. The [synthetic pending-plan extension](plan-extension-example.json) is
+available when that merged shape needs illustration; do not read or copy it for
+every new plan, or use its absent refs to clear accepted evidence. It is not a
+user requirement or an execution result.
+
+For execution of a confirmed research plan, use [Executing a confirmed
+round](executing-a-round.md) for the full direction, acceptance and synthesis
+procedure. Reconstruction uses the observed report sources, bounds and
+representation rules in this contract.
+
 ## Host call for the source-set check
 
-After integrating accepted findings and the conclusion, call `run_skill_script`
-with file-input arguments. This example has one accepted direction and a user
+The integrating executor runs `run_skill_script` after linking accepted reports
+in the final working copy, both for initial delivery and revisions. A direction
+Worker checks its own claims, links and source bounds and returns its candidate.
+It does not run this round check or edit the canonical references.
+This example has one accepted direction and a user
 who explicitly capped the whole round at **four cited documents**:
 
 ```json
@@ -41,8 +56,8 @@ who explicitly capped the whole round at **four cited documents**:
 }
 ```
 
-Replace the report paths with every populated current-round `findings_file`
-and `conclusion_file`. **Omit `maxSources` when the user supplied no cited-source
+Supply exactly the populated current-round `findings_file` and `conclusion_file`
+paths. Unlinked candidates are outside this check. **Omit `maxSources` when the user supplied no cited-source
 cap**; four is an example, not a default. Otherwise use the user's actual cap.
 Omit `output_file`: the check returns diagnostics and writes nothing.
 `args` contains only the operation; do not add native `--design-files` or
@@ -50,6 +65,16 @@ Omit `output_file`: the check returns diagnostics and writes nothing.
 arguments. See [check details and the separate native CLI](#check-the-current-rounds-source-sets).
 
 ## User bounds and evidence acceptance
+
+Choose each lookup for evidence still missing, including after takeover. Use the
+Host's available search and fetch tools. Check source availability before acting
+on a truncation notice. Move on from a failed address unless new evidence or
+access changes the reason it failed. Reuse the original passage when visible.
+For a partial document, recover the missing section from retained output or a
+targeted read before fetching the unchanged page again. An unavailable search
+service differs from an empty result: rephrasing cannot restore access. Follow
+a different credible lead within scope or retry when access has changed. Copy
+links from actual retrieval results. Never invent a URL.
 
 For each material claim, first identify what would establish it, then read the
 relevant source passage and determine what it actually covers. Preserve a short
@@ -93,8 +118,9 @@ locators, not independent proof. Repair placeholders, malformed or invented
 links, unsupported claims and source-count excess in the report itself; revise
 claims, inline links, bibliography and `source_urls` together. If retrieval
 evidence is unavailable, leave the affected finding unaccepted. If a direction
-has no usable source passage within the allowed bounds, return the failure
-reason without writing a findings file or diagnostic-only report; the findings
+has no usable source passage within the allowed bounds, return a brief failure
+reason with the access limitation, key sources tried and unresolved question
+without writing a findings file or diagnostic-only report; the findings
 outline applies only to evidence-backed results. Do not replace missing evidence
 with model knowledge or an authentication-error report.
 
@@ -131,8 +157,8 @@ a newly requested limit without an authorized revision.
 
 ## Check the current round's source sets
 
-After integrating the accepted findings and authoring the conclusion, run
-the [Host call above](#host-call-for-the-source-set-check). It checks only
+Run the [Host call above](#host-call-for-the-source-set-check) once per final
+set of inputs, including edits to report text alone. It checks only
 `current_round_id`, not unrelated historical rounds. A plan with no report
 references is valid; existing reports in a partial round are checked.
 
@@ -202,14 +228,22 @@ displays them as text. Self-contained HTML belongs in the conclusion artifact.
 
 ## Conclusion HTML
 
-Start from [the conclusion template](conclusion-template.html) and read
-[the synthetic example](conclusion-example.html) for qualitative visual organization,
-not research facts. The template supplies the report reading shell; set `<html lang>` to the authored report language, and
-replace the title/question placeholders and content comment
-with this round's accepted evidence. Preserve its compact typography and rhythm.
-The organization inside the shell follows the evidence, with no fixed card,
-chart or finding count. Keep domain diagrams and cited evidence visually distinct
-from document headings; the shell is not a product's UI or brand design.
+For each external document cited in the conclusion, use a clickable
+`<a href="https://…">source title</a>` in the text and the corresponding
+Sources entry. Markdown links render as plain text inside HTML. A conclusion
+that cites no external documents may have zero links.
+
+Follow the document requirements below. Use
+[the conclusion template](conclusion-template.html) when creating or repairing
+a reading shell and no suitable saved shell or already-read resource is available.
+Consult [the synthetic example](conclusion-example.html) only when its worked
+visual organization helps explain the current evidence; it is not a mandatory
+second read. Reuse unchanged resources already available in context.
+Set `<html lang>` to the authored report language, preserve the compact typography
+and rhythm, and fill the shell with accepted evidence. Organize it without a
+fixed card, chart or finding count. A local revision preserves a valid shell and
+unaffected evidence instead of regenerating it. Domain diagrams and cited evidence
+remain distinct from headings; the shell is not the product's UI or brand design.
 
 **Document shape:**
 - Full `<!DOCTYPE html>` … `<html><head><meta charset><style>…</style></head><body>…</body></html>`. ALL CSS inline in one `<style>`. No external CSS/JS/fonts, no `<script>`, no network deps. Self-contained so it renders in a sandboxed iframe. Before publication, the executor rereads `conclusion.html` and checks these document requirements, including complete tag structure and the absence of Markdown code fences; repair truncated, fence-wrapped or unbalanced content in the same owned artifact before publishing. This is an Agent review duty: `design_validate` enforces the installed schema and declared rules, which do not inspect HTML structure, and this Bundle provides no HTML validator script. A renderable preview or successful structural validation does not establish that these document requirements were met.
@@ -232,8 +266,7 @@ decisions. Review whether a reader can scan the answer, follow the mechanism,
 compare conditions and find the supporting evidence without assembling it from
 long paragraphs.
 
-A [synthetic reading example](conclusion-example.html) demonstrates this report's typography. It is illustrative content, not user evidence, a completed
-Design task or proof of Agent execution.
+Synthetic examples are not user evidence, a completed Design task or proof of Agent execution.
 
 ### Compose a decision-led synthesis
 
@@ -290,3 +323,32 @@ presentation revision, retain source URLs, qualifications and decisions while
 changing the organization. Recheck visual labels against the accepted findings
 and confirm that a new arrow, emphasis or grouping has not implied a stronger
 fact or an unapproved product rule.
+
+## New plan example
+
+This synthetic example illustrates shape, not current user facts or permission to replace existing work.
+
+A new plan needs direction identity, title and research points; file refs may
+remain absent or null until accepted artifacts exist. For example:
+
+```json
+{
+  "rounds": {
+    "R-001": {
+      "round_id": "R-001",
+      "topic": "Research topic for this round (e.g. 'Notion feature analysis')",
+      "stage": "identified",
+      "directions": {
+        "D-001": {
+          "direction_id": "D-001",
+          "title": "Direction title",
+          "research_points": ["point1", "point2"]
+        }
+      },
+      "direction_order": ["D-001"]
+    }
+  },
+  "round_order": ["R-001"],
+  "current_round_id": "R-001"
+}
+```

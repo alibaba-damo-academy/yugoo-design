@@ -953,8 +953,8 @@ test('active bundled materials use exact public paths; historical and future sib
     "sha256": "4e441b47d606b18cdd1937cbbe5d79f92ca72dfe5d56327f5e2c6ff35e42a558"
   },
   "third-party/companion/elkjs-0.10.2/graph-layout-worker.ts": {
-    "bytes": 1948,
-    "sha256": "ec766700ef21f6464fde45ac217975cb9468815113159d3bf77156ed511ca523"
+    "bytes": 1995,
+    "sha256": "83fcd16d05d23e35fe171779810f82826539f12904534c054dc529e5056d23c5"
   },
   "third-party/companion/elkjs-0.10.2/release-source-binding.json": {
     "bytes": 3766,
@@ -1005,12 +1005,12 @@ test('active bundled materials use exact public paths; historical and future sib
     "sha256": "e132ed46f92916593bab00f4c315510b4a239c2b1504fd1bed6d8bed436c7f54"
   },
   "scripts/companion-bundled-license.mjs": {
-    "bytes": 35815,
-    "sha256": "1a3322887b6d0d18c7100d8ada950d1dda2adef000fbf6407ec77ca28273c34b"
+    "bytes": 37649,
+    "sha256": "5b572e85264fd4f7588a706247242ffc16a314223ebdf1a508ad0e61cf620a6e"
   },
   "scripts/companion-bundled-license.test.mjs": {
-    "bytes": 16852,
-    "sha256": "9992306e0ae290d4adbb7076f301106995202f221faac07138b9e5a49483a025"
+    "bytes": 21223,
+    "sha256": "a29070f7f47542ddb059344790a48c9f5912b09999bf64a98c2dfe46a5a9db99"
   }
 }
   const digest = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -1063,6 +1063,15 @@ test('active bundled materials use exact public paths; historical and future sib
   assert.equal(result.releaseApproved, false)
 })
 
+
+test('the public snapshot keeps the changelog and excludes the internal media browser harness', t => {
+  const excluded = ['packages/panel/test/record-media-browser.tsx',
+    'packages/panel/test/record-media-browser.config.ts', 'packages/panel/test/record-media-browser-server.mjs']
+  const selected = ['CHANGELOG.md', 'CHANGELOG.en.md', 'packages/core/test/record-media-contract.test.mjs']
+  const files = Object.fromEntries([...excluded, ...selected].map(path => [path, 'Synthetic content\n']))
+  const { entries } = inspectPublicSnapshot({ ...fixture(t, files), policy: actualSelectionPolicy() })
+  for (const { path, action } of entries) assert.equal(action, excluded.includes(path) ? 'exclude' : 'include', path)
+})
 
 test('contributor entry and current authoring/native sources are selected without approving a release', t => {
   const selected = ['AGENTS.md', 'packages/studio/src/panel-drafts.ts', 'packages/studio/src/panel-preview.ts',

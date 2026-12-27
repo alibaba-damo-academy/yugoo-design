@@ -182,6 +182,36 @@ const fileFinal = run(validateScript, ['validate-final-bpmn-file'], `${JSON.stri
 assert.equal(fileFinal.status, 0, fileFinal.stdout || fileFinal.stderr)
 assert.deepEqual(JSON.parse(fileFinal.stdout), { valid: true, diagnostics: [] })
 
+// The graph, including node bindings, must be identical under equivalent
+// namespace declarations in a new candidate and an already laid-out file.
+const modelUri = 'http://www.omg.org/spec/BPMN/20100524/MODEL'
+const aliasFlows = text => text.replace('xmlns:bpmn=', `xmlns:rel="${modelUri}" xmlns:bpmn=`)
+  .replaceAll('<bpmn:sequenceFlow', '<rel:sequenceFlow').replaceAll('</bpmn:sequenceFlow', '</rel:sequenceFlow')
+const renamePrefix = (text, from, to) => text.replaceAll(from + ':', to + ':').replace('xmlns:' + from + '=', 'xmlns:' + to + '=')
+const extraFlow = `<rel:sequenceFlow xmlns:rel="${modelUri}" id="Extra_P-001_1" sourceRef="UserTask_P-001_1" targetRef="Missing_P-001_node" />`
+const addFlow = (text, edge) => text.replace('</bpmn:process>', edge + '</bpmn:process>')
+const inputContext = JSON.stringify({ process_id: 'P-001', process: processRecord, nodes: supplements }) + '\n'
+for (const [action, content] of [['validate-bpmn-file', xml], ['validate-final-bpmn-file', laidOut.stdout]]) {
+  const validate = (text, issue) => {
+    const response = run(validateScript, [action], inputContext + text)
+    assert.equal(response.status, issue ? 1 : 0, response.stdout || response.stderr)
+    const result = JSON.parse(response.stdout)
+    if (issue) assert.match(result.diagnostics.join('\n'), issue)
+    else assert.deepEqual(result, { valid: true, diagnostics: [], unmapped_nodes: [] })
+  }
+  validate(aliasFlows(withAnnotation(content)).replaceAll('"', "'"))
+  validate(renamePrefix(content, 'bpmn', 'flow'))
+  validate(addFlow(content, `<!-- ${extraFlow} -->`))
+  validate(addFlow(content, extraFlow), /Undeclared ids referenced by flows: Missing_P-001_node/)
+  validate(addFlow(content, extraFlow.replace(modelUri, 'urn:other')), /unparsable|unknown|unrecognized/i)
+  validate(content.replace(/<bpmn:sequenceFlow [^>]+\/>/u, '<!--$&-->'), /unreachable_nodes/)
+  validate('<invalid', /BPMN parse failed/)
+}
+const aliasedDiagram = [['bpmndi', 'diagram'], ['dc', 'bounds'], ['di', 'points'], ['autoagent', 'owner']]
+  .reduce((text, [from, to]) => renamePrefix(text, from, to), laidOut.stdout)
+const diagramResult = run(validateScript, ['validate-final-bpmn-file'], inputContext + aliasedDiagram)
+assert.equal(diagramResult.status, 0, diagramResult.stdout || diagramResult.stderr)
+
 const annotatedFinal = withAnnotation(laidOut.stdout).replace('</bpmndi:BPMNPlane>', `<bpmndi:BPMNShape id="AnnotationShape_P-001_1" bpmnElement="TextAnnotation_P-001_1"><dc:Bounds x="100" y="100" width="100" height="50" /></bpmndi:BPMNShape>
   <bpmndi:BPMNEdge id="AnnotationLink_P-001_1" bpmnElement="Association_P-001_1"><di:waypoint x="100" y="100" /><di:waypoint x="160" y="160" /></bpmndi:BPMNEdge></bpmndi:BPMNPlane>`)
 const acceptedAnnotation = run(validateScript, ['validate-final-bpmn-file'], `${JSON.stringify({ process_id: 'P-001', process: processRecord })}\n${annotatedFinal}`)
@@ -228,7 +258,13 @@ try {
   assert.match(emitted.stdout, /<bpmndi:BPMNDiagram/)
   assert.match(emitted.stdout, /<bpmndi:BPMNShape/)
   assert.match(emitted.stdout, /<bpmndi:BPMNEdge/)
-  const accepted = run(validateScript, ['validate-final-bpmn-file'], `${JSON.stringify({ process_id: 'P-001', process: processRecord })}\n${emitted.stdout}`, isolated)
+  const emittedValidator = pathToFileURL(join(target, 'bundles/flow_design/scripts/bpmn-validator.mjs'))
+  const standalone = run(emittedValidator, ['validate-bpmn-file'], inputContext + aliasFlows(xml), isolated)
+  assert.equal(standalone.status, 0, standalone.stdout || standalone.stderr)
+  const invalid = run(emittedValidator, ['validate-final-bpmn-file'], inputContext + addFlow(emitted.stdout, extraFlow), isolated)
+  assert.equal(invalid.status, 1, invalid.stdout || invalid.stderr)
+  assert.match(JSON.parse(invalid.stdout).diagnostics.join('\n'), /Undeclared ids referenced by flows: Missing_P-001_node/)
+  const accepted = run(emittedValidator, ['validate-final-bpmn-file'], `${JSON.stringify({ process_id: 'P-001', process: processRecord })}\n${emitted.stdout}`, isolated)
   assert.equal(accepted.status, 0, accepted.stdout || accepted.stderr)
   assert.deepEqual(JSON.parse(accepted.stdout), { valid: true, diagnostics: [] })
   // Layout is now one independent artifact. Search intentionally retains one

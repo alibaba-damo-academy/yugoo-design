@@ -8,8 +8,9 @@
   "answer": "回答",
   "detail": "补充说明",
   "skip": "跳过",
-  "rounds": "问题轮次",
-  "roundTitle": "轮次标题",
-  "roundDescription": "轮次说明",
-  "appBasics": "应用基础"
+  "rounds": "产品主题",
+  "roundTitle": "主题标题",
+  "roundDescription": "主题说明",
+  "appBasics": "应用基础",
+  "parentRound": "所属主题"
 }

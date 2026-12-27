@@ -38,7 +38,61 @@ test('native child reads only its real ancestor project and exact graph revision
   assert.equal(result.project, projectId); assert.equal(result.revision, 'rev:7')
   assert.deepEqual(reads[0], { offset: 20, entityIds: ['a'], relationIds: [], projectId, revision: 'rev:7', limit: 30 })
   assert.equal(result.page.nextOffset, null)
+  assert.equal(result.coverage.basis, 'historical-snapshot', 'without a publication pointer, snapshot currency is not verified')
+  assert.equal(result.sourceCheckpoint, undefined)
 })
+test('DSH pages the final JSON with one cursor for both lists, even across skewed Unicode rows', async () => {
+  const pins = { project: projectId, checkpoint: 'c', revision: 'rev:7', sourceCheckpoint: 's', sourceEquivalence: 'unchanged' }
+  const rows = (count, text) => Array.from({ length: count }, (_, id) => ({ id: String(id), text }))
+  const entities = rows(22, '短文🌱"\n'.repeat(560)), relations = rows(6, 'linked'.repeat(900))
+  const snapshot = { revision: pins.revision, entities, relations }
+  let tool
+  const calls = []
+  registerKnowledgeQueryTool({ tools: { register: definition => { tool = definition } } }, {
+    queryStoredKnowledge: async (_, args) => {
+      calls.push(args.offset)
+      return { ...pins, ...queryKnowledgeSnapshot(snapshot, args) }
+    },
+  })
+  const received = { entities: [], relations: [] }
+  let offset = 0
+  while (offset !== null) {
+    const args = { ...pins, limit: 12, offset }
+    const { content } = await tool.execute(args, { agent: {} })
+    assert.ok(Math.ceil(content.length / 4) + 4 <= 12500, 'fits the default DSH single-text budget')
+    const result = JSON.parse(content)
+    for (const [key, value] of Object.entries(pins)) assert.equal(result[key], value)
+    assert.equal(result.page.offset, offset)
+    assert.equal(result.page.totalEntities, entities.length)
+    assert.equal(result.page.totalRelations, relations.length)
+    const end = offset + Math.max(result.entities.length, result.relations.length)
+    assert.ok(end > offset)
+    assert.equal(result.page.nextOffset, end < entities.length ? end : null)
+    for (const key of Object.keys(received)) received[key].push(...result[key])
+    offset = result.page.nextOffset
+  }
+  assert.deepEqual(received, { entities, relations })
+  assert.ok(calls[1] < relations.length, 'the first continuation still has both lists')
+  assert.ok(calls.some(offset => offset > relations.length), 'the last continuation only has entities')
+})
+
+test('DSH retains a single oversized position for native spill and advances on a relation-only page', async () => {
+  const relations = [{ id: 'a', text: '界'.repeat(60_000) }, { id: 'b' }]
+  const result = { entities: [], relations, page: { offset: 8, nextOffset: null, totalEntities: 0, totalRelations: 10 } }
+  let tool
+  registerKnowledgeQueryTool({ tools: { register: definition => { tool = definition } } }, {
+    queryStoredKnowledge: async () => result,
+  })
+  const read = async () => JSON.parse((await tool.execute({}, { agent: {} })).content)
+  const first = await read()
+  assert.equal(first.page.nextOffset, 9)
+  assert.deepEqual(first.relations, [relations[0]])
+  assert.equal(result.page.nextOffset, null)
+  result.relations = [relations[1]]
+  result.page.offset = 9
+  assert.deepEqual(await read(), result)
+})
+
 test('ordinary query defaults page independently of review capture and preserve every record through continuation', async () => {
   const f = fixture()
   f.receiver.advisoryKnowledgeLimit = 256
@@ -215,13 +269,31 @@ test('three distinct review/publication/current commits query one exact graph on
   assert.deepEqual(result.entities, [entity], 'complete properties and provenance survive the query')
   assert.equal(f.reads[0].revision, publication.revision)
   assert.equal((await f.run(f.child, { ...args, checkpoint: publicationCommit })).checkpoint, publicationCommit)
-  const reads = f.reads.length
+  const equivalentDefault = await f.run(f.parent, { text: 'Canonical', sourceFiles: ['flow_design.json'] })
+  assert.equal(equivalentDefault.checkpoint, head)
+  assert.equal(equivalentDefault.sourceCheckpoint, publicationCommit)
+  assert.match(equivalentDefault.sourceEquivalence, /same verified Design evidence/)
+  assert.equal(equivalentDefault.coverage, undefined)
   await assert.rejects(f.run(f.child, { ...args, revision: 'rev:wrong' }), /pins|publication/)
   await assert.rejects(f.run(f.child, { ...args, checkpoint: '0'.repeat(40), sourceEquivalent: true }), /pins|publication/)
   await writeFile(factPath, JSON.stringify({ description: 'Changed business fact', artifact: 'flow_design/flow.bpmn' }))
   head = await commit('changed source fact')
-  // A current-head explicit historical query retains its prior contract. To
-  // exercise the equivalent historical grant, move current past the bad pin.
+  assert.match(await git('show', `${head}:design_files/flow_design.json`), /Changed business fact/)
+  // The actual Git source changed; the complete indexed publication did not.
+  // Returning its old record is useful for discovery only, not a current fact.
+  for (const pins of [{}, { project: projectId, checkpoint: head, revision: publication.revision, offset: 0 }]) {
+    const historical = await f.run(f.parent, { ...pins, text: 'Canonical', sourceFiles: ['flow_design.json'] })
+    assert.equal(historical.checkpoint, head)
+    assert.equal(historical.sourceCheckpoint, publicationCommit)
+    assert.equal(historical.sourceEquivalence, undefined)
+    assert.equal(historical.coverage.basis, 'historical-snapshot')
+    assert.equal(historical.coverage.semantic, 'not-asserted')
+    assert.match(historical.coverage.note, /current original Design Files/)
+    assert.equal(historical.revision, publication.revision)
+    assert.deepEqual(historical.entities, [entity])
+    assert.equal(f.reads.at(-1).revision, publication.revision, 'query reads the actual publication revision')
+  }
+  const reads = f.reads.length
   const changedFact = head
   head = await commit('head after changed fact')
   await assert.rejects(f.run(f.child, { ...args, checkpoint: changedFact }), /pins|publication/)
@@ -231,6 +303,18 @@ test('three distinct review/publication/current commits query one exact graph on
   head = await commit('head after changed artifact')
   await assert.rejects(f.run(f.child, { ...args, checkpoint: changedArtifact }), /pins|publication/)
   assert.equal(f.reads.length, reads, 'unproven historical queries never reach the provider')
+
+  // A later complete refresh binds a new revision to the actual current source.
+  publication.checkpoint = head
+  publication.revision = 'rev:9'
+  const refreshedEntity = { ...entity, properties: { description: 'Canonical fact', artifact: 'changed' },
+    provenance: { ...entity.provenance, checkpoint: head } }
+  f.service.query = async request => { f.reads.push(request); return { revision: request.revision, entities: [refreshedEntity], relations: [] } }
+  const refreshed = await f.run(f.parent, { sourceFiles: ['flow_design.json'] })
+  assert.equal(refreshed.checkpoint, head)
+  assert.equal(refreshed.revision, 'rev:9')
+  assert.equal(refreshed.coverage, undefined)
+  assert.deepEqual(refreshed.entities, [refreshedEntity])
 })
 
 test('Knowledge final response budget includes source metadata and never returns a partial record', () => {

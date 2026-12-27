@@ -1,6 +1,8 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { isAbsolute, relative, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { Script } from "node:vm";
+import { visualConfigDiagnostics } from "./page-style.mjs";
 /** Scan authored elements once; text in comments and raw-text/RCDATA bodies is not markup. */
 function scanHtmlDocument(content) {
 	const tags = [], styles = [];
@@ -16,6 +18,7 @@ function scanHtmlDocument(content) {
 		return -1;
 	}
 	let offset = 0;
+	let templateDepth = 0;
 	while (offset < content.length) {
 		const start = content.indexOf("<", offset);
 		if (start < 0) break;
@@ -47,6 +50,7 @@ function scanHtmlDocument(content) {
 		const selfClosing = !closing && /\/\s*>$/u.test(source);
 		const tag = { name, closing, selfClosing, attributes: attributesOf(source.slice(opening[0].length, -1)) };
 		tags.push(tag);
+		if (name === "template") templateDepth = Math.max(0, templateDepth + (closing ? -1 : 1));
 		offset = end + 1;
 		// This bounded scanner does not resolve foreign-content text-element modes.
 		// A slash cannot safely end HTML raw-text/RCDATA; diagnose this syntax instead
@@ -61,11 +65,33 @@ function scanHtmlDocument(content) {
 			const closeEnd = tagEnd(match.index + match[0].length);
 			if (closeEnd < 0) return { tags, styles, error: `HTML structure error: unclosed </${name}> tag` };
 			if (name === "style") styles.push(content.slice(offset, match.index));
+			if (name === "script" && templateDepth === 0) tag.script = {
+				content: content.slice(offset, match.index), line: content.slice(0, start).split("\n").length,
+			};
 			tags.push({ name, closing: true, selfClosing: false, attributes: {} });
 			offset = closeEnd + 1;
 		}
 	}
 	return { tags, styles };
+}
+/** Parse executable classic blocks with V8; never execute artifact code. */
+function classicScriptDiagnostics(document) {
+	const types = new Set(["application/ecmascript", "application/javascript", "application/x-ecmascript", "application/x-javascript", "text/ecmascript", "text/javascript", "text/javascript1.0", "text/javascript1.1", "text/javascript1.2", "text/javascript1.3", "text/javascript1.4", "text/javascript1.5", "text/jscript", "text/livescript", "text/x-ecmascript", "text/x-javascript"]);
+	const diagnostics = [];
+	let index = 0;
+	for (const tag of document.tags) {
+		if (!tag.script || Object.hasOwn(tag.attributes, "src")) continue;
+		const attrs = tag.attributes;
+		const type = (attrs.type ?? (attrs.language ? "text/" + attrs.language : "")).trim().toLowerCase();
+		if (type && !types.has(type)) continue; // Module and data blocks retain their existing checks.
+		index++;
+		try { new Script(tag.script.content); }
+		catch (error) {
+			if (!(error instanceof SyntaxError)) throw error;
+			diagnostics.push(`HTML classic inline script ${index} at line ${tag.script.line} has invalid JavaScript syntax: ${error.message}`);
+		}
+	}
+	return diagnostics;
 }
 function validateHtmlStructure(document) {
 	if (document.error) return document.error;
@@ -205,13 +231,13 @@ function pageHtmlDefectDiagnostics(document, markup, state, authoritativeTokens,
   if (target !== undefined && connection.target_page_id !== undefined && target !== connection.target_page_id) diagnostics.push("HTML page target conflicts with connection: " + attrs["data-prototype-connection"]);
   // Optional provenance markers resolve references; they do not prescribe DOM shape or SVG bytes.
   const icon = attrs["data-design-icon"];
-  if (icon !== undefined && styleAuthority !== undefined && !Object.hasOwn(record$2(authority.icons), icon)) diagnostics.push("data-design-icon " + JSON.stringify(icon) + " is absent from style_authority.icons");
+  if (icon !== undefined && styleAuthority !== undefined && !Object.hasOwn(record$2(authority.icons), icon)) diagnostics.push("data-design-icon " + JSON.stringify(icon) + " is absent from config.icons");
   const brand = attrs["data-design-brand"];
   if (brand !== undefined && styleAuthority !== undefined && (!brand || brand !== record$2(authority.brand).mark_id)) diagnostics.push("Unknown brand reference: " + JSON.stringify(brand));
  }
  return [...new Set(diagnostics)];
 }
-/** The --ds-* namespace belongs to Style; check ownership and reference resolution, not CSS taste. */
+/** The --ds-* namespace belongs to Page visual configuration; check ownership and reference resolution, not CSS taste. */
 function pageTokenConformanceDiagnostics(document, authoritativeTokens) {
  const declared = new Set(), unknown = new Set();
  const styles = [...document.styles];
@@ -261,22 +287,27 @@ function commonSpecDiagnostics(state, pages) {
 	return diagnostics;
 }
 /** Check shared asset references before any Page HTML is generated. */
-function pageMapAssetDiagnostics(state, styleAuthority) {
+function pageMapAssetDiagnostics(state, readStyle) {
 	const diagnostics = commonSpecDiagnostics(state, record$2(state.pages));
 	diagnostics.push(...pageNavigationContextDiagnostics(state));
 	const spec = record$2(state.common_spec);
-	const authority = record$2(styleAuthority);
+	const configured = value => typeof value === "string" && value.trim() !== "";
+	const refs = (Array.isArray(spec.navigation) ? spec.navigation : []).map(entry => record$2(entry).icon_ref).filter(configured);
+	const mark = record$2(spec.logo).mark_ref;
+	const hasPatterns = values => Array.isArray(values) && values.some(configured);
+	const usesStyle = spec.source === "page_design" || hasPatterns(spec.visual_pattern_refs)
+		|| Object.values(record$2(state.pages)).some(page => hasPatterns(record$2(page).style_pattern_refs));
+	if (!usesStyle && !refs.length && !configured(mark)) return diagnostics;
+	const authority = readStyle();
 	const icons = record$2(authority.icons);
-	for (const entry of Array.isArray(spec.navigation) ? spec.navigation : []) {
-		const ref = record$2(entry).icon_ref;
-		if (typeof ref === "string" && ref.trim() !== "" && !(typeof record$2(icons[ref]).svg === "string" && icons[ref].svg.trim() !== "")) {
-			diagnostics.push(`common_spec navigation icon_ref ${JSON.stringify(ref)} has no SVG in Design Style; use an existing semantically correct reference or ask the main Agent to revise Design Style before generating affected Pages`);
+	for (const ref of refs) {
+		if (!(typeof record$2(icons[ref]).svg === "string" && icons[ref].svg.trim() !== "")) {
+			diagnostics.push(`common_spec navigation icon_ref ${JSON.stringify(ref)} has no SVG in config.icons; use an existing semantically correct reference or update the Page visual configuration`);
 		}
 	}
-	const mark = record$2(spec.logo).mark_ref;
 	const brand = record$2(authority.brand);
-	if (typeof mark === "string" && mark.trim() !== "" && (brand.mark_id !== mark || typeof brand.mark_svg !== "string" || brand.mark_svg.trim() === "")) {
-		diagnostics.push(`common_spec logo mark_ref ${JSON.stringify(mark)} has no matching SVG in Design Style; omit an unconfigured mark or request a Design Style revision before generating affected Pages`);
+	if (configured(mark) && (brand.mark_id !== mark || typeof brand.mark_svg !== "string" || brand.mark_svg.trim() === "")) {
+		diagnostics.push(`common_spec logo mark_ref ${JSON.stringify(mark)} has no matching SVG in config.brand; omit an unconfigured mark or update the Page visual configuration`);
 	}
 	return diagnostics;
 }
@@ -335,7 +366,7 @@ function analyzePageHtmlCandidate(pageId, output, state, authoritativeTokens, st
 * @param pageId - assigned canonical Page id.
 * @param candidate - delegated artifact content.
 * @param state - fresh Page Design working-copy state.
-* @param authoritativeTokens - optional token authority derived from the pinned Design Style source.
+* @param authoritativeTokens - optional token authority derived from the current Page stylesheet.
 * @returns actionable diagnostics; empty accepts the candidate.
 */
 function validatePageHtmlCandidate(pageId, candidate, state, authoritativeTokens, styleAuthority, document) {
@@ -350,18 +381,26 @@ function record(value, label) {
 	if (typeof value !== "object" || value === null || Array.isArray(value)) throw new Error(`${label} must be a JSON object`);
 	return value;
 }
+function fileInputHelp() {
+	return operation === "validate-html-file"
+		? 'Use run_skill_script with input_file set to the assigned HTML path, input_context: {"page_id":"<assigned Page ID>"}, and input_files: ["page_design/page_design.json","page_design/tokens.css"]. Keep HTML in the file, not input_json. Native CLI equivalent: validate-html-file --design-files ROOT --input-file RELATIVE_HTML --page-id PAGE_ID.'
+		: 'Use run_skill_script with input_file: "page_design/page_design.json" with shared visual configuration in that same file; no additional input_files are needed. Native CLI equivalent: validate-map-file --design-files ROOT --input-file page_design/page_design.json.';
+}
 function parseFileInput(text) {
 	const boundary = text.indexOf("\n");
-	if (boundary < 0) throw new Error("file input must include structured context");
+	const invalidHeader = () => new Error("File validation requires a JSON context object on the first stdin line, followed by the original file bytes. " + fileInputHelp());
+	if (boundary < 0) throw invalidHeader();
+	let context;
+	try { context = record(JSON.parse(text.slice(0, boundary)), "context"); }
+	catch { throw invalidHeader(); }
 	return {
-		context: record(JSON.parse(text.slice(0, boundary)), "context"),
+		context,
 		content: text.slice(boundary + 1)
 	};
 }
 const operation = process.argv[2];
 const PAGE_STATE = "page_design/page_design.json";
-const STYLE_STATE = "design_style/design_style.json";
-const STYLE_TOKENS = "design_style/tokens.css";
+const STYLE_TOKENS = "page_design/tokens.css";
 
 // Standalone Bundle script: no dependency on the developer's Core installation.
 // Same lexical rules as Core requireDesignFileRelativePath, plus realpath confinement.
@@ -380,57 +419,67 @@ function readConfined(root, path) {
 	return readFileSync(target, "utf8");
 }
 function fileInputs() {
-	if (process.argv.length === 3) return parseFileInput(readFileSync(0, "utf8"));
+	if (process.argv.length === 3) {
+		const text = readFileSync(0, "utf8");
+		if (operation === "validate-map-file") {
+			// The map is its own authority. A plain input_file needs no dummy
+			// context; retain the Host's envelope for older callers.
+			try { record(JSON.parse(text), "state"); return { content: text, context: () => ({}) }; }
+			catch { /* Try the existing context + file envelope below. */ }
+		}
+		const { content, context } = parseFileInput(text);
+		return { content, context: () => context };
+	}
 	const { values } = parseArgs({ args: process.argv.slice(3), options: {
 		"design-files": { type: "string" }, "input-file": { type: "string" }, "page-id": { type: "string" },
 	} });
 	if (!values["design-files"] || !values["input-file"]) throw new Error("native mode requires --design-files ROOT --input-file RELATIVE_PATH");
 	const root = realpathSync(values["design-files"]);
 	if (operation === "validate-map-file" && values["input-file"] !== PAGE_STATE) throw new Error("map input must be " + PAGE_STATE);
-	const paths = operation === "validate-map-file" ? [STYLE_STATE] : [PAGE_STATE, STYLE_STATE, STYLE_TOKENS];
-	return { content: readConfined(root, values["input-file"]), context: {
+	const content = readConfined(root, values["input-file"]);
+	const paths = operation === "validate-map-file" ? [] : [PAGE_STATE, STYLE_TOKENS];
+	return { content, context: () => ({
 		page_id: values["page-id"],
 		input_files: Object.fromEntries(paths.map(path => [path, readConfined(root, path)])),
-	} };
+	}) };
 }
 function fileAuthority(context) {
 	const files = record(context.input_files, "input_files");
-	const required = path => {
-		if (!Object.hasOwn(files, path) || typeof files[path] !== "string") throw new Error("missing required input_files text: " + path);
-		return files[path];
-	};
-	const style = record(JSON.parse(required(STYLE_STATE)), STYLE_STATE);
-	const styleAuthority = record(style.config, STYLE_STATE + "#/config");
-	if (operation === "validate-map-file") return { style_authority: styleAuthority };
-	const state = record(JSON.parse(required(PAGE_STATE)), PAGE_STATE);
-	const css = required(STYLE_TOKENS).replace(CSS_COMMENT, "");
+	const requiredPaths = [PAGE_STATE, STYLE_TOKENS];
+	const missing = requiredPaths.filter(path => !Object.hasOwn(files, path) || typeof files[path] !== "string");
+	if (missing.length > 0) throw new Error("missing required input_files text: " + missing.join(", ") + ". " + fileInputHelp());
+	const state = record(JSON.parse(files[PAGE_STATE]), PAGE_STATE);
+	const css = files[STYLE_TOKENS].replace(CSS_COMMENT, "");
 	const tokens = Object.fromEntries([...css.matchAll(DS_TOKEN_DECLARATION)].map(match => [match[1], true]));
 	if (Object.keys(tokens).length === 0) throw new Error(STYLE_TOKENS + " contains no --ds-* token declarations");
-	return { state, style_authority: styleAuthority, authoritative_tokens: tokens };
+	return { state, authoritative_tokens: tokens };
 }
 try {
 	if (!["validate-map-file", "validate-html-file"].includes(operation)) throw new Error("usage: page-design.mjs validate-map-file | validate-html-file");
 	const input = fileInputs();
 	// File authority is exclusive: incomplete files never fall back to copied objects.
-	const context = Object.hasOwn(input.context, "input_files")
-		? { page_id: input.context.page_id, ...fileAuthority(input.context) } : input.context;
+	const contextForValidation = () => {
+		const context = input.context();
+		return Object.hasOwn(context, "input_files") ? { page_id: context.page_id, ...fileAuthority(context) } : context;
+	};
 	if (operation === "validate-map-file") {
 		const { content } = input;
 		const state = record(JSON.parse(content), "state");
-		const authority = record(context.style_authority, "style_authority");
-		const diagnostics = pageMapAssetDiagnostics(state, authority);
+		const diagnostics = [...pageMapAssetDiagnostics(state, () => record$2(state.config)), ...visualConfigDiagnostics(state)];
+		if (state.sample_page_id != null && !Object.hasOwn(record$2(state.pages), state.sample_page_id)) diagnostics.push("sample_page_id references an unknown page");
 		process.stdout.write(`${JSON.stringify({ valid: diagnostics.length === 0, diagnostics })}\n`);
 		if (diagnostics.length > 0) process.exitCode = 1;
 	} else if (operation === "validate-html-file") {
+		const context = contextForValidation();
 		const { content: html } = input;
 		const pageId = typeof context.page_id === "string" ? context.page_id.trim() : "";
-		if (pageId === "") throw new Error("page_id must be non-empty text");
+		if (pageId === "") throw new Error("validate-html-file requires input_context.page_id (native CLI: --page-id) for the assigned page in page_design/page_design.json. " + fileInputHelp());
 		const state = record(context.state, "state");
 		const tokens = context.authoritative_tokens === void 0 ? void 0 : record(context.authoritative_tokens, "authoritative_tokens");
-		const styleAuthority = context.style_authority === void 0 ? void 0 : record(context.style_authority, "style_authority");
+		const styleAuthority = record$2(state.config);
 		const document = scanHtmlDocument(html);
 		const rawGate = pageHtmlDocumentGate(html, document);
-		const diagnostics = rawGate === void 0 ? validatePageHtmlCandidate(pageId, { content: html }, state, tokens, styleAuthority, document) : [rawGate];
+		const diagnostics = rawGate === void 0 ? [...validatePageHtmlCandidate(pageId, { content: html }, state, tokens, styleAuthority, document), ...classicScriptDiagnostics(document)] : [rawGate];
 		const markup = parsePagePrototypeMarkup(document);
 		process.stdout.write(`${JSON.stringify({
 			valid: diagnostics.length === 0,

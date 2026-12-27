@@ -61,6 +61,17 @@ test('node deletion clears only incident references and preserves unrelated reco
   assert.equal(next.common_spec.layout, 'keep')
   assert.deepEqual(next.common_spec.navigation.map(row => row.id), ['keep', 'old'])
 })
+test('deletion clears only declared single references to removed nodes in the proposed draft', () => {
+  const config = { ...binding, reference_values: ['sample_page_id', 'view.selected', 'view.compare', 'view.stale'] }
+  const input = { ...state, sample_page_id: 'b', view: { selected: 'b', compare: 'a', stale: 'missing', unrelated: 'b' } }
+  const next = applyPanelUpdatesToDraft(input, navigationFormUpdates(input, config, {
+    pages: { a: state.pages.a }, 'view.selected': 'a', 'view.compare': 'b',
+  }))
+  assert.equal(next.sample_page_id, null)
+  assert.deepEqual(next.view, { selected: 'a', compare: null, stale: 'missing', unrelated: 'b' })
+  assert.equal(input.sample_page_id, 'b')
+  assert.equal(input.view.selected, 'b')
+})
 test('deleting the last entry leaves an explicit empty list rather than inventing an entry', () => {
   const input = { ...state, entry_page_ids: ['b'] }
   const next = navigationFormUpdates(input, { ...binding, entry_ids: 'entry_page_ids' }, { pages: { a: state.pages.a } })
@@ -183,6 +194,12 @@ test('real schema7 Panel Save/reopen preserves geometry and scoped artifact inva
     try { return { exitCode: 0, ...await exec(argv[0], argv.slice(1), { cwd, env: { ...process.env, ...env } }) } }
     catch (e) { return { exitCode: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' } }
   }
+  // Match Core's source tests: workers execute the emitted JavaScript entry.
+  const { NativeGitExecutor } = await import('../../core/src/git-native-executor.ts')
+  const { Worker, SHARE_ENV } = await import('node:worker_threads')
+  const executor = new NativeGitExecutor(() => new Worker(new URL('../../core/lib/git-native-worker.js', import.meta.url), { execArgv: [], env: SHARE_ENV }))
+  t.after(() => executor.close())
+  spawn.native = request => executor.execute(request)
   const git = new GitVersioning(spawn, root, 'design_files'); await git.ensureRepo()
   const store = new DesignFilesStore(fs, git, join(root, 'design_files'))
   const validate = validatorFromSchemaYaml(await readFile(new URL('../../skills-web-app/bundles/page_design/schema.yaml', import.meta.url), 'utf8'))

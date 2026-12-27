@@ -1,4 +1,4 @@
-/** Local Companion lifecycle only; never starts a host or model. */
+import { workBuddyReviewExecutor } from './workbuddy-review-executor.mjs'
 import { join, isAbsolute } from 'node:path'
 import { writeFile } from 'node:fs/promises'
 import { startCompanion } from './server.mjs'
@@ -26,6 +26,7 @@ export async function startWorkBuddyPanel(options) {
       kitRoot:join(options.runtimeRoot,'kits/web_app'),staticRoot:join(options.runtimeRoot,'web'),
       indexPath:join(options.runtimeRoot,'web/index.html'),statusEntryPath:join(options.runtimeRoot,'scripts/design.mjs'),
       embedding:{localOnly:true},
+      reviewExecutor:workBuddyReviewExecutor(),
       workbuddyProducer:options.workbuddyProducer===true,
     })
     started=true

@@ -13,19 +13,30 @@ const packages = ['core', 'knowledge-ladybug', 'panel', 'provider-web-app', 'ski
   'studio', 'studio-ui', 'studio-dsh', 'dsh']
 const files = ['LICENSE', 'NOTICE', 'THIRD_PARTY_NOTICES.md']
 const authority = new Map(await Promise.all(files.map(async name => [name, await readFile(join(root, name))])))
-// Package inventory is independently retained; the root additionally describes
-// Companion-only bundled components and is not the authority for that scope.
-const packageInventory = await readFile(join(root, 'packages/panel/THIRD_PARTY_NOTICES.md'))
+// Package inventories retain their own component scopes. The root additionally
+// describes Companion-only components; neither it nor Panel owns every package.
+const packageInventory = await readFile(join(root, 'packages/knowledge-ladybug/THIRD_PARTY_NOTICES.md'))
 assert.equal(createHash('sha256').update(packageInventory).digest('hex'),
   '1d358b1a367efd6f4e0fb04436df7f814531cd6a01a0b2b752d7b8268a461c79')
-// Core's source-built Git notices were added in 493ade6; other packages retain
-// the prior inventory. Pin both scopes without changing either original text.
+// Preserve the already maintained KaTeX, trash and fflate package inventories,
+// rather than treating their added notices as changes to every other package.
+const specificInventories = new Map()
+for (const [name, expected] of [
+  ['panel', '7e193a09f5b794ad521e2203e04890ebda1eb631a6a772870af1b9df64b5447d'],
+  ['studio', '0bf6ac627f86265ac236d95b9ce4eb5c567557ff4aea1256ee57ac19173cf31f'],
+  ['studio-ui', 'ec1753b2a908e1142c7248d273097f043244ca1a65ade976c4f7f64145dd3256'],
+]) {
+  const bytes = await readFile(join(root, 'packages', name, 'THIRD_PARTY_NOTICES.md'))
+  assert.equal(createHash('sha256').update(bytes).digest('hex'), expected)
+  specificInventories.set(name, bytes)
+}
+// Core's source-built Git notices retain their independent original text.
 const coreInventory = await readFile(join(root, 'packages/core/THIRD_PARTY_NOTICES.md'))
 assert.equal(createHash('sha256').update(coreInventory).digest('hex'),
   'a644db7d427d2bb20c71e94fad77e8989e5c0ebfd6bd8d4997eb5471012b7bec')
 const knowledgeNotice = Buffer.concat([authority.get('NOTICE'), Buffer.from('\nOfficial @ladybugdb/wasm-core@0.21.1 license and source notices are included in\nlib/third-party/ladybug-wasm-core-0.21.1/. See its LICENSE, README.md, SOURCE.json,\nBUILD-SOURCE.json and source-materials/ indexes for the preserved original texts\nand source correspondence limits. These materials do not establish complete\nbinary inventory or overall release license acceptance.\n')])
 const expectedOwnMaterial = (name, file) => file === 'THIRD_PARTY_NOTICES.md'
-  ? name === 'core' ? coreInventory : packageInventory
+  ? name === 'core' ? coreInventory : specificInventories.get(name) ?? packageInventory
   : name === 'knowledge-ladybug' && file === 'NOTICE'
     ? knowledgeNotice : authority.get(file)
 

@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { Duplex } from 'node:stream'
 import { unknownDeliveryError, notificationSetupError } from './notification-delivery.mjs'
+import { messagePreview } from './message-delivery.mjs'
 
 export function requireThreadId(value) {
   if (typeof value !== 'string' || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)) {
@@ -17,6 +18,7 @@ export function createCodexConnection(threadId, connect = openNativeConnection, 
     throw new Error('Codex remote must be an explicit unix:///absolute/socket path.')
   }
   const lifetime = new AbortController()
+  let observing
   async function initializeConnection() {
     let client
     let stage = 'proxy-connect'
@@ -36,8 +38,8 @@ export function createCodexConnection(threadId, connect = openNativeConnection, 
     }
   }
   return {
-    threadId,
-    close() { lifetime.abort() },
+    host: 'codex', threadId,
+    close() { lifetime.abort(); return observing?.then(client => client.close()).catch(() => {}) },
     async probe() {
       const client = await initializeConnection()
       try {
@@ -47,14 +49,14 @@ export function createCodexConnection(threadId, connect = openNativeConnection, 
         return { status: value?.thread?.id === threadId ? 'available' : 'unknown' }
       } finally { await client.close() }
     },
-    async send(text) {
+    async send(text, metadata = {}) {
       if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 128 * 1024) {
         throw new Error('Codex message must contain 1–131072 bytes.')
       }
       const client = await initializeConnection()
       let addAttempted = false
       let queuedSubmissionId
-      const clientUserMessageId = randomUUID()
+      const clientUserMessageId = typeof metadata.requestId === 'string' && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(metadata.requestId) ? metadata.requestId : randomUUID()
       const stage = 'queue-add'
       const lastConfirmed = 'initialized'
       try {
@@ -71,7 +73,7 @@ export function createCodexConnection(threadId, connect = openNativeConnection, 
         // Acceptance is durable queue insertion only. The original host owns
         // execution, approvals, errors and completion; an offline host may not
         // consume this yet. Unknown delivery is never retried automatically.
-        return { accepted: true, threadId, queuedSubmissionId, status: 'queued' }
+        return { accepted: true, threadId, queuedSubmissionId, clientUserMessageId, status: 'queued' }
       } catch (error) {
         if (addAttempted) {
           throw unknownDeliveryError({ stage, lastConfirmed, clientUserMessageId, queuedSubmissionId,
@@ -80,12 +82,54 @@ export function createCodexConnection(threadId, connect = openNativeConnection, 
         throw error
       } finally { await client.close() }
     },
+    async readMessageDeliveries(records) {
+      observing ??= initializeConnection().catch(error => { observing = undefined; throw error })
+      const client = await observing
+      try {
+        const updates = new Map()
+        let cursor
+        do {
+          const page = await client.request('thread/queue/list', { threadId, limit: 100, ...(cursor ? { cursor } : {}) })
+          for (const item of page.data) updates.set(item.clientUserMessageId, {
+            id: item.clientUserMessageId,
+            text: messagePreview(item.input.filter(block => block.type === 'text').map(block => block.text).join('\n')),
+            submission: 'queued', consumption: 'pending',
+            receipt: { accepted: true, status: 'queued', threadId, queuedSubmissionId: item.id, clientUserMessageId: item.clientUserMessageId },
+          })
+          cursor = page.nextCursor
+        } while (cursor)
+        const missing = records.filter(record => record.receipt?.clientUserMessageId && record.consumption !== 'consumed' && !updates.has(record.receipt.clientUserMessageId))
+        if (missing.length) {
+          const wanted = new Map(missing.map(record => [record.receipt.clientUserMessageId, record]))
+          const timestamps = missing.map(record => Date.parse(record.createdAt))
+          const oldest = timestamps.every(Number.isFinite) ? Math.min(...timestamps) : undefined
+          cursor = undefined
+          do {
+            const page = await client.request('thread/turns/list', { threadId, limit: 20, itemsView: 'summary', ...(cursor ? { cursor } : {}) })
+            for (const turn of page.data) for (const item of turn.items) {
+              if (item.type !== 'userMessage' || !wanted.has(item.clientId)) continue
+              const record = wanted.get(item.clientId)
+              updates.set(record.id, { id: record.id, consumption: 'consumed', evidence: { turnId: turn.id, itemId: item.id } })
+              wanted.delete(item.clientId)
+            }
+            cursor = page.nextCursor
+            if (!wanted.size || Number.isFinite(oldest) && page.data.some(turn => turn.startedAt !== null && turn.startedAt * 1000 < oldest)) break
+          } while (cursor)
+          for (const record of wanted.values()) updates.set(record.id, { id: record.id, consumption: 'unconfirmed' })
+        }
+        return [...updates.values()]
+      } catch (error) {
+        observing = undefined
+        await client.close()
+        throw error
+      }
+    },
   }
 }
 
 // Standard WebSocket framing over the native proxy; no daemon path discovery,
 // credentials, provider overrides, transcript edits, or second model process.
-export async function openNativeConnection(args, { WebSocket, spawnProxy = spawn, signal } = {}) {
+export async function openNativeConnection(args, { WebSocket, spawnProxy = spawn, signal, forceProxyTermination = true } = {}) {
   WebSocket ??= (await import('ws')).default
   if (signal?.aborted) throw notificationSetupError({ stage: 'proxy-connect', transportCategory: 'disconnected' })
   let child
@@ -109,13 +153,15 @@ export async function openNativeConnection(args, { WebSocket, spawnProxy = spawn
     child.stdout.destroy()
     if (child.exitCode === null && child.signalCode === null) {
       child.kill('SIGTERM') // Only our proxy, never its server.
-      const force = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') }, 1000)
-      force.unref()
-      child.once('exit', () => clearTimeout(force))
+      if (forceProxyTermination) {
+        const force = setTimeout(() => { if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL') }, 1000)
+        force.unref()
+        child.once('exit', () => clearTimeout(force))
+      }
     }
   }
   const fail = (category, stage = 'websocket-handshake') => {
-    const transportCategory = ['protocol', 'send-failed'].includes(category) ? category : 'disconnected'
+    const transportCategory = ['protocol', 'send-failed', 'message-too-large'].includes(category) ? category : 'disconnected'
     failure ??= opened ? Object.assign(new Error('Codex native notification transport disconnected.'), { transportCategory })
       : notificationSetupError({ stage, transportCategory })
     for (const waiter of pending.values()) waiter.reject(failure)
@@ -129,7 +175,7 @@ export async function openNativeConnection(args, { WebSocket, spawnProxy = spawn
   stream.on('error', () => fail('disconnected', 'proxy-connect'))
   try {
     socket = new WebSocket('ws://localhost/', { createConnection: () => stream, perMessageDeflate: false, maxPayload: 1024 * 1024 })
-    socket.on('error', () => fail('disconnected'))
+    socket.on('error', error => fail(error?.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH' ? 'message-too-large' : 'disconnected'))
     socket.on('close', () => fail('disconnected'))
     socket.on('message', bytes => {
       let response

@@ -168,7 +168,7 @@ test('standalone Flow CLIs preserve layout, metrics and search with no exported 
   const source = fileURLToPath(new URL('../packages/skills-web-app/bundles/flow_design/scripts/', import.meta.url))
   const out = join(root, 'out')
   await buildFlowScripts(source, out)
-  assert.deepEqual((await readdir(out)).sort(), ['layout-metrics.mjs', 'layout-search.mjs', 'layout.mjs'])
+  assert.deepEqual((await readdir(out)).sort(), ['bpmn-validator.mjs', 'layout-metrics.mjs', 'layout-search.mjs', 'layout.mjs'])
   const records = await checkEmitted(out, new Set())
   assert.ok(records.every(record => record.unverified.length === 0 && record.knownNodeProofs.length === 0))
   const xml = `<?xml version="1.0" encoding="UTF-8"?>

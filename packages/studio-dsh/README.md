@@ -459,7 +459,9 @@ The inspection Remote exposes exactly six read methods: `workspace`, `readKitWor
 The native `studio_customize` tool's `catalog` result also includes `currentKits`,
 using Core's current Kit choices from installed and saved local sources. Its
 `kits`/`bundles` fields remain installed-source inspection; a local import need
-not appear there. Discovery does not replace a selected project's own sources.
+not appear there. Initial project selection uses the installed Kit with saved
+local customizations and skips untouched editing copies from earlier installations.
+Discovery and selection do not open an editor or replace a selected project's own sources.
 
 Strict codecs follow the current Typert `create(): TypertSchema` factory contract.
 The existing Zod validators supply that parser capability; both Host registration

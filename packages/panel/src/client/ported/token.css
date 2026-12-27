@@ -408,7 +408,7 @@
 
   --ds-font-code:
     'Roboto Mono', 'Fira Code', 'SFMono-Regular', Menlo, Monaco, Consolas,
-    'Liberation Mono', 'Courier New', monospace;
+    'Liberation Mono', var(--ds-font-main), 'Courier New', monospace;
 
   /* ==========================================================================
      28. Typography - Font Size / Line Height (Regular - 常规体)

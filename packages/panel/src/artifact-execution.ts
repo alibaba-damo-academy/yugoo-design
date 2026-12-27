@@ -6,6 +6,7 @@ export interface ProjectedArtifactExecution {
   readonly status: ProjectedArtifactStatus
   readonly runId?: string
   readonly logTarget?: DesignArtifactLogTarget
+  readonly activeRole?: ExecutionAttemptRead['role']
   readonly activityUnavailable?: boolean
   readonly receipt?: ExecutionAttemptRead['receipt']
 }
@@ -136,6 +137,7 @@ export function projectArtifactExecution(
   if (active !== undefined && (root === undefined || rootActive || active.sequence > root.sequence)) {
     return {
       status: active.phase === 'queued' ? 'queued' : 'working',
+      activeRole: active.role,
       ...(active.runId === undefined ? {} : { runId: active.runId }),
     }
   }

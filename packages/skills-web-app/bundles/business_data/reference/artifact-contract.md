@@ -7,8 +7,6 @@ For new business objects prefer `BO-001`, `BO-002`, and so on; new object relati
 Existing IDs, including older formats, remain valid during ordinary edits and reconstruction. If the user explicitly requests business renumbering, revise actual record keys/IDs and current references/orders together through their existing owners; keep technical IDs and history unchanged. Names and titles remain readable content, separate from identity.
 
 For canvas generation or revision, read [the canvas guide](canvas-guide.md).
-It supplements the existing methods and output contract; it applies to both
-new design and reconstruction without replacing domain-specific rules.
 
 ## Source-to-business-object judgment
 
@@ -49,8 +47,9 @@ examples are hypothetical, never user evidence.
 ## Meaning and ownership
 
 A business object is a lasting, user-recognisable type of thing, not a database
-table, screen, action or report. Fields describe the information needed to
-recognize or use an instance. States name situations, not transitions.
+table, screen, action or reporting view. A filed document can qualify when
+users need to identify and revisit that document in its own right. Fields
+describe the information needed to recognize or use an instance. States name situations, not transitions.
 Relationships describe connections between those object types; they are not
 another collection of business objects. Workflow behavior, permission,
 calculation and storage design remain with their existing owners.
@@ -64,11 +63,13 @@ Missing evidence remains a named open decision.
 
 ## Existing state
 
-Keep `schema_version: 3`; `web_app` and this Bundle remain version 1.0.
+Keep `schema_version: 3` in this state.
 `objects` is keyed by stable ID. `object_order` contains every object key once.
-Each object has `id`, `name`, `description`, `fields`, `field_order`,
-`states`, `state_order`. Keys equal nested IDs. Field/state order lists
-cover their own maps exactly once.
+Each object requires `id` and `name`, and completion also requires a
+nonempty `description`. Record local information in `fields` with
+`field_order`, and user-visible states in `states` with `state_order`.
+A type with no local fields or states can omit those collections. Map keys
+equal the nested IDs, and each populated collection has its complete order.
 
 Fields: `id`, `name`, `meaning`, `value_type`, `requirement`,
 `required_when`, `example`, `options`. Value types are `text`,
@@ -76,7 +77,7 @@ Fields: `id`, `name`, `meaning`, `value_type`, `requirement`,
 `multiple_choice`, `yes_no`, `file`, `other`. Requirements are
 `optional`, `always`, `conditional`. Only conditional requirements use
 a nonempty `required_when`. Choice fields use unique visible `options`;
-other fields use `[]`. States contain only `id`, `name`, `meaning`.
+for other fields, omit `options` or keep it empty. States contain only `id`, `name`, `meaning`.
 
 No approval flags, initial/terminal flags, technical storage or arbitrary keys.
 
@@ -154,9 +155,10 @@ Chevron toggles and controls reuse the native Panel style.
 Reference annotations on `source`/`target` let the existing KAG projection
 resolve exact endpoints. Relation names, descriptions and quantities remain
 source evidence for GRA. An identifier/reference edge alone does not declare
-a new business inference; read the owning relation. The native generic
-summary reports collection counts; read canonical records for substantive
-reasoning. PRD assembly explains declared relationships in ordinary language,
+a new business inference; read the owning relation. The declarative summary
+lists object and relation names and selected values. Read canonical records
+for field definitions, states and relationship evidence beyond that summary.
+PRD assembly explains declared relationships in ordinary language,
 including unknown quantities, instead of inferring unsupported inheritance.
 
 ## Example and checks

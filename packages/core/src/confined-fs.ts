@@ -12,6 +12,12 @@ export interface ConfinedTextFs {
   replaceText?(path: string, content: string): Promise<void>
   /** Read byte-exact content, or undefined when absent. */
   readBytes?(path: string): Promise<Uint8Array | undefined>
+  /** Optional streaming fingerprint capability of the owning filesystem adapter. */
+  digestFile?(path: string, signal?: AbortSignal): Promise<{ readonly bytes: number; readonly sha256: string } | undefined>
+  /** Optional object-identity proof for immutable read-through caches. */
+  fingerprintFile?(path: string, signal?: AbortSignal): Promise<{ readonly bytes: number; readonly sha256: string; readonly gitBlobSha1?: string; readonly gitBlobSha256?: string } | undefined>
+  /** Read one file after checking its size before allocation. */
+  readBytesBounded?(path: string, maxBytes: number, signal?: AbortSignal): Promise<Uint8Array | undefined>
   /** Replace one file with byte-exact content. */
   writeBytes?(path: string, content: Uint8Array): Promise<void>
   /** Atomically replace one file with byte-exact content when supported. */

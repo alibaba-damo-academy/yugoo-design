@@ -1,8 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdir, writeFile, appendFile, rename } from 'node:fs/promises'
-import cp from 'node:child_process'
-import { syncBuiltinESMExports } from 'node:module'
+import { DesignProjectManager } from '../../core/lib/index.js'
 import { join } from 'node:path'
 import { fixture, threadId } from './fixture.mjs'
 import { startCompanion } from '../src/server.mjs'
@@ -27,22 +26,27 @@ test('browser save receipt does not wait for derived knowledge acquisition and s
  }finally{release();f.server.knowledge.status=originalStatus;f.server.knowledge.notify=originalNotify;await f.close()}
 })
 
-test('send validates repository once at its owning operation and still rejects a missing repository',async()=>{
- const f=await fixture(),original=cp.spawn
- const git=[]
+test('send verifies the repository on entry and before delivery and rejects a missing repository',async t=>{
+ const f=await fixture()
  try {
-  cp.spawn=function(command,args,...rest){if(command==='git')git.push(args);return original.call(this,command,args,...rest)}
-  syncBuiltinESMExports()
+  const original=DesignProjectManager.prototype.open
+  const opened=t.mock.method(DesignProjectManager.prototype,'open')
   await callCompanion(f.server.connectionPath,{method:'sendPrompt',params:{text:'one authorized fixture message'}})
-  assert.equal(git.filter(args=>args.includes('--show-toplevel')).length,1)
-  assert.equal(git.filter(args=>args.includes('--verify')).length,1)
+  assert.deepEqual(opened.mock.calls.map(c=>c.arguments[0]),[f.options.projectRoot,f.options.projectRoot])
   assert.equal(f.messages.length,1)
-  await rename(join(f.options.projectRoot,'.git'),join(f.options.projectRoot,'.git-held'))
+  const git=join(f.options.projectRoot,'.git'), held=join(f.options.projectRoot,'.git-held')
+  // A repository can disappear while assembling a pending notification.
+  opened.mock.mockImplementationOnce(async function(...args){
+   const current=await original.apply(this,args)
+   await rename(git,held)
+   return current
+  })
   try {
-   await assert.rejects(callCompanion(f.server.connectionPath,{method:'sendPrompt',params:{text:'must not deliver'}}))
+   await assert.rejects(callCompanion(f.server.connectionPath,{method:'sendPrompt',params:{text:'lost after entry'}}),/\.git/)
+   await assert.rejects(callCompanion(f.server.connectionPath,{method:'sendPrompt',params:{text:'missing at entry'}}),/\.git/)
    assert.equal(f.messages.length,1,'validation failure cannot reach the host')
-  }finally{await rename(join(f.options.projectRoot,'.git-held'),join(f.options.projectRoot,'.git'))}
- }finally{cp.spawn=original;syncBuiltinESMExports();await f.close()}
+  }finally{await rename(held,git)}
+ }finally{await f.close()}
 })
 
 for (const host of ['qoder', 'qwenwork']) test(`${host} HTTP bridge preserves native child binding and enforces separate background capability`, async () => {
@@ -90,8 +94,12 @@ for (const host of ['qoder', 'qwenwork']) test(`${host} HTTP bridge preserves na
       assert.equal(status.reviewDispatchOwner,'unavailable')
       assert.equal(status.reviews.length,4,'pending status remains readable')
       assert.ok(status.reviews.every(row=>row.dispatch===false && row.executionAvailability==='unavailable'))
-      for(const method of ['prepareReview','prepareReviews','bindReviewRun','bindReviewRuns','recheckReviews'])
+      for(const method of ['prepareReview','prepareReviews','recheckReviews'])
         await assert.rejects(call(method,{profile:'clarity'}),/background reviewer execution is not verified/)
+      // Restore existing bindings independently of new dispatch readiness.
+      const unknown = { reviewId: 'unknown-review' }
+      await assert.rejects(call('bindReviewRun',unknown),/Unknown review ID/)
+      assert.deepEqual((await call('bindReviewRuns',{bindings:[unknown]})).results,[{...unknown,error:'Unknown review ID'}])
       assert.equal((await call('readWorkspace')).reviews.some(row=>row.reviewId),false,'blocked dispatch creates no requests')
       return
     }

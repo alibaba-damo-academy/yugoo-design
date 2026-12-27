@@ -3,7 +3,7 @@ import * as Select from '@radix-ui/react-select'
 import { Check, ChevronDown, ChevronUp } from 'lucide-react'
 import { PANEL_SELECT_MENU_CSS } from './client/styles.ts'
 
-export interface PanelSelectOption { value: string; label: string; disabled?: boolean }
+export interface PanelSelectOption { value: string; label: string; disabled?: boolean; swatches?: readonly string[] }
 
 interface PanelSelectProps extends Omit<ComponentPropsWithoutRef<typeof Select.Trigger>, 'value' | 'defaultValue' | 'onChange' | 'children'> {
   value: string
@@ -35,7 +35,7 @@ export function PanelSelect({ value, options, onValueChange, placeholder, trigge
   const [theme, setTheme] = useState<CSSProperties>()
   const unique = [...new Map(options.map(option => [option.value, option])).values()]
   const values = new Set(unique.map(option => option.value))
-  const choices = values.has(value) || (value === '' && placeholder !== undefined) ? unique : [{ value, label: value, disabled: value !== '' }, ...unique]
+  const choices: PanelSelectOption[] = values.has(value) || (value === '' && placeholder !== undefined) ? unique : [{ value, label: value, disabled: value !== '' }, ...unique]
   // Radix reserves the empty string for its placeholder. Keep that translation
   // internal and collision-free; callers still read and write the exact value.
   let empty = '__ygd_empty__'
@@ -59,8 +59,9 @@ export function PanelSelect({ value, options, onValueChange, placeholder, trigge
         <style>{PANEL_SELECT_MENU_CSS}</style>
         <Select.ScrollUpButton className="dsh-panel-select-scroll"><ChevronUp size={16} aria-hidden="true" /></Select.ScrollUpButton>
         <Select.Viewport className="dsh-panel-select-viewport">
-          {choices.map(option => <Select.Item key={option.value} value={encode(option.value)} data-value={option.value} disabled={option.disabled} className="dsh-panel-select-option">
+          {choices.map(option => <Select.Item key={option.value} value={encode(option.value)} data-value={option.value} disabled={option.disabled} textValue={option.label} className="dsh-panel-select-option">
             <Select.ItemText>{option.label || '\u00a0'}</Select.ItemText>
+            {option.swatches?.length ? <span className="dsh-panel-select-swatches" aria-hidden="true">{option.swatches.map((color, index) => <i key={index} style={{ backgroundColor: color }} />)}</span> : null}
             <Select.ItemIndicator className="dsh-panel-select-indicator"><Check size={16} aria-hidden="true" /></Select.ItemIndicator>
           </Select.Item>)}
         </Select.Viewport>

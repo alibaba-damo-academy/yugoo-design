@@ -2,7 +2,7 @@
 import { join, resolve, relative, isAbsolute, sep } from 'node:path'
 import { randomUUID, createHash } from 'node:crypto'
 import { parse as parseYaml, stringify } from 'yaml'
-import { parseKitMounts } from 'dsh-design-core'
+import { contentCaptureRevision, localKitFreshness, parseKitMounts } from 'dsh-design-core'
 import { createStudioDraftPorts } from './studio-panel-drafts.mjs'
 import { normalizeStudioInstanceChanges, STUDIO_INSTANCE_CHANGE_LIMITS } from '../instance-changes.ts'
 import { exportStudioSourceArchive, readStudioArchiveResource, STUDIO_SOURCE_MAX_BYTES } from '../content-archive.ts'
@@ -57,6 +57,16 @@ const pin = value => {
   return { name: value.name, version: value.version }
 }
 const same = (a, b) => a.name === b.name
+// Older editCurrent captures predate baselines. Only the original, unsaved
+// catalog capture can yield to an installation. Every local save bumps revision.
+const untouchedCapture = record => {
+  const original = record.source?.[record.kind], identity = record[record.kind]
+  return record.recordVersion === 2 && record.current === true && record.revision === 0
+    && !record.forkedFrom && !record.importedFromSnapshot && !record.createdBlank && !record.migration
+    && original?.name === identity.name && original.version === identity.version
+    && !Object.keys(record.overlays).length
+    && (record.baseline === undefined || (record.baseline?.origin === 'installed' && record.baseline.snapshot === record.baseSnapshot))
+}
 // Core standalone runtime names are distinct from the stricter catalog identity.
 const runtimeNamePattern = /^[a-zA-Z0-9][a-zA-Z0-9_.-]*$/
 const runtimeNameOf = value => {
@@ -99,7 +109,11 @@ const canonicalFiles = files => JSON.stringify(files.map(({ path, base64 }) => [
 // In particular validation.yaml stays incomplete until the author supplies meaningful domain checks.
 function blankSources(kind, identity, title) {
   const entry = (path, content) => ({ path, base64: Buffer.from(content, 'utf8').toString('base64') })
-  const frontmatter = stringify({ ...identity, description: kind === 'kit' ? 'A new Design Kit being authored.' : 'A new design Bundle being authored.' })
+  const frontmatter = stringify({
+    ...identity,
+    ...(kind === 'kit' ? { run_mode: 'interactive' } : {}),
+    description: kind === 'kit' ? 'A new Design Kit being authored.' : 'A new design Bundle being authored.',
+  })
   if (kind === 'kit') return [
     entry('mindset.md', '---\n' + frontmatter + '---\n\n# ' + title.en + '\n\n' +
       'Define this Kit’s design purpose, domain judgment and Bundle selection guidance.\n'),
@@ -157,7 +171,12 @@ export async function createStudioInstances(options) {
       safePath(path)
       let value
       try { value = record.overlays[path] ?? await snapshot.fs.readText(join(snapshot.root, path)) }
-      catch (error) { if (error.code === 'ENOENT') return undefined; throw error }
+      catch (error) {
+        // A draft may retain non-UTF-8 bytes. Only omit optional catalog copy:
+        // reading the definition itself still uses strict decoding.
+        if (error.code === 'ENOENT' || error.code === 'ERR_ENCODING_INVALID_ENCODED_DATA') return undefined
+        throw error
+      }
       return typeof value === 'string' && Buffer.byteLength(value) <= MAX_TEXT ? value : undefined
     }
     const { title: _sourceTitle, ...copy } = await sourceDisplayCopy(record.kind, text)
@@ -270,7 +289,9 @@ export async function createStudioInstances(options) {
       try { decode(entry.base64) } catch { editable = false }
       return { path: entry.path, bytes, editable }
     }).sort((a, b) => a.path.localeCompare(b.path))
-    return { ...projection(record, records), ...await displayCopy(record), ...await readiness(record), files, ...(record.kind === 'kit' ? { availableBundles: await candidates(records), mounts: await describedMounts(record) } : {}) }
+    return { ...projection(record, records), ...await displayCopy(record), ...await readiness(record), files,
+      ...(record.recordVersion === 2 ? { freshness: await freshness(record) } : {}),
+      ...(record.kind === 'kit' ? { availableBundles: await candidates(records), mounts: await describedMounts(record) } : {}) }
   }
   const read = async input => describe(active(await repository.read(typeof input === 'string' ? input : input.id)))
   const mountRequests = (kitFiles, mounts) => {
@@ -311,6 +332,41 @@ export async function createStudioInstances(options) {
   }))
   const kitInput = async record => ({ kit: record.kit, kitFiles: await filesOf(record), mounts: record.mounts, resolveBundle: resolveMounts(record) })
   const retain = async (tx, files, sourceId) => { requireSourceId(sourceId); return { snapshot: (await tx.retainTree(files)).id, sourceId } }
+  const capturedIdentity = (item, files, definitionHash) => ({
+    name: item.name, version: item.version, revision: contentCaptureRevision(files),
+    ...(typeof definitionHash === 'string' && definitionHash ? { definitionHash } : {}),
+  })
+  // The baseline records where a working copy came from; it never confers installation trust.
+  const baselineOf = async (kind, selected, captured, source, mounts) => {
+    const base = { origin: 'installed', capturedAt: new Date().toISOString(), snapshot: source.snapshot }
+    if (kind === 'bundle') {
+      return { ...base, bundle: { ...capturedIdentity(selected, captured.files, captured.definitionHash),
+        ...(typeof captured.sourceId === 'string' ? { sourceId: captured.sourceId } : {}) } }
+    }
+    return { ...base, kit: capturedIdentity(selected, captured.files, captured.definitionHash),
+      bundles: await Promise.all(mounts.map(async mount => ({
+        bindingKey: mount.bindingKey,
+        ...capturedIdentity(mount.bundle, await entriesOf(mount.bundle.source.snapshot)),
+        ...(typeof mount.bundle.source?.sourceId === 'string' ? { sourceId: mount.bundle.source.sourceId } : {}),
+      }))) }
+  }
+  // Read-only comparison with the current installed closure. A missing provider stays
+  // unverified; a provider that cannot resolve this identity reports it as orphaned.
+  const freshness = async record => {
+    if (record.recordVersion !== 2) return undefined
+    if (!record.baseline) return { state: 'unverified', changedBundles: [] }
+    if (record.baseSnapshot !== record.baseline.snapshot || Object.keys(record.overlays ?? {}).length > 0) {
+      return { state: 'diverged', changedBundles: [] }
+    }
+    if (typeof options.installedIdentity !== 'function') return { state: 'unverified', changedBundles: [] }
+    try {
+      const available = await options.installedIdentity({ kind: record.kind, pin: pin(record[record.kind]) })
+      return localKitFreshness({ baseSnapshot: record.baseSnapshot, baseline: record.baseline, available })
+    } catch (error) {
+      return { state: record.baseSnapshot !== record.baseline.snapshot ? 'diverged' : 'unverified',
+        changedBundles: [], error: error instanceof Error ? error.message : String(error) }
+    }
+  }
   const mountOne = async (tx, requested, available) => {
     const selected = available.find(item => same(item, pin(requested)))
     if (!selected) throw new Error(`Bundle ${requested.name}@${requested.version} is unavailable in the global catalog.`)
@@ -332,8 +388,69 @@ export async function createStudioInstances(options) {
     return kitFiles
   }
   const newTitle = (input, base) => titleOf(input ?? { zh: `${base.zh} 副本`, en: `${base.en} copy` })
-  const prepareFiles = async (current, input) => {
-    const before = await filesOf(current), entries = new Map(before.map(file => [file.path, file.base64])), diff = []
+  const captureRecord = async record => {
+    if (record.kind !== 'kit') throw new Error('Select a Kit source.')
+    const captured = new Map(), kitFiles = await filesOf(record), resolveBundle = resolveMounts(record)
+    for (const requested of mountRequests(kitFiles, record.mounts)) captured.set(requested.name, await resolveBundle(requested))
+    return { kit: record.kit, kitFiles, mounts: structuredClone(record.mounts),
+      resolveBundle: async requested => {
+        const source = captured.get(pin(requested).name)
+        if (!source) throw new Error('Core requested a Bundle outside the selected exact mounts.')
+        return source
+      } }
+  }
+  const captureKit = async ({ id, expectedRevision } = {}) => repository.transaction(async tx => {
+    const record = modern(await tx.read(id))
+    if (expectedRevision !== undefined) checkRevision(record, expectedRevision)
+    return captureRecord(record)
+  })
+  const loadCaptured = input => {
+    if (typeof composition.loadKit !== 'function') throw new Error('The host has not supplied the Core Kit loader.')
+    return composition.loadKit(input)
+  }
+  // Project selection reads the library without materializing an editor copy.
+  // Snapshot local dependencies together and release the lock before compilation.
+  const projectKitSource = {
+    async list(installedNames) {
+      const records = await repository.list(), installed = new Set(installedNames)
+      return Promise.all(records.filter(record => !record.deletedAt && record.kind === 'kit' && record.kit
+        && (!installed.has(record.kit.name) || !untouchedCapture(record)))
+        .map(async record => ({ ...projection(record, records), ...await displayCopy(record) })))
+    },
+    async load(name, installed) {
+      if (installed && installed.name !== name) throw new Error('Installed Kit differs from the requested identity.')
+      const selected = await repository.transaction(async tx => {
+        const records = (await tx.list()).filter(record => !record.deletedAt)
+        const kits = records.filter(record => record.kind === 'kit' && record.kit?.name === name)
+        const local = kits.find(record => record.current) ?? kits[0]
+        if (local && (!installed || !untouchedCapture(local))) return { captured: await captureRecord(modern(local)) }
+        if (!installed) return {}
+        // An edited Bundle can exist before its Kit was ever opened. Only
+        // the installed declaration determines which identities still belong.
+        const mounted = new Set(installed.skills.map(skill => skill.catalogName ?? skill.name))
+        const replacements = []
+        for (const record of records) {
+          if (record.kind !== 'bundle' || !record.current || !mounted.has(record.bundle?.name) || untouchedCapture(record)) continue
+          replacements.push({ bundle: record.bundle, sourceId: record.sourceId, files: await filesOf(modern(record)) })
+        }
+        return { replacements }
+      })
+      if (selected.captured) return loadCaptured(selected.captured)
+      if (!selected.replacements?.length) return installed
+      if (!composition.composeProjectKit) throw new Error('The host has not supplied the Core project Kit composer.')
+      return composition.composeProjectKit(installed, selected.replacements)
+    },
+  }
+  // One atomic record pins a Bundle's immutable base and its overlays. Only Kit
+  // mounts span records, so capture those together before running Core.
+  const readRevision = async (id, expectedRevision) => {
+    const record = modern(await repository.read(id))
+    checkRevision(record, expectedRevision)
+    return record
+  }
+  const prepareFiles = async (current, input, snapshot) => {
+    const resolveBundle = snapshot?.resolveBundle ?? resolveMounts(current)
+    const before = snapshot?.kitFiles ?? await filesOf(current), entries = new Map(before.map(file => [file.path, file.base64])), diff = []
     let diffBytes = 0
     for (const { path, content } of input.changes) {
       const original = entries.get(path)
@@ -357,8 +474,8 @@ export async function createStudioInstances(options) {
     const dependencyRequests = current.kind === 'kit' ? mountRequests(files, current.mounts) : []
     const digest = createHash('sha256').update(JSON.stringify({ id: current.id, baseRevision: current.revision,
       kind: current.kind, pin: current[current.kind], runtimeName: current.runtimeName, sourceId: current.sourceId,
-      mounts: await Promise.all(dependencyRequests.map(async requested => ({ name: requested.name, source: await resolveMounts(current)(requested) }))), before: canonicalFiles(before), after: canonicalFiles(files), bundle: input.bundle, sampleSource: input.sampleSource })).digest('hex')
-    return { files, diff: diff.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), digest }
+      mounts: await Promise.all(dependencyRequests.map(async requested => ({ name: requested.name, source: await resolveBundle(requested) }))), before: canonicalFiles(before), after: canonicalFiles(files), bundle: input.bundle, sampleSource: input.sampleSource })).digest('hex')
+    return { files, resolveBundle, diff: diff.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0), digest }
   }
   const previewChanges = async (current, input, prepared) => {
     const revision = current.revision + 1
@@ -374,7 +491,7 @@ export async function createStudioInstances(options) {
         const bundle = pin(input.bundle)
         if (!current.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
         result = await composition.preview({ kind: 'kit', kit: current.kit, kitFiles: prepared.files, mounts: current.mounts,
-          resolveBundle: resolveMounts(current), bundle, revision, sampleSource: input.sampleSource })
+          resolveBundle: prepared.resolveBundle, bundle, revision, sampleSource: input.sampleSource })
       }
       if (!result || !Array.isArray(result.diagnostics)) throw new Error('Core preview did not return a diagnostic result.')
       if (result.preview && result.preview.revision !== revision) throw new Error('Core preview revision does not match this candidate.')
@@ -392,12 +509,12 @@ export async function createStudioInstances(options) {
         && (manifest.presentation === undefined || manifest.presentation?.mode === 'none')
     } catch { return false }
   }
-  const definitionDiagnostics = async (current, input, files) => {
+  const definitionDiagnostics = async (current, input, files, resolveBundle) => {
     const diagnostics = []
     try {
       if (current.kind === 'kit') {
         await composition.validateKit({ kit: current.kit, kitFiles: files, mounts: current.mounts,
-          resolveBundle: resolveMounts(current) })
+          resolveBundle })
       } else {
         if (input.bundle && !same(input.bundle, current.bundle)) throw new Error('Select this exact Bundle instance.')
         diagnostics.push(...identityDiagnostics(current, files))
@@ -412,11 +529,12 @@ export async function createStudioInstances(options) {
   }
   const validateChanges = async (current, input, prepared) => {
     if (!definitionOnly(current, input, prepared.files)) return previewChanges(current, input, prepared)
-    const diagnostics = await definitionDiagnostics(current, input, prepared.files)
+    const diagnostics = await definitionDiagnostics(current, input, prepared.files, prepared.resolveBundle)
     return { id: current.id, baseRevision: current.revision, revision: current.revision + 1,
       digest: prepared.digest, diff: prepared.diff, valid: diagnostics.length === 0, diagnostics: displayDiagnostics(current, diagnostics) }
   }
   return {
+    projectKitSource,
     read,
     async readMountedBundle({ id, expectedRevision, bindingKey, paths = [] }) {
       // Reuse ordinary source guards and the same mount resolver used by Kit
@@ -447,20 +565,9 @@ export async function createStudioInstances(options) {
           files: selected.map(({ path, file }) => file ? { path, exists: true, content: decode(file.base64) } : { path, exists: false }) }
       })
     },
-    async captureKit({ id, expectedRevision } = {}) {
-      return repository.transaction(async tx => {
-        const record = modern(await tx.read(id))
-        if (expectedRevision !== undefined) checkRevision(record, expectedRevision)
-        if (record.kind !== 'kit') throw new Error('Select a Kit source.')
-        const captured = new Map(), kitFiles = await filesOf(record), resolveBundle = resolveMounts(record)
-        for (const requested of mountRequests(kitFiles, record.mounts)) captured.set(requested.name, await resolveBundle(requested))
-        return { kit: record.kit, kitFiles, mounts: structuredClone(record.mounts),
-          resolveBundle: async requested => captured.get(requested.name) }
-      })
-    },
+    captureKit,
     async loadKit(input) {
-      if (typeof composition.loadKit !== 'function') throw new Error('The host has not supplied the Core Kit loader.')
-      return composition.loadKit(await this.captureKit(input))
+      return loadCaptured(await captureKit(input))
     },
     async editCurrent(input) {
       if (!['kit', 'bundle'].includes(input.kind)) throw new Error('Select a Kit or Bundle.')
@@ -480,6 +587,7 @@ export async function createStudioInstances(options) {
         return tx.create({ recordVersion: 2, current: true, kind: input.kind, [input.kind]: selected,
           title: captured.title ?? { zh: selected.name, en: selected.name }, source: { [input.kind]: selected }, sourceId,
           baseSnapshot: source.snapshot, overlays: {}, mounts,
+          baseline: await baselineOf(input.kind, selected, captured, source, mounts),
           ...(input.kind === 'bundle' ? { runtimeName: captured.runtimeName } : {}), createdAt: new Date().toISOString() })
       })
       return describe(record)
@@ -509,10 +617,9 @@ export async function createStudioInstances(options) {
     },
     async prepareChanges(request) {
       const input = normalizeStudioInstanceChanges(request)
-      return repository.transaction(async tx => {
-        const current = modern(await tx.read(input.id)); checkRevision(current, input.expectedRevision)
-        return validateChanges(current, input, await prepareFiles(current, input))
-      })
+      const current = await readRevision(input.id, input.expectedRevision)
+      const snapshot = current.kind === 'kit' ? await captureKit(input) : undefined
+      return validateChanges(current, input, await prepareFiles(current, input, snapshot))
     },
     /** One snapshot pointer + one existing atomic record CAS, never per-file writes. */
     async saveChanges(request) {
@@ -538,10 +645,38 @@ export async function createStudioInstances(options) {
       })
       return { ...await describe(record), changeReceipt: receipt }
     },
+    /** Explicit rebase: replace an unedited working copy with the current installed closure. */
+    async adoptBaseline({ id, expectedRevision }) {
+      const record = await repository.transaction(async tx => {
+        const current = modern(await tx.read(id)); checkRevision(current, expectedRevision)
+        if (current.baseline && (current.baseSnapshot !== current.baseline.snapshot || Object.keys(current.overlays ?? {}).length > 0)) {
+          throw new Error('This working copy has local changes. Save a copy or export it before adopting installed content.')
+        }
+        if (typeof options.installedIdentity !== 'function') throw new Error('The host has not supplied installed content identity.')
+        const available = await options.installedIdentity({ kind: current.kind, pin: pin(current[current.kind]) })
+        if (!available) throw new Error('Installed content for this working copy is unavailable; keep or export the local copy.')
+        const identity = current.kind === 'kit' ? available.kit : available.bundle
+        if (!identity || identity.name !== current[current.kind].name) throw new Error('Installed content identity does not match this working copy.')
+        const target = pin({ name: identity.name, version: identity.version })
+        const captured = current.kind === 'kit' ? await catalog.captureKit(target) : await catalog.captureBundle(target)
+        const sourceId = current.kind === 'bundle' ? captured.sourceId : `local:kit:${target.name}`
+        const source = await retain(tx, captured.files, sourceId), mounts = []
+        if (current.kind === 'kit') {
+          const choices = await candidates(await tx.list())
+          for (const mounted of captured.mounts) mounts.push(await mountOne(tx, mounted, choices))
+        }
+        return tx.replace(id, expectedRevision, { ...current, [current.kind]: target, source: { [current.kind]: target },
+          baseSnapshot: source.snapshot, overlays: {}, ...(current.kind === 'kit' ? { mounts } : {}),
+          ...(current.kind === 'bundle' ? { sourceId, runtimeName: captured.runtimeName ?? importedRuntime(current, captured.files).runtimeName ?? current.runtimeName } : {}),
+          baseline: await baselineOf(current.kind, target, captured, source, mounts) })
+      })
+      return describe(record)
+    },
     async list({ kind, includeReadiness = true } = {}) {
       if (kind !== undefined && !['kit', 'bundle'].includes(kind)) throw new Error('Unknown instance kind.')
       const records = await repository.list()
-      return Promise.all(records.filter(record => !record.deletedAt && (!kind || record.kind === kind)).map(async record => ({ ...projection(record, records), ...await displayCopy(record), ...(includeReadiness ? await readiness(record) : {}) })))
+      return Promise.all(records.filter(record => !record.deletedAt && (!kind || record.kind === kind)).map(async record => ({ ...projection(record, records), ...await displayCopy(record), ...(includeReadiness ? await readiness(record) : {}),
+        ...(record.recordVersion === 2 ? { freshness: await freshness(record) } : {}) })))
     },
     async listBundles() { return candidates(await repository.list()) },
     async importSources(request) {
@@ -717,23 +852,21 @@ export async function createStudioInstances(options) {
       return describe(record)
     },
     async preview({ id, expectedRevision, bundle: requested, sampleSource }) {
-      return repository.transaction(async tx => {
-        const record = modern(await tx.read(id)); checkRevision(record, expectedRevision)
-        const files = record.kind === 'bundle' ? await filesOf(record) : undefined
-        if (files && definitionOnly(record, {}, files)) {
-          return { diagnostics: displayDiagnostics(record, await definitionDiagnostics(record, {}, files)) }
-        }
-        if (typeof composition.preview !== 'function') throw new Error('The host has not supplied the Core preview adapter.')
-        if (record.kind === 'bundle') {
-          const diagnostics = identityDiagnostics(record, files)
-          if (diagnostics.length) return { diagnostics }
-          return composition.preview({ kind: 'bundle', bundle: record.bundle, runtimeName: record.runtimeName, bundleFiles: files, sourceId: record.sourceId, revision: record.revision, sampleSource })
-        }
-        const bundle = pin(requested)
-        if (!record.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
-        const result = await composition.preview({ kind: 'kit', ...await kitInput(record), bundle, revision: record.revision, sampleSource })
-        return { ...result, diagnostics: displayDiagnostics(record, result.diagnostics) }
-      })
+      const record = await readRevision(id, expectedRevision)
+      const files = record.kind === 'bundle' ? await filesOf(record) : undefined
+      if (files && definitionOnly(record, {}, files)) {
+        return { diagnostics: displayDiagnostics(record, await definitionDiagnostics(record, {}, files)) }
+      }
+      if (typeof composition.preview !== 'function') throw new Error('The host has not supplied the Core preview adapter.')
+      if (record.kind === 'bundle') {
+        const diagnostics = identityDiagnostics(record, files)
+        if (diagnostics.length) return { diagnostics }
+        return composition.preview({ kind: 'bundle', bundle: record.bundle, runtimeName: record.runtimeName, bundleFiles: files, sourceId: record.sourceId, revision: record.revision, sampleSource })
+      }
+      const bundle = pin(requested)
+      if (!record.mounts.some(mount => same(mount.bundle, bundle))) throw new Error('Select an exact mounted Bundle.')
+      const result = await composition.preview({ kind: 'kit', ...await captureKit({ id, expectedRevision }), bundle, revision: record.revision, sampleSource })
+      return { ...result, diagnostics: displayDiagnostics(record, result.diagnostics) }
     },
     async migrate({ id, expectedRevision }) {
       const migrated = await repository.transaction(async tx => {

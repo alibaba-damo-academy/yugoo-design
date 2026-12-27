@@ -1,0 +1,31 @@
+{
+  "package": "@assistant-ui/react",
+  "version": "0.12.28",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/assistant-ui/assistant-ui.git",
+    "type": "git",
+    "directory": "packages/react"
+  },
+  "registryMetadata": "https://registry.npmjs.org/%40assistant-ui%2Freact/0.12.28",
+  "tarball": "https://registry.npmjs.org/@assistant-ui/react/-/react-0.12.28.tgz",
+  "integrity": "sha512-czjpexLK1lKnNDNM1YMJi8SufeKUWBICqiVUtiHMV+86PYGCwJykOZKkchI8MVbSQ62xZ8A1LfPO5W2IDjed3A==",
+  "archiveSha256": "b5572e01bc0053104127e598534f151285e6f9f1a8e5edbda6b2360c1b4f7ccf",
+  "archiveIntegrityVerified": true,
+  "packageManifestSha256": "87e973ebb0c13483d501c9d781afc8937749e9cdeb25a4a1b6c093cf1ccc6776",
+  "originalLicenseMembers": [
+    "package/LICENSE"
+  ],
+  "licenseSha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7",
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false,
+  "fixedLockIntegrityMatches": true,
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1073,
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7"
+    }
+  }
+}

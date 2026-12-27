@@ -25,6 +25,40 @@ Kits and Bundles are units inside the Design System. They are not independently 
 
 Bundle state, validation, execution, handoff, worker, and artifact lifecycles preserve the observable design-runtime semantics defined in this baseline. Harness-specific mechanisms may strengthen isolation, durability, security, and customization, but they must not silently weaken those semantics. Historical migration records do not establish current implementation coverage; that requires installed-candidate acceptance against this contract.
 
+### Change propagation and reuse
+
+**Keep facts with their owners.** Design Files establish the saved values.
+The project history and DesignJournal establish the sequence of changes.
+The Host records the user's instructions. Pass the relevant facts through
+the existing handoff and leave interpretation to the Agent. For example,
+an instruction to leave a question blank can be fulfilled by an empty draft
+followed by a Panel answer. Preserve that sequence. A filled field alone
+cannot identify its author, and saving one answer confirms no other field.
+When the history is inconclusive, keep attribution unknown.
+
+**Separate capability from intent.** The operation's owner defines when
+work is due. A tool description explains how to perform it. Exposing a
+scoring tool while the Agent waits for an answer creates no obligation to
+score the draft. Keep the trigger in one place so that a general instruction
+cannot accidentally override the current handoff.
+
+**Make repeated delivery safe.** A notification tells a consumer to check
+what changed. A save notification and a request to continue can refer to
+the same saved work. Reconcile them with the existing checkpoint, pending
+work and result before starting another investigation. Deduplicating only
+the final write can leave two model calls behind a single saved result.
+Preserve distinct user requests, explicit rechecks and required per-publication
+reviews. After an interrupted operation, establish what committed before
+resuming the unfinished part.
+
+**Follow dependencies.** Give each role the decision it owns, the relevant
+change and a way to inspect the original evidence. Reuse evidence only
+within its verified scope and freshness rules. A changed rule may invalidate
+a dependent flow even when the flow file is unchanged. Follow that dependency
+and retain the selected review depth. If the affected scope is uncertain,
+inspect enough source to resolve it. A short change summary cannot establish
+that the rest of the design is consistent.
+
 ## System composition
 
 The released distribution comprises:
@@ -108,6 +142,32 @@ accepted publication, not mutable worktree bytes or a newer project HEAD.
 
 Every host assembles the same instruction layers in this order: the host's own base instructions, the host-neutral Design Core policy, the selected Kit Mindset, and current version-pinned Design state plus accepted advisory reminders. The selected Bundle's complete Skill Body enters its invocation's executor: the isolated Producer for `execution.mode: subagent`, or the existing main conversation for `execution.mode: main`. The routing catalog does not inject every Bundle body. Reconstruction supplies the output contract and source-extraction task instead of the forward Skill Body. The Design Core owns the foreground decision loop and cannot be replaced by a Mindset. A Mindset calibrates the Core for one domain and exposes that Kit's Bundle catalog; it cannot override current user intent, persisted evidence, a selected Bundle, or the Bundle's execution rules. Host-specific response markup, phase routing, buttons, and development commands remain outside these shared layers.
 
+An isolated DSH Producer receives the captured project's complete professional
+Mindset once, together with its Bundle instructions. Main-conversation Kit
+selection and progression stay with the main Agent. The invocation supplies its
+project identity and exact committed snapshot for inherited Git reads; an unborn
+project supplies its identity without inventing a checkpoint. These are read
+context, not additional authorization. Current edits remain in the working copy.
+The isolated Producer reads its current owning file through that bound working
+copy instead of also receiving a second full JSON copy at engagement. The caller's
+human input, brief and cross-Bundle design summary remain available. Main-mode
+execution retains its original context, including historical material needed
+after later runtime snapshots change.
+The assignment follows the project context alongside the current human request.
+The file route records ownership at snapshot time. Action guidance belongs to
+the current delegation and main publication tools. For a known owner,
+delegation can precede reading. The actual editor reads the existing target
+before changing it, reusing current evidence. A caller can still resolve
+unclear ownership or inspect an incomplete receipt.
+Within a Producer attempt, preparation and validation may share the immutable
+owner JSON bytes and path list for one Git revision. Parsed state and current
+evidence stay independent. On a completed revision of an existing owner file,
+the caller can receive a sample of changed JSON pointers bound to the returned
+commit. Lists count as one field. This locates edits without copying field values
+and cannot establish full coverage, agreement across files or recovery status.
+The caller uses the existing task prompt to pass accepted predecessor results
+and remaining work, preserving the current human request and Bundle ownership.
+
 DeepSeek Harness registers these layers and tools as native Cordis plugin contributions and embeds the shared Design UI in the Web application. Its Host Provider assembles pure KAG/GRA status into runtime context at existing natural requests and uses `agent.inject()` for plugin messages intended for the next-step inbox. Inject does not wake an idle Agent, but pending input may extend a running turn; pure status must not create that step. The provider exposes `ctx.userQuestions` for an in-turn blocking question when Bundle policy or the Agent requires native ask-user, creates each required Producer through the public Agent factory, and exposes native nested delegation to that Producer as an optional acceleration capability. It supplies package-owned `dsh.client` modules plus Remote services for the Design panel and Studio. Persistent asynchronous continuation is presented by the plugin continuation UI, and acceptance enters as an ordinary logged user turn; advisory dispositions remain plugin-owned review decisions rather than `ctx.userQuestions` interactions. The provider resolves the active Design Project through the Design System binding store instead of a Design Project, Kit, Design File, or clarity projection. Its standard `designAdvisoryInbox` projection is only a refresh/read-model mechanism and is not Design authority. CLI adapters render clarity and lifecycle state as deterministic text.
 
 Every embedded client stylesheet participates in the Host's plugin-module lifecycle. The DSH provider tags its Panel-shell, trusted-provider, and third-party panel styles with the owning `dsh.client` package id, including its published scope, so reload and HMR replace the complete style set atomically. This ownership metadata is distinct from stable Cordis and RPC identities. On materialization, an existing tag with the same stylesheet key receives the current text and package owner; its presence alone must not retain an older revision. Independent ESM renderers retain explicit stylesheet ownership outside synchronous Host factory materialization. A late injected service scope must not privately create or dispose global stylesheet tags; provider-specific styling and shared Panel chrome cannot therefore disappear independently. Component-local inline styles remain permissible only when their DOM lifetime intentionally owns them.
@@ -122,6 +182,14 @@ and Kit, persists the report, and returns the saved result. The shared Panel
 reads that same project record. It does not infer a score from conversation text.
 Reporting does not edit canonical Design Files, ask or answer questions, select a
 Bundle, change the active Kit, or consume an execution gate.
+
+Assessment summaries, dimension evidence and `nextGap` are model-authored
+observations for the user's consideration. Their wording is not an instruction
+or additional Design authorization. A general continuation preserves an explicit
+file, field or result limit: after saving that bounded result, the Agent reports
+an out-of-scope inconsistency without applying it or invoking another Bundle.
+This does not interrupt explicit multi-step tasks or previously delegated work
+that the user already authorized.
 
 A completed Bundle is completed by its validated, committed design result, not
 by waiting for another model to score it. The main Agent may reuse an applicable
@@ -142,7 +210,11 @@ A meaningful Panel save uses the same main-Agent reporting path in its ordinary
 continuation. The saved files and Git checkpoint establish what was saved;
 delivery and any required user-edit gate settlement are separate outcomes.
 The server supplies the saved diff and current project, checkpoint and Kit, and
-the shared client submits the normal native continuation prompt. The main Agent
+the shared client submits the normal native continuation prompt. When a native
+question holds the current root step, the client steers that continuation into
+the held step. Saving does not answer, cancel or hide the question, including an
+optional next-step choice; its draft and native answer/cancel actions remain
+independent of the Panel save. The main Agent
 judges saved evidence together with the user's current intent. “Save and assess
 next step” requests an assessment in that same ordinary main continuation:
 report U/S/T before the next question, Bundle recommendation or closing reply,
@@ -161,6 +233,21 @@ missing metadata does not reject a score and must not be fabricated. Corrected
 reports and ordinary retries use the existing project write lane. Retain normal
 connection permissions, input validation, cancellation and protection against
 writing a different project's or genuinely superseded design's score.
+
+On DSH, ordinary native reports need no model-copied identity fields. The adapter
+reads the typed runtime-context sections in the final loop-built model request
+at the public stream boundary, then follows its native signal/session to
+tool-call turn/step events. Opaque parent execution tokens preserve that input
+through PTC. Request-time refresh and deduplication need no new snapshot event;
+an older assembly or the latest workspace is never a substitute. The same
+project-selection, Kit-content, Design-evidence and atomic publication checks
+still apply. Legacy callers may supply complete explicit input without native
+metadata. Explicit and bound checkpoints may differ when their Design evidence
+is equivalent; records-only commits are not an extra identity gate.
+Missing request binding never authorizes substituting current state:
+an in-flight parameterless call whose binding was lost on restart must be
+reassessed in a normal fresh request, not silently replayed. Already published
+project assessments remain readable independently of these ephemeral bindings.
 
 G/R/A remains separate from U/S/T assessment and design production. Saving
 files, accepting a native prompt, persisting an assessment and consuming saved
@@ -279,7 +366,32 @@ New Design Projects default to the current operating-system user's Documents dir
 
 Each Bundle owns one directory below `design_files/`. Its canonical state and generated or imported artifacts remain together in that directory; the project has no separate top-level artifact tree. Bundle directories are created when first needed rather than pre-seeded as empty catalog entries.
 
+Live Panel projection separates canonical JSON parsing, display inventory and exact evidence. Artifact totals are not a project capacity limit. The Companion browser can first return canonical records and metadata versions without reading media bodies. These `display:` identities and `artifactVersions` are presentation hints, never SHA hashes or source pins. One background task verifies the exact projection; until it completes, the existing review presentation retains historical scores and advice without certifying current currency or Worker receipts. A failed fingerprint leaves records usable; its existing retry operation can recheck the same files. Resource failures stay in the affected content region without adding global workspace chrome. Exact execution/save/review reads retain their content-based `worktree:` serialization and fail closed on an incomplete source set.
+
+Real Node filesystem adapters explicitly provide streaming digests and size-preflight reads; restricted or virtual adapters are never replaced with implicit physical-file access. Stable regular-file handles are checked before/after reads and at each chunk, including replacement identity. Exact fingerprints share two active slots with caller-owned cancellation; open media handles and bounded canonical reads do not consume those slots. Queued fingerprints do not add a timeout or retry layer; abort and `finally` release handles and slots. Chunks are at most 256 KiB. Legacy/immutable whole-blob adapters retain a 64 MiB per-read fallback budget and must refuse larger blobs until they have a streaming capability; this is not an aggregate project limit.
+
+In the Companion, video/audio references resolve on user selection to short-lived, bounded, service-owned resource URLs. HTTP Range reads, backpressure and disconnect cancellation operate on the same pinned file version; replacement requires reopening the preview. Media bytes never enter workspace JSON or model context. Hosts without that media adapter report the local capability limit. Image/PDF previews retain their 10 MiB operation budget, now checked before live-file allocation; this is not a decoded-image or arbitrary-codec safety guarantee. Canonical state parsing remains 1 MiB per Bundle and 64 MiB per projection. Display inventory remains bounded at 10000 entries/depth 24: partial listings and individual bad artifacts are explicit local errors, and known canonical records are read independently of that artifact budget. Exact evidence never certifies a partial inventory.
+
 Git provides project content history, checkpoints, and authoritative change detection. Project creation initializes the repository and records a baseline commit. A Producer invocation or panel save records the exact filesystem fact that exists when it settles, including failure/cancellation audit commits when no design progress was made. Workers and individual file operations do not commit independently. Session state and concurrency coordination use their owning stores rather than Git branches, locks, or commit messages.
+
+Reopening a selected Bundle may read its latest recorded invocation outcome
+through the shared Core projection. Existing Git publication/audit trailers own
+that outcome, including unchanged-tree failure, cancellation and no-progress
+records. Panel-only saves do not settle an invocation; a later complete or
+normal handoff publication supersedes older failure feedback. A Bundle that has
+not run has no failure feedback. The reader is scoped to the selected project
+and Bundle, outside ordinary workspace polling. It uses the existing Git marker
+lookup and bounded history pages, not a native transcript scan. Failure audits
+retain supplied diagnostics in the same commit without changing the stable
+invocation marker. Older audits may recover missing reasons from the already-loaded
+Host `design_publish` or `run_design_skill` call and result only when their call/source sequence,
+project, Bundle, invocation, parent session and audited commit match the exact
+Host settlement frame. A root `run_design_skill` result also matches the root
+call id and the owning renderer's exact incomplete-result body; its diagnostic
+bullets are distinct from execution-provenance metadata. Worker-provenance warnings are not failure causes.
+Matching live Producer observations remain available; absent or unbound reasons stay unknown. A
+Bundle-level interruption never changes the saved plan, artifact status or
+attributes a tool failure to a particular artifact without its own evidence.
 
 Canonical Bundle state crosses one schema-owned publication boundary. The Producer authors the complete state and declared artifact set in its working copy, the Design System prepares and validates the complete write, and the Host settles it atomically against the recorded Git baseline. Deprecated `write_design_json`, `edit_design_json`, and `save_design_state` tool names are not part of the public surface; the Producer uses scoped file operations plus explicit validation and finish operations.
 
@@ -329,6 +441,44 @@ limit is not a limit on the project's accessible history, and truncated data
 must not be presented as a complete result. This capability grants no arbitrary
 command, write, rollback, branch switch or publication authority.
 
+Live worktree status is an observation, not an immutable paged snapshot. Its
+model-facing response must stay bounded and distinguish a complete observation
+from an explicitly incomplete preview, retaining the real dirty state and the
+amount omitted. Do not invent a continuation cursor for changing worktree
+bytes. Inspect omitted current changes through the Host's existing read-only
+worktree tools when available; committed path lists and historical file reads
+do not recover omitted uncommitted state. Harmless directory-prefix spellings
+may normalize to the same confined query, while traversal and repository
+internal paths remain rejected.
+
+Design working-copy tools and inherited Host file tools keep distinct roots
+and schemas. A bound Design reader resolves its project independently of the
+native conversation cwd. Main-mode Bundle engagement does not change that cwd,
+and its scoped write capabilities end at settlement. Methods and recovery
+guidance must identify the currently available reader and path convention;
+neither a prior tool's arguments nor a completed invocation grants a later
+write. Read-only committed inspection remains available through the existing
+Git capability without starting another Producer.
+
+An authorized Design revision outside an invocation routes to its owning Bundle
+with the bounded change, or to an ordinary persisted Panel edit. An inherited
+Host writer is not a Bundle-scoped mutator even when the tools share a name.
+A managed-file refusal explains that route; it does not require another user
+approval or broader filesystem permissions. Ordinary source, notes and authorized
+project-owned Kit definition edits retain their Host permissions.
+
+Model-facing reader descriptions and registered parameter definitions expose
+the actual paging contract. Native read-only reviewers use their pinned readers’
+character offsets and literal matches. Their child scope suppresses the Host's
+ordinary line-based filesystem guidance and the interactive Kit selector. The
+parent keeps its own tools and Kit guidance. GRA's immutable file and Skill-resource readers share
+a response ceiling of 12,000 Unicode characters. Both cap larger positive safe
+integer requests to one page. Invalid sizes and offsets still fail. Continue
+with the returned `nextOffset` for that same path or resource. When a literal
+such as `fee|rate` is absent, a separate `firstIndividualTermHits` list may
+locate individual terms in the same commit. Only literal hits appear in
+`matches`. A locator alone does not establish a finding.
+
 Post-publication Journal or diff-projection failures retain the exact committed
 receipt and recovery stage; they cannot be reported as pre-commit rejection.
 An exact event replay can reconcile its
@@ -359,9 +509,9 @@ A **Design Kit** is a coherent, declarative design method for a domain. A Kit co
 
 A **Design Bundle** owns one design facet. It owns its model instructions, persisted state definition, semantic validation, presentation selection, model-facing summary, and any execution or artifact requirements. Its namespace-qualified identity is independent of every Kit that uses it. The library stores its current saved content; an upstream version, when present, records provenance rather than a local release history.
 
-The Mindset is the design reasoning and Bundle-selection layer. It does not hard-code a mandatory design sequence. The current user request, explicit authorization, available evidence, and active runtime state take precedence over gap-based suggestions. An output may nevertheless declare evidence required by its own completion definition: the Web App Page Design result is high-fidelity HTML, so a Page request without an active visual result also requires the main Agent to establish one unconfirmed Design Style baseline in the same attached request. The owning Producers remain separate, and Core does not encode this Kit-specific relationship.
+The Mindset guides design reasoning and Bundle selection. The current user request, explicit authorization, available evidence, and active runtime state take precedence over gap-based suggestions. Each Bundle defines the evidence its result requires. For example, Web App Page Design needs a visual direction for high-fidelity HTML. When that decision is open, Page Design proposes one from the task and brand evidence for the user to judge on a real page. Core imposes no Kit-specific sequence.
 
-Every active Kit participates in one host-neutral design progression loop. When the user has not selected a concrete result, the main Agent identifies the earliest missing evidence that would make downstream work unreliable, recommends one to three applicable Bundles from the active Kit, explains the different evidence each would add, and waits for selection. A completed Bundle returns control only after its committed revision's synchronous clarity assessment settles; the main Agent consumes the newly projected Design Files and returned assessment and states what landed. The Agent may invoke another Bundle in the same turn when the current user request explicitly requires more Design results; each invocation remains attached until terminal settlement. Otherwise it recommends another Bundle only if the next move remains open and the completion result carries current clarity. A real user-input gate ends the turn. Gap assessment never overrides a direct result request, authorization to use reasonable defaults, or a rejected method.
+Every active Kit participates in one host-neutral design progression loop. When the user has not selected a concrete result, the main Agent identifies the earliest missing evidence that would make downstream work unreliable, recommends one to three applicable Bundles from the active Kit, explains the different evidence each would add, and waits for selection. A completed Bundle returns its committed result to the main Agent, which states what landed. At the next meaningful checkpoint, the main Agent reuses an applicable saved assessment or reports clarity from current evidence. Pending or failed assessment does not block completion. The Agent may invoke another Bundle in the same turn when the current user request explicitly requires more Design results; each invocation remains attached until terminal settlement. Otherwise it recommends another Bundle only if the next move remains open and the completion result carries current clarity. A real user-input gate ends the turn. Gap assessment never overrides a direct result request, authorization to use reasonable defaults, or a rejected method.
 
 ### Flat Bundle catalog and Kit composition
 
@@ -394,6 +544,11 @@ specific missing or invalid input needed for that operation; unfinished authorin
 is not forced through a publication workflow. Complete Kit transport includes its
 Bundle closure. Import/export and local editing are separate from product npm
 publishing and public-source synchronization.
+
+The unit of migration is a distributed Bundle on a compatible runtime.
+[Bundle portability](bundle-contract.md#bundle-portability) defines the boundary
+between domain declarations or artifact scripts, shared runtime primitives and
+project inputs. A Kit composes these units without supplying hidden defaults.
 
 ### Common Bundle requirements
 
@@ -459,7 +614,9 @@ presentation does not change schema validation or publication authority.
 
 The main Agent follows one host-neutral, user-directed, gap-driven loop. It helps the user think by exposing contradictions and the root evidence gap, express the product through the most useful available aid, and align only on explicit decisions or persisted Design evidence. Questions, research, modules, flows, and visual work are alternative aids rather than mandatory stages. Silence, an old artifact, and the model's own assumptions are not alignment.
 
-The shared host prompt owns request precedence, authorization and rejected methods, the causal U/S/T evidence model, and post-Bundle close-out. It traces weak downstream structure or testability to the earliest missing evidence rather than routing mechanically from the lowest score. A Kit Mindset only calibrates domain evidence and ranks genuine alternatives. A Bundle owns its production method, validation, and handoff. Host-specific phase routing, response markup, suggestion buttons, and development-mode transitions do not belong in this shared prompt.
+The shared host prompt owns request precedence, authorization and rejected methods, the causal U/S/T evidence model, and post-Bundle close-out. It traces weak downstream structure or testability to the earliest missing evidence rather than routing mechanically from the lowest score. The Kit Mindset calibrates domain evidence and declares who chooses the next action. The supported `run_mode: interactive` leaves that choice with the user. A Bundle owns its production method, validation, and handoff. Host-specific phase routing, response markup, suggestion buttons, and development-mode transitions do not belong in this shared prompt.
+
+While a foreground Bundle awaits its declared handoff, ask for the edit or decision that belongs to that Bundle. The user can ask a question or switch to other work while the original handoff remains pending. A `user_continue` decision resumes that Bundle. Once it completes, if the next action is open, weigh current design gaps, project revisit agreements, relevant review findings and scenes together. An explicit deferral such as “decide the approver after the prototype” retains its subject, source and condition in the project Journal. Other pending facts remain with their owning design records. Offer each useful action once and retain its actual execution route.
 
 ## Execution and lifecycle
 
@@ -478,6 +635,86 @@ authority. Foreground work remains attached until the executor, its children,
 and settlement reach a terminal outcome; it never becomes detached advisory
 work. The manifest declares real human interaction points such as `must_edit`
 or `user_continue`, not a Worker topology.
+
+Where DSH provides its native todo projection, actual Bundle admission and
+settlement update that projection directly in the captured root Session. This
+does not call a model, inject a message, create another task store, or replace
+the existing execution/Panel authority. Only a completed publication marks the
+owned item complete; main-mode preparation, a user handoff, failure and
+cancellation retain an unfinished state. Other owners' todo items are preserved.
+Selecting a Kit and updating its native progress projection do not restrict the
+Host's todo tool. Ordinary planning and development retain their native tools
+and permissions. An active Bundle keeps its declared execution tool scope;
+settlement or cancellation releases that scope. Progress projection adds no
+further restriction or model call merely to mirror Bundle progress.
+Progress updates reread the current list, preserve unrelated work and manual
+changes, and do not restore a removed item. Progress projection does not change tool availability
+between the Host's schema capture and execution.
+The invocation's native progress ownership is also released at a new turn,
+direct user input or changed project.
+
+The selected project's existing logged Design-state context supplies its exact
+managed roots and Bundle owner routes. Ordinary Host writer schemas and their
+native executor remain unchanged. An active Bundle's own scoped writer remains
+available. The existing mutation guard still rejects forced ordinary writes to
+managed files; it does not silently substitute a Bundle invocation. Ordinary
+authorized source, notes and project-local Kit edits retain their Host route.
+The owned `run_design_skill` description makes bounded saved-file revisions
+explicit, including a single note or wording correction outside an active
+Bundle. DSH supplies current human text and answers in order. A self-contained
+request needs only the owner's name and applicable routing parameters.
+The Bundle name selects its part of the request. The Host supplies accepted
+findings for the claimed target independently of any caller supplement.
+Resume an unchanged plan with its exact action alone. Keep the current request separate from bounded earlier human evidence.
+An adjacent Design turn with execution or a matched answer can supply background.
+On first creation, the preceding unassigned request can supply the brief even
+without a discovery tool call or an agreed project name. If creation fails on a
+duplicate name, opening the existing project requires its own user intent.
+Keep earlier input separate from the current request. Fit excerpts into the
+6,000-character background budget and reserve current entries in the eight-message
+assessment window. When material is omitted, scoped agents can page through the
+captured original with `read_design_context`. At initial creation this can also
+cover one more completed unassigned turn behind an intervening message. Consult
+it only when the current request continues that work. The source digest tracks
+changes to omitted text without embedding it in every prompt.
+A changed selection cuts off earlier work, even for the same name. Historical
+evidence cannot start work or restore a withdrawn instruction. Use the latest
+correction in execution, review and assessment. Repair a verified omission within
+the original authorized task through its owner. Assessment alone grants no write. For new assignments and plan revisions, use `supplement.earlier_decisions` for the still-relevant
+original goal, choices and limits not already supplied by saved context or claimed
+findings. Preserve their wording without copying unrelated history. Use
+`supplement.coordination` for additional assignments, dependencies
+and remaining repairs, and `supplement.evidence` for external findings or
+a reconstruction brief. Omit material already available to the recipient.
+Preserve exact user values and unrelated saved content. When deriving a delegated
+task, preserve the meaning and scope of source terms, conditions and exclusions;
+an unconfirmed interpretation remains open or a stated reversible assumption.
+Integration checks the affected behavior against the governing source decisions,
+not only consistency among derived outputs. Supplementary context alone cannot replace
+a pending plan. An authorized revision uses `revise_pending: true`. Continuing
+the existing plan uses its current action route without new instructions.
+An older `missing_context` string only adds context. Older calls with a
+nonblank `brief` retain their original revision semantics.
+Dispatch and foreground review read the same assignment.
+Use the Host's turn order and project-entry receipts to pair each native
+answer with its original question once. A project change ends the previous
+pairing and control scope. Retain a direct request that opened the new
+project in that turn. Review and assessment may cite bounded history.
+Only current input or a matching claimed action authorizes execution.
+Recover interrupted main work only for the same project selection revision.
+When an accepted action identifies findings, use the matching report and
+target references. Never infer a report from a finding ID alone.
+The original human request owns scope; model-authored routing labels do not
+create authorization or a persistent cross-call restriction. The optional
+`user_request_scope=multiple_bundles` schedules automatic review for work across
+owners, including necessary prerequisites. Legacy `one_bundle_only` calls remain
+accepted without locking later calls. The main Agent preserves explicit user
+limits through save, assessment and continuation. If a new executor needs limits
+from an earlier turn, carry their necessary original wording in the existing
+`supplement.earlier_decisions`; do not replay unrelated history. For cross-Bundle
+work, give each owner its part and track remaining work from actual results.
+A main-mode skill occupies the caller until handoff, so its invocation runs
+separately from other dispatches.
 
 In DSH, an executor that cannot finish uses the existing settlement tool with
 `design_publish({action:"failed", diagnostics:[...]})`. Concrete diagnostics
@@ -511,20 +748,55 @@ Exact-path Worker assignments are explicit generic delegation calls authored by
 the selected executor from the Skill Body. The selected executor chooses task decomposition and
 concurrency, while Core only binds the requested artifact identity and path,
 tracks the native attempt, and returns a file receipt.
+DSH also accepts an explicit `file_worker` on a new or revised
+`run_design_skill` engagement: the caller supplies the artifact kind, stable ID
+and exact owned path from its authorized assignment or saved reference. This
+does not infer a Worker from prose, file count or an artifact reference alone.
+The same bound Worker runs before the selected executor's first model step,
+using the current human request, caller brief and existing Bundle resource
+entry. Its actual result then enters the unchanged integration, validation and
+publication lifecycle. Main placement stays in the existing conversation;
+subagent placement retains its Producer. Only the automatic initial dispatch
+runs once. Later explicit delegation or serial repair uses the existing attempt
+and receipt boundaries, without reusing a success merely because its path
+matches. A failed Worker preserves the files and its diagnostic for ordinary
+executor recovery; cancellation does not start a subsequent model step.
 
 The shared runtime supplies the calling Agent’s task plan separately from Host-observed current-turn human input, current Bundle state, complete Kit-projected Design state, exact version-pinned resources, and a project-wide read/current-Bundle write capability to the selected executor: the isolated Producer in subagent placement or the existing main Agent in main placement. Validation diagnostics return to the Agent that can repair the rejected material: artifact-local diagnostics return to the same delegated child, while integration and completion diagnostics return to the selected executor. A failed child is only an observation; the selected executor may repair, delegate again, proceed serially, revise the plan, or report a real failure. The main Agent cannot bypass Design persistence with Host filesystem or shell tools. Current-turn human input is preserved in arrival order, including multipart text, steering, and successful native question answers matched to their logged question call. Direct text and free-text answers remain verbatim; the question is Agent-authored context, while selected labels and custom text are the human answer. Later answers can revise an earlier request. The caller plan must not replace or reinterpret explicit human requirements; current Design Files supply saved facts, which remain revisable when requested. Other-Bundle requirements provide coordination context, not cross-Bundle write authority. The DSH adapter reads those messages and matched answers after the current turn start; it does not substitute previous turns, generic tool output, plugin notices or generated summaries. Native question selections are not promoted into direct continue commands. Exact continue-control matching and accepted-advisory claims retain their separate existing semantics.
 
 Ordinary DSH knowledge queries bind the calling Agent to its selected project through native ancestry, including Producers and Workers. A first bounded query does not require the model to copy Host-known project or graph pins. The result supplies pins for pagination or a task intentionally bound to that snapshot. Explicit foreign/stale pins, unpinned continuation, project changes and read races still fail at the query; absent knowledge never blocks unrelated design work.
 
-Page Design fixes one `common_spec` before generating Page artifacts. The persisted spec contains the shared application shell, main Logo, ordered navigation menu with Page targets, and shared component treatments; its source is always the active Design Style result. `design_style` remains the only visual-language authority, and Page Design never copies its palette, typography, spacing, radius, shadow, or motion values into `common_spec`. When no valid Design Style state exists, the main Agent first runs Design Style to publish an adjustable, product-specific baseline and expose its panel, then resumes the already requested Page Design work in the same foreground turn. Page Design cannot publish a provisional map or unstyled HTML.
+In the current Web App Kit, Page Design owns the page map, visual language and prototypes. Before generating HTML, it records the shared shell, logo, ordered navigation targets and component treatments in `common_spec`. The visual values for color, type, spacing, radius, shadow and motion live in `config`. New designs set `common_spec.source` to `page_design`. Unrelated edits preserve legacy provenance. Existing projects and custom Kits can still use the standalone `design_style` Bundle.
+
+For a new design, Page Design publishes the map, visual configuration, generated `tokens.css` and `DESIGN.md` with one validated, high-fidelity page. The user can try this page, adjust its appearance in UI Style or stop there. Only the existing `user_continue` action (`execute_plan`) requests the remaining pages. Saving a style adjustment leaves that choice open. On continuation, Page Design reads the latest saved decisions, reuses the sample identified by `sample_page_id` and completes missing or affected pages. Explicit reconstruction follows the observed product through completion without this planning pause.
 
 Page authors own the page map, evidence references, and which Pages require generation or replacement. Each Page keeps its accepted HTML path in `artifact_file`; one Producer publication versions that reference and its file together. The Producer may delegate independent Page files. Each Worker writes and validates its exact path; the Producer consumes the file receipt and obtains compact hotspot bindings through the file validator rather than reading the complete HTML again. It then updates canonical refs and remains responsible for cross-Page consistency and completion. A failed or running replacement leaves the previous authoritative prototype visible. Queued, running, and cancelled states are Host lifecycle observations projected transiently to the Panel and never form a generic revision ledger.
 
-The Page Producer gives each optional Page Worker the same resolved visual tokens and `common_spec` together with the Page map, assigned functions, and relevant upstream evidence. The Producer can generate the same Pages itself when delegation is unavailable. Each Page is one complete, self-contained HTML document with a single application shell and Page-specific content. The common spec is a cross-Page design input rather than an HTML template or assembly artifact: it fixes navigation items, labels, order, Logo, layout direction, and shared component language without introducing Foundation, fragment, slot, or nested-shell mechanics. The file validator checks document structure and declared hotspot bindings; comments and raw-text elements do not count as interactive markup. Static validation does not certify visual-token fidelity, shared-shell consistency or working interactions; these remain Producer review and browser walkthrough responsibilities.
+The Page Producer gives each optional Page Worker the same resolved visual tokens and `common_spec` together with the Page map, assigned functions, and relevant upstream evidence. The Producer can generate the same Pages itself when delegation is unavailable. Each Page is a complete, self-contained HTML document. Shared-layout pages implement one shell with consistent navigation items, labels, order, logo, layout direction and component treatments. Pages with `uses_shared_layout: false` use their own layout and reuse the visual tokens and assets. The common spec guides each page without requiring templates, fragments, slots or nested shells. The file validator checks document structure and declared hotspot bindings. Comments and raw-text elements do not count as interactive markup. The Producer reviews visual fidelity, shared-shell consistency and working interactions in the browser.
 
 `handoff: must_edit` pauses after persisted production. The authoritative panel save commits the edited state and does not return success until that exact version-pinned handoff is recorded as consumed. An exact retry after a post-commit persistence failure reconciles the existing commit and missing consumption idempotently. The client may open a following main-Agent turn to reassess the saved diff and recommend the next action, but the main Agent does not call the same Bundle again merely to release its gate. `handoff: user_continue` exposes one server-owned action whose Host-owned conversation interaction and accepted conversation command resolve to the same pinned continuation. Bundles declare a handoff only for an actual required interaction, not as a proxy for reviewing a proposal. The Bundle method owns the distinction between pending work and legitimately completed or deferred work; existing completion rules validate their declared output contracts. A new invocation alone is not a reason to force another user action. The workspace projects that real Runtime gate from the current Git publication and DesignJournal authority; the client never infers it from Bundle JSON stages. A Bundle panel never renders a second resume control.
 
+For an ordinary successful publication of a new `user_continue` handoff, the DSH tool receipt directs the Agent to briefly report the saved result and finish its turn so the existing Host action can appear. It does not ask the Agent to recreate that confirmation through a native question. A rejected same-turn retry gives the same recovery guidance; native question answers do not acquire continuation authority, and newer direct user instructions retain their existing handling. Pending publication recovery keeps its specific recovery instructions.
+
 A Panel save updates a pending plan's content pin without settling its explicit continue action. System-record-only commits do not replace the preceding Bundle publication: the store verifies unchanged Design evidence, ancestry and absence of a newer Bundle publication before reusing its authority. Actual content changes, newer executions and completion retain their existing conflict and lifecycle checks.
+
+In DSH a direct continuation and its explicit retries refer to the same plan, even after the one-shot tool hint has been consumed. Before starting, the executor compares the target Bundle's working JSON and artifacts with that publication. Formatting alone and drafts in other Bundles can coexist with the action. A divergent draft remains editable and cannot enter the accepted run or its audit commit.
+
+Returning an existing handoff is an observation, not a new execution or save.
+The controller marks that call's result `existingWait`; the tool leaves the
+current turn open and does not register a new same-turn continuation wait.
+It explains how a currently authorized revision uses `revise_pending`, while
+questions, pauses and bare acknowledgements retain the saved design and handoff.
+This result metadata does not add a Journal state or infer intent from message
+text. A real resume may publish a new wait under its original invocation id;
+that result retains the normal pause and continuation boundary. Prior publication
+evidence cannot certify a new save by a call that only observed the old wait.
+
+A newly claimed advisory action is authorized work, not acknowledgement of a
+prior Panel save. The saved-state acknowledgement shortcut must not complete
+that action or its receipt without execution. This distinction preserves the
+existing exact must-edit consumption check; it does not grant an unclaimed
+notification authority or consume an unfinished gate.
 
 When a recovered repository no longer contains a Journal-pinned publication,
 the missing canonical blob is an unavailable historical fact, not a failed
@@ -627,25 +899,84 @@ historical snapshots, without asserting current semantic completeness.
 
 Grounding, reflection, and alignment are the three advisory review profiles; impact analysis supplies affected-context discovery:
 
-- Grounding checks cross-file consistency. It reports a correction only when at least two Design File facets disagree and an existing authoritative Design File fact makes the repair deterministic; the affected owning Bundles remain the only normal write path.
+- Grounding checks cross-file consistency. It requires a governing Design File fact and a second facet that contradicts the requirement or ends without the required effect or an equivalent handoff. A missing keyword alone is insufficient. The governing fact must determine the repair without prescribing additional product choices; the affected owning Bundles remain the only normal write path.
 - Reflection checks whether consequential design choices rest on doubtful domain knowledge, industry practice, regulation, market facts, or external product behavior. It recommends bounded investigation only when external evidence can materially resolve that uncertainty; the main Agent chooses a suitable Bundle or host-native retrieval.
 - Alignment identifies consequential product decisions that remain genuinely ambiguous and can be resolved only by the user. The main Agent chooses a suitable Bundle or host-native questioning; the review does not own question or answer state.
 - Impact analysis selects the affected graph neighborhood after a change.
 
 All three review profiles investigate the pinned Design Project checkpoint with read-only file and Git tools. They do not depend on prompt-injected file bodies or KAG availability. A Design State summary or KAG query may accelerate discovery when available, but every finding is verified against published Design Files. KAG does not establish decision authority. Review Agents have no graph-write tool; optional evidence-backed relationship observations are returned through the review result and validated by the runtime as described below. The profiles have no shared issue taxonomy, owner-arbitration phase, aggregate review transaction, or inter-loop state machine.
 
+Grounding's affected-owner choices come from the same immutable evidence capture:
+the pinned Kit's Bundle bindings intersected with Design Files actually present
+in that commit. A partial publication Journal is not the complete owner catalog.
+The native input, output schema and final parser use that same derived set;
+unknown or fileless Bundles remain unavailable as repair targets. The set names
+owners of possible corrections, not permission to write their files. Each
+Grounding correction names at least one affected owner through the existing
+normal Bundle route.
+
+Each completed profile analysis projects one advisory per independently actionable
+matter. Evidence and multiple owning Bundles for the same matter remain together.
+The result is persisted in one `design/advisory-review-published` Journal fact:
+original result identity and digest, original finding count, shared input pins,
+and independent child advisories. Empty and fully suppressed results still have
+this publication receipt. Replaying the same result preserves existing decisions
+and action receipts; conflicting content for its identity fails. Shared profile,
+result and input fields are stored once and strictly restored before folding.
+The existing record/snapshot bounds and torn-final-line recovery still apply;
+a failed batch never publishes a prefix. This atomicity belongs to one analysis,
+not a transaction across the three independent G/R/A loops.
+
+For late results, the publisher compares explicitly cited JSON Pointer values
+in committed Design records at the pinned revision and at publication. A changed
+value makes that finding historical. A citation of a complete collection depends
+on the entire collection. An unrelated edit outside the cited value, an array
+position or an unverifiable locator cannot establish this change. No meaning is
+inferred from notes following a locator. The same publication keeps the original
+finding, fingerprint and count. Its optional `historicalOnlyIds` excludes those
+children from the inbox and duplicate matching without recording a decision.
+A normal later review may report the matter again. Current readers accept old
+records. Older strict readers cannot open records containing this field.
+
+New publications never implicitly replace earlier unresolved independent matters.
+Legacy aggregate cards retain their last-per-profile selection before status
+filtering, so dismissed successors do not revive old pending cards. Upgrading
+between publication and completion retains an identical legacy card and its
+original disposition rather than splitting history during replay. Exact duplicate
+filtering respects current pending/unfinished accepted work and recorded deferrals
+or rejections. Official item references can identify a finding inside an older
+aggregate; unknown bindings are not guessed. This is not semantic deduplication:
+reviewers still check current evidence, and computation reuse retains its separate
+input/evidence identity. No extra model pass or continuous validity polling is
+introduced. A changed global revision or an empty later review does not prove an
+older matter resolved.
+
 These profiles produce bounded reminders and suggestions. They never silently rewrite authoritative design state. After a human accepts a recommendation, the host submits its acceptance instruction as ordinary user-authorized input to the main Agent, which uses the normal Kit, Bundle, validation, and persistence mechanisms. Inferred relationships remain marked as derived with their method, model or rule version, confidence, sources, and input revisions.
+
+The model-facing advisory read preserves findings, references and the current
+disposition for every action kind. Until the advice is accepted, it omits the
+stored acceptance instruction and follow-up candidate catalog; reading cannot
+assert acceptance or initiate the proposed work. DSH and Companion use the same
+read projection. The stored publication and ordinary user-directed conversation
+remain unchanged. Accepted advice retains its existing receipts and execution path.
+Before selecting an Alignment follow-up, combine the current evidence, honor
+settled answers unless explicitly reopened, and check each option and
+recommendation against the remaining constraints. A recorded choice is final.
+The selection uses the read revision to detect changes to the same acceptance,
+Design or Kit. Unrelated decisions and review receipts may advance the Journal
+without invalidating that read. An identical retry returns the original result.
 
 Acceptance authority is independent of notification transport. In DSH, the
 ordinary execution tool atomically claims the accepted action before starting
 its Bundle. The controller recognizes the current project's Journal entry only
 when its action is running with that effective invocation and exact Kit/Bundle
-versions. A nonempty revision brief can then start new work over an earlier
+versions. An explicit revision can then start new work over an earlier
 handoff; it does not acknowledge or consume the old gate. An ordinary background
 notice, an unclaimed acceptance or a failed/completed attempt grants no such
 authority. Retrying a failed action uses the existing claim protocol and logical
-invocation, while a separate user-continue action still requires its own current
-human control. No notification is relabelled as a human message.
+invocation. A separate user-continue action requires its own human confirmation
+of the still-current published gate. Ordinary Host turn boundaries do not revoke
+a confirmed operation. No notification is relabelled as a human message.
 
 `ground.json` and `accepted-assertions.jsonl` are migration inputs, compatibility exports, or temporary file-provider storage only. They are not required project files and do not remain online authorities beside a graph provider. A provider-neutral archive may contain a manifest plus entity, relation, proposal, and decision records for recovery and migration; agents never maintain that archive as the live graph. Proposal decisions bind both the source-provider revision reviewed by the human and a provider-neutral proposal digest. Import validates the digest, remaps provider revisions explicitly, and preserves Design System identities and journal decisions rather than pretending two providers share revision ids.
 
@@ -657,6 +988,9 @@ Independent review history contains advisory/item locators, source pins, recorde
 status, follow-up choice/reason and execution status. It omits past machine
 findings, rationales and proposed repairs; the complete advice remains in the
 Journal and available to the main Agent through the existing review-action read.
+All profiles see which pending matters are still offered. When a user decision
+is pending or a Host question remains unanswered, omit repeats and repairs that
+depend on that answer. Keep independent findings and recheck newly saved answers.
 Locators are not verified findings, and a recorded Agent choice is not necessarily
 a direct user statement. Reviewers derive findings from current pinned sources,
 not a judgment that an old result already covers an issue. Acceptance proves
@@ -664,6 +998,106 @@ neither factual correctness nor repair; a host-native question/research selectio
 alone does not establish completion. Respect still-valid rejection or no-action
 reasons; explain the current evidence, explicit reconsideration or source-backed
 correction that changes a recorded reason.
+
+Exact pending-item publication deduplication uses the same current advisory
+selection as the inbox. A superseded historical pending entry cannot suppress
+a new independently verified current finding that would otherwise have no current
+card. Historical deferrals and rejections retain their existing disposition
+boundaries; a different request id or unrelated checkpoint alone does not reopen
+them. Explain an actual reconsideration or new relevant basis in the existing
+finding fields rather than inventing another intent or permission channel.
+
+For light and standard advisory preparation, related-source discovery uses the
+captured Knowledge project, checkpoint, source checkpoint and revision through
+the existing pinned query port. A captured first page is not a whole graph.
+Source-file seeds, incident relationships and necessary endpoint lookups use
+separate filters; source-file filters must not suppress cross-file edges.
+Light follows direct file references; standard may additionally recall explicitly
+labelled semantic or Agent candidates. Discovery remains bounded and reports
+partial or unresolved coverage. The related-locator model block, including its
+instructions, shares the existing 32 KiB Knowledge UTF-8 byte ceiling. Count and
+query-page limits do not replace this output budget. Under pressure, retain
+complete entries with file references first and shorter peers before larger
+ones; skip rather than truncate pointers or pins, mark omitted coverage partial,
+and keep later small entries eligible. Oversized required pin metadata follows
+the existing optional-Knowledge failure path. Empty/unavailable candidates preserve scoped
+source reading and do not prove an absence of dependencies.
+
+Standard automatic-publication review may additionally discover textual
+candidates from the changed string leaves of that publication's canonical file,
+compared with its prior committed version. It never inherits a previous task's
+focus or uses the historical read list to decide relevance. A complete, bounded
+inventory of current stable file-projected records supplies unique declared
+names. A name mention becomes a bridge only with an explicit owner-qualified
+record identifier in another current record; common names alone do not expand
+scope. Name matches and textual references remain labelled candidates, not
+typed dependencies or findings. Follow at most two outgoing local typed-reference
+or owned-artifact steps from those referring records, excluding containment and
+semantic transitivity. Keep exact source pointers and ambiguity/partial coverage;
+an incomplete declaration inventory cannot establish name uniqueness. Light,
+manual and source-unknown entry behavior is unchanged. This discovers locators,
+not successful original reads; current blob and range validation still owns reuse.
+
+Companion fits optional locators and original excerpts within a 48 KiB target
+for the whole serialized initial MCP text response, counting UTF-8 and JSON
+escaping alongside the required method, schema and input. Locator selection is
+independent of receipt reuse; complete observed ranges may fill the remaining
+space. Skipped ranges are not preload hits and remain available to ordinary
+pinned reads. This is optional-context sizing, not a Host compatibility claim or
+a restriction on required input: oversized required material stays complete.
+Native and foreground full responses carry selected originals in
+`evidenceReuse.reads`, with their project, checkpoint, blob and range metadata;
+the prompt refers to that field instead of embedding its JSON text. Complete
+native-read proof checks the supplied field against the saved request, so a
+prompt-only receipt cannot establish consumption of separate originals.
+Service-managed executors that consume only prompt/schema retain inline
+originals. Both representations use the same whole-response budget and preserve
+complete ranges; moving a field alone establishes no model-cost improvement.
+Native launch guidance requires successful complete initial consumption before
+investigation. Missing or truncated identity is unverified proof, while an
+explicit different identity remains a conflict. Neither a wrapper nor a status
+read can replace the full native receipt.
+
+Discovered paths extend the existing historical raw-read selector. Previously
+observed ranges can be preloaded only after their current Git objects and budgets
+validate. DSH official reviewers may also receive bounded first pages from the
+current owning file and actual related-source locators, read through that same
+immutable evidence capture before their first input. These are partial original
+facts, not a complete project snapshot; independent reviewers retain their own
+methods, investigation and results. Combined initial originals and reused ranges
+share a 32 KiB UTF-8 budget and do not repeat an already supplied range. An unread
+locator or JSON pointer alone is neither source content nor a successful-read
+receipt. A literal search hit includes the zero-based Unicode code-point offset of its first match on that line. The reviewer can use the bounded excerpt directly or pass the offset to the pinned reader for more context. The original pinned reader still owns source verification and actual
+native delivery owns successful-read capture. Discovery is the same with receipt
+reuse enabled or disabled, so a controlled reuse comparison varies only that
+historical original-text preload.
+System starting-point metadata identifies only the actual supplied zero-offset
+pages as complete or needing `nextOffset`. The bound reader's description uses
+that same availability, retaining Unicode paging, immutable commit authority
+and an explicit recovery read. Supplying a page does not establish that it was
+reviewed or that other evidence is unnecessary; model decisions to read again
+remain an observed result, not a claimed saving from prompt assembly alone.
+Neither discovery nor read reuse imports historical conclusions or negative-query
+coverage, and neither grants permission to expand the review to every file.
+
+The DSH review index presents committed project files before Kit methods.
+Only a complete file index identifies the exhaustive set of paths. A Bundle
+binding alone implies no saved project folder. Paged indexes use `list`.
+Ordinary loaded resources use exact prefixes and filenames. Within one binding,
+sibling directories with identical filename sequences can share a shorter
+`sharedFiles` entry. Concatenate the parent, each directory and each filename
+verbatim to recover every path. Projected representations and entries with
+additional metadata stay explicit. Bundle bindings, project/Kit/checkpoint pins and the full
+immutable reader remain unchanged. Paged discovery and resource reads still expose
+every original path, representation and read-time hash.
+
+A native Reviewer consumes its complete method, result schema and pinned input
+at the start. Companion's existing review read supports an explicit compact
+status view for later lifecycle, current source pins, freshness/supersession and
+registered native binding checks. That view is not a consumption receipt for the
+full request. It never reuses a stale status snapshot, expands implicitly to a
+full request, or replaces submission's own currency and binding checks. Full
+reads remain explicitly available for recovery.
 
 Exact duplicate filtering belongs to atomic Journal publication, using the same
 profile, action and complete item content. The existing filter preserves changed
@@ -673,6 +1107,42 @@ must not silently suppress a supported correction. Review depth controls
 investigation scope, not historical-result reuse. No history is deleted, no action
 receipt is transferred and no semantic issue registry is introduced.
 
+### Media content evidence
+
+Media identity, decoding, model inspection and human acceptance are separate
+facts. A file reference, hash, transcript, successful player operation or decoded
+frame does not establish that an Agent saw or heard the content. GRA remains
+Kit-neutral: inspect relevant saved design facts and obtain bounded media
+evidence only when a consequential claim requires it. The native Host owns
+multimodal tools and any explicitly selected local decoder; this integration
+does not add a model client, upload service or implicit decoder installation.
+
+An inspection binds the existing project, exact committed checkpoint, regular
+file path and Git object identity. A live file may supply those immutable bytes
+only after a complete streaming object-hash match, with mutation and path checks
+retained through decoding. A matching filename or metadata stamp is insufficient.
+For evidence revisions, artifacts up to 64 MiB retain their content SHA256;
+larger artifacts use the same tagged Git object identity and byte count in the
+committed and live projections. This avoids loading a large immutable body just
+to identify it, without omitting its path or weakening the currentness fence.
+The public Panel content-digest shape remains byte count plus content SHA256.
+An identity transition may yield one fresh revision; historical reviews remain
+retained. Object identity alone is not decoded content or semantic knowledge.
+Derived evidence records actual frame PTS, crop/resize and audio range/transform.
+It lives in machine inspection storage outside the Design Project; it is not a
+new independent KAG source, canonical design, approval or execution gate.
+
+Reviewers read actual image pixels or use a verified native listening capability,
+cite the source time/region and distinguish prepared/decoded evidence from the
+scope actually inspected. Sparse frames cannot certify all-frame coverage,
+temporal continuity or the whole video; a crop says nothing about pixels outside
+it. Missing audio understanding cannot be replaced by assuming subtitles were
+heard. Unsupported formats, stale bytes and operation limits remain explicit
+coverage limitations. Useful saved-design review continues; no automatic
+foreground fallback, policy change, duplicated review pipeline or Design write
+is authorized by media preparation. Existing GRA input pins, result schemas,
+stale fencing and advisory acceptance continue to own the review.
+
 ### Background design Agent execution
 
 Grounding, reflection, and alignment are Kit-neutral capabilities installed with the Design System integration, not Bundles or optional members of a Kit. Their ordinary background runs leave the foreground conversation available and inherit the primary Agent's active model route, credentials, authentication, permissions, and tool infrastructure; the Design System does not select a separate advisory model. Background completion never gates the foreground conversation. When non-blocking background execution is unavailable, only the explicit user choice described below may authorize a one-time foreground review. Their output is advisory and safe to discard or recompute; partial output is never authoritative.
@@ -681,9 +1151,67 @@ The Design System owns the profile instructions, bounded input and output schema
 
 Each result names its exact authoritative input revisions. If an input changes before delivery or acceptance, the result is stale and may be recomputed. Selecting or closing a Design Project cancels scheduled or running analysis for the previous selection and clears that Host conversation's derived Design, clarity, scheduler, and advisory views before the new project's checkpoint-pinned evidence is loaded. No evidence, pending advice, or scheduler status from one project may appear as evidence for another. Scheduling, debounce, coalescing, and retry are adapter policies that can evolve through product tuning; the durable product object is the advisory, not a second general-purpose workflow state machine.
 
-An accepted Design Files write and its matching DesignJournal `design/changed` fact mark the latest Design Project revision dirty for detached Grounding, Reflection, and Alignment analysis. The DSH adapter waits until the authoritative change burst has remained quiet for its configured window; a newer revision resets that window and cancels obsolete analysis. Each review reads the published Git commit recorded by its target revision, never the live worktree. Foreground Design production therefore does not block review of the preceding completed revision and its unpublished bytes cannot enter the evidence set. When `run_design_skill` is still attached, its Bundle name and brief are supplied only as transient activity context, not as an exclusion rule or Design evidence; earlier completed content from that same Bundle remains reviewable in the pinned commit. One Bundle publication may cover many files, and several publications in one attached foreground turn coalesce to the latest revision rather than scheduling per-file reviews. Each profile still owns an independent latest-wins loop, explores the pinned Design Files commit with read-only Git commands, performs its own stale checks, and publishes its own result without waiting for either sibling. Raw filesystem activity, temporary artifacts, and uncommitted Worker output never trigger or enter review. Project, Kit, Design, and commit pins suppress only the result whose input became stale. Profile enablement and budgets remain deployment tunables. The Design Core always owns the gap-driven foreground loop.
+An accepted Design Files write and its matching DesignJournal `design/changed` fact mark the latest Design Project revision dirty for detached Grounding, Reflection, and Alignment analysis. The DSH adapter waits until the authoritative change burst has remained quiet for its configured window; a newer revision resets that window and coalesces pending work to the latest target. A healthy running pass remains finite; stale-result fencing prevents an obsolete result from being published as current. Each review reads the published Git commit recorded by its target revision, never the live worktree. Foreground Design production therefore does not block review of the preceding completed revision and its unpublished bytes cannot enter the evidence set. When `run_design_skill` is still attached, its Bundle name and brief are supplied only as transient activity context, not as an exclusion rule or Design evidence; earlier completed content from that same Bundle remains reviewable in the pinned commit. One Bundle publication may cover many files, and several publications in one attached foreground turn coalesce to the latest revision rather than scheduling per-file reviews. Each profile still owns an independent latest-wins loop, explores the pinned Design Files commit with read-only Git commands, performs its own stale checks, and publishes its own result without waiting for either sibling. Raw filesystem activity, temporary artifacts, and uncommitted Worker output never trigger or enter review. Project, Kit, Design, and commit pins suppress only the result whose input became stale. Profile enablement and budgets remain deployment tunables. The Design Core always owns the gap-driven foreground loop.
 
 The scheduler isolates each configured profile run. A Grounding, Reflection, or Alignment failure is recorded as a bounded profile error while the remaining profiles continue against the same pinned input. `/yugoo status` reports the installed profile roster, scheduler phase, last successful publication, and bounded last error; an absent scheduler is reported as unavailable rather than as an idle healthy runtime.
+
+The DSH adapter groups a successful migration or a skill admitted with
+`user_request_scope=multiple_bundles` for the attached parent turn. If the
+model omits this scope, a second distinct admitted invocation in the same
+project and parent turn also groups pending reviews. A lone unmarked
+invocation does not defer review. Already started reviews may finish.
+In `auto` mode the existing queues keep the latest target for each profile
+across long gaps between saves. Only a migration command can precede its
+turn. A rejected skill does not start a batch. Child completion cannot
+release the parent. Parent completion or cancellation wakes the pending
+reviews, including the last successful save of interrupted work. Restore
+uses the durable pending targets without persisting a new workflow.
+Explicit manual reviews, continuous cadence and the every-publication policy
+retain their existing behavior. Ordinary foreground production remains able to
+run alongside review of preceding completed design.
+
+Grounding and Alignment use the same authority test: a saved claim establishes
+what an artifact says, not which conflicting claim governs. Grounding proposes a
+deterministic repair only with a cited user decision or established constraint
+that selects its direction. When current behavior demonstrably conflicts and no
+governing authority can be established, Alignment retains both source references
+and the concrete consequence in its existing question result if a user decision
+is necessary now and no safe reversible default exists. Existing rejection,
+deferral and current-necessity rules still apply. Saying another profile owns the
+issue does not transfer it: independent reviews have no automatic sibling handoff.
+A retained Alignment finding follows the existing advisory acceptance and
+main-Agent action-selection path; it grants no background repair authority.
+
+Companion preparation accepts optional current-task `investigationFocus`
+(`projectId`, `taskId`, exact project-relative `paths`) alongside `userContext`.
+Main resolves subjects explicitly named by the current user task; this is scope
+provenance, not a read receipt, business authority or observed active edit. The
+normalized focus participates in prepared-request identity and managed queue
+admission. Only paths in the pinned Kit and published inventory become source
+candidates; unavailable locators fall back to ordinary scoped reading without
+inheriting prior task paths. Receipt reuse on/off uses the same current locators;
+original-byte, range and budget validation remains unchanged. Explicit manual
+request-ID replay resolves the original request before joining any newer running
+pass. Scope equality includes omission at every reuse entry; an omitted focus
+never acts as a wildcard. Automatic publication notices do
+not inherit task focus. This Companion contract does not imply an implemented
+DSH structured-focus entry or model-verified relevance.
+After a new preparation, older requests are visible as superseded even at an
+unchanged checkpoint. The existing automatic-publication guard rejects a new
+unbound obsolete request at binding and reconciles it during scheduler lifecycle;
+main checks its exact status immediately before native spawn, and the child
+checks the initial full request before investigation. Manual historical requests
+and already bound reviews retain their existing semantics. The managed queue
+coalesces unstarted Agent-initiated scopes at one checkpoint. At claim and
+again before execution, a newer queued publication supersedes unstarted
+automatic profiles from the earlier publication. The new pass retains full
+G/R/A coverage. Trusted admission provenance is persisted as `agent-initiative`,
+`automatic-publication`, or `explicit-publication`; only the first two permit
+scope replacement. Explicit every-publication and restored unknown-origin work
+retain their pending coverage, including after policy changes or manual
+preemption. Provenance is not request identity and is never inferred from an
+absent manual ID. An already executing child settles normally. Source/API tests
+of these boundaries do not prove that a real Host avoided a model launch.
 
 G/R/A review execution receives only non-mutating investigation tools. Optional
 access to `DesignKnowledgeService` is read-only. Advisory publication and human
@@ -714,6 +1242,117 @@ Host capability negotiation selects the first usable execution mode:
 
 All execution modes inspect the current filesystem and Git history, retain lifecycle pins for stale-result rejection, and return the same strict advisory outputs. Background review Agents cannot write authoritative Design Files, Question Bundle state, or KAG. A formal design change enters only through the main Agent's ordinary validated path after human confirmation or an explicit recorded delegation policy.
 
+### Automatic review feedback
+
+Before consuming or preparing an automatic review target, the Host counts the
+current unhandled human-review items in the full Journal selection. There is no
+presentation cap on saved current matters. This count `n` includes pending and deferred items: choosing
+Later leaves the suggestion unhandled. Accepted, rejected and completed items do
+not enter this count. Recent publication rate, unfinished accepted actions and
+changes to a cited source are not additional frequency dimensions. Acceptance
+still records authority separately from executing an action; it does not prove
+that a design change or a Host question/research has completed.
+
+The existing `maxSuggestions` setting is the automatic-review pause threshold
+`M` (default 5, configurable from 1 through 10), not a publication or display
+limit. A completed analysis yielding seven matters saves all seven; every matter
+remains reachable through the existing review navigation. Deferring all five
+matters intentionally keeps automatic reviews paused; manual review and ordinary
+design work remain available. With base interval `B` from the current project policy, the
+automatic interval below capacity is `I = B / (1 - n/M)^2`. At zero unhandled
+items the normal interval is unchanged. For a positive base, the interval grows
+strictly and increasingly quickly as the unhandled count approaches capacity.
+At `n >= M`, automatic admission waits without a polling timer until the count
+drops below capacity or the capacity increases. This pause preserves the policy
+and queued target; it does not switch GRA off. At `n = 0`, a configured zero base
+still means immediate dispatch. Once `n > 0`, every-publication and zero-window
+auto use the existing default 30-second merge interval as the effective positive
+base for the same curve, so they also slow progressively before capacity. Only
+an explicit manual review bypasses this automatic feedback.
+
+The deadline uses a stable actual review or suggestion time, with the existing
+queue's observed initial admission as the anchor when there is no earlier review.
+A completed review with no findings still advances its review anchor. Within
+one admitted Companion publication, an empty automatic result does not restart
+the interval for its remaining profiles. Each dispatch still checks current
+advice, other completed reviews, the live limit and foreground activity. The
+next publication uses the actual completion time, including empty results. Repeated
+status reads do not invent a new timestamp, and further saves only coalesce the
+latest target without resetting this backoff anchor. The ordinary merge window
+and the backoff deadline must both have elapsed before automatic dispatch.
+Restored legacy queues derive an anchor only from their recorded admission
+deadline and policy; no historical Journal completion time is fabricated.
+Changing the suggestion limit or handling advice immediately re-evaluates the
+same target and anchor; lowering the limit can pause it, while raising the limit
+or reducing the unhandled count can shorten its remaining wait. A changed source,
+unrelated save or audit-only commit does not itself dispose of a suggestion or
+lower the count. Existing source-currentness checks still govern review evidence
+and results, independently of frequency. All three independent profiles and the
+selected review depth remain unchanged.
+
+An observed foreground input/recovery wait defers new automatic review dispatch
+without consuming its target or polling a model. DSH observes canonical Bundle
+`await_user` outcomes. An observed `must_edit` wait retains that exact handoff pin
+across ordinary human messages, including an acknowledgement without a save.
+Only its successful authoritative Panel handoff consumption releases that wait
+and wakes the existing feedback path; no-op, failed or unrelated saves do not.
+A valid new foreground engagement also supersedes the old foreground observation
+when actual execution starts, without consuming the older handoff or blocking
+the user's change of task. Merely attempting an invalid call does not do so.
+For a wait that only needs a reply, DSH rechecks pending reviews when the
+matching session records direct user input. Claiming an inbox message can
+precede admission or end in rejection, so it cannot signal recovery.
+Normal running, unknown history and late results from another invocation or
+project do not imply waiting. Companion matches the foreground invocation
+to its published handoff and the Panel consumption in the project journal.
+For a reply it compares direct user input in the bound conversation with the
+input at admission. It also observes open native questions and explicit
+submission failures. Queued or unknown delivery alone does not imply failure.
+In auto mode Companion applies the DSH grouping rule above when it can
+identify the parent turn. The existing invocation binding stores the turn
+identity, input marker and grouping decision. Parent progress can release
+pending work but cannot publish a review target. Actual
+input, disposition, suggestion-limit and policy changes re-evaluate existing
+pending work. Recovery
+preserves the original merge deadline and latest-target coalescing, with no
+catch-up burst. A healthy review already running finishes its bounded pass.
+When one native model step starts multiple attached writers, a due mergeable
+auto review waits for a still-running sibling of the writer that published the
+target. A new save replaces the target through the existing queue. A failure,
+cancellation or turn end releases the retained save. A zero merge window,
+explicit checks and per-publication coverage keep their existing timing.
+The review prompt may factor identical source and revision pairs out of the
+selected history rows once. Each differing revision stays with its own row.
+The Journal and the selection of records are unchanged.
+
+An originally mergeable automatic target that becomes obsolete while preparing
+input yields before native dispatch to its newer queued publication. The queue's
+original admission flag owns this choice; changing the current policy does not
+erase previously admitted FIFO coverage. Already-started healthy reviews and
+explicit manual or periodic work retain their existing behavior.
+Explicit manual checks retain their existing entry and bypass this automatic
+feedback. This adds no model classifier, permission flow or durable workflow.
+
+Ordinary nonzero-window automatic publication reviews reuse an existing pass only
+when the product evidence and actual scope/method/context identity are unchanged.
+Audit checkpoints remain immutable history pins. Companion compares its existing
+request identity; DSH stores an optional review input identity on a real completion,
+then uses the existing project Git evidence comparison before model preparation.
+Old completions without that identity cannot prove reuse. DSH freshness may project
+that verified source equivalence while retaining the original completion commit;
+it never appends a fabricated completion at the new checkpoint. Explicit manual
+checks, periodic cycles, every-publication and zero-window modes do not gain this
+unchanged-evidence shortcut; their automatic work still obeys the unhandled-count
+gate. Source, project Kit, scope and task changes still require their own review.
+
+In Companion, Agent preparation and the publication timer can reach the same
+design on either side of a knowledge archive commit. An unscoped automatic
+notice can be covered by the Agent's matching review. An unfinished live
+review must still match the working files. Keep its original context, owner
+and evidence pins. A stale automatic target cannot displace a newer review.
+Prepare distinct profiles against one registry snapshot under the project
+lock. If preparation fails or the live revision changes, persist no new IDs.
+
 ### Review effort and context delivery
 
 GRA frequency and review depth are separate choices in the existing project
@@ -734,13 +1373,26 @@ the reviewer to request necessary evidence. Every depth retains professional
 methods, source verification, uncertainty and the existing save boundaries.
 Changing depth neither enables automatic reviews nor creates a classifier job.
 
+Publication-pinned native GRA requests use the provider's bound original-source
+read tools at their named checkpoint. A live filesystem or shell Git read does
+not establish immutable evidence or delivery. Service-owned reviewers use their
+supplied immutable copy. Ordinary current-worktree checks retain their current
+file-reading and freshness boundaries; checkpoint-cached excerpts must not be
+injected as if they described unpublished edits. Targeted partial reads remain
+valid ranges, not complete-source coverage. Source failure remains local to the
+review, leaving foreground work and repair available.
+
 The existing change event or current foreground task can supply investigation
 starting points. Both adapters intersect those locators with files in the run's
 pinned commit; Companion uses a Journal change only when its committed Design
 evidence is verified equivalent to that checkpoint. A locator is neither proof
 of a change nor evidence already reviewed,
 and does not exclude other relevant saved content. Missing locators do not block
-review. An unfinished foreground task is not itself a design defect; reviewers
+review. In DSH the task message identifies review targets alongside the original
+pages. A file supplied in full is listed with the attached evidence. A partial
+file keeps its continuation offset, and a missing file keeps its pinned locator.
+Reviewers can still request the original again during recovery.
+An unfinished foreground task is not itself a design defect; reviewers
 inspect saved evidence at their selected depth without reading newer worktree
 content or skipping an entire Bundle merely because it is being edited.
 
@@ -757,9 +1409,41 @@ adapters without direct dispatch retain their native Agent coordination path.
 Rejection or a lost direct-dispatch response never falls back to a conversation
 prompt. Retrying the same unacknowledged request preserves its identity and
 prepared policy; a later request with changed settings is a new intent.
+Joining an existing pass requires the same investigation scope, not only the
+same checkpoint. A new explicit scope waits behind a healthy running pass;
+queued manual work uses its captured policy and task context rather than later
+settings. DSH retains incomplete preparations within the existing bounded Agent
+request ownership; it does not add a durable manual workflow across Host restarts.
 Automatic scheduling remains a separate choice. Ordinary design content saves
 still write Design Files / Git before notifying the Agent to read the changes;
 that save-and-continue flow is unchanged.
+
+Successful advisory source reads may append a project-owned
+`design/advisory-evidence-observed` Journal fact. It records the exact project,
+review run, checkpoint, profile, depth, blob identity and delivered text ranges,
+including the Host paging unit. It stores neither model conclusions nor another
+copy of Design Files and does not complete a review or change its due state.
+DSH and Companion retain their existing Journal namespaces and numeric revision
+domains; the shared read path consults both without migrating or merging them.
+
+At a subsequent immutable checkpoint, the shared Core may reconstruct selected
+original excerpts relevant to the current investigation starting files only after checking the current blob identity and exact text
+range. These are partial source input, not prior findings or whole-review
+coverage. Light and standard runs reuse only their current located owning files
+and explicitly targeted artifacts; missing starting locators leave ordinary
+discovery intact instead of preloading unrelated history. Thorough retains its
+selected project-wide investigation scope. Original read observations may cross review profiles because they contain source ranges, not conclusions; each recipient still verifies the current blob/range and relevance. Current profile/depth, methods and discovery still apply; new files,
+changed relationships and a formerly negative search require current
+investigation even when old read files are unchanged. An unavailable or
+unsupported read observation supplies no receipt. Optional reuse or receipt
+persistence failure leaves ordinary reads, settled advice and the foreground
+conversation available. The DSH adapter captures successful model-facing tool
+results and actually delivered snapshots; the Companion Codex adapter captures
+successful typed Git-read pages from the exact bound child through its existing
+native-history adapter. Managed shell reads and other unsupported formats remain
+unknown rather than being inferred from snapshot preparation or model self-report.
+Recorded excerpt hits and character counts are not proof of model savings or
+review quality; actual native input, usage and findings require their own checks.
 
 Stable DSH system sections contain methods and assessment rules. Mutable
 assessment identity and the current unresolved-advice projection use the Host's
@@ -776,11 +1460,41 @@ unless the user revisits it or materially new evidence changes its relevance.
 
 DSH model routes can either replace the system prompt or retain changed system
 prompts in history. Stable sections prevent whole-method duplication on the
-in-history route and preserve the system prefix on the replace route. Changed
-runtime contexts are still retained snapshots, not zero-cost replacements;
-unchanged ones are deduplicated. Measure each actual route with its cache and
-non-cache usage. Logged system snapshots or character counts alone cannot prove
-token or billing savings.
+in-history route and preserve the system prefix on the replace route. The Host
+appends changed runtime-context snapshots and deduplicates unchanged ones. Before
+the Host constructs a request, the DSH Design adapter uses the public
+`agent/request` boundary to retire superseded Design runtime snapshots from the
+current message surface. It considers only user-role nodes with
+`source.kind = "runtime-context"`, `source.form = "snapshot"` and one of the exact Core
+sections `design:state`, `design:knowledge-status`, `design:advisories` or
+`design:clarity-input`. The latest complete typed runtime-context snapshot stays
+intact, including its other sections. If that latest context is legacy,
+unstructured or incomplete, retirement is skipped. Other source kinds and older
+nodes without a recognized Core section remain untouched.
+
+Each eligible older node is replaced separately through public `Session.append`
+with `surfaceOp` selecting exactly that node and `sourceEventSeqs` citing it. The
+replacement is an empty developer message from the existing `yugoo-design`
+source; the Host derives no model message from its empty content. The original
+accepted event and its text remain in the durable log. This does not replace a
+range across user decisions, approval or advice-acceptance records, assistant
+messages or tool call/result pairs. It uses the existing Session-history
+compatibility reader, not private log access or a new direct deprecated event
+reader. It neither registers a projection for native `user/message` events nor
+imitates compaction, rewrites Host reminder text or changes the native request's
+identity. The `session/event` observer and the frozen `llm/stream` request are not
+mutation boundaries.
+
+Keeping the latest committed snapshot preserves unchanged-context deduplication
+and current context when cancellation or request preparation stops the next
+admission. The Host can append one refreshed snapshot after the retirement hook,
+so these recognized Design runtime snapshots are bounded to the retained prior
+snapshot plus the current one at a request, not necessarily one snapshot. No such
+bound is asserted for unknown or legacy contexts. Restore, fork and compaction
+remain Host-owned. The final request's latest typed assessment input still owns
+Clarity binding. Measure each actual route with its cache and non-cache usage:
+surface replacement can change prefix reuse, and neither retained-event counts
+nor character reductions prove token or billing savings.
 In a main-conversation Bundle invocation, the scoped executor section omits an
 unchanged shared resource, KAG or evidence-cooperation block only when that same
 request's Core section supplies its complete text. The full method and output
@@ -883,20 +1597,27 @@ For an explicitly requested development task, the receiving Agent:
    diagrams and prototypes do not establish confirmed requirements. If KAG
    is missing or stale, scoped file reads remain available and coverage is
    explicitly limited; development does not wait for an unnecessary rebuild.
-4. Produces a concise task brief: outcome/non-goals, source checkpoint,
+4. When the user requests a brief or scope needs agreement, produces a concise
+   task brief: outcome/non-goals, source checkpoint,
    relevant evidence, explicit decisions, unresolved assumptions and conflicts,
    normal/exceptional behavior, and observable acceptance checks. A schema
    describes structure, not authority; a generated or saved record is not
    automatically a human-confirmed decision. Critical unresolved choices go
    back to the user before implementation; reversible implementation details
    follow the user's actual delegation.
-5. Implements only the authorized slice in the coding workspace and reports
-   code/test evidence against those checks. It does not modify Design Files
+5. With or without a brief, carries the authorized outcomes, meaningful
+   alternatives and exclusions through any plan and delegation into implementation.
+   It checks the result against the original in-scope decisions, not only its
+   shortened plan. Under the relevant conditions, it follows each affected entry
+   through the action to its observable result or handoff, including the absence
+   of excluded effects. UI claims require exercising that user path; API checks
+   alone do not establish UI behavior. It reports checks run and omitted or
+   unverified behavior using the existing delivery report. It does not modify Design Files
    through ordinary coding tools to hide a mismatch. Design changes return to
    the owning Bundle's existing validated publication path after appropriate
    user direction.
 6. Reports a discovered gap with the implicated source, observed behavior and
-   proposed decision. After design revision, it refreshes the relevant brief
+   proposed decision. After design revision, it refreshes the relevant brief, if any,
    against the new checkpoint and identifies which implementation or test
    must change. A persisted brief is a derived snapshot with provenance, not
    a second live authority or an instruction to write inside `design_files/`.
@@ -937,6 +1658,34 @@ UI and Agent discovery share the current Kit choices, including saved local
 imports. Installed-source inspection remains distinct: its absence cannot make
 a local Kit unavailable. Discovery reads do not update an existing project's
 Kit copy or add another persistent catalog.
+
+Kit `name` is the stable selection identity. Optional bilingual `title` in
+`mindset.md` declares exact human names; it does not rename Studio records.
+DSH selection resolves a catalog identity before a title, and requires a title
+to identify exactly one Kit. Installed declarations and the current local
+record's titles can identify the same Kit. For a new project, DSH uses the current
+installed Kit unless the local Kit has saved customization or is an independent
+local source. An untouched editing copy of an installed definition has no
+precedence over the current installation. Local customized Bundles mounted by
+an otherwise installed Kit are composed with its current installed definitions;
+untouched Bundle copies do not hide the installed source. Ordinary project
+selection reads these sources without creating or updating Studio editing copies.
+Initial selection and recovery after a missing named Kit use this
+same resolution. A rename does not retain historical local titles, and a
+description or a substring is not an alias. Missing or ambiguous names do not
+authorize substituting another Kit.
+
+The Agent selects from actual catalog capabilities according to the user's task
+and constraints; users need not know catalog identifiers. Failed model arguments
+are not durable user choices or a prohibition on correction. Explicit fallbacks
+belong to that call and must follow the same user intent; a word match in user text
+does not establish permission. An unavailable or ambiguous lookup leaves existing project data
+unchanged. An explicit switch publishes the selected project definitions and pin
+together. Preserve prior project definitions in project history, retain compatible
+shared Bundle edits, and report conflicts at the affected source. A failure after
+publication does not undo the committed selection. If creation already succeeded, its structured project receipt is reused
+for correction rather than creating a replacement project. A real capability gap
+blocks only the work that requires it.
 
 Local Studio working-copy persistence has editor-level guarantees. The filesystem
 adapter writes, syncs and closes a temporary file before atomic replacement. A
@@ -982,6 +1731,12 @@ use inline additions/removals in the existing source-file view, alongside the
 ordinary preview choice; they do not add a separate changes panel. The current browser projection retains requests
 and execution feedback witnessed while that editor is open; it does not claim
 restored native conversation history.
+
+Studio customization methods are supplied only when the assembling Agent can
+access the registered `studio_customize` definition in its actual tool scope.
+Restricted children, same-name replacements and assemblies without an Agent
+do not inherit that tool's instructions. This does not remove creator methods,
+alter the registered tool or change the main conversation's authoring capability.
 
 The intended host-conversation and Studio entry points share the same exact
 working copy, native binding, validation, preview and explicit-save boundaries.
@@ -1102,5 +1857,16 @@ that name is unoccupied. Other plugins' commands remain untouched; a conflict
 on `yugoo` fails registration rather than falling back to another name.
 This naming change does not rename domain tools, project identities, state paths,
 MCP server keys, DSH Cordis/package identities or the existing terminal installer.
+Pure DSH `open` and `new` receipts, including creation with an explicit Kit, use
+the existing Yugoo-owned message source with a project-entry selection marker.
+They still reach the original conversation but do not become human design
+requirements or advisory notifications. A changed selection drops an earlier
+project's human context while retaining a direct brief in the same native turn;
+an unchanged selection retains the current brief. Migration, reconstruction and
+Spec composition keep their authorized business instructions and native user
+source. For older RC3 sessions with a user-tagged receipt, attribution requires
+the matching successful command, inbox identity and complete queued content.
+A typed copy alone remains user input. The receipt marker has no effect on
+tool permissions.
 Old owned installation receipts remain recoverable/uninstallable. A legacy and
 renamed plugin must not both activate the same Hooks or MCP tools.

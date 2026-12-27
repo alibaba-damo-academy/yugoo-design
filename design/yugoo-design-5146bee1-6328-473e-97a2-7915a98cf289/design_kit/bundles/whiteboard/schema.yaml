@@ -11,6 +11,8 @@ properties:
       properties:
         id: { type: string }
         title: { type: string }
+        # Optional organization only; absent or empty means a top-level board.
+        parent: { type: string }
         artifact_file: { type: string }
   board_order:
     knowledge: { role: metadata }

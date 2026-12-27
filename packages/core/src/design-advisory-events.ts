@@ -8,6 +8,7 @@
  */
 import {
   DesignAdvisoryId,
+  REVIEW_HOST_KIND,
   parseDesignAdvisory,
   type DesignAdvisory,
   type DesignAdvisoryDecision,
@@ -43,7 +44,7 @@ export const DESIGN_ADVISORY_SOURCE_KIND = 'yugoo-design'
 
 /** Minimal shape of one spliced user message source. */
 interface InboxMessageLike {
-  readonly source?: { readonly kind?: string }
+  readonly source?: { readonly kind?: string; readonly form?: string }
 }
 
 /**
@@ -60,7 +61,8 @@ export function applyAdvisoryInboxEvent(revision: number, event: { readonly type
   if (!Array.isArray(inserted)) return revision
   const touched = inserted.some((message) => {
     if (typeof message !== 'object' || message === null) return false
-    return (message as InboxMessageLike).source?.kind === DESIGN_ADVISORY_SOURCE_KIND
+    const source = (message as InboxMessageLike).source
+    return source?.kind === DESIGN_ADVISORY_SOURCE_KIND && source.form !== 'project-entry'
   })
   return touched ? revision + 1 : revision
 }
@@ -210,8 +212,8 @@ export function parseSessionDesignAdvisories(value: unknown): readonly SessionDe
         || advisory.schemaVersion !== 2 || advisory.actionSpec.kind !== 'review-choice') {
         throw new Error('design advisories: selection identity mismatch')
       }
-      if ((parsedSelection.kind === 'host-question' && advisory.actionSpec.profile !== 'alignment')
-        || (parsedSelection.kind === 'host-research' && advisory.actionSpec.profile !== 'reflection')) {
+      if (parsedSelection.kind !== 'bundle' && parsedSelection.kind !== 'no-action'
+        && parsedSelection.kind !== REVIEW_HOST_KIND[advisory.actionSpec.profile]) {
         throw new Error('design advisories: selection profile mismatch')
       }
       if (parsedSelection.actions.length !== actionReceipts?.length || parsedSelection.actions.some(selected => {

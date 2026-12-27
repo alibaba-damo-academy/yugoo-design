@@ -7,8 +7,23 @@ import { setTimeout as delay } from 'node:timers/promises'
 const digest = value => createHash('sha256').update(JSON.stringify(value)).digest('hex')
 const id = value => typeof value === 'string' && /^[\w.-]{1,128}$/.test(value)
 const retryable = entry => entry.status === 'not_submitted'
+// Ordinary chat carries the current edit of each panel. Filter by delivery
+// only after choosing the edit: a newer accepted or uncertain save still
+// supersedes the old answer. Explicit notifications keep their exact batches.
+function pendingChatEdits(entries, kitHash) {
+  const latest = new Map()
+  for (const entry of entries) {
+    if (entry.kitHash === kitHash && entry.status !== 'preparing') latest.set(entry.skill, entry)
+  }
+  return entries.filter(entry => latest.get(entry.skill) === entry && retryable(entry))
+}
+
 const receipt = value => Object.fromEntries(['accepted', 'status', 'threadId', 'messageId', 'queuedSubmissionId', 'notSubmitted']
   .filter(key => ['string', 'boolean'].includes(typeof value?.[key])).map(key => [key, value[key]]))
+
+export function definitelyNotSubmitted(result) {
+  return result?.delivery !== 'unknown' && (result?.notSubmitted === true || ['busy', 'denied', 'expired'].includes(result?.status))
+}
 
 export function createSavedContinuation({ stateRoot, projectId, projectRoot, host, threadId, nativeCwd, transcriptPath }) {
   const binding = JSON.parse(JSON.stringify({ projectId, projectRoot, host, threadId, nativeCwd, transcriptPath }))
@@ -89,8 +104,10 @@ export function createSavedContinuation({ stateRoot, projectId, projectRoot, hos
     async snapshot({ kitHash } = {}) {
       await tail
       const value = await read()
-      return value.entries.map(({ eventId, skill, commit, status, result, kitHash: savedKit }) => ({ eventId, skill, commit,
+      return value.entries.map(({ eventId, skill, commit, status, result, requestId, kitHash: savedKit }) => ({ eventId, skill, commit,
         status: status === 'submitting' ? 'unknown' : savedKit !== kitHash && ['preparing', 'not_submitted'].includes(status) ? 'stale' : status,
+        // A checkpoint exists before the first send. Offer recovery only for a settled, refused batch.
+        ...(savedKit === kitHash && retryable({ status }) && result && requestId ? { retryRequestId: requestId } : {}),
         ...(result ? { result } : {}), retryable: savedKit === kitHash && retryable({ status }) }))
     },
     async begin({ saved, text, requestId, kitHash }) {
@@ -99,7 +116,7 @@ export function createSavedContinuation({ stateRoot, projectId, projectRoot, hos
       // An explicit empty list has no saved delivery state to read or settle.
       if (saved?.length === 0) return { entries: [], requestId }
       return mutate(value => {
-        const selected = saved === undefined ? value.entries.filter(entry => retryable(entry) && entry.kitHash === kitHash)
+        const selected = saved === undefined ? pendingChatEdits(value.entries, kitHash)
           : saved.map(item => {
             const entry = value.entries.find(entry => entry.eventId === item.eventId)
             if (!entry || item.commit !== entry.commit || entry.kitHash !== kitHash) throw Error('Unknown save event/checkpoint or Kit receipt.')
@@ -123,7 +140,7 @@ export function createSavedContinuation({ stateRoot, projectId, projectRoot, hos
       return mutate(value => {
         for (const entry of value.entries.filter(entry => entry.requestId === requestId && entry.status === 'submitting')) {
           entry.status = result?.accepted === true ? (result.status ?? 'accepted')
-            : result?.notSubmitted === true || ['busy', 'denied', 'expired'].includes(result?.status) ? 'not_submitted' : 'unknown'
+            : definitelyNotSubmitted(result) ? 'not_submitted' : 'unknown'
           entry.result = receipt(result)
         }
       })

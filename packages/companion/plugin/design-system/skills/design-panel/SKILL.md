@@ -113,14 +113,16 @@ one native Producer. Worker fanout remains governed by the Bundle in either mode
 Pass the installed plugin path, exact project/thread identity, connection file
 printed by `serve`, and that execution reference to each Producer.
 
-For GRA, read the current `design_status.hostCapabilities`, `reviewDispatchOwner`
+Companion schedules automatic GRA after Bundle publication or Save and continue.
+Never dispatch it through the main conversation, including when no direct
+executor is available. For an explicit review request, read the current `design_status.hostCapabilities`, `reviewDispatchOwner`
 and `reviewPolicy`, then follow the shared execution reference. If Companion owns
 dispatch, do not prepare or launch duplicate reviewers from the main Agent. When
-the main Agent owns a permitted native batch, launch only entries with
-`dispatch: true` in separate background subagents, then continue the user's work
-without waiting. Keep automatic review execution out of the foreground conversation;
-cooperative dispatch notices carry prepared references, not a request for the
-main Agent to perform the review itself. If background execution is unavailable,
+the main Agent owns a requested manual batch, launch each eligible
+`dispatch: true` ID now in a separate background agent and bind the launches.
+Launch only confirmed unstarted IDs. On receipts or late notices, reuse
+existing children and skip uncertain attempts. Continue without waiting.
+If background execution is unavailable,
 follow the shared user choice: disable automatic GRA while retaining manual
 checks, or explicitly accept a synchronous check in this conversation. Only the
 confirmed manual `executionMode: "foreground"` path may occupy the main Agent;

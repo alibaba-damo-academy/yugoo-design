@@ -1,2 +1,2 @@
-import type { StudioInstancesOptions, StudioInstances } from './types.js'
-export function createStudioInstances(options: StudioInstancesOptions): Promise<StudioInstances>
+import type { StudioInstancesOptions, StudioInstances, StudioProjectKitSource } from './types.js'
+export function createStudioInstances(options: StudioInstancesOptions): Promise<StudioInstances & { readonly projectKitSource: StudioProjectKitSource }>

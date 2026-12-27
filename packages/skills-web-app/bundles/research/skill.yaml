@@ -53,8 +53,7 @@ execution:
 # dsh-design-provider-web-app; skills without this block render through the
 # declarative panel.yaml interpreter.
 producer:
-  required_tools: [web_search]
-  optional_tools: [web_fetch]
+  optional_tools: [web_search, web_fetch]
 
 presentation:
   mode: declarative

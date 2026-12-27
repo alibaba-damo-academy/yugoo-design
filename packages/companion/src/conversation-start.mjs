@@ -158,5 +158,10 @@ export async function createDesignConversationObserver(options) {
           : `原生日志暂不可读：${error.code ?? error.message}` }
     }
   }
-  return { read() { if (!busy) busy = read().finally(() => { busy = undefined }); return busy } }
+  const snapshot = () => busy ??= read().finally(() => { busy = undefined })
+  return {
+    read: snapshot,
+    // An append may arrive after a concurrent presentation read sampled the file size.
+    async readChanges() { if (busy) await busy; return snapshot() },
+  }
 }

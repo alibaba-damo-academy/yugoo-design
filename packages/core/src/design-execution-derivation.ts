@@ -89,21 +89,25 @@ export function deriveDesignExecutionGate(
   return Object.freeze({ kind: 'must_edit', invocationId, pin: exactPin })
 }
 
-function latestRelevantChange(
+/** Newest first. Journal evidence alone never grants execution. */
+export function* relevantChanges(
   records: readonly DesignJournalRecord[],
   kit: DesignKit,
   skill: DesignSkill,
   origin?: 'agent',
-): Extract<DesignJournalRecord, { readonly type: 'design/changed' }> | undefined {
+): Generator<Extract<DesignJournalRecord, { readonly type: 'design/changed' }>, undefined> {
   for (let index = records.length - 1; index >= 0; index -= 1) {
     const record = records[index]
     if (record?.type !== 'design/changed') continue
     if (record.data.kit === kit.name && record.data.version === kit.version && record.data.skill === skill.name
       && (origin === undefined || record.data.origin === origin)) {
-      return record
+      yield record
     }
   }
-  return undefined
+}
+
+export function latestRelevantChange(...args: Parameters<typeof relevantChanges>) {
+  return relevantChanges(...args).next().value
 }
 
 /**

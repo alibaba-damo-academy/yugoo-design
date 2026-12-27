@@ -110,10 +110,14 @@ export async function readCompanionReleaseHosts({ licenseRoot, releaseHostsFile,
   return { bytes, source, selection: validateReleaseHosts(JSON.parse(bytes)) }
 }
 
-export async function buildCompanionCandidate({ payloadSource, destination, licenseRoot, officialInputRoot, scope, packageName, version, ladybugVersion, ladybugDependency, fixture, distribution = 'candidate', releaseHostsFile, releaseHostsSha256, prebuiltEmbedding }) {
+export async function buildCompanionCandidate({ payloadSource, destination, licenseRoot, officialInputRoot, scope, packageName, version, ladybugVersion, ladybugDependency, fixture, distribution = 'candidate', releaseHostsFile, releaseHostsSha256, prebuiltEmbedding, releaseContent }) {
   assert.equal(typeof fixture, 'boolean', 'Explicit fixture or non-fixture candidate mode required')
   assert.match(scope ?? '', /^@[a-z0-9][a-z0-9._-]*$/u)
   assert.ok(typeof version === 'string' && valid(version) === version, 'Explicit canonical versions required')
+  if (releaseContent !== undefined) {
+    assert.equal(releaseContent.content?.schemaVersion, 1, 'Release content identity schema is required')
+    assert.match(String(releaseContent.contentRevision ?? ''), /^[a-f0-9]{64}$/, 'Release content revision is required')
+  }
   validateCompanionDistribution(distribution, { fixture, version })
   const selectedLadybug = selectCandidateLadybug({ ladybugDependency, ladybugVersion, scope })
   if (!fixture) {
@@ -282,6 +286,7 @@ try {
   for (const path of await files(target, '', Boolean(prebuiltEmbedding))) assets[path.split(sep).join('/')] = sha(await readFile(join(target, path)))
   const inventory = {
     schemaVersion: 1, fixture, distribution, publishReady: false, version,
+    ...(releaseContent === undefined ? {} : { content: releaseContent.content, contentRevision: releaseContent.contentRevision }),
     ...(maintainedReadme ? { readmeSource: maintainedReadme.source } : {}),
     assets, dependencies: template.dependencies, ladybugDependency: selectedLadybug,
     ...(releaseHosts.source ? { releaseHostsInput: releaseHosts.source } : {}),

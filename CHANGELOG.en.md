@@ -4,6 +4,25 @@
 
 This log summarizes major features, noticeable experience changes, and installation or upgrade improvements in the Yugoo Design repository, organized by version. It omits small adjustments and internal refactoring. See the [Git commit history](https://github.com/alibaba-damo-academy/yugoo-design/commits/main/) for the full changes.
 
+## 0.4.0
+
+- Control automatic GRA reviews using unresolved suggestions and accepted work awaiting execution; coalesce consecutive saves and reuse reviews when design evidence, review scope and context remain unchanged.
+- Reduce repeated review-status payloads and bound related-source and locator material while retaining the complete initial read and source verification.
+- Correct the repair targets available to background review suggestions; when page validation lacks several required input files, list them together.
+- Improve revision-scope validation, cross-page consistency and on-demand methods in Web App Kit 1.4, including Smart Questions, Research, Flows, Role Access and Whiteboard methods and hierarchy navigation.
+- Adopt assistant-ui conversation presentation in Companion and improve Markdown, tool-call details and shared Panel navigation.
+- Fix dark canvas and edge-label presentation, persistent detail titles and navigation alignment; retain dragged tab and sidebar reading order as project-local display preferences.
+- Support optional Business Rules navigation groups while preserving rule data; fit restored whiteboard content on opening and retain subsequent manual zoom and pan.
+- Organize Business Rules and Acceptance Criteria into parent and child records, with manual top-level and child creation; each rule or criterion remains independent without implicit inheritance.
+- Keep the main conversation’s review notice stable when queued work starts to avoid invalidating cached context. Review guidance distinguishes starting files already supplied in full from related evidence that still needs checking.
+- Keep the view switch in the same place in single-page preview and detail views, and show link editing on demand.
+- New DSH suggestions appear in a strip. Hover or click to read details. Incoming suggestions preserve the current item, and the reader stays open while you work through a batch.
+- Route Business Data relationships around nodes and labels. Validate proposed and saved Business Flows against the same BPMN model.
+- Adapt child sessions, tool calls and project folder opening to DSH `0.3.0-rc.4`, retaining the older folder action.
+- Resume the original conversation after Save and Continue. Fix an issue where a receipt for an earlier save could mark a newer draft as saved across windows.
+- Preserve the source project's customized Kit and Bundles during migration. New projects use the saved library definitions.
+- Load verified local models from read-only directories. Studio reuses parsed definitions within each installed Bundle preview request.
+
 ## 0.3.17
 
 Fix AI authoring failing to start in Design Studio on DSH Desktop 0.2.2-rc.3.

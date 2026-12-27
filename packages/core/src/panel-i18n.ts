@@ -8,7 +8,7 @@ export interface PanelTranslations {
 }
 
 const TEXT_KEYS = new Set(['title', 'label', 'description', 'guidance', 'placeholder', 'text', 'empty_description', 'item_name',
-  'add_label', 'row_name', 'custom_description', 'token_add_description', 'menu_description', 'selected_description', 'group_label', 'create_label', 'create_title', 'new_title', 'empty', 'legend', 'references_label'])
+  'add_label', 'row_name', 'custom_description', 'token_add_description', 'menu_description', 'selected_description', 'group_label', 'create_label', 'create_title', 'new_title', 'empty', 'legend', 'references_label', 'overview_label'])
 const SKIP_KEYS = new Set(['initial_values', 'item_defaults', 'create', 'derived_fields', 'i18n', 'bindings', 'navigation_map', 'graph', 'matrix', 'board', 'question_policy', 'values', 'tokens'])
 const TOKEN = /^\$t:([a-zA-Z0-9_.-]+)$/
 // Optional schema-caption metadata; ordinary $t tokens retain their own grammar.

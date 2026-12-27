@@ -21,7 +21,7 @@ test('retained catalog detail/file reads reuse compilation; refresh and host cha
   } }
   let reads = 0
   const studio = await createCompanionStudio(() => { reads++; return kit }, kitRoot, stateRoot, counted)
-  const pin = { name: 'smart_questions', version: '1.0' }
+  const pin = { name: 'smart_questions', version: '1.1' }
   const workspace = await studio.workspace({})
   const warm = { ...counts }
   assert.equal(warm.kits, 0); assert.equal(warm.bundles, 0)

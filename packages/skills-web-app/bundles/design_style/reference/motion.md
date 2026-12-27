@@ -1,6 +1,6 @@
 # Motion — durations, easing, perpetual interactions
 
-Load when `动效强度 ≥ 7` (perpetual / scroll-driven choreography). Tier 1-6 motion is already covered by `quality_rubric.md` — don't load this file for it. Vanilla-JS-friendly — the prototype HTML has no Framer Motion / GSAP. CSS transitions + small IIFE-wrapped JS is the budget.
+Consult this guide when motion clarifies a state, ongoing activity or scroll-driven sequence. A high motion dial (roughly 7–10) is a cue to consider these patterns. For ordinary state feedback, the [quality rubric](quality_rubric.md) usually suffices. Vanilla-JS-friendly — the prototype HTML has no Framer Motion / GSAP. CSS transitions + small IIFE-wrapped JS is the budget.
 
 ## The 100/300/500 rule
 
@@ -19,14 +19,17 @@ Timing matters more than easing. These durations feel right for most UI:
 
 **Don't use `ease`.** It's the browser default and rarely optimal.
 
+Choose the curve for the state change. For example, exponential ease-out
+`cubic-bezier(0.16, 1, 0.3, 1)` decelerates on entrance; quartic or quintic
+variations such as `cubic-bezier(0.25, 1, 0.5, 1)` or
+`cubic-bezier(0.22, 1, 0.36, 1)` can emphasize the finish. Ease-in
+(`cubic-bezier(0.7, 0, 0.84, 0)`) suits an exit, and a symmetric
+ease-in-out (`cubic-bezier(0.65, 0, 0.35, 1)`) can join two related states. Record the chosen curve in
+`config.motion` under the corresponding emitted key. Preview CSS consumes the
+resulting token from `tokens.css`, for example:
+
 ```css
-:root {
-  --ds-ease-out:       cubic-bezier(0.16, 1, 0.3, 1);   /* expo out — confident */
-  --ds-ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);   /* quart out — refined */
-  --ds-ease-out-quint: cubic-bezier(0.22, 1, 0.36, 1);  /* quint out — slightly more dramatic */
-  --ds-ease-in:        cubic-bezier(0.7, 0, 0.84, 0);   /* for exits */
-  --ds-ease-in-out:    cubic-bezier(0.65, 0, 0.35, 1);  /* state toggles (there → back) */
-}
+.drawer { transition: transform var(--ds-duration-normal) var(--ds-ease-out); }
 ```
 
 **Ease-out exponential is the default for entrances**. It mimics real-world deceleration (friction, drag).
@@ -77,9 +80,11 @@ Animating layout-driving properties forces recalc + repaint per frame. On a slow
 
 **Cap total stagger time**: 10 items × 50ms = 500ms total. Scale per-item delay down for longer lists (10 items @ 50ms is fine; 30 items @ 50ms = 1500ms is annoying).
 
-### Perpetual micro-interactions (motion ≥ 7)
+### Perpetual micro-interactions
 
-When the dial is high, at least one perpetual element should be on the page:
+Use a pulse, shimmer or moving sequence when it communicates ongoing activity
+or when kinetic content is itself the experience. End a loading effect when
+the task settles. A high motion dial alone does not justify a looping element:
 
 ```css
 /* Pulse — for status dots */
@@ -87,7 +92,7 @@ When the dial is high, at least one perpetual element should be on the page:
   0%, 100% { opacity: 0.6; }
   50%      { opacity: 1; }
 }
-.status-dot { animation: pulse 2s var(--ds-ease-in-out) infinite; }
+.status-dot { animation: pulse 2s var(--ds-ease-standard) infinite; }
 
 /* Shimmer — for skeleton loading */
 @keyframes shimmer {
@@ -155,12 +160,13 @@ Subtle scale-down on `:active` simulates a physical push. ~50ms duration is impl
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 1ms !important;
+    animation-iteration-count: 1 !important;
     transition-duration: 1ms !important;
   }
 }
 ```
 
-This is non-negotiable. Vestibular disorders affect ~35% of adults over 40. Functional animations (loading spinners, focus indicators) should still work, just without spatial movement.
+With reduced motion, keep loading status and focus indicators perceptible through a stable label, shape or color. Stop continuous movement and leave the result visible.
 
 A more elegant approach: define alternate animations that use opacity-only (crossfade) for reduced-motion preference, instead of disabling animation entirely.
 
@@ -203,8 +209,9 @@ Active vs passive time: passive waiting (staring at a spinner) feels longer than
 - **Optimistic UI**: update the interface immediately; handle failures gracefully later. Use for low-stakes actions.
 - **Progressive content**: stream / paginate; don't wait for everything.
 
-## Cross-references
+## Review the preview
 
-- Dial-driven rules: `01_design_dials.md` (motion intensity tiers)
-- Reduced motion is a a11y commitment: `06_interaction_states.md`
-- Anti-pattern: heavy bouncy animation, custom cursors — see `09_absolute_bans.md`
+Use the [quality rubric](quality_rubric.md) for state feedback and the
+[preview review](post_check.md) for the rendered result. Check that reduced
+motion preserves the underlying state and that dismissing or completing the
+task ends its ongoing animation.

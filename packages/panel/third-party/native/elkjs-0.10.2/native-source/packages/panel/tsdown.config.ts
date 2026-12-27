@@ -1,6 +1,8 @@
+import { withNormalBuildEvidence } from '../../scripts/normal-build-module-evidence.mjs'
 import { defineConfig } from 'tsdown'
 import { dirname, join } from 'node:path'
-import { fileURLToPath } from 'node:url'
+import { createRequire } from 'node:module'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 import { dshClientStyles } from '../../scripts/tsdown-client-styles.ts'
 import { cssResourceBuildOptions } from '../../scripts/css-resource-build-options.mjs'
 import { graphLayoutWorker } from '../../scripts/graph-layout-worker.ts'
@@ -27,15 +29,20 @@ const PLATFORM_MODULES = [
 ]
 
 const ID = 'dsh-design-panel'
+const configRequire = createRequire(import.meta.url)
+const { esmExternalRequirePlugin } = await import(pathToFileURL(
+  createRequire(configRequire.resolve('tsdown')).resolve('rolldown/plugins'),
+).href)
 // One descriptor per fresh release build; watch/cache reuse is not supported here.
 const interpreterAssets = canvasBrowserAssets(import.meta.url)
+const samplePreviewAssets = canvasBrowserAssets(import.meta.url)
 const clientAssets = canvasBrowserAssets(import.meta.url)
 
-export default defineConfig([
+export default withNormalBuildEvidence('dsh-release-panel', defineConfig([
   // Node half: exists so the Loader row mounts and the ClientModuleRegistry can
   // discover the dsh.client manifest.
   {
-    entry: ['src/index.ts', 'src/client-api.ts'],
+    entry: ['src/host.ts', 'src/index.ts', 'src/client-api.ts'],
     outDir: 'lib',
     format: ['esm'],
     platform: 'node',
@@ -44,6 +51,18 @@ export default defineConfig([
     dts: true,
     clean: true,
     plugins: [graphLayoutWorker()],
+  },
+  // Keep the standalone control in its own build graph. Adding it to the broad
+  // client-api build would let shared chunks retain workspace/canvas imports.
+  {
+    entry: ['src/select.ts'],
+    outDir: 'lib',
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2024',
+    fixedExtension: false,
+    dts: true,
+    clean: false,
   },
   // Reusable browser renderer: do not inherit Node's createRequire shim.
   {
@@ -57,9 +76,27 @@ export default defineConfig([
     clean: false,
     // Exact package roots do not cover CSS subpaths in tsdown's dependency matcher.
     // Keep this stylesheet in the graph so the original scoped-CSS preprocessor runs.
-    noExternal: ['elkjs', '@excalidraw/excalidraw', '@excalidraw/excalidraw/index.css', 'bpmn-js'],
-    plugins: [canvasBrowserDependencies(import.meta.url), interpreterAssets.plugin,
+    // Let the ESM peer plugin see CJS React edges before automatic peer
+    // externalization makes them opaque browser require helpers.
+    noExternal: ['react', 'elkjs', '@excalidraw/excalidraw', '@excalidraw/excalidraw/index.css', 'bpmn-js'],
+    plugins: [esmExternalRequirePlugin({ external: ['react'] }), canvasBrowserDependencies(import.meta.url), interpreterAssets.plugin,
       dshClientStyles(ID, import.meta.url, { preprocessCss: interpreterAssets.preprocessCss, resources: cssResourceBuildOptions('dsh-design-panel-renderer') })],
+  },
+  // Isolated sample surface; shares the runtime interpreter and CSS pipeline.
+  {
+    entry: ['src/sample-preview.tsx'],
+    outDir: 'lib',
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2024',
+    fixedExtension: false,
+    dts: true,
+    clean: false,
+    // Keep the stylesheet subpath in this graph so the existing inline-CSS
+    // loader embeds it instead of leaving a browser-unresolvable package import.
+    noExternal: ['react', 'elkjs', '@excalidraw/excalidraw', '@excalidraw/excalidraw/index.css', 'bpmn-js', '@xyflow/react/dist/style.css?inline'],
+    plugins: [esmExternalRequirePlugin({ external: ['react'] }), canvasBrowserDependencies(import.meta.url), samplePreviewAssets.plugin,
+      dshClientStyles(ID, import.meta.url, { preprocessCss: samplePreviewAssets.preprocessCss, resources: cssResourceBuildOptions('dsh-design-panel-sample-preview') })],
   },
   // Browser client half: a closure-factory artifact. The bundle calls
   // window.__ModuleLoader__.load({ id, factory }) and resolves externals
@@ -73,7 +110,10 @@ export default defineConfig([
     // explicit list tsdown 0.22 can resolve vfile's #minpath/#minproc/#minurl
     // imports through the Node condition before Rolldown sees the graph,
     // leaking node:* requires into the Harness module table.
-    resolve: { conditionNames: ['import', 'browser', 'default'] },
+    inputOptions: {
+      platform: 'browser',
+      resolve: { conditionNames: ['browser', 'import', 'default'], mainFields: ['browser', 'module', 'main'] },
+    },
     dts: false,
     sourcemap: true,
     clean: false,
@@ -116,4 +156,4 @@ export default defineConfig([
       },
     }, dshClientStyles(ID, import.meta.url, { preprocessCss: clientAssets.preprocessCss, resources: cssResourceBuildOptions('dsh-design-panel-client') }), graphLayoutWorker(), graphBrowserDependencies()],
   },
-])
+]))

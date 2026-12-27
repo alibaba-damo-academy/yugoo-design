@@ -1,6 +1,6 @@
 ---
 name: yugoo
-description: Create, open and operate Yugoo Design projects in QwenWork, including project commands through its native skill entry and design work in the browser Panel.
+description: Create, open and operate Yugoo Design projects in QwenWork, including project commands through its native skill entry and design work in the browser Panel, and develop from a saved Design Project.
 ---
 
 # Yugoo Design in QwenWork
@@ -103,12 +103,9 @@ handoff rather than being copied into logs or unrelated tools.
 
 ## Native execution specifics
 
-Before choosing a Bundle, use `design_list_bundles` on the exact connection for
-the selected project's current Bundle IDs. Read its returned `mindsetMethod`
-for selection guidance. Kit names and Panel component names are not Bundle IDs.
-Do not discover
-capabilities by searching the empty Design Files or scanning the plugin tree.
-Examples in `native-execution.md` are not a default choice of `page_design`.
+Use [the shared design-action guidance](native-execution.md#choose-the-current-design-action)
+and the selected project's current `designContext` or `design_list_bundles` result
+for Bundle selection.
 Once selected, use `design_prepare_bundle`. Follow its `execution.mode`: `main`
 runs the Bundle here using `design_begin_main_bundle`/`design_finish_main_bundle`;
 `subagent` (the default) passes its exact resource paths,
@@ -141,12 +138,20 @@ the Bundle's schema and scripts; use file arguments instead of copying large
 HTML/XML through tool inputs. Native completion drives status, files drive content.
 
 QwenWork GRA uses the shared execution choice in `native-execution.md`.
-Before real review dispatch, read this connection's `design_status.hostCapabilities`
-and `reviewPolicy`; do not infer permanent availability or unavailability from
+Companion owns automatic GRA. Never dispatch it through the conversation.
+For a user-requested check, read this connection's `design_status.hostCapabilities`
+with `reviewDispatchOwner` and `reviewPolicy`. Do not infer availability from
 the host name, a startup receipt, Hook reception or an older task.
+If `reviewDispatchOwner: "companion"`, use `design_recheck_reviews` for
+the requested recheck and continue. The service runs the review. Skip the
+native readiness check, bootstrap and child launch instructions below.
+The following native launch instructions apply only to a user-requested
+check with `reviewDispatchOwner: "main"`.
 Only `backgroundReviewReadiness: "ready"`, a policy allowing the requested review,
-and an exact prepared reference with `dispatch: true` permit a new background launch.
-When readiness is unverified, offer the user a choice: turn off automatic GRA
+and main ownership permit dispatch. Launch each eligible, confirmed unstarted
+`dispatch: true` ID in a separate background agent. On receipts or late notices,
+bind existing children and skip uncertain attempts.
+When the requested check lacks verified readiness, offer the user a choice: turn off automatic GRA
 while keeping manual checks, or run this check synchronously in the main
 conversation, temporarily occupying it. Until the user chooses, retain pending
 requests and continue the foreground task without changing policy. After explicit
@@ -175,8 +180,8 @@ If native error evidence reports `tpm_limit_exceeded`, report service rate limit
 do not launch replacement reviewers automatically or alter the account/model.
 
 In desktop-input mode, browser composer/save messages use the native user-input
-entry. Hooks remain the separate event transport; cooperative GRA dispatch follows
-the current connection's readiness, dispatch owner and user policy. In Hook mode, `hook_received`
+entry. Hooks transport ordinary messages independently of automatic GRA.
+In Hook mode, `hook_received`
 confirms Hook reception, not model execution or user-input acceptance. `unknown` does not
 prove non-delivery. Do not automatically resend or treat retained save differences
 as proof that the earlier message was not executed.

@@ -6,6 +6,36 @@ import { posix, dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { tmpdir } from 'node:os'
 
+// Resolve optional SDK splits through the active Web/ASAR loader.
+export async function sessionPlugin(ctx, sessions) {
+  if (sessions.default) return sessions.default
+  await ctx.plugin((await import('@deepseek-ai/dsh-session-data-persisted')).default)
+  return (await import('@deepseek-ai/dsh-session-store')).default
+}
+
+export async function createTestSession(ctx, id, meta = {}, parent) {
+  if (ctx.sessions.create) return parent ? ctx.sessions.fork(parent) : ctx.sessions.create(id, { meta })
+  let data
+  if (parent) {
+    const { buildForkCreation } = await import('@deepseek-ai/dsh-session-data')
+    const { header, options } = buildForkCreation(parent.readonlyView(), id, { at: parent.snapshotEvents().length - 1, meta })
+    data = await ctx.sessionData.create(header, options)
+  } else data = await ctx.sessionData.create(id, meta)
+  const session = ctx.sessions.prepare(data, { mode: 'create' })
+  ctx.sessions.enter(session)
+  ctx.sessions.announce(session)
+  return session
+}
+
+export function nativeSchemas(tools, registry, agent) {
+  return registry.schemas ? registry.schemas(agent) : registry.getAll(agent).map(tool => tools.projectToolSchema(tool, false))
+}
+
+export async function installNativeTools(ctx) {
+  if (typeof ctx.tools.setRoot === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-registry-native'))
+  else if (typeof ctx.tools.setExecutor === 'function') await ctx.plugin(await import('@deepseek-ai/dsh-tool-executor-native'))
+}
+
 export function loadDshTestRuntime({ asar, webAnchor }) {
   if (Boolean(asar) === Boolean(webAnchor)) throw new Error('Set exactly one of DSH_TEST_ASAR or DSH_TEST_WEB_ANCHOR')
   if (asar) return loadDshAsar(asar)

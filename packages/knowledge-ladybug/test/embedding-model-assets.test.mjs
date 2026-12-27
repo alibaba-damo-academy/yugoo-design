@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { createServer } from 'node:net'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { mkdtemp, readFile, readdir, rm, writeFile, symlink } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { prepareEmbeddingAssetSet, inspectEmbeddingAssetSet, modelProxyOptions, embeddingChildEnvironment, EmbeddingAssetError } from '../src/embedding-model-assets.ts'
@@ -19,6 +19,19 @@ async function fixture(t) {
   return { root, target, run }
 }
 const code = expected => error => error instanceof EmbeddingAssetError && error.code === expected
+
+test('verified resources can be read while another process owns the download lock', async t => {
+  const f = await fixture(t)
+  await writeFile(f.target, bytes)
+  await mkdir(f.root + '.lock')
+  t.after(() => rm(f.root + '.lock', { recursive: true, force: true }))
+  const offline = () => assert.fail('a complete cache must not download')
+  await f.run(offline)
+  await f.run(offline, true)
+  await writeFile(f.target, Buffer.from('XXXXXXXXXX'))
+  await assert.rejects(f.run(offline, true), code('missing'))
+  await assert.rejects(f.run(offline), code('busy'))
+})
 
 test('inspection distinguishes absent, incomplete, corrupt and verified resources without changing cache bytes', async t => {
   const f = await fixture(t)

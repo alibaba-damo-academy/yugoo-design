@@ -13,13 +13,13 @@ import { useTextArtifactContents } from './client/panels/artifact-text-hydration
 import { inlinePreviewStylesheet } from './preview-tokens.ts'
 import { secureDesignSrcDoc } from './client/srcdoc-security.ts'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
-import { PanelRecordHeader } from './panel-workspace.tsx'
+import { PagePreviewToolbar } from './page-preview-toolbar.tsx'
 import { PanelContentState } from './panel-content-state.tsx'
 import type { NavigationStylesheet } from './use-navigation-stylesheet.ts'
 
 /** Read-only artifact projection. Fetch results never become canonical state. */
 let previewReaderGeneration = 0
-export function NavigationPreview({ path: raw, title, recordId, options, links, onNavigate, binding, onBind, artifactId, artifactKind, stylesheet, thumbnail = false, sharedStylesheet, navigationContext, onNavigationError, onNavigationReset, documentVersion, titleBadge, actions }: {
+export function NavigationPreview({ path: raw, title, recordId, options, links, onNavigate, binding, onBind, artifactId, artifactKind, stylesheet, thumbnail = false, sharedStylesheet, navigationContext, onNavigationError, onNavigationReset, documentVersion, titleBadge, actions, onDetails, editing, onCancelPick }: {
   path: unknown; title: string; options?: RenderOptions
   recordId?: string
   links?: readonly PreviewLink[]; onNavigate?: (target: string, navigation: PreviewNavigation) => void
@@ -27,6 +27,7 @@ export function NavigationPreview({ path: raw, title, recordId, options, links, 
   onNavigationReset?: () => void
   documentVersion?: string
   titleBadge?: ReactNode; actions?: ReactNode
+  onDetails?: () => void; editing?: boolean; onCancelPick?: () => void
   binding?: string; onBind?: (element: string, label: string) => void
   artifactId: string; artifactKind?: string
   stylesheet?: string
@@ -107,21 +108,24 @@ export function NavigationPreview({ path: raw, title, recordId, options, links, 
       : <PanelContentState state={contentState} message={contentMessage} kind="preview" appearance="compact" />}
   </div>
   return <div className="dsh-navigation-preview" aria-busy={busy}>
-    <PanelRecordHeader placement="workspace" recordId={recordId}><div className="dsh-navigation-preview-title"><strong>{title}</strong>{titleBadge}<ArtifactStatusIcon status={execution.status} label={statusLabel} /></div><div className="dsh-navigation-preview-actions">{actions}
-      <PanelSelect aria-label={t('previewSize')} value={viewportMode} disabled={!hasContent}
+    <PagePreviewToolbar key={artifactId} recordId={recordId} onDetails={onDetails}
+      actions={actions} editing={editing} onCancelPick={onCancelPick}
+      heading={<><strong title={title}>{title}</strong>{titleBadge}<ArtifactStatusIcon status={execution.status} label={statusLabel} /></>}
+      passed={html !== undefined && geometryIssues?.length === 0}
+      viewport={<PanelSelect aria-label={t('previewSize')} value={viewportMode} disabled={!hasContent}
         options={[{ value: 'fit-width', label: t('fitWidth') }, { value: 'actual-size', label: t('previewActualSize') }]}
-        onValueChange={value => setViewportMode(value as PreviewViewportMode)} />
-      <button type="button" data-preview-refresh disabled={!path || busy}
-      onClick={() => { onNavigationReset?.(); setReload(value => value + 1) }}>{busy ? t('refreshing') : t('refresh')}</button></div></PanelRecordHeader>
-    {html !== undefined && geometryIssues !== undefined ? <div className={`dsh-navigation-visual-check is-${geometryIssues.length ? 'fail' : 'pass'}`} role={geometryIssues.length ? 'alert' : 'status'}>
-      {t(geometryIssues.length ? 'navigationGeometryFailed' : 'navigationGeometryPassed')}
-      {geometryIssues.length ? <ul>{geometryIssues.map((issue, index) => {
+        onValueChange={value => setViewportMode(value as PreviewViewportMode)} />}
+      disabled={!path || busy} busy={busy}
+      onRefresh={() => { onNavigationReset?.(); setReload(value => value + 1) }} />
+    {html !== undefined && geometryIssues?.length ? <div className="dsh-navigation-visual-check is-fail" role="alert">
+      {t('navigationGeometryFailed')}
+      <ul>{geometryIssues.map((issue, index) => {
         const separator = issue.indexOf(':'); const code = separator < 0 ? issue : issue.slice(0, separator); const detail = separator < 0 ? '' : issue.slice(separator + 1)
         const label = code === 'body-empty' ? t('navigationGeometryEmpty') : code === 'document-root' ? t('navigationGeometryRoot')
           : code === 'horizontal-overflow' ? t('navigationGeometryOverflow', { value: detail }) : code === 'region-missing' ? t('navigationGeometryMissing', { value: detail })
             : code === 'region-invisible' ? t('navigationGeometryInvisible', { value: detail }) : issue
         return <li key={index}>{label}</li>
-      })}</ul> : null}
+      })}</ul>
     </div> : null}
     {hasContent ? progress : null}
     {hasContent ? <LivePreview key={documentIdentity} html={html!} imageHtml={contents[artifactId] ?? undefined} variables={{}} title={title} viewportMode={viewportMode} links={links} onNavigate={onNavigate} binding={binding} onBind={onBind} navigationContext={navigationContext} onNavigationError={onNavigationError} onGeometry={onGeometry} />

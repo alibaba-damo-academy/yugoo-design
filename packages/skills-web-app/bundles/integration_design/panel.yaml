@@ -44,7 +44,6 @@ fields:
     placeholder: $t:descriptionExample
     control: textarea
     required: true
-    max_length: 500
     applies_to: [integrations]
   - key: url
     label: $t:url
@@ -60,7 +59,6 @@ fields:
     row_name: $t:secret
     id_field: id
     order_field: secret_order
-    max_rows: 10
     columns:
       - {key: name, label: '$t:secretName', control: text}
       - {key: description, label: '$t:secretDescription', control: text}
@@ -76,7 +74,6 @@ fields:
     placeholder: $t:notesExample
     control: textarea
     required: false
-    max_length: 10000
     applies_to: [integrations]
 ui:
   component: record_workspace

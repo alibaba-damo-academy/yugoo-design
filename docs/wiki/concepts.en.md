@@ -101,7 +101,9 @@ Presentation is declared separately. Omitting `presentation` means no interactiv
 
 KAG tracks independent design sources and artifacts, providing paths to related evidence. It is a rebuildable projection: stale or temporarily unavailable knowledge does not prevent design work. Semantic similarity suggests candidates, not confirmed dependencies or user requirements. PRD/spec assemblies and model-facing summaries remain derived. See [knowledge and review responsibilities](../system-design-baseline.md#grounding-reflection-and-alignment).
 
-GRA has three perspectives. Automatic execution needs host background support; manual requests and automatic scheduling are separate:
+### How automatic review works
+
+When automatic review is on, Yugoo checks your saved changes against related parts of the design in the background. It reviews the design from three perspectives, collectively called GRA (Grounding, Reflection, and Alignment).
 
 | Perspective | Question |
 | --- | --- |
@@ -109,7 +111,9 @@ GRA has three perspectives. Automatic execution needs host background support; m
 | Reflection | Which uncertainties need further research? |
 | Alignment | Which ambiguities need the user's context or judgment? |
 
-Results appear as suggestions to view, accept, reject or defer. You can disable automatic review and still request a check. Without new evidence, avoid repeating the same pending or rejected suggestion. Suggestions do not become facts or grant write authority; accepted design changes use the ordinary revision, validation and publication path. Review can miss problems, and background support depends on the [host version](hosts.en.md).
+Open a suggestion to check the evidence it cites, then [accept, reject, or defer it](usage.en.md#3-handle-suggestions). A suggestion alone cannot change your design or authorize an edit. Accepted changes go through the usual revision, validation, and publication steps.
+
+Automatic review requires [background support in your app](hosts.en.md). You can request a manual check even when automatic review is off. Review can miss problems. Without new evidence, the reviewer should avoid repeating pending or rejected suggestions.
 
 Where background execution is unavailable or still occupies the main conversation, a host supporting synchronous review can perform that particular check in the main conversation after your explicit choice, without another Agent. It temporarily occupies the conversation and does not automatically change future policy. See [review modes](hosts.en.md#background-capabilities-and-review-fallback). The main Agent assesses U/S/T and KAG is maintained independently; both remain usable when background GRA is unavailable.
 

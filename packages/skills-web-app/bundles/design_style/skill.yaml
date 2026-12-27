@@ -21,8 +21,7 @@ order: 5
 # FE icon name.
 icon: palette
 
-# The foreground Producer owns the complete visual result. Optional delegation
-# may return a bounded preview candidate, but never owns persistence.
+# The foreground Producer owns the visual system, projections and representative preview.
 execution:
   handoff: none
 

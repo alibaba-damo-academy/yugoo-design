@@ -63,6 +63,9 @@ test('Git MCP uses the exact existing connection and preserves complete-page rec
     const messageArgs = designGitReadArguments({ action: 'message', checkpoint })
     await call(messageArgs)
     assert.deepEqual(requests[1], { method: 'readGit', params: messageArgs })
+    const source = { action: 'read', project: 'fixture-project', checkpoint, path: params.path, reviewId: 'bound-review' }
+    assert.ok(!(await call(source)).isError)
+    assert.deepEqual(requests[2], { method: 'readGit', params: source })
     const accepted = requests.length
     for (const args of [{ action: 'write' }, { action: 'status', argv: ['git', 'status'] },
       { action: 'list', root: '/another/project' }, { action: 'read', checkpoint: 'HEAD', path: 'x' },

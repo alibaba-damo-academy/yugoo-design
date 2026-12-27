@@ -105,6 +105,10 @@ try {
   assert.match(result.conversationPrompt, /select_design_mindset/u)
   assert.match(result.conversationPrompt, /不得无脑运行整个 Kit/u)
   assert.match(result.conversationPrompt, /reconstruct=true/u)
+  assert.match(result.conversationPrompt, /reconstruction_source_root/u)
+  assert.match(result.conversationPrompt, /supplement\.evidence/u)
+  assert.doesNotMatch(result.conversationPrompt, /missing_context/u)
+  assert.doesNotMatch(result.conversationPrompt, /在 brief 中原样带上/u)
   // These assert guidance delivery, not model adherence or reconstruction quality.
   // Both command entry and active-Kit continuation must preserve the same scope
   // procedure, including bounded inputs and exclusions supported by evidence.

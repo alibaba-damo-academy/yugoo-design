@@ -18,4 +18,4 @@ summary:
       title: Whiteboards
       title_fields: [title]
       order: board_order
-      fields: [title, artifact_file]
+      fields: [title, parent, artifact_file]

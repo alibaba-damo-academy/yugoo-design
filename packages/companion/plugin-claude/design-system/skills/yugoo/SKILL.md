@@ -1,6 +1,6 @@
 ---
 name: yugoo
-description: Create, open and operate interactive Design Projects in Claude Code through /yugoo-design:yugoo and the browser Design Panel.
+description: Create, open and operate interactive Design Projects in Claude Code through /yugoo-design:yugoo and the browser Design Panel, and develop from a saved Design Project.
 ---
 
 # Design System in Claude Code
@@ -58,14 +58,13 @@ an unknown result does not prove non-delivery and must not cause blind resending
 
 ## Bundle and agent execution
 
-Before choosing a Bundle, use `design_list_bundles` with the exact connection for
-the selected project's current Bundle IDs, descriptions and execution declarations.
-Read its returned `mindsetMethod` for domain judgment and selection guidance;
-the Mindset does not maintain another Bundle list.
-Do not discover capabilities by scanning empty Design Files. Use
+Use [the shared design-action guidance](native-execution.md#choose-the-current-design-action)
+and the selected project's current `designContext` or `design_list_bundles` result
+for Bundle selection. Use
 `design_prepare_bundle` and follow its `execution.mode`: `main` uses
-`design_begin_main_bundle` before editing and `design_finish_main_bundle` after
-validation; `subagent` uses an actual native Producer. Pass returned resource
+`design_begin_main_bundle` before editing and `design_finish_main_bundle` to
+validate and publish. For `subagent`, use a native Producer and settle its
+registered run with `design_finish_run`. Pass returned resource
 paths and bounded user/project context; let the executor read the Bundle method.
 
 Use the actual native Agent tool, including background or nested spawning only
@@ -83,22 +82,26 @@ JSON and integrates finished references. If nested delegation is unavailable,
 the Producer may perform the scoped artifact work itself under the shared
 contract; do not fabricate a Worker or switch execution mode silently.
 
-Validate a pause with `--scope state`, completed output with `--scope completion`.
+Both finish operations validate the owned files. Use `scope=state` with
+`outcome=pause` for a declared user handoff and `scope=completion` with
+`outcome=complete` for completion. Return validation errors to the same executor
+for repair. For an optional CLI preflight, use `--scope state` to check a draft
+or `--scope completion` to check completeness without settling the handoff.
 Preserve the Bundle schema and scripts. Native terminal evidence controls activity;
 files control content. Missing output directories are normal before generation.
 
 ## Reviews and user handoff
 
-Claude's current adapter uses the shared native batch review path, not the
-Companion-managed executor. Do not pass `--background-reviews`: this host has no
-managed executor yet. At a settled revision, read current
-`design_status.hostCapabilities`, `reviewDispatchOwner` and `reviewPolicy`, then
-follow the shared reference. When capability, owner and policy permit main-Agent
-dispatch, use `design_prepare_reviews` to obtain the current batch. Launch native
-background reviewers and call `design_bind_reviews` only for returned entries
-with `dispatch: true`. Do not duplicate a
-Companion-owned dispatch or override an unavailable capability or policy. Continue the
-foreground conversation without waiting or polling for GRA/clarity. A reviewer
+Companion owns automatic GRA. Do not use `design_prepare_reviews` after
+publication or dispatch automatic reviews through the conversation.
+Do not pass `--background-reviews` to Claude Code. For an explicit human
+review request, read `design_status.hostCapabilities`, `reviewDispatchOwner`
+and `reviewPolicy`. Use `design_recheck_reviews` as described in the shared
+reference. The following launch steps apply only to a main-owned manual batch.
+Launch each eligible `dispatch: true` ID now in a separate background agent
+and bind the launches with `design_bind_reviews`. Launch only confirmed
+unstarted IDs. On receipts or late notices, reuse existing children and skip
+uncertain attempts. Continue without waiting. A reviewer
 failure is not a successful assessment and does not authorize automatic retries.
 If background Agent tools are unavailable, offer the shared user choice: disable
 automatic GRA while retaining manual checks, or run this check synchronously in

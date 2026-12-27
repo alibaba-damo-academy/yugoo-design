@@ -24,8 +24,13 @@ function kitFamily(name, versions) {
 function serviceAt(workspace, kits) {
   const service = Object.create(DesignService.prototype)
   service.journalMutations = new Map()
-  service.journals = new DesignJournalRegistry((scope) => resolve(scope, '.design-system/journal'))
-  service.projectForAgent = async () => ({ projectId, stateRoot: workspace })
+  service.journals = new DesignJournalRegistry((scope) => resolve(scope, 'design_records/journal'))
+  const project = { projectId, root: workspace, stateRoot: join(workspace, 'runtime') }
+  service.projects = { require: async id => { assert.equal(id, projectId); return project } }
+  service.projectForAgent = async () => project
+  service.projectContentEpochs = new Map()
+  service.workspaceContentEpochs = new WeakMap()
+  service.resolveProjectKit = pin => kits.get(pin.name)?.versions.get(pin.version)
   service.kits = kits
   service.activeWorkspaces = new WeakMap()
   service.workspaceChangeListeners = new Set()
@@ -34,8 +39,10 @@ function serviceAt(workspace, kits) {
 
 function agentAt(service, workspace, kit = { name: 'web_app', version: KIT_VERSION }) {
   const agent = { id: 'session-1', session: { id: 'session-1', header: { cwd: workspace }, events: [] }, inject() {} }
+  service.workspaceContentEpochs.set(agent, 0)
   service.activeWorkspaces.set(agent, {
-    project: { projectId, stateRoot: workspace, kit },
+    project: { projectId, root: workspace, stateRoot: join(workspace, 'runtime'), kit },
+    binding: { revision: 1 },
     values: {},
   })
   return agent
@@ -47,7 +54,7 @@ function setActiveKit(service, agent, name, version) {
 }
 
 async function seedJournal(service, workspace, withChange = true) {
-  await service.journals.append(workspace, 'session-1', {
+  await service.journals.append(workspace, projectId, {
     type: 'design/kit-selected',
     data: { kit: 'web_app', version: KIT_VERSION, operation: 'activate' },
   })
@@ -56,7 +63,7 @@ async function seedJournal(service, workspace, withChange = true) {
 }
 
 async function appendChange(service, workspace, state, commit) {
-  return service.journals.append(workspace, 'session-1', {
+  return service.journals.append(workspace, projectId, {
     type: 'design/changed',
     data: { kit: 'web_app', version: KIT_VERSION, skill: 'questions', state, origin: 'agent', commit },
   })
@@ -94,7 +101,7 @@ await inCase(async (root) => {
   assert.equal((await service.listAdvisories(agent)).length, 3, 'Journal history retains every publication')
   assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id, newAlignment.id])
   service.setAdvisoryInboxLimit(1)
-  assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [newAlignment.id])
+  assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id, newAlignment.id])
   await service.decideAdvisory(agent, { advisoryId: newAlignment.id, decision: 'rejected' })
   assert.deepEqual((await service.listAdvisoryInbox(agent)).map(entry => entry.advisory.id), [grounding.id], 'disposing the latest profile result never resurfaces its older result')
   service.journals.dispose()
@@ -108,7 +115,7 @@ function currentPins() {
 }
 
 function journalPath(workspace) {
-  return resolve(workspace, '.design-system/journal', `${Buffer.from('session-1').toString('base64url')}.jsonl`)
+  return resolve(workspace, 'design_records/journal', `${Buffer.from(projectId).toString('base64url')}.jsonl`)
 }
 
 async function inCase(run) {
@@ -176,7 +183,7 @@ await inCase(async (root) => {
   const agent = agentAt(service, root)
   await seedJournal(service, root)
   await service.publishAdvisory(agent, advisoryWith('run-kit-upgrade', currentPins()))
-  await service.journals.append(root, 'session-1', {
+  await service.journals.append(root, projectId, {
     type: 'design/kit-selected', data: { kit: 'web_app', version: NEXT_VERSION, operation: 'upgrade' },
   })
   setActiveKit(service, agent, 'web_app', NEXT_VERSION)

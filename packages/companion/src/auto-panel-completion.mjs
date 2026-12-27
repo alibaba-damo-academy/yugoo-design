@@ -5,7 +5,7 @@ export async function finishWithAutoPanel({ method, params, nativeRuns, project 
     ? nativeRuns.getMainInvocation(params.invocationId) : nativeRuns.getBinding(params.runId)
   if (!result.accepted || method === 'finishNativeRun' && binding.role !== 'producer'
     || ['failed', 'cancelled', 'no-progress'].includes(binding.settledOutcome)) return result
-  const skill = project.installedKit.skills.find(item => item.name === binding.skill)
+  const skill = project.installedKit?.skills.find(item => item.name === binding.skill)
   if (skill?.metadata.skillManifest?.presentation?.mode !== 'auto') return result
   try {
     const autoTask = await project.prepareAutoPanel({ skill: binding.skill })

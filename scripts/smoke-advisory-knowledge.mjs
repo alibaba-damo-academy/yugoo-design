@@ -74,8 +74,14 @@ for (const text of ['中'.repeat(12000), '\u0000'.repeat(6000)]) {
   assert.equal(projected.checkpoint, selection.checkpoint)
   assert.equal(projected.sourceCheckpoint, 'b'.repeat(40))
   assert.equal(projected.sourceEquivalence, JSON.parse(originalContext).sourceEquivalence)
-  assert.deepEqual(projected.pins, large.pins)
-  assert.equal(projected.documentRef, large.documentRef)
+  assert.deepEqual([
+    { source: `design-project:${projected.project}`, revision: projected.checkpoint },
+    { source: `design-knowledge:${projected.project}`, revision: projected.knowledgeRevision },
+  ], large.pins, 'the original snapshot pins are recoverable from the header')
+  assert.equal(`design-knowledge:${encodeURIComponent(projected.project)}@${projected.knowledgeRevision}`, large.documentRef)
+  for (const value of [selection.project, selection.checkpoint, large.knowledgeRevision]) {
+    assert.equal(projectedText.split(value).length, 2, 'one binding for the captured page and all queries')
+  }
   assert.deepEqual(projected.entities, [])
   assert.deepEqual(projected.relations, [])
   assert.equal(projected.coverage.status, 'not-inlined')
@@ -83,8 +89,9 @@ for (const text of ['中'.repeat(12000), '\u0000'.repeat(6000)]) {
   assert.equal(projected.coverage.omittedRelations, 1)
   assert.equal(projected.coverage.includedEntities, 0)
   assert.deepEqual(projected.sourceCoverage, graph.page, 'complete source page is separate from what the model saw')
-  assert.deepEqual({ ...projected.retrieval, guidance: undefined }, { tool: 'design_query_knowledge', project: selection.project,
-    checkpoint: selection.checkpoint, revision: 'rev:4', offset: 0, limit: 10, guidance: undefined })
+  assert.deepEqual({ ...projected.retrieval, guidance: undefined }, { tool: 'design_query_knowledge', offset: 0, limit: 10, guidance: undefined })
+  assert.deepEqual({ project: projected.project, checkpoint: projected.checkpoint, revision: projected.knowledgeRevision },
+    { project: selection.project, checkpoint: selection.checkpoint, revision: 'rev:4' })
   assert.deepEqual(large.graph, originalGraph, 'full properties and provenance are never trimmed')
   assert.equal(large.context, originalContext, 'ordinary context API stays byte-identical')
   const unknown = JSON.parse(advisoryKnowledgeModelContext({ ...large, graph: { ...large.graph, page: undefined } }))

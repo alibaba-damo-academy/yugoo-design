@@ -29,7 +29,7 @@ export async function buildFlowScripts(source, outDir, { runBuild = runNormalBui
   const maps = []
   // Independent CLI modules preserve import.meta.url. Inlining metrics into
   // search would activate metrics' entry guard with search's CLI arguments.
-  for (const name of ['layout', 'layout-metrics', 'layout-search']) {
+  for (const name of ['bpmn-validator', 'layout', 'layout-metrics', 'layout-search']) {
     const entry = join(source, `${name}.mjs`)
     maps.push(await runBuild(`flow-${name}`, {
       config: false, entry: { [name]: entry }, outDir, format: 'esm', platform: 'node', target: 'node22',

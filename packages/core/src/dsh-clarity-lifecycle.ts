@@ -4,7 +4,7 @@ import type DesignService from './design-service.ts'
 import type { DesignClarityActivity } from './types.ts'
 import type { DesignClarityRuntime, SavedDesignAssessmentAdmission, SavedDesignAssessmentRequest, SettledDesignPanelSave } from './design-clarity-runtime.ts'
 import { currentDesignClarityCheckpoint, evaluateDesignClarityCheckpoint, type DesignClarityCheckpointResult } from './dsh-clarity-checkpoint.ts'
-import { designClarityScopeDigest } from './design-clarity-context.ts'
+import { DESIGN_CLARITY_FOLLOW_UP_GUIDANCE, designClarityScopeDigest } from './design-clarity-context.ts'
 import { designSessionEvents } from './dsh-session-events.ts'
 import { projectKitContentHash } from './project-content.ts'
 import { createYugooDesignMessage } from './dsh-message-source.ts'
@@ -162,7 +162,7 @@ export class DshClarityLifecycle implements DesignClarityRuntime<Agent> {
             s: { score: report.s.score, evidence: report.s.evidence.slice(0, 1200) }, t: { score: report.t.score, evidence: report.t.evidence.slice(0, 1200) },
             nextGap: report.nextGap?.slice(0, 1200), scopeDigest: report.scopeDigest, kitContentHash: report.kitContentHash }
           try { request.agent.inject(createYugooDesignMessage({ notice: 'design clarity assessment updated', content: [{ type: 'text', text:
-            `The saved Design checkpoint ${JSON.stringify(request.commit)} now has an objective clarity assessment (bounded summary, complete reasons remain in the project authority). ${JSON.stringify(compact)}\nUse its saved evidence and real user intent to explain a useful next action. This assessment is not an execution receipt or permission to run another Bundle. If newer input has arrived, recheck currentness rather than treating these scores as fresh.` }] })) }
+            `The saved Design checkpoint ${JSON.stringify(request.commit)} now has a model-authored clarity assessment (bounded summary, complete reasons remain in the project authority). ${JSON.stringify(compact)}\nThis assessment is not an execution receipt or permission to run another Bundle. ${DESIGN_CLARITY_FOLLOW_UP_GUIDANCE}\nIf newer input has arrived, recheck currentness rather than treating these scores as fresh.` }] })) }
           catch { /* Non-waking assistance cannot invalidate a committed assessment. */ }
         }
       } else if (entry.activity?.checkpoint === request.commit) entry.activity = { phase: result.status, checkpoint: request.commit, summary: result.summary }

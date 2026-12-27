@@ -71,6 +71,56 @@ test('component discovery uses the actual Core vocabulary without a project or c
   } finally { await client.close(); await server.close() }
 })
 
+test('Codex Desktop binds each project command to the calling thread before opening a Panel', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'design-desktop-command-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const server = createDesignMcp({ codexDesktop: true, commandOptions: {
+    projectsRoot: join(root, 'projects'), stateRoot: join(root, 'state'),
+    kitRoot: fileURLToPath(new URL('../../skills-web-app/', import.meta.url)),
+  } })
+  const client = new Client({ name: 'desktop-command-test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  t.after(async () => { await client.close(); await server.close() })
+  await server.connect(b)
+  await client.connect(a)
+  const sender = '00000000-0000-4000-8000-000000000001'
+  const current = '00000000-0000-4000-8000-000000000002'
+  const call = (_meta, args) => client.callTool({ name: 'design_command', arguments: args, _meta })
+  const run = async (_meta, action, argument) => {
+    const result = await call(_meta, { action, argument })
+    assert.ok(!result.isError, result.content[0].text)
+    return JSON.parse(result.content[0].text)
+  }
+  const tool = (await client.listTools()).tools.find(item => item.name === 'design_command')
+  assert.equal(tool.inputSchema.properties.threadId, undefined)
+  assert.match(tool.description, /never substitute open/i)
+  const from = { threadId: sender }
+  const here = { 'x-codex-turn-metadata': { thread_id: current } }
+  const original = await run(from, 'new', 'Original')
+  const duplicate = await call(here, { action: 'new', argument: 'Original' })
+  assert.equal(duplicate.isError, true)
+  assert.match(duplicate.content[0].text, /duplicate registered name/)
+  assert.equal((await run(here, 'status')).selected, undefined)
+  assert.equal((await run(from, 'status')).selected.projectId, original.selected.projectId)
+  const created = await run(here, 'new', 'Intended')
+  const pinned = await run({ 'x-codex-turn-metadata': JSON.stringify(here['x-codex-turn-metadata']) }, 'mindset', 'web_app')
+  assert.equal(pinned.selected.projectId, created.selected.projectId)
+  assert.equal(pinned.designContext.version, '1.4')
+  for (const invalid of [undefined, { progressToken: 1 }, { threadId: 'latest' }, { ...from, ...here }]) {
+    const result = await call(invalid, { action: 'close' })
+    assert.equal(result.isError, true)
+    assert.match(result.content[0].text, /command --host codex/)
+  }
+  for (const wrong of [{ host: 'qoder', threadId: sender }, { host: 'codex', threadId: sender }]) {
+    assert.equal((await call(here, { ...wrong, action: 'close' })).isError, true)
+  }
+  assert.equal((await run({ 'openai/threadId': current }, 'status')).selected.projectId, created.selected.projectId)
+  assert.equal((await run(from, 'status')).selected.projectId, original.selected.projectId)
+  await run(here, 'close')
+  assert.equal((await run(from, 'status')).selected.projectId, original.selected.projectId)
+  assert.equal((await run(here, 'status')).selected, undefined)
+})
+
 test('project MCP works without Panel and shares CLI selection across all native hosts', async () => {
   const root = await mkdtemp(join(tmpdir(), 'design-command-mcp-'))
   const server = createDesignMcp({ commandOptions: {
@@ -101,6 +151,12 @@ test('project MCP works without Panel and shares CLI selection across all native
       assert.equal((await run('status')).selected, undefined)
       const created = await run('new', `${host} 科研平台`)
       assert.equal(created.panelRestartRequired, true)
+      const status = await client.callTool({ name: 'design_command',
+        arguments: { host, threadId: session, action: 'status' },
+        _meta: { threadId: '00000000-0000-4000-8000-000000000002' } })
+      assert.ok(!status.isError, status.content[0].text)
+      assert.equal(JSON.parse(status.content[0].text).selected?.projectId,
+        host === 'codex' ? undefined : created.selected.projectId)
       const listBeforeMigration = (await run('list')).text
       const missingKit = await client.callTool({ name: 'design_command', arguments: { host, threadId: session, action: 'migrate', argument: created.selected.root } })
       assert.equal(missingKit.isError, true)

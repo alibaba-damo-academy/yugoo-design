@@ -1,0 +1,25 @@
+{
+  "rounds": {
+    "R-001": {
+      "round_id": "R-001",
+      "topic": "Notion feature analysis",
+      "stage": "identified",
+      "directions": {
+        "D-001": {
+          "direction_id": "D-001",
+          "title": "Core editor",
+          "research_points": ["Editing model"]
+        },
+        "D-NEW-001": {
+          "direction_id": "D-NEW-001",
+          "title": "AI features",
+          "research_points": ["User-visible AI workflows"]
+        }
+      },
+      "direction_order": ["D-001", "D-NEW-001"],
+      "conclusion_file": null
+    }
+  },
+  "round_order": ["R-001"],
+  "current_round_id": "R-001"
+}

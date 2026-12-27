@@ -12,8 +12,8 @@ export interface AgentConversationRow {
   status: string
 }
 
-export function ConversationActivity({ rows, active, terminal, locale = 'zh', renderText = renderStudioMarkdown }: {
-  rows: readonly AgentConversationRow[]; active: boolean; terminal: boolean; locale?: 'zh' | 'en'; renderText?: (text: string) => ReactNode
+export function ConversationActivity({ rows, active, terminal, children, locale = 'zh', renderText = renderStudioMarkdown, disclosureIcon, showSpinner = true }: {
+  rows: readonly AgentConversationRow[]; active: boolean; terminal: boolean; children?: ReactNode; locale?: 'zh' | 'en'; renderText?: (text: string) => ReactNode; disclosureIcon?: ReactNode; showSpinner?: boolean
 }) {
   const [open, setOpen] = useState(active)
   const prior = useRef(active)
@@ -25,12 +25,12 @@ export function ConversationActivity({ rows, active, terminal, locale = 'zh', re
   const zh = locale === 'zh'
   const status = (value: string) => ({ running: zh ? '进行中' : 'Running', completed: zh ? '已完成' : 'Completed',
     failed: zh ? '失败' : 'Failed', cancelled: zh ? '已取消' : 'Cancelled', unknown: zh ? '结果待核对' : 'Outcome unknown' })[value] ?? value
-  return <details className="companion-activity" open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary>{active && <span className="companion-spinner" aria-hidden="true" />}
+  return <details className={`companion-activity${disclosureIcon ? ' companion-custom-disclosure' : ''}`} open={open} onToggle={event => setOpen(event.currentTarget.open)}>
+    <summary>{disclosureIcon}{active && showSpinner && <span className="companion-spinner" aria-hidden="true" />}
       {zh ? `工作记录 · ${rows.length} 项操作` : `Work activity · ${rows.length} operations`}{active && (zh ? ' · 进行中' : ' · Running')}
       {rows.some(row => row.status === 'failed') && <span className="companion-activity-failed">{zh ? ' · 有失败记录' : ' · Includes failed operations'}</span>}
     </summary>
-    <div>{rows.map(row => <article key={row.id} data-role="tool" data-message-id={row.id}>
+    <div>{children ?? rows.map(row => <article key={row.id} data-role="tool" data-message-id={row.id}>
       <div className="companion-message-label">{row.labelText ? row.labelText[locale] : row.label} · {status(row.status)}</div>
       {row.text && renderText(row.text)}
     </article>)}</div>
@@ -72,7 +72,7 @@ export const CONVERSATION_ACTIVITY_CSS = `
 .companion-message-content> :first-child{margin-top:0}.companion-message-content> :last-child{margin-bottom:0}
 .companion-message[data-role=user]{display:flex;flex-direction:column;align-items:flex-end;padding-left:52px}
 .companion-message[data-role=user] .companion-message-label{text-align:right}
-.companion-message[data-role=user] .companion-message-content{box-sizing:border-box;max-width:100%;padding:10px 12px;border-radius:8px;background:var(--ds-surface-muted,#f6f6f6);font-size:14px}
+.companion-message[data-role=user] .companion-message-content{box-sizing:border-box;max-width:100%;padding:10px 12px;border-radius:8px;background:var(--ds-fill-2,Canvas);color:var(--ds-text-primary,CanvasText);font-size:14px}
 .companion-message-label{font-size:12px;color:var(--ds-text-secondary,#6d6d6d);margin-bottom:4px}
 .companion-activity{margin:8px 0;font-size:12px;color:var(--ds-text-secondary,#6d6d6d)}
 .companion-spinner{display:inline-block;width:12px;height:12px;margin-right:6px;border:2px solid var(--ds-border,#ddd);border-top-color:var(--ds-text-secondary,#666);border-radius:50%;vertical-align:middle;animation:companion-spin .8s linear infinite}

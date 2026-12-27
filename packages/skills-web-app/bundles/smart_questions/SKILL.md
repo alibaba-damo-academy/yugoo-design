@@ -56,146 +56,79 @@ Choose how to resolve uncertainty before turning it into a question:
 - A detail unnecessary for the current result: retain the uncertainty and
   proceed within the agreed scope; do not turn it into a prerequisite.
 
-These are reasoning choices, not new question types or persisted statuses.
-The question panel remains the interaction surface. Use `prompt` for a concise
-question with the proposal, context or consequences needed to answer it.
-For choice questions, put complete options and option-specific explanations
-only in `choices[].label`; do not enumerate or restate each option in `prompt`.
-Do not put the proposed answer into
-the user's `answer` or use `detail` as a substitute for visible question text.
-Free-text questions have one response field: `answer`. Keep their `detail`
-empty; any user-supplied explanation belongs with that answer. Choice questions
-may use `detail` for an actual user-supplied explanation or a faithful summary
-of explicit user evidence. Do not generate a second response area for free text.
-Keep question-level scope, rationale, examples and unresolved context in
-`prompt` only when needed to understand the question, not in user-response fields.
-Your earlier proposal, a Producer brief,
-and another Agent's summary do not establish that the user said or confirmed
-something; trace prefilled answers to direct user input or saved user edits.
-Do not replace the panel with a chat-only interview or a native Ask Question.
-If judging a real prototype requires another Bundle, the card can offer that
-next step or deferral; it does not generate or launch the prototype itself.
-When showing a proposal, ask about its usefulness in the user's situation,
-not just whether they like it. A hypothetical preference is not evidence of
-successful use. Preserve an explicit "first a personal version" boundary;
-future collaboration questions need not be settled to explore that version.
+For a bounded deliverable, offer reversible defaults. Ask nothing when established evidence or a reversible draft suffices. Ask the smallest question that changes the result and has no safe provisional option. Explain why, or propose a narrower scope for agreement. Broader exploration may cover more connected decisions without a target question count or a cap on persisted background or source-backed reconstruction cards.
 
-Use explicit Host-supplied collaboration preferences and the current brief to
-calibrate terminology, explanation depth and answer format. A domain expert may
-need technical tradeoffs explained; an exploratory user may need examples.
-Treat inferred expertise or mood as tentative and adapt when corrected. The
-collaborator is not necessarily the product's target user. Personal traits are
-not product evidence: do not store them in Design Files or GROUND, build a user
-profile, or access a host-specific preference file. Long-term preference storage
-belongs to the Host under its existing authorization rules.
+Reuse project and Host context. Do not ask users to configure Host accounts or infrastructure as product requirements. Target delivery, deployment and offline needs are product questions when consequential. Technical choices follow application needs and actual constraints. Do not presume a cloud stack or infer target deployment from a local Host.
 
-For explicit exploration, a focused two-to-five-question round is often useful.
-For an already requested deliverable, prefer one to three necessary questions;
-one is enough, and none is better if a safe reversible provisional choice serves
-the request. These are interaction guidelines, not a cap on the total persisted
-background or the number of source-backed reconstruction cards.
+Before creating or substantially revising questions, read [question craft](reference/question-craft.md) and use the existing question panel. These reasoning choices introduce no question types or statuses.
 
-Explain the concrete consequence briefly, using product language rather than
-internal IDs or implementation jargon. Each question should address one coherent
-topic. Use single choice for one priority or mutually exclusive alternatives;
-multi-select only for compatible choices, not as a substitute for ranking.
-Recommend a minimal coherent proposal rather than every option. Use free text
-when choices cannot usefully express the answer.
+Offer "other", "not sure, advise me", or "simplify first; decide after the prototype" where meaningful. Preserve the user's words in existing fields, keep recommendations out of their answers, and treat deferral as guidance for proceeding with unknown, unapproved details. Revisit rejected or deferred questions only at the user's initiative, when material evidence changes their impact, or when a newly requested result genuinely needs them. Explain what changed. Round or revision changes alone do not warrant rephrasing those questions. App basics or old login/storage settings alone never justify another round.
 
-When the user wants a result, offer explicit reversible defaults rather than
-forcing premature decisions. Do not record a recommendation as their answer.
-Ask the smallest necessary question when a consequential decision has no safe
-provisional option; explain why, or propose a narrower scope without silently
-changing agreed scope. Reuse actual project and Host context instead of asking
-users to configure Host accounts or infrastructure as product requirements.
-Target-application delivery, deployment and offline constraints are product
-questions when their consequences matter to the requested design. Do not assume
-a cloud stack or infer the target's deployment from a local Host.
-Technical choices follow established application needs and real constraints.
+## Choose a method for the current gap
 
-Offer "other", "not sure, advise me", or "simplify first; decide after the
-prototype" where meaningful. Preserve the user's words through existing fields.
-Deferral is a valid instruction about proceeding, not approval of unknown
-details. Do not rephrase rejected/deferred questions after a mere round or
-revision change. Revisit only when the user returns to the decision, material
-new evidence changes its impact, or a newly requested result genuinely needs it;
-explain what changed. App basics or old login/storage settings alone never justify another round.
+Start with the current request and saved understanding, not a framework quota.
+Choose a relevant reference only when its reasoning would help; do not read all
+methods by default or assign one question per framework dimension.
 
-## Eliciting a concrete situation without a story template
+| Current need | Read when useful |
+| --- | --- |
+| Fragmented background | [Selective 5W1H](reference/context-inquiry.md#selective-5w1h) |
+| A local result is hard to judge, even with established background | [Elicit one concrete situation](reference/context-inquiry.md#eliciting-a-concrete-situation-without-a-story-template) |
+| A proposed feature or vague goal needs a meaningful result and scope | [Work backward from the outcome](reference/outcome-backtracking.md) |
+| A broad UX discussion mixes goals, scope, organization and presentation, or the user requests this lens | [Five planes of UX](reference/five-planes.md) |
 
-When the current result is hard for the user to judge, invite one recognizable
-situation: what they were trying to achieve, what made it difficult, and what
-would count as a useful result. These are possible angles, not a required
-three-question interview. For example, “最近一次整理文献时，什么事情最费劲？
-如果这个平台能帮上忙，你希望最后得到什么？” is a neutral expression prompt,
-not a request to learn a user-story format or invent an ideal workflow.
-
-First reuse concrete situations already in the conversation and saved answers.
-Do not create a second card just to restate them. Ask only the uncertainty that
-matters to the authorized design; do not ask again because functions have been
-generated or optional details remain empty. A declined or deferred situation
-question follows the existing revisit rules above.
-
-An AI example belongs in the visible prompt and must be labelled hypothetical.
-It is not an answer, confirmation, or evidence that the proposed function is
-needed. Actual user expression can support subsequent function design and a
-derived experience without creating a story entity here. A future optional
-story Bundle may refer to these same answers; this question panel does not
-claim ownership of formal story management or duplicate its records.
+Reuse established answers before asking. Combine lenses only for a real gap;
+stop when the current judgment is supported. A framework is a reasoning aid,
+not a required panel structure, interview sequence or completion gate. Preserve
+the user's chosen topic names and organization during continuation.
 
 ## Evidence: different sources, the same product questions
 
 ### Forward design
 
 Use user statements and established Design evidence without asking again.
+When recording or revising a choice from a free-form reply, select only
+options the user confirmed in full. If any part of an option relies on an
+inference, leave it unselected and keep the user's exact words in `detail`.
 Update an existing relevant card when a user changes its answer. Do not create
 a self-answered duplicate just to copy another artifact or log a chat statement.
 Maintain shared product facts through the existing owning paths; the executor
-does not gain authority to write another Bundle or GROUND from this instruction.
+does not gain authority to write another Bundle or directly maintain derived knowledge from this instruction.
 Preserve existing answers, including old initialized login/storage values;
 preserving a value does not newly confirm it. For any new unanswered question,
-leave `answer` empty until the user supplies or adopts an answer. A recommendation
-belongs in the question's proposal, not in that empty answer. For a new initial
-background overview, use the shared contract's App basics group: identity need,
+leave `answer` empty until the user supplies or adopts an answer. To recommend
+a choice, set `choices[i].recommended` to `true` on that option only. Text
+questions have no choices. Omit `recommended` and `suggest` at question level.
+
+For a new initial background overview, use the shared contract's App basics group: identity need,
 content retention and usage devices. Reuse known facts; ask only about material
 unknowns. Preserve an existing question set on revision instead of replacing
 old settings or appending the new group automatically.
 For reconstruction, follow the shared contract's source-backed 5W1H method.
 Always describe the actual basis of a value; a non-empty answer is not user approval.
 
+## Organize follow-ups around decisions
+
+Keep core judgments in the main question list. Before adding content, identify the decision it supports. Update the existing question for new evidence or corrections to the same judgment. Separate decisions the user can settle independently. Add a card for a distinct, consequential question, reusing its topic when it fits. Use the [topic hierarchy guidance](reference/artifact-contract.md#topic-hierarchy-and-follow-ups) to decide when a child or sibling topic has a distinct reading purpose. A new message, round or subdividable concept alone does not justify a navigation node.
+
+Start from needs, purposes, situations and desired effects. Let product concepts emerge from those needs. Use established mechanism names when needed for the user's choice. Preserve saved names, reading order and structure during continuation. Explain consequential reorganization.
+
 ## Persistence and close-out
 
-The active Bundle executor (main Agent or Producer, selected by execution.mode) maintains
-`smart_questions/smart_questions.json` through its existing project-scoped
-`list`, `read_design_file`, `write` and `edit` tools. Preserve complete state, stable card IDs,
-untouched answers/details, rejected records, attachments and fixed definitions.
-Merge supporting context into its existing topic when appropriate, without
-discarding user information. Add new dynamic cards only for new material topics;
-explicitly assign their round and its independent introduction as described in
-the shared output contract. The executor, not a presumed automatic write hook,
-owns that assignment. Do not relabel every old card to reorder history
-or impose a new questionnaire lifecycle. A panel save already persists edits;
-do not rewrite unchanged answers merely to advance conversation.
+Choose the sidebar organization for the user's task and reuse it on continuation. Follow [organization and continuity](reference/artifact-contract.md#sidebar-organization-and-continuity) for numbered interviews, one-time/thematic accounts and justified switches. Explain meaningful changes and preserve existing questions, answers and sources through the existing presentation settings.
 
-For each new dynamic round, author nonempty `rounds["<round>"].title` and
-`description` separately from every question's `prompt`. Use a short, specific
-topic title (Chinese: preferably at most 12 characters; English: a short phrase),
-not the first question, a numbered label or a paragraph. This is writing guidance,
-not a hard length limit or permission to truncate saved text. Explain the round's
-purpose and useful context in `description`; each card still carries the full
-concrete question, proposal and decision context that makes it answerable.
-Round introductions are neither answers nor user confirmation. Preserve existing
-round metadata when revising answers. Old files without metadata remain readable;
-do not derive or backfill round copy from their first question, rewrite historical
-prompts, or create a round merely to populate these optional fields.
+The active executor (main Agent or Producer, selected by execution.mode) maintains `smart_questions/smart_questions.json` through the existing project-scoped `list`, `read_design_file`, `write` and `edit` tools. Preserve complete state, stable IDs, untouched answers/details, rejected records, attachments and fixed definitions. Preserve decision-relevant user context in the appropriate topic without discarding saved information. The executor explicitly assigns their existing or new group and independent introduction as specified in the output contract. Do not relabel old cards to reorder history or impose a new questionnaire lifecycle. A panel save already persists edits. Do not rewrite unchanged answers merely to advance conversation.
 
-When presenting actual new questions awaiting input, validate with
-`design_validate({outcome:"pause"})`, repair diagnostics and publish with
-`design_publish({action:"handoff"})`. An unanswered panel awaits the user.
-When saved answers or explicit deferral leave no current necessary question,
-validate the final state and complete the engagement with
-`design_publish({action:"complete"})`; do not reopen a gate just because a detail
-remains unknown. Reconstruction validates and publishes with action complete
+For each new topic or round, write `rounds["<round>"].title` and `description` following the [round introduction rules](reference/artifact-contract.md#independent-round-introductions). Explain the topic's decision. Preserve existing introductions and historical prompts on saved-answer revisions, including the absence of legacy introduction metadata.
+
+In DSH, publish new questions awaiting input directly with
+`design_publish({action:"handoff"})`. This validates the draft and pauses
+for user input. When saved answers or explicit deferral leave
+no current necessary question, use `design_publish({action:"complete"})`
+to validate and save the final state. Use `design_validate` only for a
+separate check. On native hosts, follow the adapter's equivalent operations.
+On `invalid`, repair the diagnostics in the same WorkingCopy and retry.
+Do not reopen a gate just because a detail remains unknown. Reconstruction validates and publishes with action complete
 for unified user review, without an ordinary unanswered-panel pause. The main
 Agent may continue only work already authorized; no new receipt authority follows.
 

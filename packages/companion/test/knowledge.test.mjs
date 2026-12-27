@@ -95,8 +95,50 @@ test('Companion serves last-good KAG until the next complete generation is publi
   } finally { for (const release of gates) release(); await knowledge.close(); await f.close() }
 })
 
+test('explicit maintenance reopens a locked store once after release, even without a recovery event', async () => {
+  let attempts = 0, owner
+  const release = Promise.withResolvers()
+  const f = await fixture({ focusedKit: true, serverOptions: { knowledgeRuntime: async () => ({
+    ...runtime,
+    LadybugDesignKnowledgeProvider: {
+      async open(id, config, recovery) {
+        if (++attempts > 1) await release.promise
+        return runtime.LadybugDesignKnowledgeProvider.open(id, { ...config, projectLockRetries: 0 }, recovery)
+      },
+    },
+  }) } })
+  const { project, knowledge } = f.server
+  const call = method => callCompanion(f.server.connectionPath, { method, params: {} })
+  const id = project.project.metadata.id
+  const databaseRoot = join(f.options.stateRoot, 'project-management', 'registry', 'projects', id, 'design-knowledge')
+  try {
+    await project.store.write('smart_questions', { questions: {} }, { origin: 'agent', settleEvent: async () => {} })
+    owner = await runtime.LadybugDesignKnowledgeProvider.open(id, { databaseRoot })
+    await assert.rejects(knowledge.notify(), runtime.LadybugProjectLockError)
+    await owner.close()
+    owner = undefined
+    const failed = await call('knowledgeStatus')
+    assert.equal(failed.state, 'failed')
+    assert.equal(failed.recovery, undefined, 'the lock failed before provider recovery began')
+    await assert.rejects(knowledge.readGraph(), runtime.LadybugProjectLockError)
+    assert.equal(attempts, 1, 'ordinary reads do not retry a failed open')
+
+    const retry = await call('refreshKnowledge')
+    assert.equal(retry.reason, 'failed-generation-retry-accepted')
+    assert.equal(retry.target.checkpoint, failed.head)
+    assert.equal((await call('refreshKnowledge')).reason, 'already-running')
+    release.resolve()
+    const graph = JSON.parse((await knowledge.readGraph()).content)
+    assert.equal(graph.knowledgeStatus, 'current')
+    assert.equal(graph.freshness.indexedCheckpoint, failed.head)
+    assert.equal((await call('refreshKnowledge')).reason, 'current')
+    assert.equal(attempts, 2, 'the retry and graph read share one successful open')
+  } finally { release.resolve(); await owner?.close(); await f.close() }
+})
+
 test('explicit recovery retry starts maintenance without a save, read side effect, or reopen', async () => {
-  const f = await fixture()
+  const f = await fixture({ focusedKit: true })
+  const reopening = Promise.withResolvers()
   let failOpen = true, knowledge
   const wrappedRuntime = {
     ...runtime,
@@ -107,6 +149,7 @@ test('explicit recovery retry starts maintenance without a save, read side effec
           args[2]?.onState?.({ state: 'error', message: 'simulated recoverable failure' })
           throw new Error('simulated recoverable failure')
         }
+        reopening.resolve()
         return runtime.LadybugDesignKnowledgeProvider.open(...args)
       },
     },
@@ -117,14 +160,11 @@ test('explicit recovery retry starts maintenance without a save, read side effec
       loadRuntime: async () => wrappedRuntime, embedding: { provider: 'disabled' } })
     await assert.rejects(knowledge.notify(), /simulated recoverable failure/)
     assert.deepEqual(await knowledge.retryRecovery(), { accepted: true })
-    let graph
-    for (let attempt = 0; attempt < 40; attempt += 1) {
-      try { graph = JSON.parse((await knowledge.readGraph()).content) } catch {}
-      if (graph?.knowledgeStatus === 'current' && graph.freshness.indexedCheckpoint === graph.freshness.sourceCheckpoint) break
-      await new Promise(resolve => setTimeout(resolve, 25))
-    }
-    assert.equal(graph?.knowledgeStatus, 'current')
-    assert.equal(graph.freshness.indexedCheckpoint, graph.freshness.sourceCheckpoint)
+    // The retry itself must open storage before any graph read can do so.
+    await reopening.promise
+    const graph = JSON.parse((await knowledge.readGraph()).content)
+    assert.equal(graph.knowledgeStatus, 'current')
+    assert.ok(await f.server.project.store.sameDesignEvidenceAt(graph.freshness.indexedCheckpoint, graph.freshness.sourceCheckpoint))
     assert.ok(graph.nodes.length > 0)
   } finally { await knowledge?.close(); await f.close() }
 })
@@ -233,13 +273,20 @@ test('managed scheduler supplies a pinned full read replica without exposing liv
     }}})
   try{
     await callCompanion(f.server.connectionPath,{method:'savePanel',params:{skill:'smart_questions',state:{questions:{goal:{prompt:'目标',kind:'text',answer:'个人科研'}}},eventId:'snapshot'}})
-    const deadline=Date.now()+15000
-    let workspace
-    while(Date.now()<deadline){
-      workspace=await callCompanion(f.server.connectionPath,{method:'readWorkspace',params:{}})
-      if(workspace.reviews.every(r=>r.status==='completed'))break
-      await new Promise(resolve=>setTimeout(resolve,50))
+    const call=(method,params={})=>callCompanion(f.server.connectionPath,{method,params})
+    const waitFor=async profiles=>{
+      for(let i=0;i<300;i++){
+        const workspace=await call('readWorkspace')
+        if(profiles.every(profile=>workspace.reviews.find(row=>row.profile===profile)?.status==='completed'))return workspace
+        await new Promise(resolve=>setTimeout(resolve,50))
+      }
+      assert.fail(JSON.stringify((await call('readWorkspace')).reviews))
     }
+    const gra=['grounding','reflection','alignment']
+    await waitFor(gra)
+    assert.equal(executed,3)
+    assert.equal((await call('prepareReview',{profile:'clarity'})).outcome,'accepted')
+    const workspace=await waitFor([...gra,'clarity'])
     assert.equal(executed,4,JSON.stringify(workspace.reviews))
     assert.ok(workspace.reviews.every(r=>r.status==='completed'),JSON.stringify(workspace.reviews))
     assert.equal(f.messages.length,0)
@@ -407,11 +454,12 @@ test('unavailable KAG is disclosed without preventing Bundle preparation or file
 
 test('companion knowledge orchestration: sampling is pure and refresh is the only bounded entry', async () => {
   const f = await fixture({ serverOptions: { host: 'codex' } })
+  const started = Promise.withResolvers()
   let calls = 0, release
   const pending = new Promise(resolve => { release = resolve })
   class ControlledIndex {
     publicationIdentity = 'orchestration:policy-v1'
-    async compute() { calls += 1; await pending; return { edges: [] } }
+    async compute() { calls += 1; started.resolve(); await pending; return { edges: [] } }
     async close() {}
   }
   let knowledge
@@ -436,6 +484,8 @@ test('companion knowledge orchestration: sampling is pure and refresh is the onl
     const duplicate = await knowledge.requestMaintenance()
     assert.equal(duplicate.outcome, 'noop')
     assert.equal(duplicate.reason, 'already-running')
+    // Wait for cold storage initialization before measuring the controlled job.
+    await started.promise
     release()
     let current
     for (let i = 0; i < 60; i += 1) { current = await knowledge.status(); if (current.state === 'current') break; await new Promise(resolve => setTimeout(resolve, 25)) }
@@ -460,9 +510,15 @@ test('companion knowledge orchestration: sampling is pure and refresh is the onl
 test('a failed companion generation stays failed until an explicit request re-admits it once', async () => {
   const f = await fixture({ serverOptions: { host: 'codex' } })
   let attempts = 0
+  const first = Promise.withResolvers(), retry = Promise.withResolvers()
   class FailingIndex {
     publicationIdentity = 'failure:policy-v1'
-    async compute() { attempts += 1; throw new Error('model unavailable') }
+    async compute() {
+      attempts += 1
+      if (attempts === 1) first.resolve()
+      else retry.resolve()
+      throw new Error('model unavailable')
+    }
     async close() {}
   }
   let knowledge
@@ -471,6 +527,8 @@ test('a failed companion generation stays failed until an explicit request re-ad
     knowledge = createCompanionKnowledge({ project: f.server.project, stateRoot: f.options.stateRoot,
       loadRuntime: async () => ({ ...runtime, DesignSemanticIndex: FailingIndex }) })
     assert.equal((await knowledge.requestMaintenance()).outcome, 'accepted')
+    // Start checking the terminal state after the job actually reaches the model.
+    await first.promise
     let status
     for (let i = 0; i < 60; i += 1) { status = await knowledge.status(); if (status.state === 'failed') break; await new Promise(resolve => setTimeout(resolve, 25)) }
     assert.equal(status.state, 'failed')
@@ -482,6 +540,8 @@ test('a failed companion generation stays failed until an explicit request re-ad
     const again = await knowledge.requestMaintenance()
     assert.equal(again.outcome, 'accepted')
     assert.equal(again.reason, 'failed-generation-retry-accepted')
+    await retry.promise
+    assert.equal(attempts, 2)
   } finally { await knowledge?.close(); await f.close() }
 })
 
@@ -489,8 +549,8 @@ test('first embedding failure keeps verified basic context and pinned queries av
   let attempts = 0, fail = true
   class FailingIndex extends runtime.DesignSemanticIndex {
     publicationIdentity = 'unavailable-model:source-context-test'
-    async prepareLocalAssets() {} // Deterministic vectors do not use the real model/cache boundary.
-    async compute(...args) { attempts++; if (fail) throw Error('fixture embedding unavailable'); return super.compute(...args) }
+    // Fail inside the real semantic job so the retry must replace its cached error.
+    async prepareLocalAssets() { attempts++; if (fail) throw Error('fixture embedding unavailable') }
     async localBatch(_child, texts) { return texts.map(() => [1,0,0,0,0,0,0,0]) }
   }
   const f = await fixture({ serverOptions: { host: 'codex', embedding: { localOnly: true },

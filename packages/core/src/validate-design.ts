@@ -8,7 +8,7 @@ import { parse } from 'yaml'
 import type { DesignSkill } from './types.ts'
 import { validatorFromSchemaYaml } from './schema.ts'
 import { evaluateValidationRules, parseValidationYaml, type ValidationEnv } from './validation-rules.ts'
-import type { DesignDriverId, DesignValidationDriver } from './runtime-drivers.ts'
+import type { DesignDriverId, DesignValidationDriver, PreparedDesignWrite } from './runtime-drivers.ts'
 
 /** One repairable problem found by the checkpoint. */
 export interface ValidationIssue {
@@ -33,12 +33,36 @@ export interface ValidateDesignOptions {
   scopes?: readonly DesignValidationScope[]
   /** Submitted payload required when `candidate` is selected. */
   candidate?: DesignValidationCandidate
-  /** Read one artifact relative to `design_files/` for state and completion audits. */
+  /** Captured or prepared files take precedence over the fallback reader. */
+  files?: Pick<PreparedDesignWrite, 'artifacts' | 'ownedArtifacts'> & { canonicalText?: string }
+  /** Read a reference outside the candidate write from the caller's project view. */
   artifactText?: (relPath: string) => Promise<string | undefined>
   /** Read exact historical evidence for completion-scoped source locators. */
   sourceTextAt?: (revision: string, relPath: string) => Promise<string | undefined>
   /** Resolve trusted procedural validation referenced by this skill. */
   resolveValidationDriver?: (id: DesignDriverId) => DesignValidationDriver
+}
+
+function candidateReader(skill: string, state: unknown, options: ValidateDesignOptions): ValidationEnv['artifactText'] {
+  const { files, artifactText } = options
+  if (!files) return artifactText
+  const { canonicalText, artifacts, ownedArtifacts } = files
+  const canonical = `${skill}/${skill}.json`
+  return async path => {
+    if (path === canonical) return canonicalText ?? `${JSON.stringify(state, null, 2)}\n`
+    if (artifacts && Object.hasOwn(artifacts, path)) {
+      const content = artifacts[path]
+      if (typeof content === 'string' || content === undefined) return content
+      try {
+        return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content)
+      } catch {
+        return '<binary artifact>'
+      }
+    }
+    // Complete writes remove missing files. Partial writes retain the base.
+    if (ownedArtifacts && path.startsWith(`${skill}/`) && !ownedArtifacts.includes(path)) return undefined
+    return artifactText?.(path)
+  }
 }
 
 /**
@@ -85,10 +109,11 @@ export async function validateSkillDesign(
   const validationYaml = skill.metadata?.validationYaml
   if (typeof validationYaml === 'string') {
     const doc = parseValidationYaml(validationYaml)
+    const artifactText = candidateReader(skill.name, state, options)
     const stateEnv: ValidationEnv = {
       skill: skill.name,
       state: stateRecord,
-      ...(options.artifactText === undefined ? {} : { artifactText: options.artifactText }),
+      ...(artifactText === undefined ? {} : { artifactText }),
       ...(options.sourceTextAt === undefined ? {} : { sourceTextAt: options.sourceTextAt }),
     }
     if (scopes.has('state')) {

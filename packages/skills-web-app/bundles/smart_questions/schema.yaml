@@ -15,6 +15,11 @@
 type: object
 additional_properties: false
 properties:
+  # Optional presentation order of the original stable round keys. Chronology
+  # remains questions.round; this array never changes the current round.
+  round_order:
+    type: array
+    items: { type: string }
   # Optional for existing files. New rounds have independently authored display
   # copy keyed by the saved nonnegative integer round's decimal string, not its
   # consecutive UI label. Meaningful nonempty copy is an executor self-check.
@@ -27,6 +32,8 @@ properties:
       properties:
         title: { type: string }
         description: { type: string }
+        # Optional topic containment, independent of chronology and question IDs.
+        parent: { type: string }
   questions:
     type: map
     value:
@@ -52,7 +59,7 @@ properties:
         # Leave genuinely unknown answers empty; never promote a proposal as an answer.
         answer: { type: string }
         # Optional choice-question explanation, constraints or source locations.
-        # Text questions use only answer and leave detail empty. A choice response outside the
+        # New text questions use only answer and omit detail. A choice response outside the
         # available options may be preserved here without inventing a selection.
         # Supplementary detail alone does not mark the question answered.
         detail: { type: string }

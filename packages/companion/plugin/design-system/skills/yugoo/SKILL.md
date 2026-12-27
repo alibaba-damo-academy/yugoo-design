@@ -1,6 +1,6 @@
 ---
 name: yugoo
-description: Create and manage Design Projects, maintain project-owned Kit files, open interactive Panels, or customize reusable Kits and Bundles in Studio through the current native conversation.
+description: Create and manage Design Projects, maintain project-owned Kit files, open interactive Panels, or customize reusable Kits and Bundles in Studio through the current native conversation, and develop from a saved Design Project.
 ---
 
 # Design System
@@ -8,19 +8,27 @@ description: Create and manage Design Projects, maintain project-owned Kit files
 Resolve the plugin root two directories above this installed skill directory.
 Codex invokes this entry as `$yugoo`; command arguments are the text after it.
 Use the existing Core project commands for project identity, selection and Kit
-selection. Obtain the exact native thread identity from trusted host context; never
-pick the latest session. Commands do not start a second agent or change cwd.
+selection. In Codex Desktop, call `design_command` without a thread ID. The host
+provides the current conversation on each call. Never copy an ID from a message.
+If the tool reports missing identity before execution, run the command directly
+in the current Codex conversation. It uses the executor's `CODEX_THREAD_ID`.
 
 ```sh
 node /absolute/plugin-root/scripts/design.mjs command \
-  --input "new My Project" --host codex --thread EXACT_THREAD_UUID
+  --input "new My Project" --host codex
 ```
+
+Outside Codex, supply the exact native session via `--thread`. Commands do not
+start another agent or change the working directory.
 
 Supported inputs: `new <name>`, `open <id|name|absolute-path>`, `list`, `status`,
 `kit <kit>`, `close`, `delete <id|name>`, `migrate <absolute-path>`,
 `reconstruct <absolute-file-or-directory>`, and `help`. Pass the user's name or
 path as one literal argument; do not interpolate it into executable shell text.
 With no subcommand, show status/help rather than creating a project.
+If `new` fails because the name is taken, keep the request to create a new
+project. Use another authorized name or clarify it. Never open the namesake
+or continue in a previous selection on the strength of that failed command.
 
 The result's `selected` record gives the authoritative project root and Kit pin.
 Selection persists per host conversation outside Design Files.
@@ -110,16 +118,18 @@ return the new URL. The old tab is not automatically retargeted. `delete` only
 removes the registry entry and keeps files/history. Never recursively delete
 project files to implement it.
 
-For actual design work read [native execution](../design-panel/native-execution.md):
-native Producer/Worker children, file validation/settlement and GRA execution choices.
+For actual design work read [native execution](../design-panel/native-execution.md),
+including [current design-action guidance](../design-panel/native-execution.md#choose-the-current-design-action),
+Bundle selection, native Producer/Worker children, file settlement and GRA execution.
 The desktop route first checks its current hostCapabilities; unverified native
 Producers, Workers or background reviewers must not be launched through CLI
 instructions. Main execution and an explicitly chosen foreground check remain
 subject to the shared Bundle policy and user authorization.
 Returned Core prompts can name DSH operations: map Kit selection to the
 command above and Bundle operations to that native execution guide. Do not call
-nonexistent DSH tools. Keep automatic GRA off the foreground task queue. If
-background execution is unavailable, offer turning off automatic GRA while
+nonexistent DSH tools. Companion owns automatic GRA. Do not launch it from the main
+conversation. If the user requests a check and background execution is
+unavailable, offer turning off automatic GRA while
 retaining manual checks, or a user-confirmed synchronous check here. Follow the
 shared manual foreground path only after warning about the temporary interruption
 and receiving acceptance; it needs no fabricated background child or proof.
@@ -136,9 +146,10 @@ not a universal command syntax. Do not launch a Codex transport in those hosts.
 
 Every supported project command is also callable by the main Agent from clear
 natural-language intent; do not require the user to spell a slash command.
-Use MCP `design_command` with the exact host/main identity when available,
-otherwise the packaged `command --input` entry above. Map the intent to the
-existing action and clarify only an ambiguous action or required target.
+Use MCP `design_command` when available. Supply the host and main session
+only where the tool requires them. If MCP is unavailable, use the packaged
+`command --input` entry above. Map the intent to the existing action and
+clarify only an ambiguous action or required target.
 For “assemble the design into a development spec”, use `compose_spec [brief]`
 (MCP action `compose_spec`, optional literal `argument`). Follow the returned
 `conversationPrompt` to write/check the specs in the authorized coding workspace;

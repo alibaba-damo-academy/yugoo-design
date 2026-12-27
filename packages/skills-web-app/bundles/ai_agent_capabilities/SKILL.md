@@ -71,12 +71,12 @@ voice; an attached image from vision understanding; hiding a response from
 cancelling the actual task. Do not infer multimodal support from the UI control
 alone. Explain unsupported formats, inaccessible content and user takeover.
 
-Write a concrete system instruction draft, not just "be helpful": role/outcome,
+When instructions are in scope, draft or revise concrete instructions: role/outcome,
 input and evidence policy, professional steps, tool boundaries, output format,
 uncertainty and stop/escalation conditions. Derive it from the agreed job; test
 tasks make the expected behavior reviewable but do not prove prompt quality.
 For reconstruction preserve the exact available deployed instruction, distinguish
-it from proposed improvements, and report missing source coverage.
+it from proposed improvements, and report missing source coverage. Preserve existing instructions for resource-only revisions; leave unavailable deployed instructions unknown.
 
 Start with the experience rather than an SDK choice. Experience,
 instructions/resources, behavior rules, collaboration and model connection are views of one
@@ -93,8 +93,9 @@ with an action, a listed tool with authorization, or a stated condition with an
 enforced guard. Preserve observed restrictions in reconstruction; new conditions
 are proposals until the user accepts them.
 
-Each `actions` row contains `action`, `condition`, and `result`. In that row's
-`result`, walk from the output to its use. Is it displayed, offered
+For each new action, explain `action`, `condition` and `result`. Preserve drafts
+and older rows without a result when revising unrelated details.
+In `result`, trace how the output is used. Is it displayed, offered
 as a draft, selectively adopted or written automatically under a supported
 product decision? Explain who decides, what changes, and whether/how adoption
 protects or overwrites later user edits, earlier results and original material.
@@ -130,8 +131,8 @@ what the action, exception or material definition already says.
 
 ## Resource slots leave the user in control
 
-First propose a Skill/MCP slot: needed capability, activation/scope and editable
-example content. Mark illustrative content as an example, not installed or
+When an action needs a Skill or MCP resource, propose the capability, when it
+applies, its scope and editable example content. Mark illustrative content as an example, not installed or
 confirmed. Users may directly write or provide existing resources; manual
 configuration is a full path, not a fallback that requires AI discovery.
 
@@ -178,88 +179,13 @@ Return candidates/configuration for user inspection; all content remains editabl
 If nothing fits, retain the slot and its unknowns. Finding, choosing or saving a
 resource never authorizes installation, connecting or invoking it.
 
-## Shared model entries and knowledge resources
+## Model access and knowledge
 
-Read [the constellation guide](reference/canvas-guide.md) for the three-band
-projection, single midpoint per direction and product-position presentation.
-Use optional stable `model_sources` and `knowledge_resources` only when identities
-are established or explicitly proposed in new design. Same names, runtime choices
-or prose do not prove sharing. Reconstruction preserves actual shared identity
-and reports missing information; revision never invents it to complete the view.
-
-An Agent may select `model_source_ref` and independently describe an optional
-`model_selection`. The source's `model_connection`, description and active existing
-`integration_ref` own the shared connection intent. The Agent's retained
-`model_connection/model_service/integration_ref` are then inactive; clearing
-the source reference restores their applicability. Preserve their bytes; do not
-auto-migrate or delete them. A stale or whitespace reference is a defect, not a
-fallback request. Clearing the selector omits the optional reference.
-
-The same entry can serve different selected models. A selected model is product
-intent, not a resolved host model or live configuration. Leave it unknown when
-not established. Integration records still own actual connection parameters;
-no second credentials/settings client or mandatory integration Bundle is added.
-
-An Agent's `knowledge_resource_refs` select independently identified knowledge
-bases or long-term memory, classified by the target's `kind`. Definition sharing
-does not share user data or access. For a knowledge base, `description` identifies
-the material available for consultation, not a second Agent outcome. Optional
-`source_and_maintenance` explains where material comes from, who can add/update/
-remove it and what changes its availability. Do not invent automatic search,
-refresh or indexing. `access_scope` describes relevant personal/project/team
-boundaries, not an access grant. Consult the permitted current material and
-retain source locations; missing or inaccessible material is an evidence gap.
-
-For long-term memory, `description` identifies information worth carrying between
-conversations, such as explicit preferences or accepted conventions, not an
-entire chat transcript. Optional `formation_and_update` explains what creates
-or updates memory, who decides and how conflicting/incorrect information is
-handled. `user_management` describes viewing, correction and clearing, including
-what later interactions do after clearing. Preserve observed behavior in
-reconstruction; propose user controls explicitly in new design, not as already
-implemented facts. `access_scope` identifies whose memory can be used or shared.
-Ask about material uncertainty when it changes the experience; otherwise retain
-it as unknown. These are product decisions, not storage/retrieval implementation.
-
-`context` remains the Agent's authorized use/material scope and
-`memory_retention` its update/retention/deletion policy. When a shared resource
-describes common policy, supplement only actual per-Agent use conditions or
-differences; without one, these existing Agent fields remain a valid design.
-Neither text is a shared store identity. Conversation history, reference materials
-and long-term memory are distinct: a history screen does not prove semantic memory.
-Changing `kind` hides inapplicable fields but retains all text; legacy broad
-descriptions are not automatically split or treated as confirmed new policy.
-Omit mechanisms the job does not need.
-New maps and references are optional and add no completeness requirement.
-
-## Design model connection without collecting credentials
-
-When no shared model_source_ref is selected, use optional `model_connection`
-for one product decision, without choosing an SDK:
-- `runtime`: the product will provide a model API settings entrance; the user
-  supplies model settings when using it. No connection parameters are needed here.
-- `existing`: describe the intended service/configuration plan in `model_service`,
-  or select a real existing `integration_ref`. A selected integration owns its
-  connection configuration; do not duplicate it. Local text may explain extra
-  product intent, not conflicting parameters. Surface contradictions for review.
-- `other`: explain the arrangement freely in `model_service`, for example using
-  the intended product user's already-configured local model access.
-
-Leave an unknown choice absent; never infer it from the designer's environment.
-The model connection tab records design, not working runtime settings. Optional
-plans may include an existing company service, official/third-party/local
-preference, required modalities or a material data/access boundary. Keep actual
-behavior restrictions with the relevant action/context, and supplementary details
-in notes, rather than repeating the same requirement. A template is optional;
-there is no mandatory model selector, URL, protocol, key or deployment setup form.
-Real keys are supplied when using the product, never in Design Files; use only
-placeholders such as `${MODEL_API_KEY}`. Do not copy local credentials or probe a
-connection. If no real integration exists, leave its reference unset; do not invent
-one or force the user to create it here. Switching choices preserves `model_service`
-and `integration_ref`, but hidden values are inactive under the selected approach.
-Existing text without a choice remains unchanged until an explicit revision.
-A service choice does not establish authorization or a working connection, and
-the designer's coding-host login does not establish the product user's access.
+When designing or revising model access, an identified knowledge base or
+long-term memory, read [the model and knowledge guide](reference/model-and-knowledge-guide.md).
+It covers per-Agent and shared entries, active references, access and retention.
+For a bounded transformation with none of these requirements, describe its
+inputs, outcome and authority and retain any existing settings.
 
 Use [the bounded runtime guide](reference/runtime-guide.md) only if the user
 actually requests technical comparison. For that optional discussion, preserve
@@ -341,9 +267,7 @@ New proposals, observed implementation, successful calls and user decisions must
 remain distinguishable in evidence. Use the existing saved definitions and
 revision path; do not introduce a separate migration or multi-version system.
 
-Validate the full AI state with the host's actual validation tool, repair all
-schema/state/completion diagnostics in this WorkingCopy, then publish through the
-existing scoped entrance with complete publication. Present the editable design
+Publish the complete state through the existing scoped entrance, which validates the full state. Repair returned diagnostics in this WorkingCopy and retry. Use separate validation only when an independent preflight is useful. Present the editable design
 for review without requiring a field change to continue. Keep unresolved product
 choices explicit and use the existing conversation when an actual decision is
 needed; publication or a panel save does not confirm an AI proposal.

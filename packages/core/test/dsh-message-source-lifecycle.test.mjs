@@ -35,6 +35,7 @@ async function fixture(t) {
     notifyWorkspaceChange() { if (rejectNotice) throw new Error('simulated Host notification failure') },
   })
   service.registerRetainedKit(kit)
+  service.registerCurrentKitSource({ load: async name => name === kit.name ? kit : undefined })
   const agent = { id: 'original-session', session: { header: {} } }
   return { service, agent, signal: new AbortController().signal, reject() { rejectNotice = true }, allow() { rejectNotice = false } }
 }

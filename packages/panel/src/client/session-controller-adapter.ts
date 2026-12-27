@@ -7,23 +7,37 @@ export interface PanelProjectFolderRemote {
   openWorkspacePath?: (request: { path: string }) => Promise<{ ok: true; value: unknown } | { ok: false; error: { message?: string } }>
 }
 
+export interface PanelDesktopFilesRemote {
+  canOpen?: PanelProjectFolderRemote['canOpenWorkspacePath']
+  open?: PanelProjectFolderRemote['openWorkspacePath']
+}
+
 /** Adapt the existing native opener without shell commands or another path authority. */
-export function createPanelProjectFolderActions(remote: PanelProjectFolderRemote | undefined): {
+export function createPanelProjectFolderActions(
+  session: PanelProjectFolderRemote | undefined,
+  getDesktopFiles?: () => PanelDesktopFilesRemote | undefined,
+): {
   canOpenProjectFolder?: () => Promise<boolean>
   openProjectFolder?: (path: string) => Promise<void>
 } {
-  const available = remote?.canOpenWorkspacePath
-  const open = remote?.openWorkspacePath
-  if (!available || !open) return {}
-  const canOpenProjectFolder = async (): Promise<boolean> => {
+  if (!getDesktopFiles && !(session?.canOpenWorkspacePath && session.openWorkspacePath)) return {}
+  // Resolve at use time and bind both operations to the same Host service.
+  // Absence permits the legacy path. A refusal never does.
+  const availableOpener = async () => {
+    const desktop = getDesktopFiles?.()
+    const remote = desktop ?? session
+    const available = desktop ? desktop.canOpen : session?.canOpenWorkspacePath
+    const open = desktop ? desktop.open : session?.openWorkspacePath
+    if (!available || !open) return
     const result = await available.call(remote)
-    return result.ok && result.value === true
+    if (result.ok && result.value === true) return open.bind(remote)
   }
   return {
-    canOpenProjectFolder,
+    canOpenProjectFolder: async () => (await availableOpener()) !== undefined,
     openProjectFolder: async path => {
-      if (!path.trim() || !(await canOpenProjectFolder())) throw new Error('The Host cannot open this project folder.')
-      const result = await open.call(remote, { path })
+      const open = path.trim() && await availableOpener()
+      if (!open) throw new Error('The Host cannot open this project folder.')
+      const result = await open({ path })
       if (!result.ok) throw new Error(result.error.message ?? 'The Host could not open this project folder.')
     },
   }

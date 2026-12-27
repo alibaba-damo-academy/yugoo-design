@@ -4,6 +4,61 @@ import { JSDOM } from 'jsdom'
 
 const domKeys = ['window', 'document', 'HTMLElement', 'HTMLInputElement', 'HTMLFormElement', 'HTMLSelectElement', 'HTMLTextAreaElement', 'Element', 'Node', 'NodeFilter', 'DocumentFragment', 'MutationObserver', 'CustomEvent', 'DOMParser', 'Event', 'getComputedStyle']
 
+test('inline style controls reuse the selected document and preserve its identity through preset and restore', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/', pretendToBeVisual: true })
+  const keys = [...domKeys, 'ResizeObserver', 'React', 'IS_REACT_ACT_ENVIRONMENT']
+  const previous = Object.fromEntries(keys.map(key => [key, globalThis[key]]))
+  for (const key of domKeys) globalThis[key] = dom.window[key]
+  dom.window.HTMLElement.prototype.scrollIntoView = function() {}
+  globalThis.ResizeObserver = class { observe() {} disconnect() {} }
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  const React = await import('react'); globalThis.React = React
+  const { createRoot } = await import('react-dom/client')
+  const { PreviewWorkspace } = await import('../src/preview-workspace.tsx')
+  const root = createRoot(document.getElementById('root'))
+  const reads = [], writes = []
+  let data = { selected: 'page.one', pages: { 'page.one': { file: 'bundle/one.html', title: 'Real page' }, two: { title: 'Planned' } }, config: { color: '#fff' } }
+  const pages = structuredClone(data.pages)
+  const node = { id: 'preview', component: 'preview_workspace', live_preview: {
+    record: { records_path: 'pages', current_path: 'selected' }, file_path: 'file', title_path: 'title', adjustments: 'inline',
+    tokens: [{ variable: '--color', path: 'config.color' }], restore_paths: ['config.color'], swatch_paths: ['config.color'],
+    presets: [{ id: 'blue', title: 'Blue', values: { 'config.color': '#00f' } }],
+  } }
+  const readArtifact = async path => { reads.push(path); return { found: true, content: '<article>Reusable page</article>' } }
+  const onPanelUpdate = patch => { writes.push(patch); data = { ...data, config: { color: patch['config.color'] } } }
+  const render = (editable = true) => React.act(async () => root.render(React.createElement(PreviewWorkspace, { node, data, options: { skill: 'bundle', readArtifact, editable, onPanelUpdate } })))
+  try {
+    await render()
+    const frame = document.querySelector('iframe'), html = frame.srcdoc
+    assert.ok(frame)
+    assert.equal(document.querySelector('.dsh-panel-workspace-sidebar'), null)
+    const trigger = document.querySelector('.dsh-preview-preset-control [role="combobox"]')
+    await React.act(async () => { trigger.focus(); trigger.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })) })
+    const blue = [...document.querySelectorAll('[role="option"]')].find(el => el.textContent === 'Blue')
+    assert.equal(blue.querySelector('.dsh-panel-select-swatches i').style.backgroundColor, 'rgb(0, 0, 255)', 'the menu compares the same palette that selection applies')
+    assert.equal(blue.querySelector('.dsh-panel-select-swatches').getAttribute('aria-hidden'), 'true', 'palette does not replace the readable option name')
+    await React.act(async () => blue.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'Enter', bubbles: true })))
+    await render()
+    assert.deepEqual(writes, [{ 'config.color': '#00f' }])
+    assert.equal(document.querySelector('iframe'), frame)
+    assert.equal(frame.srcdoc, html, 'palette changes do not reload the existing document')
+    await React.act(async () => document.querySelector('.dsh-preview-preset-control button:not([role="combobox"])').click())
+    await render()
+    assert.equal(data.config.color, '#fff')
+    assert.equal(data.selected, 'page.one'); assert.deepEqual(data.pages, pages)
+    assert.deepEqual(reads, ['bundle/one.html'])
+    await render(false)
+    assert.ok(document.querySelector('.dsh-preview-adjustments'), 'read-only retains readable style information')
+    assert.equal(document.querySelector('.dsh-preview-preset-control [role="combobox"]').disabled, true)
+    data = { ...data, selected: 'two' }; await render()
+    assert.equal(document.querySelector('iframe'), null, 'an ungenerated selected record never reuses the wrong page')
+    assert.deepEqual(reads, ['bundle/one.html']); assert.equal(writes.length, 2)
+  } finally {
+    await React.act(async () => root.unmount()); dom.window.close()
+    for (const key of keys) { if (previous[key] === undefined) delete globalThis[key]; else globalThis[key] = previous[key] }
+  }
+})
+
 test('shared preview closes fine tuning on execution lock and does not reopen it on unlock', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/' })
   const keys = domKeys

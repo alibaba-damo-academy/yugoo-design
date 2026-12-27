@@ -4,6 +4,7 @@ const { register } = await import('tsx/esm/api')
 register()
 const { Context } = await import('@deepseek-ai/cordis')
 const { default: SystemPrompt } = await import('@deepseek-ai/dsh-system-prompt')
+const { activeDesignWork } = await import('../src/dsh-advisory-context.ts')
 const { installDesignResumeRouting } = await import('../src/dsh-design-resume.ts')
 const { createMainBundleBridge, activeMainBundleWork } = await import('../src/dsh-main-bundle.ts')
 const { matchesDesignResumeAction } = await import('../src/design-execution-runtime.ts')
@@ -31,12 +32,12 @@ function harness() {
     on(name, callback) { hooks.set(name, callback) },
     systemPrompt: { section(section) { sections.set(section.name, section) } },
   }
-  installDesignResumeRouting(ctx, async (_agent, text) => text.trim() === '开始调研' ? gate : undefined)
-  return { hooks, calls, agent, sections, get assembled() { return assembled },
+  const takeResume = installDesignResumeRouting(ctx, async (_agent, text) => text.trim() === '开始调研' ? gate : undefined)
+  return { hooks, calls, agent, sections, takeResume, get assembled() { return assembled },
     hint: () => sections.get('design:accepted-resume').text({ agent }),
-    claim(text, source = 'user', turn = 4) {
+    claim(text, source = 'user', turn = 4, id) {
       hooks.get('agent/inbox/claimed')({ agent, turn,
-        message: { source: { kind: source }, content: [{ type: 'text', text }] } })
+        message: { id, source: typeof source === 'string' ? { kind: source } : source, content: [{ type: 'text', text }] } })
     },
     assemble() {
       const context = { agent, signal: new AbortController().signal }
@@ -44,6 +45,76 @@ function harness() {
     },
   }
 }
+
+// Reduced actual Web DSH trace: the user chose Start Research, the Agent
+// started ordinary native children before entering the Bundle, then a child
+// relay opened the following turn. No human changed or cancelled the choice.
+test('an unconsumed action survives its actual native child return', async () => {
+  const { apply } = await import('../src/dsh-run-design-skill-tool.ts')
+  const h = harness(), events = h.agent.session.events
+  h.claim('开始调研', 'user', 4, 'accepted-control')
+  await h.assemble()
+  events.push({ type: 'user/message', data: { id: 'accepted-control', source: { kind: 'user' }, content: [{ type: 'text', text: '开始调研' }] } },
+    { type: 'tool/call', data: { turn: 4, name: 'subagent', callId: 'native-child' } },
+    { type: 'subagent/catalog', data: { version: 3, mode: 'continuable', childId: 'research-child' } })
+  h.hooks.get('agent/turn-stopping')({ agent: h.agent, turn: 4, signal: new AbortController().signal })
+  events.push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
+    { type: 'turn/start', data: { turn: 5 } })
+  const source = { kind: 'agent-message', form: 'relay', senderSessionId: 'research-child' }
+  h.claim('Child evidence', source, 5)
+  await h.assemble()
+  assert.match(h.hint(), /"routeId":"execute_plan"/)
+  events.push({ type: 'user/message', data: { source, content: [{ type: 'text', text: 'Child evidence' }] } },
+    { type: 'tool/call', data: { turn: 5, name: 'run_design_skill', callId: 'resume' } })
+  let tool, request
+  apply({ on() {}, tools: { register(definition) { tool = definition } } }, {
+    onMainSettlement() {},
+    async run(input) { request = input; return { kind: 'in_progress', summary: 'started' } },
+  }, h.takeResume)
+  await tool.execute({ name: 'research', action: { routeId: 'execute_plan' } },
+    { agent: h.agent, rootCallId: 'resume', signal: new AbortController().signal })
+  assert.deepEqual(request.claimedResume, gate)
+  assert.equal(h.takeResume(h.agent, 'resume'), undefined, 'one actual action attempt consumes the original choice')
+})
+
+test('a normal Host turn boundary neither cancels nor creates an accepted continuation', async () => {
+  for (const accepted of [false, true]) {
+    const h = harness()
+    if (accepted) {
+      h.claim('开始调研')
+      await h.assemble()
+    }
+    h.hooks.get('agent/turn-stopping')({ agent: h.agent, signal: new AbortController().signal })
+    h.agent.session.events.push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } })
+    assert.equal(h.hint().includes('"routeId":"execute_plan"'), accepted, 'the Host boundary preserves only an actual prior human choice')
+    h.agent.session.events.push({ type: 'turn/start', data: { turn: 5 } })
+    h.claim('Background advisory notice', 'plugin', 5)
+    await h.assemble()
+    assert.equal(h.hint().includes('"routeId":"execute_plan"'), accepted)
+  }
+})
+
+test('cancellation, a new human choice and a different recorded direct message revoke the original claim', async () => {
+  for (const boundary of ['cancelled', 'aborted', 'new human', 'new logged human', 'project changed']) {
+    const h = harness()
+    h.claim('开始调研', 'user', 4, 'original-user')
+    await h.assemble()
+    const signal = new AbortController()
+    if (boundary === 'cancelled') signal.abort()
+    h.hooks.get('agent/turn-stopping')({ agent: h.agent, signal: signal.signal })
+    h.agent.session.events.push({ type: 'turn/end', data: { turn: 4,
+      reason: { kind: boundary === 'aborted' ? 'aborted' : 'completed' } } }, { type: 'turn/start', data: { turn: 5 } })
+    if (boundary === 'new human') h.claim('Change the scope', 'user', 5, 'new-user')
+    if (boundary === 'new logged human') h.agent.session.events.push({ type: 'user/message', data: {
+      id: 'new-user', source: { kind: 'user' }, content: [{ type: 'text', text: 'Change scope' }],
+    } })
+    if (boundary === 'project changed') h.agent.session.events.push(projectEntry('changed'))
+    await h.assemble()
+    assert.equal(h.hint(), '', boundary)
+    h.agent.session.events.push({ type: 'tool/call', data: { turn: 5, name: 'run_design_skill', callId: 'late' } })
+    assert.equal(h.takeResume(h.agent, 'late'), undefined, boundary)
+  }
+})
 test('accepted continuation only directs the ordinary visible tool, never starts hidden work', async () => {
   const h = harness()
   h.claim('开始调研')
@@ -62,7 +133,7 @@ test('global continuation guidance agrees with the pending visible-tool hint', a
   h.claim('开始调研')
   await h.assemble()
   const guidance = DESIGN_CORE_PROGRESSION_PROMPT.split('\n')
-    .find(line => line.startsWith('When run_design_skill returns a user-continue action'))
+    .find(line => line.includes('design:accepted-resume is a DSH hint'))
   assert.ok(guidance)
   assert.match(guidance, /design:accepted-resume.*NOT started yet/)
   assert.match(guidance, /call run_design_skill with.*exact.*arguments/)
@@ -123,6 +194,29 @@ test('official snapshot-only Session preserves continuation claim and retirement
   events.push({ type: 'tool/call', data: { turn: 4, name: 'run_design_skill' } })
   assert.equal(h.hint(), '')
 })
+const projectEntry = selection => ({
+  type: 'user/message', data: { source: { kind: 'yugoo-design', form: 'project-entry', selection } },
+})
+
+test('a selection change, a new answer or a finished turn retires the visible-tool hint', async () => {
+  for (const newer of [[projectEntry('changed')], [{ type: 'turn/end' }], [
+    { type: 'tool/call', data: { name: 'ask_user_question', callId: 'q',
+      arguments: JSON.stringify({ questions: [{ id: 'next', question: 'How to proceed?' }] }) } },
+    { type: 'tool/result', data: { message: { toolCallId: 'q', content: [{ type: 'text',
+      text: JSON.stringify({ answers: [{ id: 'next', selected: ['Revise first'] }] }) }] } } },
+  ]]) {
+    const h = harness()
+    h.claim('开始调研')
+    await h.assemble()
+    h.agent.session.events.push(projectEntry('unchanged'))
+    assert.match(h.hint(), /NOT started yet/)
+    h.agent.session.events.push(...newer)
+    assert.equal(h.hint(), '')
+    await h.assemble()
+    assert.equal(h.hint(), '')
+  }
+})
+
 test('a real native tool attempt retires continuation guidance, regardless of its outcome', async () => {
   const h = harness()
   h.claim('开始调研')
@@ -132,6 +226,39 @@ test('a real native tool attempt retires continuation guidance, regardless of it
   await h.assemble()
   assert.equal(h.hint(), '', 'no repeated guidance after failure, cancellation or main in_progress')
 })
+test('only the first matching name-only or explicit-action native call carries the resolved human choice', async () => {
+  const { apply } = await import('../src/dsh-run-design-skill-tool.ts')
+  for (const variant of ['bare', 'matching explicit', 'explicit', 'other', 'revision', 'supplement', 'prior', 'changed', 'next turn', 'next turn with defaults']) {
+    const h = harness()
+    h.claim('开始调研')
+    await h.assemble()
+    const call = (callId, turn = 4) => ({ type: 'tool/call', data: { turn, name: 'run_design_skill', callId } })
+    if (variant === 'prior') h.agent.session.events.push(call('earlier'))
+    if (variant === 'changed') h.claim('修改范围')
+    const next = variant.startsWith('next turn')
+    if (next) h.agent.session.events.push({ type: 'turn/end', data: { turn: 4, reason: { kind: 'completed' } } },
+      { type: 'turn/start', data: { turn: 5 } })
+    h.agent.session.events.push(call('root', next ? 5 : 4))
+    const args = { name: variant === 'other' ? 'other' : 'research' }
+    if (variant === 'explicit') args.action = { routeId: 'different' }
+    if (variant === 'matching explicit') args.action = { routeId: 'execute_plan' }
+    if (variant === 'next turn with defaults') Object.assign(args, {
+      action: { routeId: 'execute_plan' }, revise_pending: false, supplement: {}, reconstruct: false,
+    })
+    if (variant === 'revision') args.revise_pending = true
+    if (variant === 'supplement') args.brief = 'Change the plan'
+    let tool, request
+    apply({ on() {}, tools: { register(definition) { tool = definition } } }, {
+      onMainSettlement() {},
+      async run(input) { request = input; return { kind: 'in_progress', summary: 'started' } },
+    }, h.takeResume)
+    await tool.execute(args, { agent: h.agent, rootCallId: 'root', signal: new AbortController().signal })
+    assert.deepEqual(request.claimedResume, next || ['bare', 'matching explicit'].includes(variant) ? gate : undefined, variant)
+    assert.deepEqual(request.action, args.action, variant)
+    assert.equal(h.takeResume(h.agent, 'root'), undefined, variant)
+  }
+})
+
 test('background notices, mixed scope changes and child input never authorize resume', async () => {
   for (const kind of ['plugin', 'changed', 'mixed', 'child']) {
     const h = harness()
@@ -235,13 +362,21 @@ test('main handoff and resume reinstall the same scoped files and Worker delegat
     return receipt.kind === 'pause' ? { kind: 'await_user', summary: 'Plan ready' }
       : { kind: 'completed', summary: 'Published', projectRoot: '/design-project', stateRevision: receipt.stateRevision,
         clarity: { status: 'failed', summary: 'test omits evaluator' } }
-  } }, () => true, () => 'project-1')
+  } }, () => true, () => ({ projectId: 'project-1', revision: 3 }))
   const signal = new AbortController().signal
   const exec = { agent, signal, concludeTurn() {} }
   for (const action of ['handoff', 'complete']) {
     const ready = await port.run({ agent, name: 'research', signal, invocationId: `main-${action}`, rootCallId: `call-${action}` })
     assert.equal(ready.kind, 'in_progress')
-    assert.equal(activeMainBundleWork(agent).skillName, 'research')
+    const events = [{ type: 'turn/start' },
+      { type: 'tool/call', data: { name: 'run_design_skill', callId: 'call-' + action } },
+      { type: 'tool/result', data: { message: { toolCallId: 'call-' + action } } }]
+    const observer = Object.assign(agent, { status: 'running' })
+    observer.session.events = events
+    assert.equal(activeDesignWork(observer).skillName, 'research', 'main is still working after entry returned')
+    events.push(projectEntry('changed'))
+    assert.equal(activeDesignWork(observer), undefined, 'review must not inherit another binding’s work')
+    assert.equal(activeMainBundleWork(agent).skillName, 'research', 'the writer remains attached until settlement')
     assert.equal(activeMainBundleWork(agent, 'project-1').invocationId, `main-${action}`)
     assert.equal(activeMainBundleWork(agent, 'other-project'), undefined, 'another project cannot inherit the panel lock')
     assert.deepEqual(restrictions.at(-1), ['read', 'web_search'])
@@ -264,12 +399,59 @@ test('main handoff and resume reinstall the same scoped files and Worker delegat
   assert.equal(published, 2)
 })
 
+for (const steering of ['none', 'during-prepare', 'before-publish', 'during-publish', 'plugin']) {
+  test(`main handoff conclusion preserves ${steering} input against the original invocation`, async () => {
+    const definitions = new Map()
+    const history = [
+      { type: 'user/message', data: { source: { kind: 'user' }, content: [{ type: 'text', text: 'Prepare the plan.' }] } },
+      { type: 'tool/call', data: { turn: 7, step: 1, callId: 'start', name: 'run_design_skill' } },
+    ]
+    const message = (kind = 'user') => history.push({ type: 'user/message', data: {
+      source: { kind }, content: [{ type: 'text', text: 'Leave this for later; do the flow.' }],
+    } })
+    const agent = { session: { snapshotEvents: () => history }, ctx: {
+      on() { return () => {} },
+      plugin({ apply }) {
+        apply({ tools: { restrict() {}, register(tool) { definitions.set(tool.name, tool) } },
+          systemPrompt: { section() {} }, on() {} })
+        return Object.assign(Promise.resolve(), { async dispose() { definitions.clear() } })
+      },
+    } }
+    const workspace = { async publish() {
+      if (steering === 'during-publish') message()
+      return { kind: 'published', stateRevision: 'published-plan', diff: 'plan' }
+    } }
+    const bridge = createMainBundleBridge({ run() { throw new Error('No child Producer for main work') } })
+    const port = bridge.wrap({ async run(request) {
+      await bridge.runtime.run({ parent: agent, workspace, resources: {}, handoff: 'must_edit',
+        allowedInheritedTools: [], systemPrompt: 'method', prompt: 'plan', signal: request.signal, activity: {} })
+      return { kind: 'await_user', summary: 'Edit the plan.' }
+    } }, () => true, async () => {
+      if (steering === 'during-prepare') message()
+      return 'project'
+    })
+    const signal = new AbortController().signal
+    assert.equal((await port.run({ agent, signal, name: 'research', rootCallId: 'start', invocationId: 'main-plan' })).kind,
+      'in_progress')
+    if (steering === 'before-publish') message()
+    if (steering === 'plugin') message('plugin')
+    history.push({ type: 'tool/call', data: { turn: 7, step: 2, callId: 'publish', name: 'design_publish' } })
+    let concluded = 0
+    const receipt = await definitions.get('design_publish').execute({ action: 'handoff' }, {
+      agent, signal, concludeTurn() { concluded++ },
+    })
+    assert.equal(receipt.kind, 'published')
+    assert.equal(concluded, ['none', 'plugin'].includes(steering) ? 1 : 0)
+    assert.equal(activeMainBundleWork(agent), undefined, 'a settled handoff does not retain the main writing scope')
+  })
+}
+
 test('main assembly shares Core evidence rules while preserving methods, fallback and invocation scope', async t => {
   const { default: ToolRuntime } = await import('@deepseek-ai/dsh-tools')
   const { createScope } = await import('@deepseek-ai/dsh-scope')
   const { producerSystemPrompt } = await import('../src/dsh-design-execution-plugin.ts')
   const { DESIGN_SKILL_RESOURCE_GUIDANCE: resource, DESIGN_EXECUTOR_EVIDENCE_GUIDANCE: evidence } = await import('../src/design-generation-guidance.ts')
-  const { KNOWLEDGE_AGENTIC_GUIDANCE: knowledge } = await import('../src/design-knowledge-query.ts')
+  const { DSH_KNOWLEDGE_GUIDANCE: knowledge } = await import('../src/design-knowledge-query.ts')
   const shared = [resource, knowledge, evidence]
   const ctx = new Context()
   await ctx.plugin(SystemPrompt, {})
@@ -288,7 +470,7 @@ test('main assembly shares Core evidence rules while preserving methods, fallbac
     return { kind: 'complete', stateRevision: 'child' }
   } })
   const port = bridge.wrap({ async run(request) {
-    currentPrompt = producerSystemPrompt(skill, { allowed: [], unavailableOptional: [] }, '/application', reconstruct, {}, '/design')
+    currentPrompt = producerSystemPrompt(skill, { allowed: ['design_query_knowledge'], unavailableOptional: [] }, '/application', reconstruct, {}, '/design')
     const receipt = await bridge.runtime.run({ parent: agent, signal: request.signal,
       workspace: { async publish() { return { kind: 'published', stateRevision: 'saved', diff: '' } } },
       resources: {}, activity: { async observeTool() {} }, allowedInheritedTools: [], handoff: 'none',
@@ -335,6 +517,13 @@ test('main assembly shares Core evidence rules while preserving methods, fallbac
     assert.equal(published.isError, false, JSON.stringify(published))
     assert.equal(activeMainBundleWork(agent), undefined)
     assert.equal(mainText(await assemble(agent)), undefined, 'settlement disposes the method and assembly hook')
+    coreText = DESIGN_CORE_PROGRESSION_PROMPT
+    const after = await assemble(agent)
+    assert.equal(agent.ctx.tools.get('read_design_file', agent), undefined, 'settlement removes scoped file access')
+    const guidance = after.sections.find(section => section.name === 'design:progression').text
+    assert.match(guidance, /committed Design reads outside.*design_git_read/)
+    assert.match(guidance, /not.*merely to read/)
+    assert.ok(!guidance.includes(skill.content), 'ordinary read/recovery guidance does not revive the completed method')
   }
   assert.equal(fallbacks, 2)
 })

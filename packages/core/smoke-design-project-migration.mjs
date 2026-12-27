@@ -82,7 +82,10 @@ try {
     },
   })
   assert.equal(result.kind, 'success')
-  assert.match(result.conversationPrompt, /先对当前工作树运行现有 validator/)
+  assert.match(result.conversationPrompt, /正常校验与发布流程/)
+  assert.match(result.conversationPrompt, /按需额外预检/)
+  assert.match(result.conversationPrompt, /校验失败.*最小适配/)
+  assert.match(result.conversationPrompt, /已发布项、待交接项和.*失败项/)
   assert.match(result.conversationPrompt, /不要修改来源目录/)
 
   const unboundResult = await runDesignProjectCommand(invocation, {

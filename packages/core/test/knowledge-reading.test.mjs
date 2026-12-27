@@ -90,6 +90,10 @@ test('shared GRA guidance defines evidence-bound vocabulary without changing pro
   assert.match(KNOWLEDGE_REVIEW_GUIDANCE,/remain proposed/)
   assert.match(KNOWLEDGE_REVIEW_GUIDANCE,/BOTH endpoints/)
   const schema = knowledgeReviewSchema({ type: 'object', properties: {} })
+  assert.match(KNOWLEDGE_REVIEW_GUIDANCE, /native JSON arrays of objects/)
+  assert.match(KNOWLEDGE_REVIEW_GUIDANCE, /never JSON-encoded strings/)
+  assert.match(schema.properties.knowledgeRelations.description, /not a JSON-encoded string/)
+  assert.match(schema.properties.knowledgeRetractions.description, /not a JSON-encoded string/)
   assert.doesNotThrow(() => assertSupportedJsonSchema(schema), 'GRA extensions must reach the real host structured-capture boundary')
   for (const id of [OFFICIAL_GROUNDING_PROFILE, OFFICIAL_REFLECTION_PROFILE, OFFICIAL_ALIGNMENT_PROFILE]) {
     const extended = knowledgeReviewSchema(officialAdvisoryProfile(id).outputSchema)
@@ -105,6 +109,9 @@ test('shared GRA guidance defines evidence-bound vocabulary without changing pro
   const evidence = [0, 1].map(i => ({ source: 'saved.json', locator: `/fields/${i}`, quote: 'saved evidence' }))
   const relation = { from: 'a', to: 'b', relationType: 'supports', summary: 'Both saved fields support the relation.', evidence }
   assert.equal(splitKnowledgeReviewResult({ knowledgeRelations: [relation] }).observations.length, 1)
+  for (const value of [JSON.stringify([relation]), '[{"quote":"unescaped "source""}]']) {
+    assert.throws(() => splitKnowledgeReviewResult({ knowledgeRelations: value }), /Invalid Knowledge review observations/)
+  }
   assert.throws(() => splitKnowledgeReviewResult({ knowledgeRelations: Array(33).fill(relation) }), /Invalid Knowledge review observations/)
   for (const count of [1, 17]) {
     assert.throws(() => splitKnowledgeReviewResult({ knowledgeRelations: [{ ...relation, evidence: Array(count).fill(evidence[0]) }] }), /Invalid Knowledge relationship/)

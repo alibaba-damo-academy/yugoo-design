@@ -179,7 +179,18 @@ U/S/T reports and KAG have their own lifecycles. They do not require a native
 background GRA capability. Review policy, a background launch, a completed review
 and a user's decision to change Design Files are also separate states.
 
-WorkBuddy 5.8.3 can expose a native background descriptor, but its public
+When the WorkBuddy Panel service finds WorkBuddy's bundled
+`cli/dist/codebuddy-lite-wb.mjs`, Companion runs each due review in an
+independent process. On Windows it uses the version selected by the launcher
+in `activation.record` or the flat resources directory on older installations.
+It sends the committed evidence over stdin with tools
+and MCP disabled. The bundled runtime needs its own valid login. A launch,
+an empty reply or a login diagnostic cannot count as a successful review.
+Check `reviewDispatchOwner` in `design_status`. When it is `companion`,
+the main Agent leaves review execution to the service.
+
+For explicit Agent dispatch, WorkBuddy 5.8.3 can expose a native background
+descriptor, but its public
 `run_in_background` option can fall back to attached execution. The observed
 asynchronous review still occupied the main conversation. When the current host
 cannot keep the conversation available, choose either **Disable automatic GRA**
@@ -227,7 +238,7 @@ suggestions/dispositions are durable project records; native handles, claims,
 notifications and caches stay local to the runtime.
 
 WorkBuddy 5.8.3 exposes a structured background descriptor and TaskOutput status
-route. Real GRA dispatch requires `design_status.hostCapabilities` to report
+route. Manual dispatch through that Agent requires `design_status.hostCapabilities` to report
 `backgroundReviewReadiness: ready` and `backgroundReviews: true`, proved by a native
 descriptor created after this exact Companion connection opened. Without it,
 requests remain pending; the public background parameter alone can fall back to

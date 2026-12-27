@@ -77,20 +77,23 @@ export function proveKnownBrowserLoaders(files, { parse, shape, dispatcher }) {
       return true
     })
   }
-  function exported(module, declaration, alias) {
+  function exported(module, declaration) {
     assert.ok(module.program.body.includes(module.parents.get(declaration)), 'Known loader must have a unique top-level binding')
     const name = declaration.id.name, exports = []
     for (const node of references(module, name)) {
       if (node === declaration.id || contains(declaration.init, node)) continue
       const parent = module.parents.get(node), owner = module.parents.get(parent)
-      assert.ok(parent?.type === 'ExportSpecifier' && parent.local === node && owner?.type === 'ExportNamedDeclaration' && !owner.source && parent.exported.name === alias, `Loader binding escaped or reassigned: ${name}`)
+      assert.ok(parent?.type === 'ExportSpecifier' && parent.local === node && owner?.type === 'ExportNamedDeclaration' && !owner.source && parent.exported.type === 'Identifier', `Loader binding escaped or reassigned: ${name}`)
       exports.push(parent)
     }
     assert.equal(exports.length, 1, `Expected one static loader export: ${name}`)
     module.skip.push(declaration.init); module.definitions.push(declaration.id)
+    return exports[0].exported.name
   }
-  exported(base.module, base.node, 'i')
-  if (!carrier.discarded) exported(carrier.module, carrier.node, 'W')
+  // Chunk export aliases are allocated by the bundler, not loader identities.
+  // Follow the single static export of the checked binding through its imports.
+  const baseAlias = exported(base.module, base.node)
+  const carrierAlias = carrier.discarded ? undefined : exported(carrier.module, carrier.node)
   const baseConsumers = [], leafConsumers = []
   for (const module of modules.values()) for (const statement of module.program.body) {
     if (!['ImportDeclaration', 'ExportNamedDeclaration', 'ExportAllDeclaration'].includes(statement.type) || !statement.source) continue
@@ -99,8 +102,8 @@ export function proveKnownBrowserLoaders(files, { parse, shape, dispatcher }) {
     assert.notEqual(statement.type, 'ExportAllDeclaration', 'Loader export star is unverified')
     for (const specifier of statement.specifiers) {
       assert.equal(specifier.type, 'ImportSpecifier', 'Loader namespace/re-export is unverified')
-      if (target === base.module.path && specifier.imported.name === 'i') baseConsumers.push({ module, specifier })
-      if (!carrier.discarded && target === carrier.module.path && specifier.imported.name === 'W') leafConsumers.push({ module, specifier })
+      if (target === base.module.path && specifier.imported.name === baseAlias) baseConsumers.push({ module, specifier })
+      if (!carrier.discarded && target === carrier.module.path && specifier.imported.name === carrierAlias) leafConsumers.push({ module, specifier })
     }
   }
   assert.equal(baseConsumers.length, 3, 'Unexpected Rolldown loader consumers')

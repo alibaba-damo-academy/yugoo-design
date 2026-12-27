@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { runCompanionCommand } from '../src/project-commands.mjs'
 import { startCompanion } from '../src/server.mjs'
 import { staticFixture } from './static-fixture.mjs'
-import { loadDesignKit, createDirectoryBundleResolver } from '../../core/lib/index.js'
+import { loadDesignKit, createDirectoryBundleResolver, DESIGN_INTERACTIVE_GUIDANCE } from '../../core/lib/index.js'
 import { companionFs } from '../src/project.mjs'
 import * as runtime from '../../knowledge-ladybug/lib/index.js'
 
@@ -27,10 +27,20 @@ test('Kit activation preserves the current Panel across native hosts', async () 
       const created = await runCompanionCommand({ ...options, input: `new ${host} lifecycle` })
       assert.equal(created.selected.kit, undefined)
       assert.equal(created.panelRestartRequired, true)
+      assert.equal(created.designContext, undefined, 'a named empty project is not a design task')
       const pinned = await runCompanionCommand({ ...options, input: 'kit web_app' })
       assert.equal(pinned.selected.projectId, created.selected.projectId)
       assert.deepEqual(pinned.selected.kit, { name: 'web_app', version: installedVersion })
       assert.equal(pinned.panelRestartRequired, false)
+      const context = pinned.designContext
+      assert.equal(context.interactionGuidance, DESIGN_INTERACTIVE_GUIDANCE)
+      assert.equal(context.mindset, pinned.selected.kit.name)
+      assert.equal(context.version, pinned.selected.kit.version)
+      assert.match(context.kitContentHash, /^[a-f0-9]{64}$/)
+      assert.ok(context.mindsetContent.length > 0)
+      assert.equal(context.mindsetMethod, join(pinned.selected.root, 'design_kit/kit/mindset.md'))
+      assert.ok(context.skills.find(skill => skill.id === 'smart_questions' && skill.description && skill.execution.mode === 'main'))
+      assert.ok(context.skills.every(skill => skill.manifest === undefined), 'entry does not preload Bundle manifests')
       assert.equal((await runCompanionCommand({ ...options, input: 'close' })).panelRestartRequired, true)
     }
   } finally { await rm(root, { recursive: true, force: true }) }
@@ -62,8 +72,10 @@ test('native entry uses Core projects, isolated selection, mindset and file-pres
     // The native CLI cwd deliberately differs from Design Files' parent.
     const transcriptPath = join(root, 'main.jsonl')
     await writeFile(transcriptPath, JSON.stringify({ type: 'session_meta', payload: { id: threadId, cwd: root } }) + '\n')
-    server = await startCompanion({ ...await staticFixture(root), ...options, projectRoot, nativeCwd: root, transcriptPath,
+    const assets = await staticFixture(root)
+    const openServer = projectRoot => startCompanion({ ...assets, ...options, projectRoot, nativeCwd: root, transcriptPath,
       connection: { threadId, send: async () => ({ accepted: true }) } })
+    server = await openServer(projectRoot)
     const call = async (method, params = {}) => {
       const response = await fetch(`${server.origin}/api`, { method: 'POST', headers: { Origin: server.origin, 'Content-Type': 'application/json', 'X-Design-Token': server.token }, body: JSON.stringify({ method, params }) })
       assert.equal(response.status, 200, await response.clone().text())
@@ -89,7 +101,20 @@ test('native entry uses Core projects, isolated selection, mindset and file-pres
     assert.equal((await call('finishMainBundle', { invocationId: main.invocationId, scope: 'state', outcome: 'pause' })).accepted, true)
     await server.close(); server = undefined
     assert.equal((await command('close')).selected, undefined)
-    await command(`open ${projectRoot}`)
+    const localMindset = pinned.designContext.mindsetMethod
+    const originalMindset = await readFile(localMindset, 'utf8')
+    await writeFile(localMindset, `${originalMindset}\nProject-owned guidance survives reopen.\n`)
+    const reopened = await command(`open ${projectRoot}`)
+    assert.match(reopened.designContext.mindsetContent, /Project-owned guidance survives reopen/)
+    assert.notEqual(reopened.designContext.kitContentHash, pinned.designContext.kitContentHash, 'local method changes have a different content identity even at the same upstream version')
+    await rm(localMindset)
+    const recovery = await command(`open ${projectRoot}`)
+    assert.equal(recovery.kind, 'success', 'an unavailable Kit does not prevent restoring project identity')
+    assert.equal(recovery.selected.projectId, created.selected.projectId)
+    assert.equal(recovery.designContext, undefined)
+    assert.ok(recovery.designContextError)
+    await assert.rejects(readFile(localMindset, 'utf8'), /ENOENT/, 'open does not repair or replace project-owned sources')
+    await writeFile(localMindset, originalMindset)
     assert.equal((await command('status')).selected.projectId, created.selected.projectId)
     await assert.rejects(command(`recover ${projectRoot}`), /Unknown design command/)
     assert.equal((await command('status')).selected.projectId, created.selected.projectId)
@@ -100,8 +125,19 @@ test('native entry uses Core projects, isolated selection, mindset and file-pres
     assert.notEqual(migrated.selected.root, projectRoot)
     assert.deepEqual(migrated.selected.kit, pinned.selected.kit)
     assert.ok(migrated.conversationPrompt.includes(projectRoot))
-    assert.match(migrated.conversationPrompt, /smart_questions/)
-    assert.deepEqual(JSON.parse(await readFile(join(migrated.selected.root, 'design_files/smart_questions/smart_questions.json'), 'utf8')), state)
+    assert.match(migrated.conversationPrompt, /尚未发布：smart_questions/)
+    const path = 'smart_questions/smart_questions.json'
+    const staged = await readFile(join(migrated.selected.root, 'design_files', path), 'utf8')
+    assert.deepEqual(JSON.parse(staged), state)
+    server = await openServer(migrated.selected.root)
+    const { store } = server.project
+    assert.equal(await store.readTextAt(await store.head(), path), undefined, 'staging alone does not publish the Bundle')
+    const { invocationId } = await call('beginMainBundle', { skill: 'smart_questions' })
+    const result = await call('finishMainBundle', { invocationId, scope: 'completion', outcome: 'complete' })
+    assert.equal(result.accepted, true)
+    assert.ok(result.settlement.commit)
+    assert.equal(await store.readTextAt(result.settlement.commit, path), staged, 'normal settlement publishes unchanged bytes')
+    await server.close(); server = undefined
     assert.deepEqual(JSON.parse(await readFile(join(projectRoot, 'design_files/smart_questions/smart_questions.json'), 'utf8')), state, 'migration leaves source Design Files unchanged')
     await command('delete Fresh test')
     assert.ok(await readFile(join(projectRoot, 'project.json'), 'utf8'), 'delete retains all original files')

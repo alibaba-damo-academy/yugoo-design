@@ -234,7 +234,7 @@ export async function executeNativeGit(root: string, operation: NativeGitOperati
       }
       case 'message': return { value: { message: nativeCommitMessage(repo, operation.commit) } }
       case 'latest-marker': return { value: { commit: nativeLatestMarker(repo, operation.from, operation.marker) } }
-      case 'history': return { value: { entries: nativeHistory(repo, operation.limit, operation.pathPrefix, operation.path, operation.from, operation.offset) } }
+      case 'history': return { value: { entries: nativeHistory(repo, operation.limit, operation.pathPrefix, operation.path, operation.from, operation.offset, operation.messageMarker) } }
       case 'diff-commit': return { value: { diff: nativeDiffCommit(repo, operation.commit, operation.pathPrefix) } }
       case 'diff-between': return { value: { diff: nativeDiffBetween(repo, operation.from, operation.to, operation.pathPrefix, operation.path) } }
       case 'diff-since': return { value: { diff: nativeDiffSince(repo, operation.baseline, operation.pathPrefix) } }

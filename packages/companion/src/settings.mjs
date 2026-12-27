@@ -6,20 +6,23 @@ import { resolveMaxSuggestions } from '../../core/lib/index.js'
 /** Host-local persistence, using the same setting and policy as DSH. */
 export async function createCompanionSettings(stateRoot) {
   const path = join(stateRoot, 'advisory-settings.json')
-  let value
-  try { value = JSON.parse(await readFile(path, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
   const languages = ['auto', 'zh', 'en'], appearances = ['system', 'light', 'dark']
-  let settings = { maxSuggestions: resolveMaxSuggestions(value?.maxSuggestions),
-    ...(languages.includes(value?.language) ? { language: value.language } : {}),
-    ...(appearances.includes(value?.appearance) ? { appearance: value.appearance } : {}),
+  async function load(fallback) {
+    let value = fallback
+    try { value = JSON.parse(await readFile(path, 'utf8')) } catch (error) { if (error.code !== 'ENOENT') throw error }
+    return { maxSuggestions: resolveMaxSuggestions(value?.maxSuggestions),
+      ...(languages.includes(value?.language) ? { language: value.language } : {}),
+      ...(appearances.includes(value?.appearance) ? { appearance: value.appearance } : {}),
+    }
   }
+  let settings = await load()
   let tail = Promise.resolve()
   return {
     read: () => ({ ...settings }),
     write(input) {
       const result = tail.then(async () => {
         if (!input || typeof input !== 'object' || Array.isArray(input)) throw Error('Invalid settings update')
-        const next = { ...settings }
+        const next = await load(settings)
         if (Object.hasOwn(input, 'maxSuggestions')) next.maxSuggestions = resolveMaxSuggestions(input.maxSuggestions)
         if (Object.hasOwn(input, 'language')) {
           if (!languages.includes(input.language)) throw Error('Unsupported interface language')

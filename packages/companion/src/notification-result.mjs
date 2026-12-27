@@ -15,5 +15,11 @@ export function requireNotificationAccepted(result, hostLabel, messages) {
     unavailable: text('notificationUnavailable', '原生会话当前不可连接；已保存文件不受影响。'),
     unknown: text('notificationUnknown', '通知送达未确认。请先核对原生会话，不能认为未收到，也不要盲目重发。'),
   }
-  throw new Error(statuses[result?.status] ?? statuses.unknown)
+  const error = new Error(statuses[result?.status] ?? statuses.unknown)
+  // Match saved-continuation settlement. Held messages and unknown delivery
+  // must not be submitted a second time.
+  if (result?.delivery !== 'unknown' && (result?.notSubmitted === true || ['busy', 'denied', 'expired'].includes(result?.status))) {
+    throw Object.assign(error, { notSubmitted: true })
+  }
+  throw error
 }

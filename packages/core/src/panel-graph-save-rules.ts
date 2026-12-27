@@ -26,6 +26,7 @@ export function panelGraphSaveRules(doc: ValidationDoc, panel: unknown): readonl
   if (!record(panel) || !Array.isArray(panel.sections) || !record(panel.ui)) return []
   const sections = new Map(panel.sections.filter(record).map(section => [section.id, section]))
   const graphs: GraphBinding[] = []
+  const organizations: Array<{map: string; source: string; target: string}> = []
   const references: Array<{ source: string; field: string; target: string; itemField?: string }> = []
   const pending = [panel.ui], visited = new Set<unknown>()
   while (pending.length) {
@@ -44,6 +45,17 @@ export function panelGraphSaveRules(doc: ValidationDoc, panel: unknown): readonl
           source: sourcePath, field: link.field, target: targetPath,
           ...(typeof link.item_field === 'string' ? {itemField: link.item_field} : {}),
         })
+      }
+    }
+    if (record(node.navigation_hierarchy)) {
+      const hierarchy = node.navigation_hierarchy, source = sections.get(hierarchy.root_source)
+      if (source && hierarchy.root_source === hierarchy.child_source && source.fields_path === undefined && typeof hierarchy.field === 'string') {
+        const map = source.records_path ?? source.id
+        if (typeof map === 'string') {
+          references.push({source: map, field: hierarchy.field, target: map})
+          const identity = record(source.create) ? source.create.id_field : record(node.board) ? node.board.id_field : record(node.canvas) ? node.canvas.id_field : undefined
+          if (typeof identity === 'string') organizations.push({map, source: identity, target: hierarchy.field})
+        }
       }
     }
     if (node.component !== 'relation_graph' || !record(node.graph)) continue
@@ -82,6 +94,9 @@ export function panelGraphSaveRules(doc: ValidationDoc, panel: unknown): readonl
     const spec = rule.check.member_of_map ?? rule.check.members_of_map
     return rule.check.for_each_in_map === reference.source && record(spec)
       && spec.value === reference.field && spec.map === reference.target && spec.item_field === reference.itemField
+  }) || organizations.some(binding => {
+    const spec = rule.check.acyclic_record_edges
+    return record(spec) && spec.map === binding.map && spec.source === binding.source && spec.target === binding.target && spec.where === undefined
   }) || graphs.some(graph => {
     const check = rule.check
     for (const operator of ['acyclic_record_edges', 'single_parent_record_edges'] as const) {

@@ -209,3 +209,46 @@ test('native adapter preserves foreground attached receipts but rejects them for
   assert.equal(missing.reasonCode, 'native-session-unavailable'); assert.equal(missing.canDispatch, false)
   assert.ok(!JSON.stringify(missing).includes('NON_SECRET_PATH_MARKER'))
 })
+
+test('WorkBuddy service uses only its packaged runtime, delivers one snapshot and rejects empty successes', async t => {
+  const { workBuddyReviewExecutor, workBuddyWindowsResources } = await import('../src/workbuddy-review-executor.mjs')
+  const root = await mkdtemp(join(tmpdir(), 'wb-review-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  assert.equal(workBuddyWindowsResources(root), join(root, 'resources'))
+  const record = join(root, 'activation.record')
+  await writeFile(record, 'WB-ACTIVATION-1\n1\nhealthy\n5.13.2\n-\n0\n')
+  assert.equal(workBuddyWindowsResources(root), join(root, 'versions', '5.13.2', 'resources'))
+  await writeFile(record, 'WB-ACTIVATION-1\n1\nhealthy\n../test')
+  assert.equal(workBuddyWindowsResources(root), undefined)
+  assert.equal(workBuddyReviewExecutor(root), undefined)
+  const bin = join(root, 'app.asar.unpacked', 'cli', 'dist')
+  await mkdir(bin, { recursive: true })
+  await mkdir(join(root, 'design_files'))
+  await writeFile(join(root, 'design_files', 'question.json'), '{"answer":"原文"}')
+  await writeFile(join(root, 'private'), 'excluded')
+  const cli = join(bin, 'codebuddy-lite-wb.mjs')
+  await writeFile(cli, `
+    import assert from 'node:assert/strict'
+    const args = process.argv.slice(2)
+    const option = name => args[args.indexOf(name)+1]
+    assert.equal(option('--tools'), '')
+    assert.equal(option('--input-format'), 'stream-json')
+    assert(args.includes('--strict-mcp-config') && args.includes('--no-session-persistence'))
+    assert(!args.join(' ').includes('原文'))
+    let stdin = ''
+    for await (const part of process.stdin.setEncoding('utf8')) stdin += part
+    const {message} = JSON.parse(stdin)
+    assert.equal(message.role, 'user')
+    assert.equal(message.content.split('原文').length, 2)
+    assert(!message.content.includes('excluded'))
+    const result = message.content.startsWith('empty') ? '' : '{"questions":[]}'
+    console.log(JSON.stringify([{type:'result', subtype:'success', result, session_id:'wb-run'}]))
+  `)
+  const run = workBuddyReviewExecutor(root)
+  const request = { cwd: root, prompt: 'review', outputSchema: {type:'object'} }
+  assert.deepEqual(await run(request), { result: { questions: [] }, nativeRunId: 'wb-run' })
+  await assert.rejects(run({...request, prompt:'empty'}), /did not return a review/)
+  await writeFile(cli, "console.error('Authentication required. private diagnostic')")
+  await assert.rejects(run(request), { message:'Background review: login required' })
+  await assert.rejects(run({...request, signal: AbortSignal.abort()}), { name:'AbortError' })
+})

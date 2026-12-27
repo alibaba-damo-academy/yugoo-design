@@ -57,6 +57,32 @@ for(const backend of ['cli','native']) {
     assert.ok(replaced.commit)
     assert.equal(await f.git.readTextAt(replaced.commit,'sample/run.sh/child'),'replacement')
     assert.equal(await f.git.readTextAt(replaced.commit,'sample/remove.bin'),'remove\n')
+    assert.equal(replaced.indexMaintenance,undefined)
+    assert.equal((await f.command('diff','--cached','--name-only')).stdout,'')
+  })
+
+  test(`${backend}: replacing a file with a subtree preserves an independently staged parent`, async t=>{
+    const f=await fixture(t,backend)
+    const parent='design_files/sample/run.sh'
+    await writeFile(join(f.root,parent),'user stage\n')
+    await f.command('add','--',parent)
+    const result=await f.git.commitExactReceipt('explicit replacement',new Map([
+      ['sample/run.sh',undefined],['sample/run.sh/child','replacement'],
+    ]),await f.git.head())
+    assert.equal(await f.git.readTextAt(result.commit,'sample/run.sh/child'),'replacement')
+    assert.equal((await f.command('show',`:${parent}`)).stdout,'user stage\n')
+  })
+
+  test(`${backend}: a staged deletion of a non-regular entry is not a missing baseline`, async t=>{
+    const f=await fixture(t,backend)
+    const link='design_files/sample/link'
+    await symlink('run.sh',join(f.root,link))
+    await f.command('add','--',link)
+    await f.command('-c','user.name=test','-c','user.email=test@local','commit','--quiet','-m','link')
+    await f.command('update-index','--force-remove','--',link)
+    const result=await f.git.commitExactReceipt('regular file',new Map([['sample/link','text']]),await f.git.head())
+    assert.equal(await f.git.readTextAt(result.commit,'sample/link'),'text')
+    assert.equal((await f.command('ls-files','--stage','--',link)).stdout,'')
   })
 
   test(`${backend}: exact raw publication retains modes, deletion and unrelated staging`,async t=>{

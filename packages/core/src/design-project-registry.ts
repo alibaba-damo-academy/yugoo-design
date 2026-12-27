@@ -14,8 +14,10 @@ import {
   type DesignProjectKitPin,
   type DesignProjectMetadata,
 } from './design-project.ts'
+import { ensureProjectKit, loadProjectKit, projectKitFiles, retainSharedBundles, DESIGN_PROJECT_KIT_DIRECTORY } from './project-kit-source.ts'
+import type { DesignKit } from './types.ts'
 import { GitVersioning } from './git.ts'
-import { sameProjectContentPin } from './project-content.ts'
+import { projectKitContentHash, sameProjectContentPin } from './project-content.ts'
 import { defaultDesignProjectsRoot } from './design-project-paths.ts'
 
 /** Current serialized project-registry format. */
@@ -61,12 +63,16 @@ export interface MigratedDesignProject extends RegisteredDesignProject {
 export interface DesignProjectMigrationSource {
   readonly sourceRoot: string
   readonly metadata?: DesignProjectMetadata
+  /** The source project's actual files outrank any matching library version. */
+  readonly projectKit?: { readonly kit: DesignProjectKitPin; readonly source: DesignKit }
 }
 
 /** Local authority used to create the new migration target. */
 export interface DesignProjectMigrationBasis {
   readonly knowledge: DesignProjectKnowledgePin
   readonly kit: DesignProjectKitPin
+  /** The current project's effective definitions, which may be unavailable in the library. */
+  readonly source?: DesignKit
 }
 
 /** Canonical read-only evidence file or directory for Agentic reconstruction. */
@@ -79,6 +85,8 @@ export interface DesignProjectReconstructionSource {
 export interface DesignProjectRegistrySnapshot {
   readonly projectId: DesignProjectIdType
   readonly checkpoint: string
+  /** Full project evidence at this commit, excluding only auxiliary and derived records. */
+  readonly evidenceRevision?: string
   readonly bundleStates: Readonly<Record<string, unknown>>
 }
 
@@ -207,11 +215,7 @@ export class DesignProjectRegistry {
       try {
         signal?.throwIfAborted()
         const result = await operation()
-        for (const [id, pending] of scope.projects) {
-          const original = await pending
-          const current = await this.requireFresh(id, signal)
-          if (!isDeepStrictEqual(original, current)) throw new Error('design project: identity or Kit changed while reading workspace')
-        }
+        for (const pending of scope.projects.values()) await this.assertCurrent(await pending, signal)
         signal?.throwIfAborted()
         return result
       } finally {
@@ -257,18 +261,19 @@ export class DesignProjectRegistry {
     })
   }
 
-  /**
-   * Inspect the source directory without registering or modifying it.
-   * Current-format metadata is optional because older migration sources may
-   * contain only Design Files.
-   */
-  async inspectMigrationSource(sourceReference: string, signal?: AbortSignal): Promise<DesignProjectMigrationSource> {
+  private async migrationRoot(sourceReference: string, signal?: AbortSignal): Promise<string> {
     signal?.throwIfAborted()
     if (!isAbsolute(sourceReference)) throw new Error('design project migration: source path must be absolute')
     const sourceRoot = await this.manager.fs.realpath(resolve(sourceReference))
     await this.manager.fs.requireDirectory(sourceRoot)
     await this.manager.fs.requireDirectory(join(sourceRoot, 'design_files'))
     signal?.throwIfAborted()
+    return sourceRoot
+  }
+
+  /** Read an existing project copy without ever initializing or repairing the migration source. */
+  async inspectMigrationSource(sourceReference: string, signal?: AbortSignal): Promise<DesignProjectMigrationSource> {
+    const sourceRoot = await this.migrationRoot(sourceReference, signal)
     let projectJson: string
     try {
       projectJson = await this.manager.fs.readText(join(sourceRoot, 'project.json'))
@@ -276,12 +281,26 @@ export class DesignProjectRegistry {
       if (isENOENT(error)) return Object.freeze({ sourceRoot })
       throw error
     }
+    let metadata: DesignProjectMetadata
     try {
-      return Object.freeze({ sourceRoot, metadata: parseDesignProjectJson(projectJson) })
+      metadata = parseDesignProjectJson(projectJson)
     } catch {
       // An older project.json is migration input, not current authority.
       return Object.freeze({ sourceRoot })
     }
+    if (!metadata.kit) return Object.freeze({ sourceRoot, metadata })
+    const root = join(sourceRoot, DESIGN_PROJECT_KIT_DIRECTORY)
+    const entry = await lstat(root).catch((error: unknown) => {
+      if (isENOENT(error)) return undefined
+      throw error
+    })
+    if (!entry) return Object.freeze({ sourceRoot, metadata })
+    if (!entry.isDirectory() || !(await lstat(join(root, 'source.json'))).isFile()) {
+      throw new Error('design project migration: expected a Kit directory and regular source.json without symlinks')
+    }
+    const { kit: source } = await loadProjectKit(sourceRoot, undefined, signal)
+    if (source.name !== metadata.kit.name) throw new Error('design project migration: source Kit differs from the project selection')
+    return Object.freeze({ sourceRoot, metadata, projectKit: { kit: metadata.kit, source } })
   }
 
   /**
@@ -352,7 +371,7 @@ export class DesignProjectRegistry {
     return this.mutate(async () => {
       const layout = await this.creationLayout()
       const current = await this.loadValidated(layout, signal)
-      const { sourceRoot } = await this.inspectMigrationSource(sourceReference, signal)
+      const sourceRoot = await this.migrationRoot(sourceReference, signal)
       const sourceDesignFiles = join(sourceRoot, 'design_files')
       const available = new Set((await readdir(sourceDesignFiles, { withFileTypes: true }))
         .filter(entry => entry.isDirectory() && !entry.isSymbolicLink())
@@ -379,6 +398,11 @@ export class DesignProjectRegistry {
       try {
         for (const bundle of migratedBundles) {
           await copyMigrationTree(join(sourceDesignFiles, bundle), join(created.designFilesRoot, bundle))
+        }
+        const source = basis.source
+        if (source) {
+          if (source.name !== basis.kit.name) throw new Error('design project migration: project Kit differs from the selection')
+          await ensureProjectKit(created.root, { loadSource: async () => source, signal })
         }
         const canonical = await this.canonicalProject(created, signal)
         this.requireNewIdentity(current.document.projects, current.records, canonical)
@@ -413,7 +437,7 @@ export class DesignProjectRegistry {
         return this.record(await this.openRegistered(referencedId, document.projects[referencedId] as string, signal), layout.stateRoot)
       }
 
-      const current = await this.loadValidated(layout, signal, document)
+      const current = await this.loadValidated(layout, signal, { document })
 
       const byName = current.records.filter(record => record.metadata.name === reference)
       if (byName.length > 1) {
@@ -439,6 +463,15 @@ export class DesignProjectRegistry {
       await this.writeDocument(layout.registryFile, projects)
       return record
     })
+  }
+
+  /** Resolve a remembered selection with discovery's availability and identity checks. */
+  async findSelected(projectId: string, signal?: AbortSignal): Promise<RegisteredDesignProject | undefined> {
+    signal?.throwIfAborted()
+    await this.mutationTail
+    const layout = await this.layout()
+    const { records: [project] } = await this.loadValidated(layout, signal, { projectId })
+    return project && this.record(project, layout.stateRoot)
   }
 
   /** List every registered project after validating its current metadata and Git root. */
@@ -503,6 +536,12 @@ export class DesignProjectRegistry {
     return project
   }
 
+  /** Validate a captured identity against the registry, bypassing any display snapshot. */
+  async assertCurrent(project: RegisteredDesignProject, signal?: AbortSignal): Promise<void> {
+    const current = await this.requireFresh(project.projectId, signal)
+    if (!isDeepStrictEqual(project, current)) throw new Error('design project: identity or Kit changed while reading workspace')
+  }
+
   private async requireFresh(projectId: string, signal?: AbortSignal): Promise<RegisteredDesignProject> {
     const id = DesignProjectId(projectId)
     await this.mutationTail
@@ -542,17 +581,21 @@ export class DesignProjectRegistry {
     return this.status(projectId, signal)
   }
 
-  /** Read canonical Bundle JSON states from the registered project's exact committed HEAD. */
-  async snapshot(projectId: string, signal?: AbortSignal): Promise<DesignProjectRegistrySnapshot> {
+  /** Read canonical Bundle JSON at one commit. 'current' bypasses only the display HEAD hint. */
+  async snapshot(
+    projectId: string,
+    signal?: AbortSignal,
+    head: 'scope' | 'current' = 'scope',
+  ): Promise<DesignProjectRegistrySnapshot> {
     const project = await this.require(projectId, signal)
     const git = new GitVersioning(this.manager.spawn, project.root, 'design_files')
     const scope = this.readScope.getStore()
-    const checkpoint = scope?.active && scope.displayOnly
+    const checkpoint = head === 'scope' && scope?.active && scope.displayOnly
       ? await git.pollHead(signal) : await git.head(signal)
     if (checkpoint === undefined) throw new Error(`design project registry: project ${JSON.stringify(project.projectId)} has no checkpoint`)
     const cached = this.snapshotCache.get(String(project.projectId))
     if (cached?.checkpoint === checkpoint) return cached
-    const paths = await git.listPathsAt(checkpoint, signal)
+    const { paths, evidenceRevision } = await git.designSnapshotAt(checkpoint, signal)
     const canonical = paths.filter((path) => {
       const parts = path.split('/')
       return parts.length === 2 && parts[0] !== '' && parts[1] === `${parts[0]}.json`
@@ -587,7 +630,7 @@ export class DesignProjectRegistry {
     }
     const revalidated = await this.require(project.projectId, signal)
     if (revalidated.root !== project.root) throw new Error('design project registry: project identity changed while loading snapshot')
-    const snapshot = Object.freeze({ projectId: project.projectId, checkpoint, bundleStates: Object.freeze(bundleStates) })
+    const snapshot = Object.freeze({ projectId: project.projectId, checkpoint, evidenceRevision, bundleStates: Object.freeze(bundleStates) })
     this.snapshotCache.delete(String(project.projectId))
     this.snapshotCache.set(String(project.projectId), snapshot)
     while (this.snapshotCache.size > 32) {
@@ -598,11 +641,12 @@ export class DesignProjectRegistry {
     return snapshot
   }
 
-  /** Atomically replace the exact Kit pin and commit only `project.json`. */
+  /** Select metadata and, for a source-backed selection, publish the actual project closure with it. */
   async setKitPin(
     projectId: string,
     kit: DesignProjectKitPin,
     signal?: AbortSignal,
+    selection?: { previous: DesignProjectKitPin | undefined; source: DesignKit; validate: (kit: DesignKit) => void },
   ): Promise<RegisteredDesignProject> {
     return this.mutate(async () => {
       const layout = await this.layout()
@@ -612,7 +656,7 @@ export class DesignProjectRegistry {
       if (root === undefined) throw new Error(`design project registry: project ${JSON.stringify(id)} is not registered`)
       const project = await this.openRegistered(id, root, signal)
       const git = new GitVersioning(this.manager.spawn, project.root)
-      const checkpoint = await git.head(signal)
+      let checkpoint = await git.head(signal)
       if (checkpoint === undefined) throw new Error(`design project registry: project ${JSON.stringify(id)} has no checkpoint`)
       const projectFile = join(project.root, 'project.json')
       const committed = await git.readTextAt(checkpoint, 'project.json', signal)
@@ -621,38 +665,114 @@ export class DesignProjectRegistry {
       if (live !== committed) {
         throw new Error('design project registry: project.json has uncommitted changes; preserve or revert them before changing the mindset')
       }
-      if (sameProjectContentPin(project.metadata.kit, kit)) {
-        return this.record(project, layout.stateRoot)
+      if (selection && !sameProjectContentPin(project.metadata.kit, selection.previous)) {
+        throw new Error('design project registry: Kit selection changed before publication')
       }
+      const same = sameProjectContentPin(project.metadata.kit, kit)
+      if (same && !selection) return this.record(project, layout.stateRoot)
       const metadata = Object.freeze({ ...project.metadata, kit })
-      const replacement = `${JSON.stringify(metadata, null, 2)}\n`
-      const temp = join(project.root, `.project-${randomUUID()}.tmp`)
+      const replacement = same ? live : `${JSON.stringify(metadata, null, 2)}\n`
+      const staging = join(root, `.project-${randomUUID()}.tmp`)
+      const temp = join(staging, 'project.json')
+      const directory = DESIGN_PROJECT_KIT_DIRECTORY
+      const current = join(root, directory), next = join(staging, directory), prior = join(staging, 'prior', directory)
+      const files = new Map<string, string | Uint8Array | undefined>([['project.json', replacement]])
+      let moved = false, installed = false, wrote = false, published = false, retainStaging = false
+      let revision: string | undefined
+      await mkdir(staging)
       try {
-        await writeFile(temp, replacement, { encoding: 'utf8', flag: 'wx' })
-        await rename(temp, projectFile)
-        // Validate the exact filesystem scene before publication. After the
-        // commit CAS succeeds there is no second fallible reopen/rollback
-        // phase: the frozen bytes and returned revision are the authority.
-        const prepared = await this.manager.open(project.root, signal)
-        if (prepared.metadata.id !== id || prepared.metadata.kit?.name !== kit.name || prepared.metadata.kit.version !== kit.version) {
-          throw new Error('design project registry: replacement metadata does not contain the requested Design Kit')
+        if (selection) {
+          const old = await projectKitFiles(root, signal)
+          // A missing dependency of the outgoing Kit must not block replacement.
+          // The complete old bytes are still captured independently of parsing.
+          const local = old && await loadProjectKit(root, undefined, signal).catch(error => {
+            signal?.throwIfAborted()
+            if (project.metadata.kit?.name === kit.name) throw error
+            return undefined
+          })
+          const adopt = local?.kit.name === kit.name && local.kit.version === kit.version
+            && (project.metadata.kit?.name === kit.name || projectKitContentHash(local.kit) === projectKitContentHash(selection.source))
+          let target = adopt ? local : await ensureProjectKit(staging, { loadSource: async () => selection.source, signal })
+          if (!adopt && old && await retainSharedBundles(root, staging)) target = await loadProjectKit(staging, undefined, signal)
+          if (target.kit.name !== kit.name || (!adopt && target.kit.version !== kit.version)) {
+            throw new Error('design project registry: selected Kit differs from the prepared definition')
+          }
+          selection.validate(target.kit)
+          if (adopt && same) return this.record(project, layout.stateRoot)
+          const prepared = adopt ? old : await projectKitFiles(staging, signal)
+          if (!prepared) throw new Error('design project registry: prepared Kit disappeared')
+          revision = prepared.revision
+          const paths = old || project.metadata.kit
+            ? (await git.listPathsAt(checkpoint, signal)).filter(path => path.startsWith(directory + '/')) : []
+          // An old working copy may never have been tracked. Preserve its exact
+          // project-owned bytes in ordinary project history before replacing it.
+          if (old && !adopt) {
+            const preserve = new Map<string, Uint8Array | undefined>()
+            for (const path of paths) if (!old.files.has(path)) preserve.set(path, undefined)
+            for (const [path, bytes] of old.files) preserve.set(path, bytes)
+            if (preserve.size) checkpoint = await git.commitExact('Preserve project Kit before selection', preserve, checkpoint, signal) ?? checkpoint
+          }
+          // First selection has no previous closure to replace. Keep its
+          // metadata-only checkpoint instead of indexing the whole library.
+          if (old || project.metadata.kit) {
+            for (const path of old && !adopt ? old.files.keys() : paths) if (!prepared.files.has(path)) files.set(path, undefined)
+            for (const [path, bytes] of prepared.files) files.set(path, bytes)
+          }
+          if (!adopt) {
+            if (old) {
+              await mkdir(join(staging, 'prior'))
+              await rename(current, prior)
+              moved = true
+            }
+            await rename(next, current)
+            installed = true
+          }
+          if (moved && (await projectKitFiles(join(staging, 'prior'), signal))?.revision !== old?.revision) throw new Error('project Kit: source changed during selection')
         }
-        const committedCheckpoint = await git.commitExact(
-          `Select Design Kit ${kit.name}@${kit.version}`,
-          new Map([['project.json', replacement]]),
-          checkpoint,
-          signal,
-        )
-        if (committedCheckpoint === undefined) {
-          const currentHead = await git.head(signal)
-          const published = currentHead === undefined ? undefined : await git.readTextAt(currentHead, 'project.json', signal)
-          if (published !== replacement) {
-            throw new Error('design project registry: Kit pin update produced no checkpoint and current HEAD does not contain the requested metadata')
+        await writeFile(temp, replacement, { encoding: 'utf8', flag: 'wx' })
+        signal?.throwIfAborted()
+        if (await readFile(projectFile, 'utf8') !== live) throw new Error('design project registry: project.json changed during selection')
+        await rename(temp, projectFile)
+        wrote = true
+        const prepared = await this.manager.open(project.root, signal)
+        if (prepared.metadata.id !== id || !sameProjectContentPin(prepared.metadata.kit, kit)
+          || (selection && (await projectKitFiles(root, signal))?.revision !== revision)) {
+          throw new Error('design project registry: selected Kit changed during publication')
+        }
+        const receipt = await git.commitExactReceipt(`Select Design Kit ${kit.name}@${kit.version}`, files, checkpoint, signal)
+        if (!receipt.commit && (await git.readTextAt(checkpoint, 'project.json', signal)) !== replacement) {
+          throw new Error('design project registry: Kit selection was not published')
+        }
+        published = true
+        return this.record(prepared, layout.stateRoot)
+      } catch (error) {
+        // HEAD may already have advanced if the Host cancelled during Git publication.
+        if (wrote) {
+          const head = await git.head()
+          published = head !== undefined && head !== checkpoint && await git.readTextAt(head, 'project.json') === replacement
+        }
+        if (!published) {
+          if (wrote && await readFile(projectFile, 'utf8') === replacement) {
+            await writeFile(temp, live)
+            await rename(temp, projectFile)
+          }
+          // Move the failed target aside before checking its bytes. Restore
+          // the old pair even when the failed target received a local edit.
+          if (installed) {
+            retainStaging = true
+            await rename(current, next).catch(error => { if (error.code !== 'ENOENT') throw error })
+          }
+          if (moved) await rename(prior, current)
+          moved = false
+          if (installed) {
+            const failed = await projectKitFiles(staging).catch(() => null)
+            retainStaging = failed !== undefined && failed?.revision !== revision
+            if (retainStaging) throw new Error(`project Kit: concurrent edit preserved at ${next}`, { cause: error })
           }
         }
-        return this.record(prepared, layout.stateRoot)
+        throw error
       } finally {
-        await rm(temp, { force: true }).catch(() => {})
+        if (!retainStaging && (!moved || published)) await rm(staging, { recursive: true, force: true }).catch(() => {})
       }
     })
   }
@@ -699,12 +819,13 @@ export class DesignProjectRegistry {
   private async loadValidated(
     layout: RegistryLayout,
     signal?: AbortSignal,
-    existingDocument?: RegistryDocument,
+    lookup?: { document?: RegistryDocument; projectId?: string },
   ): Promise<{ readonly document: RegistryDocument; readonly records: readonly DesignProject[] }> {
-    const document = existingDocument ?? await this.readDocument(layout.registryFile)
+    const document = lookup?.document ?? await this.readDocument(layout.registryFile)
     const records: DesignProject[] = []
     const names = new Map<string, DesignProjectIdType>()
     for (const [registeredId, registeredRoot] of Object.entries(document.projects)) {
+      if (lookup && 'projectId' in lookup && registeredId !== lookup.projectId) continue
       const project = await this.openRegistered(DesignProjectId(registeredId), registeredRoot, signal)
       this.assertExternalState(project.root, layout.stateRoot)
       const duplicate = names.get(project.metadata.name)

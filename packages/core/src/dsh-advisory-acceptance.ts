@@ -1,7 +1,7 @@
 /** Explicit advisory acceptance uses the existing Host notice and waking inbox. */
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionDesignAdvisory } from './design-advisory-events.ts'
-import { createYugooDesignMessage } from './dsh-message-source.ts'
+import { createYugooDesignMessage, hasYugooNotice } from './dsh-message-source.ts'
 import { designSessionEvents } from './dsh-session-events.ts'
 
 export interface AdvisoryAcceptanceDelivery {
@@ -9,18 +9,10 @@ export interface AdvisoryAcceptanceDelivery {
   readonly notificationError?: string
 }
 
-/** Native log evidence, including queued messages not yet claimed by the Agent. */
 function alreadyDelivered(agent: Agent, reference: string): boolean {
-  const matches = (value: unknown): boolean => {
-    if (typeof value !== 'object' || value === null) return false
-    const message = value as { source?: { kind?: string; form?: string }; content?: { type?: string; text?: string }[] }
-    return message.source?.kind === 'yugoo-design' && message.source.form === 'notice'
-      && Array.isArray(message.content) && message.content.some(part => part.type === 'text'
-        && typeof part.text === 'string' && part.text.split('\n').includes(reference))
-  }
-  return designSessionEvents(agent.session).some(event => event.type === 'user/message'
-    ? matches(event.data)
-    : event.type === 'agent/inbox/spliced' && event.data.inserted.some(matches))
+  return hasYugooNotice(designSessionEvents(agent.session), (_, content) =>
+    Array.isArray(content) && content.some(part => part.type === 'text'
+      && typeof part.text === 'string' && part.text.split('\n').includes(reference)))
 }
 
 /**

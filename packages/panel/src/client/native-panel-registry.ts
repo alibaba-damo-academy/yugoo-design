@@ -322,6 +322,9 @@ export function panelPresentation(manifest: { readonly presentation?: unknown } 
     return { mode: 'invalid', reason: 'presentation must be an object' }
   }
   const record = presentation as Record<string, unknown>
+  if (record.navigation !== undefined && record.navigation !== 'primary' && record.navigation !== 'secondary') {
+    return { mode: 'invalid', reason: 'presentation.navigation must be primary or secondary' }
+  }
   if (record.mode === 'declarative') return { mode: 'declarative' }
   if (record.mode === 'auto') return record.renderer === undefined
     ? { mode: 'auto' }
@@ -329,4 +332,11 @@ export function panelPresentation(manifest: { readonly presentation?: unknown } 
   if (record.mode === 'none') return { mode: 'none' }
   if (record.mode !== 'native') return { mode: 'invalid', reason: 'presentation.mode must be native, declarative, auto, or none' }
   return { mode: 'native', renderer: typeof record.renderer === 'string' ? record.renderer : undefined }
+}
+
+/** Entry placement changes navigation only; the owner remains in the store. */
+export function panelNavigation(manifest: { readonly presentation?: unknown } | undefined): 'primary' | 'secondary' {
+  const presentation = panelPresentation(manifest)
+  if (presentation.mode === 'none' || presentation.mode === 'invalid') return 'primary'
+  return (manifest!.presentation as Record<string, unknown>).navigation === 'secondary' ? 'secondary' : 'primary'
 }

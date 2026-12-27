@@ -22,7 +22,7 @@ export function DshStudioPageWorkspace({ client, authoring, desktop, location }:
   ))
   const workspace = <StudioWorkspace client={client} locale={locale} onLocaleChange={setLocale}
     renderContent={(content, context) => <StudioAuthoringPromptContext.Provider value={context.initialPrompt}>{content}</StudioAuthoringPromptContext.Provider>}
-    renderPreview={(preview, _adopt, options) => <PanelSamplePreview skill={preview.bundle.name} panelYaml={preview.panelYaml}
+    renderPreview={(preview, _adopt, options) => <PanelSamplePreview skill={preview.runtimeName} panelYaml={preview.panelYaml}
       sample={preview.sample} artifacts={preview.artifacts} locale={locale === 'zh' ? 'zh-CN' : 'en-US'} readOnly={options.readOnly} />}
     renderSelect={PanelSelect} instances={authoring?.instances} contentClient={authoring?.content} initialInstance={authoring ? location?.initialInstance : undefined}
     renderInstanceWorkbench={authoring === undefined ? undefined : props =>

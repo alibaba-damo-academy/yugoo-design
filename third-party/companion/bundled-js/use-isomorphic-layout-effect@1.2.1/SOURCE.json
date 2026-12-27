@@ -1,0 +1,26 @@
+{
+  "package": "use-isomorphic-layout-effect",
+  "version": "1.2.1",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/Andarist/use-isomorphic-layout-effect.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/use-isomorphic-layout-effect/1.2.1",
+  "tarball": "https://registry.npmjs.org/use-isomorphic-layout-effect/-/use-isomorphic-layout-effect-1.2.1.tgz",
+  "integrity": "sha512-tpZZ+EX0gaghDAiFR37hj5MgY6ZN55kLiPkJsKxBMZ6GZdOSPJXiOzPM984oPYZ5AnehYx5WQp1+ME8I/P/pRA==",
+  "archiveSha256": "331c0a474c75659a60904212a5e4468e02756689ae38d15e06896d6e6b4050d4",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "27e20f1a6878cc9c7a248aba76eff50378a0f2b235b736b90b9565cc07242e3e",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1070,
+      "sha256": "82fb62378a03a80df2a21d491d70cc8928912e35a8e8378fb0fcbe6e5493aec5"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

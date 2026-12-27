@@ -10,11 +10,14 @@
  */
 import type { DesignFilesStore, DesignWriteEvent, DesignWriteOptions, SchemaValidator } from './design-files.ts'
 
+/** Byte budget for one saved Panel artifact or text preview. */
+export const PANEL_ARTIFACT_MAX_BYTES = 16 * 1024 * 1024
+
 /** Shared main-conversation contract for the user's Save and assess action. */
 export const DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE = [
-  'The user chose Save and assess next step. After a meaningful Panel save, you must assess the latest saved Design evidence against the agreed user scope and call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply.',
+  'After a meaningful Panel save, you must assess the latest saved Design evidence against the agreed user scope and call report_design_clarity in this same main-conversation continuation before asking the next question, recommending another Bundle or ending your reply.',
   'Use the current server-supplied project, saved checkpoint and Kit input. If those inputs have changed, read the current Design context before reporting; do not assess a superseded checkpoint as current. Explain known evidence and gaps without inventing facts or a zero score.',
-  'Several saves delivered together need one assessment of their latest relevant state. An unchanged or replayed save does not require another score; reuse an existing assessment only when its saved Design evidence, Kit content and reasoning still apply to the current agreed scope.',
+  'A save notification and its continuation represent one save, even across turns. An unchanged or replayed save does not require another score. Even unchanged scores require a current report for changed Design evidence. Assess several saves delivered together at their latest state.',
   'A later user stop, cancellation or instruction not to assess takes priority. If the reporting capability is unavailable or reporting fails, state that limitation and preserve the saved result; a missing score does not block independently authorized Design work.',
   'No second evaluator is required. Do not start another model or Bundle, reopen a settled invocation, or rewrite saved Design Files just to assess them. Existing user-input handoffs and main-Agent permissions remain in force.',
 ].join(' ')
@@ -59,7 +62,7 @@ export function parsePanelArtifacts(
       prepared = Uint8Array.from(decoded)
       bytes = decoded.byteLength
     }
-    if (bytes > 16 * 1024 * 1024) throw new Error(`design panel: artifact ${JSON.stringify(path)} exceeds 16 MiB`)
+    if (bytes > PANEL_ARTIFACT_MAX_BYTES) throw new Error(`design panel: artifact ${JSON.stringify(path)} exceeds 16 MiB`)
     totalBytes += bytes
     if (totalBytes > 64 * 1024 * 1024) throw new Error('design panel: artifacts exceed 64 MiB in total')
     // DesignFilesStore performs the canonical path parser and Bundle-prefix check.
@@ -71,15 +74,19 @@ export function parsePanelArtifacts(
 /** Ordinary saves accept the legacy artifact list or a canonical-state envelope. */
 export function parsePanelSaveInput(skill: string, value: unknown): Readonly<{
   before?: unknown
+  beforeCheckpoint?: string
   artifacts?: Readonly<Record<string, string | Uint8Array>>
 }> {
   if (value === undefined || Array.isArray(value)) return { artifacts: parsePanelArtifacts(skill, value) }
   if (typeof value !== 'object' || value === null || !Object.hasOwn(value, 'before')
-    || Object.keys(value).some(key => key !== 'before' && key !== 'artifacts')) {
+    || Object.keys(value).some(key => key !== 'before' && key !== 'beforeCheckpoint' && key !== 'artifacts')) {
     throw new Error('design panel: expected artifacts or an original-state save envelope')
   }
-  const envelope = value as { before: unknown; artifacts?: unknown }
-  return { before: envelope.before, artifacts: parsePanelArtifacts(skill, envelope.artifacts) }
+  const { before, beforeCheckpoint, artifacts } = value as { before: unknown; beforeCheckpoint?: unknown; artifacts?: unknown }
+  if (beforeCheckpoint !== undefined && (typeof beforeCheckpoint !== 'string' || !/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(beforeCheckpoint))) {
+    throw new Error('design panel: invalid draft checkpoint')
+  }
+  return { before, beforeCheckpoint, artifacts: parsePanelArtifacts(skill, artifacts) }
 }
 
 /** One panel save, optionally bound to its original canonical object (null for absent). */
@@ -87,12 +94,15 @@ export interface PanelEdit {
   skill: string
   state: unknown
   before?: unknown
+  beforeCheckpoint?: string
+  panelBase?: DesignWriteOptions['panelBase']
 }
 
 /** The result of applying a panel edit. */
 export interface PanelSaveResult {
   skill: string
   commit?: string
+  superseded?: true
   diff: string
   note: string
 }
@@ -112,20 +122,31 @@ export interface PanelSaveClarityInput {
  * @param diff - the unified diff of the save commit.
  * @returns the `<panel_save_context>` note text.
  */
-export function buildPanelSaveNote(skill: string, diff: string, clarityInput?: PanelSaveClarityInput): string {
+export function buildPanelSaveNote(
+  skill: string, diff: string, clarityInput?: PanelSaveClarityInput, awaitingContinuation = false,
+  source?: { project: string; checkpoint: string; subsequent?: boolean },
+): string {
+  // A batch can contain older saves in any order. Their read locators must
+  // never be interpreted as the current clarity assessment input.
+  const locator = source && { action: 'read', project: source.project, checkpoint: source.checkpoint,
+    path: `design_files/${skill}/${skill}.json` }
   return [
     '<panel_save_context>',
-    `The backend has already persisted the "${skill}" panel edits. The raw Git diff below is the authoritative change record. Do not call a write tool to apply it again.`,
+    ...(source ? [
+      ...(source.subsequent ? [] : ['These Git diffs are saved changes. Do not call a write tool to replay them. Read a source only for missing context.']),
+      `design_git_read ${JSON.stringify(locator)}`,
+    ] : [`The backend has already persisted the "${skill}" panel edits. The raw Git diff below is the authoritative change record. Do not call a write tool to apply it again.`]),
     '<git_diff>',
     diff,
     '</git_diff>',
-    `This is a change diff, not the complete "${skill}" state. Reuse it and the evidence already available; read the saved JSON or a referenced artifact only when needed context is absent or the diff is insufficient.`,
+    ...(source ? [] : [`This is a change diff, not the complete "${skill}" state. Reuse it and the evidence already available; read the saved JSON or a referenced artifact only when needed context is absent or the diff is insufficient.`]),
     ...(clarityInput === undefined ? [] : [
-      DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE,
-      `Call report_design_clarity with input=${JSON.stringify(clarityInput)} and evidence-based U/S/T for the latest saved Design state and agreed user scope. The Design save is already completed independently of this report.`,
-      'The current assembly supplies design_clarity_input for project, saved commit and Kit content. Use current user intent to decide whether the saved reasoning needs reassessment; conversational scope is not an identity ticket.',
-      'Several saved edits may be assessed together. Reuse a score only when its evidence and reasoning remain applicable; corrections and same-turn reassessment are allowed. Reporting failure does not undo the save or block authorized work, and old scores are not fresh evidence.',
+      'This save changed Design evidence. Call report_design_clarity for the latest saved state before replying unless already reported for that state or superseded by the user.',
+      `Native requests bind design_clarity_input automatically. Omit input. Legacy callers without binding use input=${JSON.stringify(clarityInput)} and evidence-based U/S/T.`,
     ]),
+    ...(awaitingContinuation ? [
+      'The last recorded Agent publication awaited user_continue. This edit leaves that choice open. After assessment, end at the existing action. Do not repeat it in ask_user_question or start work from this save.',
+    ] : []),
     '</panel_save_context>',
   ].join('\n')
 }
@@ -151,8 +172,10 @@ export async function applyPanelEdit(
   signal?: AbortSignal,
   audit?: DesignWriteOptions['audit'],
 ): Promise<PanelSaveResult> {
-  const { commit, diff } = await store.write(edit.skill, edit.state, {
+  const { commit, diff, superseded } = await store.write(edit.skill, edit.state, {
     origin: 'panel',
+    beforeCheckpoint: edit.beforeCheckpoint,
+    ...(edit.panelBase === undefined ? {} : { panelBase: edit.panelBase }),
     ...(Object.hasOwn(edit, 'before') ? { before: edit.before } : {}),
     ...(validate === undefined ? {} : { validate }),
     ...(artifacts === undefined ? {} : { artifacts }),
@@ -161,5 +184,5 @@ export async function applyPanelEdit(
     ...(audit === undefined ? {} : { audit }),
     settleEvent,
   })
-  return { skill: edit.skill, commit, diff, note: buildPanelSaveNote(edit.skill, diff) }
+  return { skill: edit.skill, commit, diff, ...(superseded && { superseded }), note: buildPanelSaveNote(edit.skill, diff) }
 }

@@ -19,9 +19,14 @@ dom.window.HTMLDialogElement.prototype.showModal = function () { this.setAttribu
 dom.window.HTMLDialogElement.prototype.close = function () { this.removeAttribute('open') }
 const saved = [], prompts = [], directRequests = []
 const policy = { mode: 'auto', autoMergeWindowMs: 30000, continuousIntervalMs: 600000 }
+let current = policy
 const runtime = {
-  readReviewPolicy: async () => policy,
-  updateReviewPolicy: async (session, value) => { saved.push([session, value]); return value },
+  readReviewPolicy: async session => session === 'test-session' ? current : policy,
+  updateReviewPolicy: async (session, patch) => {
+    current = { ...current, ...patch }
+    saved.push([session, current])
+    return current
+  },
   sendPrompt: async (...args) => { prompts.push(args) },
   requestManualReview: async (...args) => { directRequests.push(args); return { outcome: 'accepted' } },
 }
@@ -74,12 +79,12 @@ try {
   assert.equal(dom.window.getComputedStyle(document.querySelector('.dsh-review-off-hint')).display, 'none', 'inapplicable mode help does not leave an empty row')
   await click('.dsh-review-settings-save')
   assert.equal(dialog.open, false, 'successful Save closes the settings dialog')
-  assert.deepEqual(saved[0], ['test-session', policy], 'saving an unchanged policy preserves its contract and absent depth')
+  assert.equal(saved.length, 0, 'an unchanged form writes nothing')
   await click('.dsh-review-settings-trigger')
   await chooseDepth(0)
   await chooseMode('continuous')
   await input('input[type=number]', 12)
-  assert.equal(saved.length, 1, 'scope, mode and timing remain drafts until Save')
+  assert.equal(saved.length, 0, 'scope, mode and timing remain drafts until Save')
   checkHint()
   await act(async () => { activeLanguage = 'en-US'; for (const notify of localeListeners) notify() })
   assert.equal(document.querySelector('dialog'), dialog, 'language changes preserve the dialog and draft')
@@ -109,7 +114,7 @@ try {
   await chooseMode('off')
   await click('.dsh-review-settings-cancel')
   assert.equal(dialog.open, false)
-  assert.equal(saved.length, 2, 'Cancel does not persist a draft')
+  assert.equal(saved.length, 1, 'Cancel does not persist a draft')
   await click('.dsh-review-settings-trigger')
   assert.equal(depth.value, '0')
   assert.equal(document.querySelector('select').value, 'continuous')
@@ -134,11 +139,15 @@ try {
   assert.equal(depth.value, '2')
   assert.equal(document.querySelector('.dsh-review-settings-save').disabled, false)
   runtime.updateReviewPolicy = savePolicy
+  current = { ...current, mode: 'off', autoMergeWindowMs: 42000 }
   await click('.dsh-review-settings-save')
+  assert.equal(current.mode, 'off', 'a depth-only save preserves another window’s choice')
+  assert.equal(current.autoMergeWindowMs, 42000)
   assert.equal(dialog.open, false)
   assert.equal(saved.at(-1)[1].depth, 'thorough', 'retry persists the retained draft')
   await click('.dsh-review-settings-trigger')
   assert.equal(document.querySelector('[role=alert]'), null)
+  await chooseMode('continuous')
   await input('input[type=number]', 0)
   await click('.dsh-review-settings-save')
   assert.match(document.querySelector('[role=alert]').textContent, /whole number from 1 to 1440/)
@@ -199,10 +208,23 @@ try {
   assert.equal(directRequests.length, 0, 'no settings action starts a manual review')
   await click('.dsh-review-settings-cancel')
   const css = await readFile(new URL('./src/client/styles.ts', import.meta.url), 'utf8')
-  assert.match(css, /\.dsh-advisory-inbox-title\{display:flex;align-items:center;gap:8px\}/)
   const source = await readFile(new URL('./src/client/index.tsx', import.meta.url), 'utf8')
-  assert.match(source, /className='dsh-advisory-inbox-title'>[\s\S]*?<ReviewPolicyControl[^\n]*\n\s*<\/div>/)
-  assert.match(source, /className='dsh-advisory-inbox-close'[^\n]*onClick=\{\(\) => advisoryInboxVisibility\.setExpanded\(sessionId, false\)\}/)
+  assert.match(source, /<AdvisoryStrip expanded[^\n]+onClose=\{close\}\s+settings=\{[^}]*<ReviewPolicyControl/)
+  assert.match(source, /const close = .*advisoryInboxVisibility\.setExpanded\(sessionId, false\)/)
+  const { AdvisoryStrip } = await import('./src/client/advisory-sidebar-entry.tsx')
+  let closed = false
+  current = { mode: 'every-publication', autoMergeWindowMs: 30000 }
+  runtime.updateReviewPolicy = savePolicy
+  const settings = React.createElement(ReviewPolicyControl, { sessionId: 'test-session', runtime })
+  await act(async () => root.render(React.createElement(AdvisoryStrip,
+    { expanded: true, title: 'Design Advisories', onView() {}, onClose() { closed = true }, settings })))
+  await click('.dsh-advisory-strip .dsh-review-settings-trigger')
+  await chooseDepth(0)
+  await click('.dsh-review-settings-save')
+  assert.deepEqual(current, { mode: 'every-publication', autoMergeWindowMs: 30000, depth: 'light' })
+  assert.equal(closed, false)
+  await click('.dsh-advisory-inbox-close')
+  assert.equal(closed, true)
   assert.match(css, /\.dsh-review-settings-dialog\{[^}]*width:360px;[^}]*max-width:calc\(100vw - 32px\)/)
   assert.match(css, /\.dsh-review-settings-dialog::backdrop/)
 } finally {

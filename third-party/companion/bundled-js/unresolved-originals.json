@@ -20,6 +20,18 @@
       "sharedOriginalCommit": "8ca9ba5ea52de03308fe8ced94f7b159a44d28ff",
       "originalSha256": "a79aae0c0f21990d9d963bb3c5a79cdcea9a46f8523ba55c58d7fe776b6ebc84",
       "status": "target MIT/author attribution retained with original shared upstream text; not exact 2.3.8 source proof"
+    },
+    {
+      "name": "use-composed-ref",
+      "version": "1.4.0",
+      "targetPackageLicenseDeclaration": "MIT",
+      "retainedPackageMetadata": "use-composed-ref@1.4.0/UPSTREAM-PACKAGE.json",
+      "originalSha256": "f1bb61c939b089aa90f631b513f14c7d2eaff3093395634365243127f2ba8547",
+      "sourceRecord": "use-composed-ref@1.4.0/SOURCE.json",
+      "retainedAttribution": "use-composed-ref@1.4.0/ATTRIBUTION.md",
+      "declaredUpstreamCommit": "ea2c9d969f2f90a349f4c99338b806423824cea2",
+      "originalLicenseTextLocated": false,
+      "status": "Official npm archive and its npm-declared complete upstream Git tree contain no standalone license or copyright text; exact package metadata and declared MIT attribution retained; original-text gap remains."
     }
   ]
 }

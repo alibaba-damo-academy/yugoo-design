@@ -43,7 +43,7 @@ fields:
     control: token_list
     token_add_mode: menu
     required: true
-    options_from_panel: {panel_type: role_access, section_id: roles}
+    options_from_panel: {panel_type: role_access, section_id: roles, optional: true}
     applies_to: [notifications]
   - key: channels
     required: true

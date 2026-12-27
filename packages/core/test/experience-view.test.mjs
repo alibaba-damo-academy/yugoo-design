@@ -337,3 +337,25 @@ test('HTML fragments publish under project scenarios/, alongside an unrelated Bu
     assert.equal((await remote.readBinaryArtifact({}, imagePath, revision, 'scenarios', signal)).byteLength, png.length)
   }
 }))
+
+test('Panel reopens a large saved HTML document from the worktree and its commit within the save budget', async () => fixture(async ({ root }) => {
+  const { DesignPanelRemote } = await import('../src/panel-remote.ts')
+  const { nodeDesignProjectSpawn } = await import('../src/design-project.ts')
+  const { PANEL_ARTIFACT_MAX_BYTES } = await import('../src/panel-save.ts')
+  const store = new DesignFilesStore(nodeFs, new GitVersioning(nodeDesignProjectSpawn, root, undefined, false, 'cli'), root)
+  const remote = Object.create(DesignPanelRemote.prototype)
+  remote.design = { projectForAgent: async () => ({ projectId: 'docs' }), designFilesForProject: async () => store }
+  const path = 'spec/document.html'
+  const signal = new AbortController().signal
+  const read = revision => remote.readArtifact({}, path, revision, 'design-files', signal)
+  const content = '<h2>设计</h2>'.repeat(150_000) + '<p>末尾</p>'
+  for (const text of [content, 'x'.repeat(PANEL_ARTIFACT_MAX_BYTES + 1)]) {
+    await store.writeWorktreeText(path, text)
+    await exec('git', ['-C', root, 'add', '--', path])
+    await exec('git', ['-C', root, '-c', 'user.name=Test', '-c', 'user.email=test@localhost', 'commit', '-m', 'Save document'])
+    for (const revision of ['worktree:live', await store.head()]) {
+      if (text === content) assert.deepEqual(await read(revision), { found: true, content })
+      else await assert.rejects(read(revision), /exceed|too large|limit/i)
+    }
+  }
+}))

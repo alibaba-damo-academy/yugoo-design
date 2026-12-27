@@ -47,9 +47,12 @@ test('MCP exposes actual main assessment routes and preserves background capabil
     assert.equal(calls.at(-1).params.details, undefined, 'details controls only the model transport projection')
     assert.equal(JSON.parse((await call('design_main_context')).content[0].text).received, 'mainContext')
     const input = { projectId: randomUUID(), assessedCheckpoint: 'b'.repeat(40), kitContentHash: 'c'.repeat(64) }
-    const assessment = { input, summary: 'Bound main assessment', u: { score: 70, evidence: 'Fact' }, s: { score: 60, evidence: 'Fact' }, t: { score: 50, evidence: 'Fact' } }
+    const assessment = { input, nextGap: 'Internal issue', nextAction: 'Check refunds to resolve the inconsistent terms.',
+      summary: 'Bound main assessment', u: { score: 70, evidence: 'Fact' }, s: { score: 60, evidence: 'Fact' }, t: { score: 50, evidence: 'Fact' } }
     const result = JSON.parse((await call('report_design_clarity', assessment)).content[0].text)
     assert.equal(result.received, 'reportMainClarity'); assert.deepEqual(result.input, input)
+    assert.equal(calls.at(-1).params.nextAction, assessment.nextAction)
+    assert.equal(calls.at(-1).params.nextGap, assessment.nextGap)
     const before = calls.length
     assert.equal((await call('report_design_clarity', { ...assessment, turn: 123 })).isError, true)
     assert.equal(calls.length, before, 'obsolete caller-supplied turn is not ordinary report input')
@@ -92,8 +95,11 @@ test('native review MCP advertises shared nested types and preserves valid JSON 
       { schemaVersion: 1, inconsistencies: [] },
       { schemaVersion: 1, researchNeeds: [] },
       { schemaVersion: 1, questions: [] },
-      { schemaVersion: 1, questions: [{ id: 'audience', title: 'Define the intended audience', facets: ['facts'], decision: 'Audience',
-        question: 'Which audience?', rationale: 'Different needs', impact: 'Changes scope' }],
+      { schemaVersion: 1, researchNeeds: [{ id: 'delivery', title: 'Verify retry safety', facets: ['delivery'],
+        researchQuestion: 'Does the provider deduplicate retries within the required window?',
+        whyExternalKnowledge: 'Retries may duplicate notifications.', suggestedSources: ['Delivery contract'] }] },
+      { schemaVersion: 1, questions: [{ id: 'audience', title: 'Define the intended audience', facets: ['facts'],
+        question: 'Which audience?', rationale: 'Each audience needs different navigation.' }],
       knowledgeRelations: [{ from: 'a', to: 'b', relationType: 'supports', summary: 'Saved evidence',
         evidence: [{ source: 'a.json', locator: '/fact', quote: 'A' }, { source: 'b.json', locator: '/fact', quote: 'B' }] }],
       knowledgeRetractions: [] },
@@ -109,8 +115,8 @@ test('native review MCP advertises shared nested types and preserves valid JSON 
     for (const result of [
       { schemaVersion: '1', questions: [] },
       { schemaVersion: 1, questions: { item: [] } },
-      { schemaVersion: 1, questions: [{ id: 'q', facets: { item: [] }, decision: 'Audience',
-        question: 'Which audience?', rationale: 'Different needs', impact: 'Changes scope' }] },
+      { schemaVersion: 1, questions: [{ id: 'q', title: 'Define the intended audience', facets: { item: [] },
+        question: 'Which audience?', rationale: 'Different needs' }] },
     ]) {
       const rejected = await submit(result)
       assert.equal(rejected.isError, true)

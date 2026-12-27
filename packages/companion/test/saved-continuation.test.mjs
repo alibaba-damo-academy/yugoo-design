@@ -42,6 +42,18 @@ test('a known pre-write conflict discards only its uncommitted preparing entry',
   assert.equal((await open().snapshot()).find(e => e.eventId === 'save-one').status, 'unknown')
 })
 
+test('chat selects the latest saved edit per panel before checking delivery, in save order', async t => {
+  const { api, open } = await fixture(t)
+  for (const [eventId, skill, hex] of [['other', 'another_bundle', 'b'], ['newer', 'test_bundle', 'c']]) {
+    await api.prepare({ eventId, skill, payloadHash: eventId })
+    await api.saved(eventId, hex.repeat(40))
+  }
+  const attempt = await open().begin({ text: 'Continue with Yugoo', requestId: 'both' })
+  assert.deepEqual(attempt.entries.map(e => e.eventId), ['other', 'newer'])
+  await api.settle('both', { accepted: false, status: 'unknown' })
+  assert.deepEqual((await open().begin({ text: 'Continue with Yugoo' })).entries, [])
+})
+
 test('lost receipt and restart preserve unknown without retrying an uncertain send', async t => {
   const { api, open, saved } = await fixture(t)
   const first = await api.begin({ text: 'Continue', requestId: 'request-one', saved })
@@ -70,13 +82,18 @@ test('native accepted queue and Hook receipts are retained, never manufactured c
 
 test('only proven not-submitted outcomes permit an explicit notification-only retry', async t => {
   const { api, open, saved } = await fixture(t)
+  assert.equal((await open().snapshot())[0].retryRequestId, undefined, 'a new checkpoint is not a failed send')
   const first = await api.begin({ text: 'Continue', requestId: 'first', saved })
   await api.settle(first.requestId, { accepted: false, status: 'unavailable', notSubmitted: true })
   assert.equal((await open().snapshot())[0].retryable, true)
+  assert.equal((await open().snapshot())[0].retryRequestId, 'first')
+  assert.equal((await open().snapshot({ kitHash: 'another' }))[0].retryRequestId, undefined)
   const next = await open().begin({ text: 'Continue', requestId: 'second', saved })
+  assert.equal((await open().snapshot())[0].retryRequestId, undefined, 'in flight')
   assert.equal(next.entries[0].commit, saved[0].commit)
   await open().settle(next.requestId, { accepted: false, status: 'held' })
   assert.equal((await open().snapshot())[0].retryable, false, 'approval held is not permission to resend')
+  assert.equal((await open().snapshot())[0].retryRequestId, undefined)
 })
 
 test('concurrent same-event sends admit one and preserve exact-content fences', async t => {

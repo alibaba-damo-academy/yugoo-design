@@ -1,0 +1,14 @@
+{
+  "extensions": {
+    "desktop.lifecycle": {
+      "activate": {
+        "type": "node",
+        "handler": "native/activate.mjs"
+      },
+      "deactivate": {
+        "type": "node",
+        "handler": "native/deactivate.mjs"
+      }
+    }
+  }
+}

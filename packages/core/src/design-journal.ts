@@ -9,7 +9,11 @@
  */
 import {
   DesignAdvisoryId,
+  REVIEW_HOST_KIND,
+  officialAdvisoryAttemptIds,
   parseDesignAdvisory,
+  parseDesignAdvisoryReviewPublication,
+  type DesignAdvisoryReviewPublication,
   type DesignAdvisory,
   type DesignAdvisoryDecision,
 } from './design-advisory.ts'
@@ -25,6 +29,8 @@ import { DesignBundleVersion, DesignKitVersion, type DesignChangedPayload, type 
 import { DesignExecutionInvocationId, type DesignExecutionPin } from './design-execution-runtime.ts'
 import { DesignProjectId } from './design-project.ts'
 import { DesignKnowledgeProposalDigest, DesignKnowledgeProposalId, DesignKnowledgeRevision } from './design-knowledge.ts'
+import { parseDesignRevisitChange, type DesignRevisitChange } from './design-revisit.ts'
+import { parseAdvisoryEvidenceBatch, type AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 
 /** Current serialized journal record version. */
 export const DESIGN_JOURNAL_SCHEMA_VERSION = 3 as const
@@ -148,6 +154,8 @@ export interface DesignJournalKnowledgeDecisionEntry extends DesignJournalKnowle
  * describe the actual KAG read path of the run, never its availability.
  */
 export interface DesignJournalAdvisoryReviewCompletion {
+  /** Exact method/scope/context identity; absent in historical completions. */
+  readonly reviewIdentity?: string
   readonly profile: string
   /** Stable caller request identity for an explicit same-revision recheck. */
   readonly attemptId?: string
@@ -194,9 +202,11 @@ export interface DesignJournalChangeEntry {
 
 /** The facts understood by the current journal fold. */
 export type DesignJournalFact =
+  | { readonly type: 'design/revisit-changed'; readonly data: DesignRevisitChange }
   | { readonly type: 'design/kit-selected'; readonly data: DesignKitSelectedPayload }
   | { readonly type: 'design/changed'; readonly data: DesignChangedPayload }
   | { readonly type: 'design/advisory-published'; readonly data: DesignAdvisory }
+  | { readonly type: 'design/advisory-review-published'; readonly data: DesignAdvisoryReviewPublication }
   | { readonly type: 'design/advisory-set-published'; readonly data: DesignJournalAdvisorySet }
   | { readonly type: 'design/advisory-decided'; readonly data: DesignJournalAdvisoryDecision }
   | { readonly type: 'design/advisory-execution'; readonly data: DesignJournalAdvisoryExecution }
@@ -207,6 +217,7 @@ export type DesignJournalFact =
   | { readonly type: 'design/knowledge-decided'; readonly data: DesignJournalKnowledgeDecision }
   | { readonly type: 'design/clarity-reported'; readonly data: DesignClarityAuditPayload }
   | { readonly type: 'design/advisory-review-completed'; readonly data: DesignJournalAdvisoryReviewCompletion }
+  | { readonly type: 'design/advisory-evidence-observed'; readonly data: AdvisoryEvidenceBatch }
 
 /** One versioned, exactly positioned JSONL journal record. */
 export type DesignJournalRecord = DesignJournalFact & {
@@ -222,6 +233,8 @@ export interface DesignJournalAdvisoryEntry {
   readonly advisory: DesignAdvisory
   readonly status: 'pending' | DesignAdvisoryDecision | DesignAdvisoryExecutionState | 'invalidated'
   readonly setId?: string
+  /** Independent item from an atomic analysis publication; absent on legacy cards. */
+  readonly publicationId?: string
   readonly acceptanceReceiptId?: string
   readonly selection?: DesignJournalAdvisorySelectionEntry
   readonly actionReceipts?: readonly DesignJournalAdvisoryActionEntry[]
@@ -245,6 +258,7 @@ export interface DesignJournalSnapshot {
   readonly design: Readonly<Record<string, DesignJournalValue>>
   readonly advisories: readonly DesignJournalAdvisoryEntry[]
   readonly latestAdvisorySet?: DesignJournalAdvisorySetEntry
+  readonly advisoryPublications?: readonly (Omit<DesignAdvisoryReviewPublication, 'advisories'> & { readonly journalRevision: number })[]
   readonly consumedExecutionHandoffs: readonly DesignJournalExecutionHandoffConsumption[]
   readonly knowledgeDecisions: readonly DesignJournalKnowledgeDecisionEntry[]
   readonly latestClarity?: DesignJournalClarityEntry
@@ -467,11 +481,15 @@ export function parseAdvisoryReviewCompletion(value: unknown): DesignJournalAdvi
     throw new Error('$.data.attemptId: expected a portable request identity')
   }
   const optional = [
+    ...(data.reviewIdentity === undefined ? [] : ['reviewIdentity']),
     ...(data.fallbackReason === undefined ? [] : ['fallbackReason']),
     ...(data.attemptId === undefined ? [] : ['attemptId']),
     ...(data.knowledgeSourceCheckpoint === undefined ? [] : ['knowledgeSourceCheckpoint']),
   ]
   exactFields(data, ['profile', 'designRevision', 'commit', 'itemCount', 'knowledgeUsed', 'kit', 'kitVersion', 'vocabularyRevision', ...optional], '$.data')
+  if (data.reviewIdentity !== undefined && (typeof data.reviewIdentity !== 'string' || !/^[a-f0-9]{64}$/u.test(data.reviewIdentity))) {
+    throw new Error('$.data.reviewIdentity: expected a SHA-256 review input identity')
+  }
   if (!Number.isSafeInteger(data.designRevision) || (data.designRevision as number) < 1) {
     throw new Error('$.data.designRevision: expected a positive safe integer')
   }
@@ -491,6 +509,7 @@ export function parseAdvisoryReviewCompletion(value: unknown): DesignJournalAdvi
   }
   return Object.freeze({
     profile: boundedText(data.profile, '$.data.profile', 256),
+    ...(data.reviewIdentity === undefined ? {} : { reviewIdentity: data.reviewIdentity as string }),
     ...(data.attemptId === undefined ? {} : { attemptId: boundedText(data.attemptId, '$.data.attemptId', 64) }),
     designRevision: data.designRevision as number,
     commit: boundedText(data.commit, '$.data.commit', MAX_CHECKPOINT_BYTES),
@@ -566,14 +585,18 @@ export function parseDesignJournalFact(value: unknown): DesignJournalFact {
   const fact = plainRecord(value, '$')
   exactFields(fact, ['type', 'data'], '$')
   switch (fact.type) {
+    case 'design/revisit-changed':
+      return Object.freeze({ type: fact.type, data: parseDesignRevisitChange(fact.data) })
     case 'design/kit-selected': {
       strictPayload(fact.data, ['kit', 'version', 'operation'], ['adoption'])
       return Object.freeze({ type: fact.type, data: Object.freeze(parseKitSelection(fact.data)) })
     }
     case 'design/changed': {
-      strictPayload(fact.data, ['kit', 'version', 'skill', 'state', 'origin'], ['commit', 'panelYaml', 'skillManifest', 'execution'])
+      strictPayload(fact.data, ['kit', 'version', 'skill', 'state', 'origin'], ['commit', 'panelYaml', 'skillManifest', 'execution', 'historicalPanel'])
       return Object.freeze({ type: fact.type, data: Object.freeze(parseDesignChange(fact.data)) })
     }
+    case 'design/advisory-review-published':
+      return Object.freeze({ type: fact.type, data: parseDesignAdvisoryReviewPublication(fact.data) })
     case 'design/advisory-published':
       return Object.freeze({ type: fact.type, data: parseDesignAdvisory(fact.data) })
     case 'design/advisory-set-published':
@@ -594,6 +617,8 @@ export function parseDesignJournalFact(value: unknown): DesignJournalFact {
       return Object.freeze({ type: fact.type, data: parseKnowledgeDecision(fact.data) })
     case 'design/advisory-review-completed':
       return Object.freeze({ type: fact.type, data: parseAdvisoryReviewCompletion(fact.data) })
+    case 'design/advisory-evidence-observed':
+      return Object.freeze({ type: fact.type, data: parseAdvisoryEvidenceBatch(fact.data) })
     case 'design/clarity-reported': {
       strictPayload(fact.data, ['assessedCheckpoint', 'report'])
       return Object.freeze({ type: fact.type, data: parseDesignClarityAudit(fact.data) })
@@ -612,7 +637,7 @@ export function parseDesignJournalRecord(value: unknown): DesignJournalRecord {
   const record = plainRecord(value, '$')
   exactFields(record, ['schemaVersion', 'revision', 'type', 'data', ...(record.publishedAt === undefined ? [] : ['publishedAt'])], '$')
   if (record.publishedAt !== undefined && (!Number.isSafeInteger(record.publishedAt) || (record.publishedAt as number) < 0 || (record.publishedAt as number) > 8640000000000000
-    || record.type !== 'design/advisory-published')) throw new Error('$.publishedAt: expected an advisory publication timestamp')
+    || !['design/advisory-published', 'design/advisory-review-published'].includes(String(record.type)))) throw new Error('$.publishedAt: expected an advisory publication timestamp')
   if (record.schemaVersion !== DESIGN_JOURNAL_SCHEMA_VERSION) {
     throw new Error(`$.schemaVersion: expected ${DESIGN_JOURNAL_SCHEMA_VERSION}`)
   }
@@ -698,6 +723,18 @@ function requireAcceptedActionsMatchSpec(
   }
 }
 
+// A recovered manual receipt settles a previously published result. Its
+// append time must not reorder that review ahead of a later pass (including
+// an empty one). Compare both sides so repairs may arrive in either order.
+function reviewOrder(state: DesignJournalSnapshot, entry: DesignJournalAdvisoryReviewCompletionEntry): number {
+  if (entry.attemptId === undefined || entry.reviewIdentity !== undefined) return entry.journalRevision
+  const { advisoryId } = officialAdvisoryAttemptIds(entry.profile, entry.designRevision, entry.attemptId)
+  const publication = state.advisoryPublications?.find(value => value.id === advisoryId && value.profile === entry.profile)
+  if (publication) return publication.journalRevision
+  return state.advisories.find(({ advisory }) => advisory.profile === entry.profile && advisory.id === advisoryId)
+    ?.publishedRevision ?? entry.journalRevision
+}
+
 /**
  * Apply one exactly-next record to a design journal snapshot.
  * @param state - previous immutable snapshot.
@@ -712,6 +749,10 @@ export function applyDesignJournalRecord(
   if (record.revision !== state.revision + 1) {
     throw new Error(`design journal: expected revision ${state.revision + 1}, received ${record.revision}`)
   }
+  if (record.type === 'design/revisit-changed') return Object.freeze({ ...state, revision: record.revision })
+  // Observed original text is reusable input, never a new Design fact or a
+  // completion/coverage claim. Its audit payload stays in the journal records.
+  if (record.type === 'design/advisory-evidence-observed') return Object.freeze({ ...state, revision: record.revision })
   if (record.type === 'design/kit-selected') {
     return Object.freeze({
       ...state,
@@ -729,6 +770,7 @@ export function applyDesignJournalRecord(
     const design = Object.assign(Object.create(null) as Record<string, DesignJournalValue>, state.design, {
       [record.data.skill]: value,
     })
+    if (record.data.historicalPanel) return Object.freeze({ ...state, revision: record.revision, design: Object.freeze(design) })
     return Object.freeze({
       ...state,
       revision: record.revision,
@@ -741,6 +783,11 @@ export function applyDesignJournalRecord(
         ...(record.data.commit === undefined ? {} : { commit: record.data.commit }),
       }),
     })
+  }
+  // Historical children are absent from the inbox but still own their IDs.
+  if ((record.type === 'design/advisory-review-published' || record.type === 'design/advisory-published')
+    && state.advisoryPublications?.some(entry => entry.historicalOnlyIds?.includes(record.data.id))) {
+    throw new Error('design journal: historical advisory id already published')
   }
   if (record.type === 'design/advisory-set-published') {
     const advisories = [...state.advisories]
@@ -772,6 +819,28 @@ export function applyDesignJournalRecord(
         advisoryIds: Object.freeze(record.data.advisories.map(advisory => advisory.id)),
         journalRevision: record.revision,
       }),
+    })
+  }
+  if (record.type === 'design/advisory-review-published') {
+    const previous = state.advisoryPublications?.find(entry => entry.id === record.data.id)
+    if (previous) {
+      if (previous.fingerprint !== record.data.fingerprint) throw new Error('design journal: review id republished with different content')
+      return Object.freeze({ ...state, revision: record.revision })
+    }
+    if (state.advisories.some(entry => entry.advisory.id === record.data.id)) throw new Error('design journal: review id already published as an advisory')
+    const advisories = [...state.advisories]
+    for (const advisory of record.data.advisories) {
+      if (advisories.some(entry => entry.advisory.id === advisory.id)
+        || state.advisoryPublications?.some(entry => entry.id === advisory.id || entry.historicalOnlyIds?.includes(advisory.id))) {
+        throw new Error('design journal: independent advisory id already published')
+      }
+      if (record.data.historicalOnlyIds?.includes(advisory.id)) continue
+      advisories.push(Object.freeze({ advisory, status: 'pending', publicationId: record.data.id,
+        publishedRevision: record.revision, ...(record.publishedAt === undefined ? {} : { publishedAt: record.publishedAt }) }))
+    }
+    const { advisories: _children, ...receipt } = record.data
+    return Object.freeze({ ...state, revision: record.revision, advisories: Object.freeze(advisories),
+      advisoryPublications: Object.freeze([...(state.advisoryPublications ?? []), Object.freeze({ ...receipt, journalRevision: record.revision })]),
     })
   }
   if (record.type === 'design/advisory-published') {
@@ -835,7 +904,8 @@ export function applyDesignJournalRecord(
     const existing = state.reviewCompletions.find((entry) => entry.profile === completion.profile)
     // A late duplicate of an older pass never supersedes a newer completion;
     // the fact stays durable for audit while the fold keeps the newest pass.
-    if (existing !== undefined && completion.designRevision < existing.designRevision) {
+    if (existing !== undefined && (completion.designRevision < existing.designRevision
+      || (completion.designRevision === existing.designRevision && reviewOrder(state, completion) < reviewOrder(state, existing)))) {
       return Object.freeze({ ...state, revision: record.revision })
     }
     const superseded = state.reviewCompletions.filter((entry) => entry.profile !== completion.profile)
@@ -898,8 +968,8 @@ export function applyDesignJournalRecord(
       throw new Error('design journal: selection requires a review-choice advisory')
     }
     const action = record.data.actions[0]
-    if ((record.data.kind === 'host-question' && current.advisory.actionSpec.profile !== 'alignment')
-      || (record.data.kind === 'host-research' && current.advisory.actionSpec.profile !== 'reflection')) {
+    if (record.data.kind !== 'bundle' && record.data.kind !== 'no-action'
+      && record.data.kind !== REVIEW_HOST_KIND[current.advisory.actionSpec.profile]) {
       throw new Error('design journal: host selection does not match the accepted review profile')
     }
     if (action !== undefined && (action.actionId !== `bundle:${action.target.skillName}`

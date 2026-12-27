@@ -7,24 +7,33 @@ import { DesignKnowledgeEntityId, DesignKnowledgeRelationId, DesignKnowledgeMuta
 import type { DesignProjectId } from './design-project.ts'
 import { DESIGN_RELATION_TYPE_PATTERN, designRelationEndpointIssue, renderDesignRelationVocabulary, resolveDesignRelation, type CompiledDesignRelationVocabulary } from './design-relation-vocabulary.ts'
 
-const KNOWLEDGE_REVIEW_BOUNDARIES = 'You may additionally return knowledgeRelations for relationships directly supported by the supplied stored Design KAG and published Design Files. Use exact existing endpoint IDs and quote saved field evidence for BOTH endpoints. Similarity is only a candidate, not causation/dependency. Do not create facts from unanswered questions, recommendations, external claims not yet researched or your own prior findings. Return an empty list when no justified relationship is available; empty output does not clear existing relationships. Clarity does not maintain graph relationships. Evidence-backed corrections may use knowledgeRetractions with exact relationId, reason and quotes for BOTH current endpoints, only for this same profile\'s own proposed review-v1 relations. Retraction is not inferred from empty results. A not-found conclusion is limited to this review scope/checkpoint, never a permanent missing-design edge; new source content requires reassessment.'
+const KNOWLEDGE_EVIDENCE_LIMITS = 'Similarity is only a candidate, not causation/dependency. Do not create facts from unanswered questions, recommendations, external claims not yet researched or your own prior findings.'
+const KNOWLEDGE_ABSENCE_LIMIT = 'A not-found conclusion is limited to this review scope/checkpoint, never a permanent missing-design edge; new source content requires reassessment.'
+const KNOWLEDGE_INTERPRETATION = 'Agent observations remain proposed, not user-accepted facts. Isolated nodes are not by themselves design defects. Do not impose mandatory node roles or ordered layers.'
+const KNOWLEDGE_REVIEW_BOUNDARIES = 'You may additionally return knowledgeRelations for relationships directly supported by the supplied stored Design KAG and published Design Files. Use exact existing endpoint IDs and quote saved field evidence for BOTH endpoints. ' + KNOWLEDGE_EVIDENCE_LIMITS + ' Return an empty list when no justified relationship is available; empty output does not clear existing relationships. Clarity does not maintain graph relationships. Evidence-backed corrections may use knowledgeRetractions with exact relationId, reason and quotes for BOTH current endpoints, only for this same profile\'s own proposed review-v1 relations. Retraction is not inferred from empty results. ' + KNOWLEDGE_ABSENCE_LIMIT
 /** Direction is from -> to unless explicitly symmetric; provenance is independent. */
 export const KNOWLEDGE_RELATION_VOCABULARY = renderDesignRelationVocabulary()
-export function knowledgeReviewGuidance(vocabulary?: CompiledDesignRelationVocabulary): string {
-  return KNOWLEDGE_REVIEW_BOUNDARIES + '\n' + renderDesignRelationVocabulary(vocabulary)
-    + '\nBoth endpoint quotes must justify the asserted relationship, not merely mention the endpoints. Explain that reasoning in summary. Agent observations remain proposed, not user-accepted facts. Isolated nodes are not by themselves design defects. Do not impose mandatory node roles or ordered layers.'
+export function knowledgeReviewGuidance(vocabulary?: CompiledDesignRelationVocabulary, observations = true): string {
+  if (!observations) return [KNOWLEDGE_EVIDENCE_LIMITS, KNOWLEDGE_ABSENCE_LIMIT,
+    renderDesignRelationVocabulary(vocabulary, 'interpret'), KNOWLEDGE_INTERPRETATION].join('\n')
+  return KNOWLEDGE_REVIEW_BOUNDARIES + '\nSubmit knowledgeRelations, knowledgeRetractions and each evidence collection as native JSON arrays of objects in the structured result, never JSON-encoded strings. Quote source text only in its leaf string fields; escape embedded quotes once for the enclosing tool arguments, not by serializing a collection again.' + '\n' + renderDesignRelationVocabulary(vocabulary)
+    + '\nBoth endpoint quotes must justify the asserted relationship, not merely mention the endpoints. Explain that reasoning in summary. ' + KNOWLEDGE_INTERPRETATION
 }
 export const KNOWLEDGE_REVIEW_GUIDANCE = knowledgeReviewGuidance()
 const text = { type: 'string' }
-export function knowledgeReviewSchema(schema: Readonly<Record<string, unknown>>, vocabulary?: CompiledDesignRelationVocabulary) {
+export function knowledgeReviewSchema(schema: Readonly<Record<string, unknown>>, vocabulary?: CompiledDesignRelationVocabulary,
+  vocabularyLocation: 'schema' | 'guidance' = 'schema') {
+  const relationTypes = vocabularyLocation === 'guidance'
+    ? 'Use the relation vocabulary in the review instructions.'
+    : renderDesignRelationVocabulary(vocabulary)
   // The host structured-capture subset supports shapes, not length/pattern
   // keywords. Keep those constraints authoritative in splitKnowledgeReviewResult.
-  return { ...schema, properties: { ...(schema.properties as object), knowledgeRelations: { type: 'array', description: 'At most 32 evidence-backed relationships.',
+  return { ...schema, properties: { ...(schema.properties as object), knowledgeRelations: { type: 'array', description: 'Native JSON array of at most 32 evidence-backed relationship objects, not a JSON-encoded string.',
     items: { type: 'object', additionalProperties: false, required: ['from', 'to', 'relationType', 'summary', 'evidence'], properties: {
-      from: text, to: text, relationType: { ...text, description: `Must match ${DESIGN_RELATION_TYPE_PATTERN}.\n${renderDesignRelationVocabulary(vocabulary)}` }, summary: text,
+      from: text, to: text, relationType: { ...text, description: `Must match ${DESIGN_RELATION_TYPE_PATTERN}.\n${relationTypes}` }, summary: text,
       evidence: { type: 'array', description: 'Between 2 and 16 saved field quotes, covering both endpoints.', items: { type: 'object', additionalProperties: false,
         required: ['source', 'locator', 'quote'], properties: { source: text, locator: text, quote: text } } },
-    } } }, knowledgeRetractions: { type:'array', description:'At most 32 evidence-backed retractions.', items:{type:'object',additionalProperties:false,
+    } } }, knowledgeRetractions: { type:'array', description:'Native JSON array of at most 32 evidence-backed retraction objects, not a JSON-encoded string.', items:{type:'object',additionalProperties:false,
       required:['relationId','reason','evidence'], properties:{relationId:text,reason:text,evidence:{type:'array',description:'Between 2 and 16 saved field quotes, covering both endpoints.',
         items:{type:'object',additionalProperties:false,required:['source','locator','quote'],properties:{source:text,locator:text,quote:text}}}}} } } }
 }

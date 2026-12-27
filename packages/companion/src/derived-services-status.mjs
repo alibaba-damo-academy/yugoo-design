@@ -2,6 +2,40 @@
  * Host adapters supply observations, never their own UST/KAG/GRA policies.
  * No model, maintenance, review launch, persistence, retry or admission occurs here.
  */
+function automaticDispatchAllowed(hostCapabilities, reviewPolicy) {
+  return hostCapabilities?.backgroundReviews === true && hostCapabilities.automaticReviews !== false
+    && ['auto', 'continuous', 'every-publication'].includes(reviewPolicy?.mode)
+}
+
+// The workspace already contains one observed row per profile. A prepared
+// request can be waiting for its host without a reviewer having started.
+export function advisoryRuntime({ reviews, hostCapabilities, reviewPolicy }, queuedProfiles = []) {
+  const automatic = automaticDispatchAllowed(hostCapabilities, reviewPolicy)
+  const profileStatus = []
+  for (const row of reviews) {
+    if (!row.reviewId || row.profile === 'clarity' || row.executionMode === 'foreground'
+        || row.revisionChanged !== false || row.scopeChanged !== false || row.superseded !== false) continue
+    const { profile, status } = row
+    if (status === 'running' && (row.executionMode === 'managed' || (row.nativeRun?.runId && row.nativeStatus === 'running'))) {
+      profileStatus.push({ profile, phase: 'running' })
+    } else if (status === 'prepared' && automatic && row.nativeRun === null) {
+      profileStatus.push({ profile, phase: 'scheduled' })
+    } else if (status === 'failed'
+        || (row.executionMode === 'managed' && (status === 'interrupted' || status === 'unknown'))
+        || (row.nativeRun?.runId && ['interrupted', 'unsubmitted'].includes(status))) {
+      // A cancelled or expired managed attempt can no longer publish. Its
+      // native run ID is only returned on completion, so it can be absent here.
+      profileStatus.push({ profile, phase: 'failed' })
+    }
+  }
+  if (automatic) for (const profile of queuedProfiles) {
+    if (!profileStatus.some(row => row.profile === profile)) profileStatus.push({ profile, phase: 'scheduled' })
+  }
+  if (!profileStatus.length) return
+  const phase = ['running', 'scheduled', 'failed'].find(value => profileStatus.some(row => row.phase === value))
+  return { available: true, phase, profiles: profileStatus.map(row => row.profile), profileStatus }
+}
+
 export function derivedServicesStatus({ projectId, checkpoint, clarity, mainContext,
   knowledge, reviewPolicy, hostCapabilities, reviewDispatchOwner, reviews }) {
   const input = mainContext?.input
@@ -47,7 +81,7 @@ export function derivedServicesStatus({ projectId, checkpoint, clarity, mainCont
       },
       // Capability, policy, request preparation and a verified running child are
       // separate facts. A ready adapter with policy off dispatches nothing.
-      dispatchAllowed: executionAvailable && ['auto', 'continuous', 'every-publication'].includes(reviewPolicy?.mode),
+      dispatchAllowed: automaticDispatchAllowed(hostCapabilities, reviewPolicy),
       dispatchOwner: reviewDispatchOwner,
       reviews: reviews ?? [],
     },

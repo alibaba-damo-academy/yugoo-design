@@ -23,6 +23,20 @@ test('queued interface and advisory patches survive reopening without overwritin
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('sequential writes from two instances preserve other fields and the last choice wins', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'companion-ui-preferences-'))
+  try {
+    const first = await createCompanionSettings(root)
+    await first.write({ language: 'zh', appearance: 'light', maxSuggestions: 3 })
+    const second = await createCompanionSettings(root)
+    await first.write({ language: 'en', maxSuggestions: 6 })
+    await second.write({ appearance: 'dark' })
+    assert.deepEqual(second.read(), { language: 'en', appearance: 'dark', maxSuggestions: 6 })
+    await first.write({ appearance: 'system' })
+    assert.deepEqual((await createCompanionSettings(root)).read(), { language: 'en', appearance: 'system', maxSuggestions: 6 })
+  } finally { await rm(root, { recursive: true, force: true }) }
+})
+
 test('invalid preferences keep the saved settings and do not poison the save queue', async () => {
   const root = await mkdtemp(join(tmpdir(), 'companion-ui-preferences-'))
   try {

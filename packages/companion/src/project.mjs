@@ -1,20 +1,24 @@
 /** One explicit project and one explicit Host conversation, using existing Core. */
 import { readFile, writeFile, mkdir, readdir, stat, realpath, rm } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, relative } from 'node:path'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { isDeepStrictEqual } from 'node:util'
 import { createHash } from 'node:crypto'
 import {
-  DesignProjectManager, DesignFilesStore, GitVersioning, DesignJournalStorage, DesignExecutionHandoffJournal, nodeDesignProjectSpawn,
-  applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, projectWorktreeDesign, validateSkillDesign, validatorFromSchemaYaml,
-  deriveCurrentDesignExecutionGate, deriveDesignContinuation, pendingMustEditAuthorityForSave,
+  DESIGN_INTERACTIVE_GUIDANCE, DesignProjectRegistry, reconstructionContractPrompt,
+  DesignProjectManager, DesignFilesStore, DesignWriteSettlementError, GitVersioning, DesignJournalStorage, DesignExecutionHandoffJournal, nodeDesignProjectSpawn,
+  openRegularFile, resolveConfinedFilePath, digestRegularFile, fingerprintRegularFile, readRegularFileBounded,
+  PANEL_ARTIFACT_MAX_BYTES, applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, projectWorktreeDisplay, projectWorktreeDesign, validateSkillDesign, validatorFromSchemaYaml,
+  deriveCurrentDesignExecutionGate, deriveDesignContinuation, pendingMustEditAuthorityForSave, latestRelevantChange,
   parseSchemaYaml, resolveAutoPanel, assertResolvedAutoPanelSave, retainResolvedAutoPanel,
   autoPanelGenerationPrompt, publishAutoPanelComponents,
-  projectKitContentHash, sameProjectContentPin,
+  sameProjectContentPin, projectKitContentHash,
   ensureProjectKit,
   readDesignGit, projectKitResource, operateExperience,
+  DesignRevisitJournal, parseDesignRevisitChange, designProjectRecordsRoot, commitDesignProjectRecords,
 } from '../../core/lib/index.js'
 import { createCompanionContentLibrary } from './content-library.mjs'
+import { MAIN_DESIGN_RETURN_GUIDANCE } from './model-response.mjs'
 import { createAutoPanelTickets } from './auto-panel-tickets.mjs'
 import { nativeExecutionContract } from './native-execution-contract.mjs'
 import { createSavedContinuation } from './saved-continuation.mjs'
@@ -26,6 +30,7 @@ const optionalRead = async (path, encoding) => {
   }
 }
 export const companionFs = {
+  openRead: openRegularFile, digestFile: digestRegularFile, fingerprintFile:fingerprintRegularFile, readBytesBounded: readRegularFileBounded,
   readText: path => optionalRead(path, 'utf8'), readBytes: path => optionalRead(path),
   readResource: async path => {
     const bytes = await optionalRead(path)
@@ -38,48 +43,75 @@ export const companionFs = {
 }
 const gitSpawn = nodeDesignProjectSpawn
 
-export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, connection, getConnectionPath, statusEntryPath, trustedContentSources, workbuddyProducer = false, getMainAssessmentContext, nativeCwd, transcriptPath }) {
-  let project = await new DesignProjectManager().open(projectRoot)
+// Reconstruction changes the handoff for this invocation, never the pinned Bundle or its placement.
+const executionFor = (skill, reconstruct = false) => ({
+  ...skill.execution, mode: skill.execution.mode ?? 'subagent', ...(reconstruct ? { handoff: 'none' } : {}),
+})
+
+// One projection of the actual project-owned Kit for native discovery and
+// project entry. Methods and manifests remain available through their owners.
+export function projectKitInteractionContext(kit, kitRoot, { entry = false } = {}) {
+  return { mindset: kit.name, version: kit.version, kitContentHash: projectKitContentHash(kit), runMode: kit.runMode,
+    interactionGuidance: kit.runMode === 'interactive' ? DESIGN_INTERACTIVE_GUIDANCE : undefined,
+    mindsetMethod: kit.sourceLocation?.mindsetPath ?? join(kit.sourceRoot ?? kitRoot, 'mindset.md'),
+    ...(entry ? { mindsetContent: kit.mindset } : {}),
+    skills: kit.skills.map(skill => ({ id: skill.name, description: skill.description,
+      ...(entry ? { title: skill.title, label: skill.label } : { manifest: skill.metadata.skillManifest }),
+      execution: executionFor(skill) })) }
+}
+
+export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, connection, getConnectionPath, statusEntryPath, trustedContentSources, workbuddyProducer = false, getMainAssessmentContext, nativeCwd, transcriptPath, onPublished, onHandoffConsumed }) {
+  const manager = new DesignProjectManager()
+  let project = await manager.open(projectRoot)
   const fs = companionFs
   const contentLibrary = createCompanionContentLibrary({ fs, kitRoot, stateRoot, trustedContentSources })
-  let previousDefinition
-  const readDefinition = async metadata => {
-    if (!metadata.kit) return contentLibrary.loadInstalled().then(kit => ({ kit, revision: projectKitContentHash(kit) }))
-    // Core checks current source bytes before reusing this successful parse.
-    const resolved = await ensureProjectKit(projectRoot, {
-      loadSource: () => contentLibrary.resolveExactProject(metadata.kit), previous: previousDefinition,
-    })
-    previousDefinition = resolved
-    return resolved
-  }
-  const initialDefinition = await readDefinition(project.metadata)
-  let kit = initialDefinition.kit
-  let kitRevision = initialDefinition.revision
-  let kitReload = { status: 'ready', revision: kitRevision }
-  const accessFor = pin => !pin ? { mode: 'unconfigured', writable: false }
-    : pin.name === kit.name
-      ? { mode: 'writable', writable: true, kit: { ...pin } }
-      : { mode: 'recovery', writable: false, kit: { ...pin } }
-  let access = accessFor(project.metadata.kit)
-  const assertWritable = () => {
-    if (access.writable) return kit
-    throw new Error(access.mode === 'unconfigured'
-      ? 'No Kit is active. Select a mindset in the native Design command before starting Bundle work; this Panel can remain open.'
-      : `The project's Kit ${access.kit.name} is unavailable. Check its project-local definition files before editing.`)
-  }
-  const refreshAccess = async (displayOnly = false) => {
-    const manager = new DesignProjectManager()
+  // Identity errors remain fatal even when a project's editable Kit is broken.
+  const refreshIdentity = async (displayOnly = false) => {
     const current = displayOnly ? await manager.readMetadata(projectRoot) : await manager.open(projectRoot)
     if (current.metadata.id !== project.metadata.id) throw new Error('Project identity changed. Reopen the Companion explicitly.')
-    const resolved = await readDefinition(current.metadata)
-    if (resolved.revision !== kitRevision || !sameProjectContentPin(current.metadata.kit, project.metadata.kit)) {
-      kit = resolved.kit; kitRevision = resolved.revision
-      projection = undefined; continuationCache = undefined; publishedSnapshot = undefined
+    return current
+  }
+  let definition, kitReload, access
+  let projection, displayProjection, fingerprintJob, fingerprintFailure, continuationCache, publishedSnapshot
+  const observeDefinition = async (current, displayOnly) => {
+    const pin = current.metadata.kit
+    let resolved, error
+    if (pin) {
+      try {
+        resolved = await ensureProjectKit(projectRoot, {
+          previous: definition, displayOnly,
+          loadSource: () => {
+            if (displayOnly) throw new Error('Project design_kit is missing. Restore its files or initialize the Kit before use.')
+            return contentLibrary.resolveExactProject(pin)
+          },
+        })
+        if (resolved.kit.name !== pin.name) throw new Error(`Expected Kit ${pin.name}, found ${resolved.kit.name} in design_kit.`)
+      } catch (cause) {
+        resolved = undefined
+        error = String(cause.message ?? cause)
+      }
+    }
+    if (resolved?.revision !== definition?.revision || !sameProjectContentPin(pin, project.metadata.kit)) {
+      projection = displayProjection = continuationCache = publishedSnapshot = fingerprintFailure = undefined
     }
     project = current
-    access = accessFor(project.metadata.kit)
+    definition = resolved
+    if (error !== undefined) kitReload = { status: 'rejected', error }
+    else if (!kitReload || kitReload.revision !== resolved?.revision || kitReload.status === 'rejected') {
+      kitReload = { status: 'ready', revision: resolved?.revision }
+    }
+    access = !pin ? { mode: 'unconfigured', writable: false }
+      : { mode: resolved ? 'writable' : 'recovery', writable: !!resolved, kit: { ...pin } }
     return access
   }
+  await observeDefinition(project, false)
+  const assertWritable = () => {
+    if (access.writable) return definition.kit
+    throw new Error(access.mode === 'unconfigured'
+      ? 'No Kit is active. Select a mindset in the native Design command before starting Bundle work; this Panel can remain open.'
+      : `The project's Kit ${access.kit.name} is unavailable. ${kitReload.error}`)
+  }
+  const refreshAccess = async (displayOnly = false) => observeDefinition(await refreshIdentity(displayOnly), displayOnly)
   const requireWritable = async () => { await refreshAccess(); return assertWritable() }
   const scope = new AsyncLocalStorage()
   let tail = Promise.resolve()
@@ -93,18 +125,29 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     read: operation => operation(), mutate,
   })
   const journal = new DesignJournalStorage(join(stateRoot, project.metadata.id))
+  const revisit = new DesignRevisitJournal(new DesignJournalStorage(join(designProjectRecordsRoot(project.root), 'journal'), {}, {
+    projectRoot: project.root,
+    afterAppend: file => commitDesignProjectRecords({ projectRoot: project.root,
+      paths: [relative(project.root, file).replaceAll('\\', '/')], message: 'Record project revisit agreement' }),
+  }))
   const handoffs = new DesignExecutionHandoffJournal(journal)
   const journalId = `${connection.host ?? 'codex'}:${connection.threadId}`
-  let projection
-  let continuationCache
-  let publishedSnapshot
-  const pendingNotes = new Map()
+  // A replay returns the previous receipt without appending a second fact.
+  // Start background work outside the writer's reentrant mutation scope.
+  const recordDesignChange = async (data, expectedRevision) => {
+    const result = await journal.atomicMutate(journalId, current =>
+      expectedRevision === undefined || current.revision === expectedRevision
+        ? { type: 'design/changed', data } : undefined)
+    if (result.changed && !data.historicalPanel) scope.exit(() => onPublished?.(data.commit))
+    return result
+  }
+  const readLifetime = new AbortController()
+  const pendingDiffs = new Map()
   const savedContinuation = createSavedContinuation({ stateRoot, projectId: project.metadata.id, projectRoot: project.root,
     host: connection.host ?? 'codex', threadId: connection.threadId, nativeCwd, transcriptPath })
-  const notificationKitHash = () => createHash('sha256').update(JSON.stringify(project.metadata.kit ?? null)).digest('hex')
+  const notificationKitHash = (current = project) => createHash('sha256').update(JSON.stringify(current.metadata.kit ?? null)).digest('hex')
   const saves = new Map()
-  const requireSkill = name => {
-    assertWritable()
+  const requireSkill = (kit, name) => {
     const skill = kit.skills.find(item => item.name === name)
     if (!skill) throw new Error('Unknown Bundle in the project Kit.')
     return skill
@@ -113,7 +156,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     if (typeof path !== 'string' || !path.includes('/')) throw new Error('Expected a Bundle-owned relative path.')
     return path // Core read/write confinement validates traversal and symlinks.
   }
-  const autoContext = (workspace, skill) => ({
+  const autoContext = (kit, workspace, skill) => ({
     kit: kit.name, kitVersion: String(kit.version), bundle: skill.name, bundleVersion: String(skill.version),
     schema: parseSchemaYaml(skill.metadata.schemaYaml), state: workspace.design[skill.name]?.state,
     artifacts: Object.fromEntries(Object.entries(workspace.artifactFiles).filter(([path]) => path.startsWith(`${skill.name}/`)
@@ -123,36 +166,67 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
   const autoTickets = createAutoPanelTickets({
     session: journalId, mutate, prompt: autoPanelGenerationPrompt,
     inspect: async name => {
-      await requireWritable()
-      const skill = requireSkill(name)
+      const workspace = await api.readWorkspace()
+      const kit = assertWritable()
+      const skill = requireSkill(kit, name)
       if (skill.metadata.skillManifest?.presentation?.mode !== 'auto' || skill.metadata.skillManifest.runtime !== undefined) {
         throw new Error('auto panel: generation is unavailable for this Bundle')
       }
-      const workspace = await api.readWorkspace()
       if (workspace.access.mode !== 'writable') throw new Error('auto panel: project is read-only')
-      const context = autoContext(workspace, skill)
+      const context = autoContext(kit, workspace, skill)
       if (!context.state || typeof context.state !== 'object' || Array.isArray(context.state)) throw new Error('auto panel: saved state unavailable')
-      return { projectId: project.metadata.id, definitionRevision: kitRevision,
+      return { projectId: project.metadata.id, definitionRevision: definition.revision,
         sourceRevision: workspace.worktreeRevision, context, resolved: await resolveAutoPanel(autoRoots(), context) }
     },
     publish: (current, components) => publishAutoPanelComponents(autoRoots().cacheRoot, current.context, components),
   })
   const api = {
+    get publicationSource() { return journalId },
     readDesignJournal() { return journal.read(journalId) },
-    get project() { return project }, get installedKit() { return kit }, get kit() { return assertWritable() }, store, refreshAccess, requireWritable, contentLibrary,
-    get definitionRevision() { return kitRevision },
+    // Read after the Panel mutation, including its authoritative handoff consumption.
+    pendingReviewHandoff(invocationId) {
+      if (!invocationId) return
+      return mutate(async () => {
+        const { records, snapshot } = await journal.read(journalId)
+        const change = records.findLast(row => row.type === 'design/changed' && row.data.origin === 'agent'
+          && row.data.execution?.invocationId === invocationId)?.data
+        if (!change?.commit || !definition || change.kit !== definition.kit.name
+          || change.version !== definition.kit.version || change.execution.stateStatus !== 'pending') return
+        const { handoff } = change.execution
+        if (handoff === 'must_edit' && snapshot.consumedExecutionHandoffs.some(item =>
+          item.invocationId === invocationId && item.pin.stateRevision === change.commit)) return
+        return handoff
+      })
+    },
+    async projectRevisit(params = {}) {
+      if (params.action === 'read') {
+        await refreshIdentity(true)
+        const state = await revisit.read()
+        await refreshIdentity(true)
+        return state
+      }
+      const change = parseDesignRevisitChange(params)
+      return mutate(async () => {
+        const current = await new DesignProjectManager().open(projectRoot)
+        if (current.metadata.id !== project.metadata.id) throw new Error('The selected Design Project changed before saving the revisit agreement.')
+        return change.action === 'remember' ? revisit.remember(change.agreement) : revisit.resolve(change)
+      })
+    },
+    get project() { return project }, get installedKit() { return definition?.kit }, get kit() { return assertWritable() }, store, refreshIdentity, refreshAccess, requireWritable, contentLibrary,
+    get definitionRevision() { return definition?.revision },
     mutateKnowledge: mutate,
     mutateAssessment: mutate,
+    closeReads() { readLifetime.abort(new Error('Project reader closed.')) },
+    retryResourceVerification() { if (readLifetime.signal.aborted) throw Error('Project reader closed.'); fingerprintFailure = undefined; return { pending: true } },
     async readGit(params, signal) {
       signal?.throwIfAborted()
-      await refreshAccess()
-      const opened = project
+      const opened = await refreshIdentity()
       const result = await readDesignGit({
         git: new GitVersioning(gitSpawn, opened.root),
         projectId: opened.metadata.id,
         status: currentSignal => new DesignProjectManager().status(opened, currentSignal),
       }, params, signal)
-      await refreshAccess()
+      await refreshIdentity()
       signal?.throwIfAborted()
       return result
     },
@@ -160,14 +234,9 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     submitAutoPanel: request => autoTickets.submit(request),
     async reloadKit() {
       return mutate(async () => {
-        try {
-          const previous = kitRevision
-          await refreshAccess()
-          const changed = previous !== kitRevision
-          kitReload = { status: changed ? 'updated' : 'unchanged', revision: kitRevision }
-        } catch (error) {
-          kitReload = { status: 'rejected', revision: kitRevision, error: String(error.message ?? error) }
-        }
+        const previous = definition?.revision
+        await refreshAccess()
+        if (kitReload.status !== 'rejected') kitReload = { status: previous !== definition?.revision ? 'updated' : 'unchanged', revision: definition?.revision }
         return { ...kitReload }
       })
     },
@@ -177,69 +246,128 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         return { ...await operateExperience(store, params), designFiles: project.designFilesRoot }
       })
     },
-    async prepareBundle({ skill: name }) {
-      await requireWritable()
-      const skill = requireSkill(name)
-      const execution = { ...skill.execution, mode: skill.execution.mode ?? 'subagent' }
+    async prepareBundle({ skill: name, reconstruct = false, reconstruction_source_root: source }) {
+      if (typeof reconstruct !== 'boolean') throw new Error('reconstruct must be a boolean.')
+      if (reconstruct && (typeof source !== 'string' || !source.trim())) throw new Error('reconstruct=true requires reconstruction_source_root.')
+      if (!reconstruct && source !== undefined) throw new Error('reconstruction_source_root requires reconstruct=true.')
+      const evidence = reconstruct
+        ? await new DesignProjectRegistry({ stateRoot: join(stateRoot, 'project-management', 'registry'), manager }).inspectReconstructionSource(source)
+        : undefined
+      const kit = await requireWritable()
+      const skill = requireSkill(kit, name)
+      const execution = executionFor(skill, reconstruct)
       const executionContract = nativeExecutionContract({ host: connection.host ?? 'codex', mode: execution.mode,
         skill: name, projectRoot: project.root, designFiles: project.designFilesRoot, kitRoot: kit.sourceRoot, stateRoot, cliEntry: statusEntryPath })
+      const method = evidence ? [
+        `Read-only reconstruction evidence: ${JSON.stringify(evidence.sourceRoot)}. Keep this exact boundary for delegated work.`,
+        `Pass reconstruct=true to ${execution.mode === 'main' ? 'design_begin_main_bundle' : 'design_register_run for this Producer'}. This invocation has no ordinary handoff. Use completion validation for publication and report real blockers through the existing failure path.`,
+        'Use native file operations for copy within the supplied source and Bundle ownership boundaries. Only run referenced Bundle scripts, never evidence code.',
+        reconstructionContractPrompt(skill, kit.resources),
+      ].join('\n\n') : `# Current project Bundle method (unaltered)\n\n${skill.content}`
       return { skill: name, version: skill.version, kit: { name: kit.name, version: kit.version },
         designFiles: project.designFilesRoot, resources: skill.resourceRoot ?? join(kitRoot, 'skills', name),
         mindset: kit.sourceLocation?.mindsetPath ?? join(kit.sourceRoot ?? kitRoot, 'mindset.md'), executionContract,
-        definitionRevision: kitRevision,
-        method: `${executionContract.instructions}\n\n# Current project Bundle method (unaltered)\n\n${skill.content}`,
+        definitionRevision: definition.revision,
+        ...(evidence ? { reconstruct: true, reconstruction_source_root: evidence.sourceRoot } : {}),
+        method: `${executionContract.instructions}\n\n${method}`,
         host: `${connection.host ?? 'codex'}-native`,
         execution,
       }
     },
-    async settleBundle({ skill: name, invocationId, scope = 'completion', outcome, definitionRevision }) {
+    async settleBundle({ skill: name, invocationId, scope = 'completion', outcome, definitionRevision, recover = false, reconstruct }) {
       return mutate(async () => {
-        await requireWritable()
-        const skill = requireSkill(name)
+        const kit = await requireWritable()
+        const skill = requireSkill(kit, name)
         if (typeof invocationId !== 'string' || !/^[\w.-]{1,128}$/.test(invocationId)) throw new Error('Exact invocation ID required.')
-        if (['failed', 'cancelled', 'no-progress'].includes(outcome)) return store.auditInvocation(name, { eventId: invocationId, outcome })
+        const audit = ['failed', 'cancelled', 'no-progress'].includes(outcome)
+        const expectedHead = recover || !audit ? await store.head() : undefined
+        // Only an interrupted native finish needs discovery. The Git record
+        // owns the result even when the local binding or Journal write failed.
+        const prior = recover && expectedHead && await store.readLatestInvocationOutcomeForSkillAt(expectedHead, { skill: name, invocationId })
+        if (prior && prior.outcome !== (outcome ?? (scope === 'state' ? 'pause' : 'complete'))) {
+          throw new Error('Bundle invocation already settled with another outcome.')
+        }
+        const restoreDiff = async receipt => {
+          try {
+            const diff = await store.diffCommit(receipt.commit)
+            return audit ? { ...receipt, change: diff.length ? 'changed' : 'unchanged' } : { ...receipt, diff }
+          } catch (error) {
+            throw new DesignWriteSettlementError(receipt, error, 'diff')
+          }
+        }
+        if (audit) return prior ? restoreDiff({ commit: prior.commit }) : store.auditInvocation(name, { eventId: invocationId, outcome })
         const checkDefinition = () => {
-          if (definitionRevision !== undefined && definitionRevision !== kitRevision) throw new Error('The project Bundle definitions changed during this invocation. Re-read the current method and repair the existing files before starting another invocation.')
+          if (definitionRevision !== undefined && definitionRevision !== definition.revision) throw new Error('The project Bundle definitions changed during this invocation. Re-read the current method and repair the existing files before starting another invocation.')
         }
         checkDefinition()
         if (!['state', 'completion'].includes(scope)) throw new Error('Invalid validation scope.')
-        const state = await store.read(name)
+        // A state-only executor publication is a user handoff. Panel edits use savePanel.
+        const { handoff } = executionFor(skill, reconstruct)
+        if (scope === 'state' && handoff === 'none') {
+          throw new Error(reconstruct ? 'Reconstruction has no human handoff and cannot pause.' : 'This Bundle has no manifest handoff and cannot pause.')
+        }
+        const canonical = `${name}/${name}.json`
+        const publication = { skill: name, bundleVersion: skill.version, invocationId,
+          stateStatus: scope === 'state' ? 'pending' : 'complete', handoff: scope === 'state' ? handoff : 'none', outcome: scope === 'state' ? 'pause' : 'complete' }
+        const settleEvent = async event => {
+          const history = await journal.read(journalId)
+          const recorded = event.commit && history.records.find(record => record.type === 'design/changed'
+            && record.data?.commit === event.commit && record.data?.skill === name && record.data?.origin === 'agent')
+          if (recorded) {
+            if (!isDeepStrictEqual(recorded.data.state, event.state)) throw new Error('Committed design event was reused with different facts.')
+            return
+          }
+          if (prior && !await store.isCurrentPublicationAt(event.commit, expectedHead, name)) {
+            return { stage: 'journal', state: 'superseded',
+              message: 'A newer project revision superseded this commit. Its missing Journal entry was not applied.' }
+          }
+          await recordDesignChange({
+            kit: kit.name, version: kit.version, skill: name, state: event.state, origin: 'agent',
+            execution: { invocationId, stateStatus: publication.stateStatus, handoff: publication.handoff },
+            ...(event.commit ? { commit: event.commit } : {}), panelYaml: skill.metadata.panelYaml, skillManifest: skill.metadata.skillManifest,
+          })
+        }
+        if (prior) {
+          const { commit } = prior
+          const saved = await store.readPublishedExecutionAt(commit)
+          if (!isDeepStrictEqual(saved, publication)) throw new Error('Committed publication does not match the original execution.')
+          const receipt = { commit, state: JSON.parse(await store.readTextAt(commit, canonical)) }
+          try {
+            const recovery = await settleEvent(receipt)
+            if (recovery) return { ...receipt, publication, recovery }
+          } catch (error) { throw new DesignWriteSettlementError(receipt, error) }
+          return { ...await restoreDiff(receipt), publication }
+        }
+        // Native editors already wrote the files. Validate and commit one snapshot.
+        // Writing it back here would erase edits made while publication is running.
+        const canonicalText = await store.readWorktreeText(canonical)
+        const state = canonicalText && JSON.parse(canonicalText)
         if (!state) throw new Error('Canonical Design JSON is missing.')
+        const artifacts = Object.create(null)
+        for (const path of await store.listWorktreePaths()) {
+          if (path.startsWith(`${name}/`) && path !== canonical) artifacts[path] = await store.readWorktreeBytes(path)
+        }
+        const files = { canonicalText, artifacts, ownedArtifacts: Object.keys(artifacts) }
         const issues = await validateSkillDesign(skill, state, {
           scopes: scope === 'state' ? ['state'] : ['state', 'completion'],
+          files,
           artifactText: path => store.readWorktreeText(path),
           sourceTextAt: (revision, path) => store.readTextAt(revision, path),
         })
         if (issues.length) throw new Error(JSON.stringify(issues))
-        const artifacts = {}
-        for (const path of await store.listWorktreePaths()) {
-          if (path.startsWith(`${name}/`) && path !== `${name}/${name}.json`) artifacts[path] = await store.readWorktreeBytes(path)
-        }
-        const publication = { skill: name, bundleVersion: skill.version, invocationId,
-          stateStatus: scope === 'state' ? 'pending' : 'complete', handoff: scope === 'state' ? skill.execution.handoff : 'none', outcome: scope === 'state' ? 'pause' : 'complete' }
-        await refreshAccess()
+        await requireWritable()
         checkDefinition()
-        return store.write(name, state, { origin: 'agent', artifacts, ownedArtifacts: Object.keys(artifacts), publication,
-          settleEvent: async event => {
-            const history = await journal.read(journalId)
-            const prior = event.commit && history.records.find(record => record.type === 'design/changed'
-              && record.data?.commit === event.commit && record.data?.skill === name && record.data?.origin === 'agent')
-            if (prior) {
-              if (!isDeepStrictEqual(prior.data.state, event.state)) throw new Error('Committed design event was reused with different facts.')
-              return
-            }
-            await journal.append(journalId, { type: 'design/changed', data: {
-            kit: kit.name, version: kit.version, skill: name, state: event.state, origin: 'agent',
-            execution: { invocationId: publication.invocationId, stateStatus: publication.stateStatus, handoff: publication.handoff },
-            ...(event.commit ? { commit: event.commit } : {}), panelYaml: skill.metadata.panelYaml, skillManifest: skill.metadata.skillManifest,
-            } })
-          },
+        const settlement = await store.write(name, state, { origin: 'agent', ...files, publication,
+          expectedHead, syncPreparedBytesToWorktree: false, settleEvent,
         })
+        return { ...settlement, publication }
       })
     },
-    async readWorkspace({ displayOnly = false } = {}) {
+    async readWorkspace({ displayOnly = false, presentationOnly = false } = {}) {
       return mutate(async () => {
       const currentAccess = await refreshAccess(displayOnly)
+      const kit = definition?.kit
+      const kitRevision = definition?.revision
       const skills = currentAccess.writable ? kit.skills : []
       const accessKey = JSON.stringify(currentAccess)
       let checkpoint, publicationError
@@ -261,7 +389,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           if (checkpoint) for (const path of await store.listPathsAt(checkpoint)) {
             const parts = path.split('/')
             if (parts.length !== 2 || parts[1] !== `${parts[0]}.json`) continue
-            const text = await store.readTextAt(checkpoint, path)
+            const text = await store.readBytesAt(checkpoint, path, undefined, 1024 * 1024).then(bytes => bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8'))
             const bytes = Buffer.byteLength(text ?? '')
             totalBytes += bytes
             if (++count > 128 || bytes > 1024 * 1024 || totalBytes > 8 * 1024 * 1024) throw new Error('Published Bundle snapshot exceeds display limits')
@@ -269,19 +397,48 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
             if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('Invalid published Bundle state')
             states[parts[0]] = { state, origin: 'agent' }
           }
-          publication = { checkpoint, states, experienceFiles }
+          // A review or score can advance Git without changing the published
+          // Bundle states used by the file projection. Keep the real checkpoint
+          // for journal, scenario and evidence checks.
+          const stateRevision = isDeepStrictEqual(publication?.states, states) ? publication.stateRevision : checkpoint
+          publication = { checkpoint, stateRevision, states, experienceFiles }
         }
       } catch (error) {
         if (!displayOnly) throw error
         publicationError = String(error.message ?? error)
         checkpoint = undefined
       }
-      const nextProjection = await projectWorktreeDesign(store, publicationError ? {} : publication.states,
-        skills, `${checkpoint ?? ''}\u0000${kitRevision}`, projection?.accessKey === accessKey ? projection : undefined)
+      const baseRevision = `${publicationError ? '' : publication.stateRevision ?? ''}\u0000${kitRevision}`
+      const display = presentationOnly ? await projectWorktreeDisplay(store, publicationError ? {} : publication.states,
+        skills, baseRevision, displayProjection?.accessKey === accessKey ? displayProjection : undefined, readLifetime.signal) : undefined
+      if (display) displayProjection = { ...display, accessKey }
+      const exactCached = display && projection?.kind === 'exact' && projection.accessKey === accessKey
+        && projection.baseRevision === baseRevision && projection.metadataFingerprint === display.metadataFingerprint
+      const nextProjection = presentationOnly ? exactCached ? projection : display : await projectWorktreeDesign(store,
+        publicationError ? {} : publication.states, skills, baseRevision, projection?.accessKey === accessKey ? projection : undefined, readLifetime.signal)
+      const verificationKey = `${accessKey}:${baseRevision}:${nextProjection.metadataFingerprint}`
+      if (presentationOnly && !exactCached && !fingerprintJob && fingerprintFailure?.key !== verificationKey && !readLifetime.signal.aborted) {
+        // First paint never waits for media hashing. One task per project, no
+        // mutation fence held; the next read verifies the complete metadata key.
+        const job = { key: verificationKey }
+        fingerprintJob = job
+        setImmediate(async () => {
+          try {
+            const result = await projectWorktreeDesign(store, publicationError ? {} : publication.states, skills,
+              baseRevision, projection?.accessKey === accessKey ? projection : undefined, readLifetime.signal)
+            if (!readLifetime.signal.aborted && result.metadataFingerprint === nextProjection.metadataFingerprint) {
+              projection = { ...result, accessKey }
+              fingerprintFailure = undefined
+            }
+          } catch (error) {
+            if (!readLifetime.signal.aborted) fingerprintFailure = { key: verificationKey, error: String(error.message ?? error) }
+          } finally { if (fingerprintJob === job) fingerprintJob = undefined }
+        })
+      }
       const artifactFiles = Object.fromEntries([...nextProjection.fileDigests].map(([path, digest]) => [path, digest.sha256]))
       const autoPanelManifests = {}, autoPanelDefinitions = {}
       for (const skill of skills) {
-        if (skill.metadata.skillManifest?.presentation?.mode !== 'auto') continue
+        if (skill.metadata.skillManifest?.presentation?.mode !== 'auto' || nextProjection.kind !== 'exact') continue
         const state = nextProjection.design[skill.name]?.state
         if (!state || typeof state !== 'object' || Array.isArray(state)) continue
         const context = {
@@ -305,7 +462,14 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
             const gate = await deriveCurrentDesignExecutionGate({ projectId: project.metadata.id, records: history.records,
               kit, skill, stateRevision: checkpoint, state: publication.states[skill.name]?.state,
               store, signal: new AbortController().signal })
-            if (gate?.kind === 'user_continue') continuations.push(deriveDesignContinuation({ gate, title: skill.title }))
+            if (gate?.kind === 'user_continue') {
+              // The published invocation owns the action. Only edits to this
+              // Bundle can update its display order and invalidate old choices.
+              const owner = latestRelevantChange(history.records, kit, skill, 'agent')
+              const journalRevision = owner?.data.execution?.invocationId === gate.invocationId
+                ? latestRelevantChange(history.records, kit, skill)?.revision : undefined
+              continuations.push(deriveDesignContinuation({ gate, title: skill.title, journalRevision }))
+            }
           }
         } catch (error) {
           if (!displayOnly) throw error
@@ -313,10 +477,10 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           continuations = []
         }
       }
-      if (JSON.stringify(await refreshAccess(displayOnly)) !== accessKey) throw new Error('Project Kit changed while reading workspace')
+      if (JSON.stringify(await refreshAccess(displayOnly)) !== accessKey || kitRevision !== definition?.revision) throw new Error('Project Kit changed while reading workspace')
       // No partially assembled shared arrays across await boundaries. A late
       // older read may replace a cache hint, but never another response's facts.
-      projection = { ...nextProjection, accessKey }
+      if (nextProjection.kind === 'exact') projection = { ...nextProjection, accessKey }
       if (!publicationError) {
         publishedSnapshot = publication
         continuationCache = { key, value: continuations }
@@ -327,9 +491,15 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       return {
         projectId: project.metadata.id, projectName: project.metadata.name, projectPath: project.root,
         kitReload: { ...kitReload },
-        checkpoint: checkpoint ?? null, worktreeRevision: nextProjection.revision,
+        checkpoint: checkpoint ?? null, worktreeRevision: nextProjection.kind === 'exact' ? nextProjection.revision : null,
+        ...(presentationOnly ? {
+          displayRevision: display.revision, artifactVersions: display.fileVersions,
+          resourceErrors: display.displayErrors,
+          evidenceVerification: exactCached ? 'ready' : fingerprintFailure?.key === verificationKey ? 'unavailable' : 'pending',
+          ...(fingerprintFailure?.key === verificationKey ? { evidenceVerificationError: fingerprintFailure.error } : {}),
+        } : {}),
         experienceFiles: publicationError ? {} : publication.experienceFiles,
-        evidenceWorktreeRevision: nextProjection.evidenceRevision,
+        ...(nextProjection.kind === 'exact' ? { evidenceWorktreeRevision: nextProjection.evidenceRevision } : {}),
         artifactFiles, autoPanelManifests, autoPanelDefinitions, autoPanelStates: autoTickets.states(),
         executionRevision: 0, executionAttempts: [],
         access: publicationError && currentAccess.writable
@@ -342,13 +512,13 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     },
     async retainAutoPanel({ projectId, skill: name, sourceRevision, definitionRevision }) {
       return mutate(async () => {
-        await requireWritable()
         if (projectId !== project.metadata.id) throw new Error('auto panel: project changed')
         const workspace = await this.readWorkspace()
+        const kit = assertWritable()
         if (workspace.access.mode !== 'writable' || workspace.worktreeRevision !== sourceRevision) {
           throw new Error('auto panel: source changed or project is read-only')
         }
-        const skill = requireSkill(name)
+        const skill = requireSkill(kit, name)
         const manifest = skill.metadata.skillManifest
         if (manifest?.presentation?.mode !== 'auto' || manifest.runtime !== undefined) {
           throw new Error('auto panel: retention is unavailable for this Bundle')
@@ -372,12 +542,13 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       const payload = JSON.stringify({ name, state, artifacts })
       const prior = saves.get(eventId)
       if (prior) {
+        await refreshIdentity(true)
         if (prior.payload !== payload) throw new Error('Save event ID reused with different content.')
         return prior.promise
       }
       const promise = mutate(async () => {
-        await requireWritable()
-        const skill = requireSkill(name)
+        const kit = await requireWritable()
+        const skill = requireSkill(kit, name)
         const auto = skill.metadata.skillManifest?.presentation?.mode === 'auto'
         if (auto) {
           if (skill.metadata.skillManifest?.runtime !== undefined) throw new Error('auto panel: unsupported runtime save contract')
@@ -409,14 +580,19 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         }
         const issues = await validateSkillDesign(skill, state, {
           scopes: ['state'],
-          artifactText: async path => Object.hasOwn(prepared, path) ? Buffer.from(prepared[path]).toString('utf8') : store.readWorktreeText(path),
+          files: { artifacts: prepared },
+          artifactText: path => store.readWorktreeText(path),
         })
         if (issues.length) throw new Error(JSON.stringify(issues))
-        const authority = skill.execution.handoff === 'must_edit'
-          ? await pendingMustEditAuthorityForSave((await journal.read(journalId)).records,
-            kit.name, kit.version, name, await store.head(), commit => store.diffCommit(commit),
-            (commit, head) => store.isCurrentPublicationAt(commit, head, name))
-          : undefined
+        const handoffAt = (records, head) => pendingMustEditAuthorityForSave(records,
+          kit.name, kit.version, name, head, commit => store.diffCommit(commit),
+          (commit, head) => store.isCurrentPublicationAt(commit, head, name, undefined, 'handoff'),
+          commit => store.hasPublishedStateAt(commit, name),
+          commit => store.panelParentAt(commit))
+        const pendingHandoff = skill.execution.handoff === 'must_edit'
+          ? await handoffAt((await journal.read(journalId)).records, await store.head()) : undefined
+        let authority
+        let superseded = false
         let notificationPrepared = true
         try { await savedContinuation.prepare({ eventId, skill: name, payloadHash: createHash('sha256').update(payload).digest('hex'), kitHash: notificationKitHash() }) }
         catch (error) {
@@ -424,17 +600,32 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           notificationPrepared = false
         }
         const result = await applyPanelEdit(store, { skill: name, state,
-          ...(Object.hasOwn(panelInput, 'before') ? { before: panelInput.before } : {}),
+          ...(Object.hasOwn(panelInput, 'before') ? { before: panelInput.before, beforeCheckpoint: panelInput.beforeCheckpoint } : {}),
         }, async event => {
-          const history = await journal.read(journalId)
-          if (event.commit && history.records.some(record => record.type === 'design/changed'
-            && record.data?.commit === event.commit && record.data?.skill === name
-            && record.data?.origin === 'panel')) return
-          await journal.append(journalId, { type: 'design/changed', data: {
-            kit: kit.name, version: kit.version, skill: name, state: event.state, origin: 'panel',
-            ...(event.commit ? { commit: event.commit } : {}),
-            panelYaml: skill.metadata.panelYaml, skillManifest: skill.metadata.skillManifest,
-          } })
+          // Another connection can finish while we inspect Git. Re-evaluate
+          // only the Journal decision once, without repeating the file save.
+          let history = await journal.read(journalId)
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const position = event.commit
+              ? await store.panelSavePositionAt(event.commit, await store.head(), name) : 'current'
+            if (position === 'superseded') { authority = undefined; superseded = true; return }
+            authority = pendingHandoff
+            if (event.commit && history.records.some(record => record.type === 'design/changed'
+              && record.data?.commit === event.commit && record.data?.skill === name
+              && record.data?.origin === 'panel')) return
+            if (event.panelReplay && !authority && skill.execution.handoff === 'must_edit') {
+              authority = await handoffAt(history.records, await store.panelParentAt(event.commit))
+            }
+            const saved = await recordDesignChange({
+              ...(position === 'historical' ? { historicalPanel: true } : {}),
+              kit: kit.name, version: kit.version, skill: name, state: event.state, origin: 'panel',
+              ...(event.commit ? { commit: event.commit } : {}),
+              panelYaml: skill.metadata.panelYaml, skillManifest: skill.metadata.skillManifest,
+            }, history.revision)
+            if (saved.changed) return
+            history = saved.read
+          }
+          throw new Error('Design Journal changed during settlement. Retry the same event.')
         }, validatorFromSchemaYaml(skill.metadata.schemaYaml), prepared, undefined, undefined, { eventId, kind: 'panel-save' }).catch(async error => {
           if (error.code === 'PANEL_SAVE_CONFLICT' && notificationPrepared) {
             // Core rejected before writing, so this event has no uncertain save
@@ -451,24 +642,56 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
             pin: { invocationId: authority.invocationId, projectId: project.metadata.id,
               kitName: kit.name, kitVersion: kit.version, skillName: name, bundleVersion: skill.version,
               stateRevision: authority.stateRevision }, panelStateRevision: releasedPanelRevision })
+          // An exact retry can consume a saved edit without publishing again.
+          scope.exit(() => onHandoffConsumed?.())
         }
-        pendingNotes.set(eventId, result.note)
+        const receipt = { commit: result.commit }
+        if (superseded || result.superseded) receipt.superseded = true
+        else pendingDiffs.set(eventId, result.diff)
         // The content publication is already durable. A delivery-metadata IO
         // error must not turn that success into a false "not saved" response.
         try { if (!notificationPrepared) throw Error('Notification metadata unavailable.'); await savedContinuation.saved(eventId, result.commit) }
-        catch { return { commit: result.commit, notificationPersistence: 'unavailable' } }
-        return { commit: result.commit }
+        catch { return { ...receipt, notificationPersistence: 'unavailable' } }
+        return receipt
       })
+      // Coalesce concurrent calls only. A completed save may since have been
+      // replaced by another window. The Git audit owns subsequent replays.
       saves.set(eventId, { payload, promise })
-      try { return await promise } catch (error) { saves.delete(eventId); throw error }
+      try { return await promise } finally { saves.delete(eventId) }
+    },
+    async openMediaArtifact(path, signal) {
+      await refreshIdentity(true)
+      const relative = requireArtifact(path)
+      const absolute = await resolveConfinedFilePath(project.designFilesRoot, relative)
+      const file = await fs.openRead(absolute, signal)
+      if (!file) return undefined
+      const verify = async () => {
+        await resolveConfinedFilePath(project.designFilesRoot, relative)
+        await file.verify()
+        await resolveConfinedFilePath(project.designFilesRoot, relative)
+      }
+      return { ...file, verify, async withDescriptor(operation) {
+        await verify()
+        const value = await file.withDescriptor(operation)
+        await verify()
+        return value
+      }, async *chunks(start, end) {
+        for await (const chunk of file.chunks(start, end)) {
+          signal?.throwIfAborted()
+          await resolveConfinedFilePath(project.designFilesRoot, relative)
+          yield chunk
+        }
+      } }
     },
     async readArtifact({ path, revision, scope = 'design-files' }) {
       if (scope !== 'design-files' && scope !== 'scenarios') throw new Error('Unknown artifact scope')
       if (scope === 'scenarios' && !path?.startsWith('scenarios/')) throw new Error('Scenario path must be below scenarios/')
       const files = scope === 'scenarios' ? store.projectFiles() : store
-      const content = revision === undefined || revision.startsWith('worktree:')
-        ? await files.readWorktreeText(requireArtifact(path))
-        : await files.readTextAt(revision, requireArtifact(path))
+      const worktree = revision === undefined || revision.startsWith('worktree:')
+      await refreshIdentity(worktree)
+      const content = worktree
+        ? await files.readWorktreeText(requireArtifact(path), PANEL_ARTIFACT_MAX_BYTES)
+        : await files.readBytesAt(revision, requireArtifact(path), undefined, PANEL_ARTIFACT_MAX_BYTES).then(bytes => bytes === undefined ? undefined : Buffer.from(bytes).toString('utf8'))
       return { found: content !== undefined, content: content ?? '' }
     },
     async readBinaryArtifact({ path, revision, scope = 'design-files' }) {
@@ -478,32 +701,59 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', pdf: 'application/pdf' }
       const mediaType = types[path?.split('.').pop()?.toLowerCase()]
       if (!mediaType) throw new Error('Unsupported binary preview format.')
-      const bytes = revision === undefined || revision.startsWith('worktree:')
-        ? await files.readWorktreeBytes(requireArtifact(path))
+      const worktree = revision === undefined || revision.startsWith('worktree:')
+      await refreshIdentity(worktree)
+      const bytes = worktree
+        ? await files.readWorktreeBytes(requireArtifact(path), 10 * 1024 * 1024)
         : await files.readBytesAt(revision, requireArtifact(path), undefined, 10 * 1024 * 1024)
       if (bytes?.length > 10 * 1024 * 1024) throw new Error('Preview exceeds 10 MiB.')
       return { found: bytes !== undefined, mediaType, base64: bytes ? Buffer.from(bytes).toString('base64') : '', byteLength: bytes?.length ?? 0 }
     },
     async sendPrompt({ text, requestId, saved, studio, verifyStudio }) {
-      await refreshAccess()
+      const initial = await refreshIdentity()
       if (typeof text !== 'string' || !text.trim()) throw new Error('Message is required.')
       if (/^\/(?:yugoo|design)(?:\s|$)/u.test(text)) throw new Error('Project management commands are not connected in this first companion slice. Use the bound project.')
-      const kitHash = notificationKitHash()
+      const kitHash = notificationKitHash(initial)
       const attempt = await savedContinuation.begin({ text, requestId, saved: studio ? [] : saved, kitHash })
       if (attempt.prior) return attempt.prior
       const notes = []
       let result, dispatched = false
       try {
+      const kit = sameProjectContentPin(initial.metadata.kit, project.metadata.kit) ? definition?.kit : undefined
+      // A real user_continue publication remains pending when its Panel is
+      // edited. Reconstruct this at delivery time (including a reopen) from
+      // the original owner's lifecycle rather than from business JSON.
+      const continuationSkills = new Map((kit?.skills ?? []).filter(skill => skill.execution.handoff === 'user_continue')
+        .map(skill => [skill.name, skill]))
+      const awaiting = new Set()
+      const affected = [...new Set(attempt.entries.map(entry => entry.skill))].filter(name => continuationSkills.has(name))
+      if (affected.length) {
+        try {
+          const head = await store.head()
+          let records
+          for (const name of affected) {
+            const skill = continuationSkills.get(name)
+            const published = head ? await store.readLatestPublishedExecutionForSkillAt(head, name) : undefined
+            const execution = published?.execution ?? latestRelevantChange(records ??= (await journal.read(journalId)).records, kit, skill, 'agent')?.data.execution
+            if (execution?.stateStatus === 'pending' && execution.handoff === 'user_continue'
+                && (!published || published.execution.bundleVersion === skill.version)) awaiting.add(name)
+          }
+        } catch { /* An unavailable lifecycle read must not prevent the saved-edit notification. */ }
+      }
       for (const entry of attempt.entries) {
-        const diff = entry.commit ? await store.diffCommit(entry.commit) : ''
-        notes.push([entry.eventId, pendingNotes.get(entry.eventId) ?? buildPanelSaveNote(entry.skill, diff)])
+        const diff = pendingDiffs.get(entry.eventId) ?? (entry.commit ? await store.diffCommit(entry.commit) : '')
+        const source = entry.commit && diff.trim() ? {
+          project: initial.metadata.id, checkpoint: entry.commit, subsequent: notes.length > 0,
+        } : undefined
+        notes.push([entry.eventId, buildPanelSaveNote(entry.skill, diff, undefined, awaiting.has(entry.skill), source), diff])
       }
       // Resolve only when notifying: the server creates its private connection
       // file after opening the project. Never discover a latest/global binding.
       const connectionPath = getConnectionPath?.()
+      const compactCliContext = ['codex', 'claude-code', 'qoder'].includes(connection.host) && connection.inputMode !== 'desktop'
       const assessment = getMainAssessmentContext && attempt.entries.length ? await getMainAssessmentContext(attempt.entries) : undefined
-      await refreshAccess()
-      if (notificationKitHash() !== kitHash) throw Error('Project Kit changed before notification. Reopen the current project.')
+      const notificationProject = await refreshIdentity()
+      if (notificationKitHash(notificationProject) !== kitHash) throw Error('Project Kit changed before notification. Reopen the current project.')
       if (studio) {
         if (typeof verifyStudio !== 'function') throw Error('Studio context must be verified by the bound service.')
         await verifyStudio()
@@ -520,20 +770,27 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         text,
       ] : undefined
       result = await connection.send(studioPrompt ? studioPrompt.join('\n\n') : [
-        `Design Project: ${project.metadata.name}\nDesign Files: ${project.designFilesRoot}\nKit: ${project.metadata.kit ? `${project.metadata.kit.name}@${project.metadata.kit.version}` : 'not selected'}\nAccess: ${access.mode}`,
+        ...(compactCliContext ? [
+          `<yugoo-context>\nProject: ${notificationProject.metadata.name}\nDesign Files: ${notificationProject.designFilesRoot}\nKit: ${notificationProject.metadata.kit ? `${notificationProject.metadata.kit.name}@${notificationProject.metadata.kit.version}` : 'not selected'}; Access: ${access.mode}\n${connectionPath ? `Exact Companion connection file: ${JSON.stringify(connectionPath)}. Pass the path only; do not read its contents or discover another connection.` : ''}\nFor design work, follow installed Yugoo native-execution guidance for Bundle mode, saved files, U/S/T and GRA. Automatic GRA must not block foreground work; synchronous GRA requires the user's informed choice.\n</yugoo-context>`,
+          ...(!access.writable ? ['Select an available Kit for an unconfigured project, or restore the exact pinned Kit for recovery. Do not start Bundle generation or reviews until workspace access is writable.'] : []),
+        ] : [
+        `Design Project: ${notificationProject.metadata.name}\nDesign Files: ${notificationProject.designFilesRoot}\nKit: ${notificationProject.metadata.kit ? `${notificationProject.metadata.kit.name}@${notificationProject.metadata.kit.version}` : 'not selected'}\nAccess: ${access.mode}`,
         ...(!access.writable ? ['Select an available Kit for an unconfigured project, or restore the exact pinned Kit for recovery. Do not start Bundle generation or reviews until workspace access is writable.'] : []),
         connection.host === 'workbuddy' && workbuddyProducer ? 'WorkBuddy supports serial foreground native Producers through its yugoo Skill bootstrap/register/resume sequence. Follow the exact declared Bundle execution mode. Workers remain unsupported; GRA follows the shared execution choice, not Bundle placement. Do not launch replacement models.' : connection.host === 'workbuddy' ? 'WorkBuddy adapter currently supports explicitly main-mode Bundles only. Native Producer/Worker execution is unavailable; do not launch replacements or change Bundle execution mode. Use the exact connection for main Bundle prepare/begin/finish and saved-state readback. GRA follows the separate shared execution choice.' : connection.host === 'qwenwork' ? 'Follow the QwenWork native-execution reference for the declared foreground Bundle path and GRA. Read this exact connection\'s design_status.hostCapabilities and reviewPolicy; only current ready capability and an authorized dispatch reference permit a background launch.' : 'Use the Design Panel plugin native-execution reference for Bundle work: native Producer/Worker subagents, not DSH-only tool names. GRA is never a prerequisite for foreground design work.',
-        'If background GRA is unavailable or occupies this Host\'s main conversation, offer the user a choice: turn off automatic GRA while retaining manual checks, or accept this manual synchronous check here with a warning that it temporarily occupies the conversation. Until the user chooses, keep requests and policy unchanged. For explicit synchronous acceptance, follow design_recheck_reviews with executionMode="foreground" in the shared reference; do not require a native child or background proof. Manual checks remain available while automatic GRA is off. Never run synchronous GRA automatically.',
+        'Only for an explicit review request, if background GRA is unavailable or occupies this Host\'s main conversation, offer the user a choice: turn off automatic GRA while retaining manual checks, or accept this manual synchronous check here with a warning that it temporarily occupies the conversation. Until the user chooses, keep requests and policy unchanged. For explicit synchronous acceptance, follow design_recheck_reviews with executionMode="foreground" in the shared reference; do not require a native child or background proof. Manual checks remain available while automatic GRA is off. Never run synchronous GRA automatically.',
+        ]),
+        ...(saved === undefined && notes.length ? ['Each resumed panel shows only its last edit. Read the current saved panel for earlier decisions that still apply.'] : []),
         ...notes.map(([, note]) => note),
         ...(assessment ? [assessment] : []),
-        ...(connectionPath ? [
+        ...(connectionPath && !compactCliContext ? [
           `Exact Companion connection file: ${JSON.stringify(connectionPath)}. Pass the path only; do not read, print, or copy its token or file contents. Never search for a latest/global connection.`,
           ...(statusEntryPath ? [`If design_status is not available in this host, use the existing installed CLI: node ${JSON.stringify(statusEntryPath)} call --connection ${JSON.stringify(connectionPath)} --request /absolute/temporary-status-request.json. The temporary request must contain {"method":"readWorkspace","params":{}}; inspect reviews and reviewPolicy once. Do not install tools or scan unrelated connections.`] : []),
         ] : []),
-        ...(notes.length ? [...(assessment ? [] : [DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE]), 'After this Panel save, read design_status once. Complete planned edits before preparing a manual review batch. A due review is not an instruction to start another review or repeatedly ask for consent. Follow the native-execution reference and the user\'s execution choice; do not wait for background GRA, busy-poll, or automatically retry failed reviews.'] : []),
-        'Read the current Design Files when this notification has no save diff (for example after restarting the companion). File bytes are authoritative; do not reapply already saved edits.',
+        ...(notes.length ? [...(assessment ? [] : [DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE]), MAIN_DESIGN_RETURN_GUIDANCE,
+          'Read design_status only when current review or Host capability evidence is needed. A due review is not an instruction to start another review or repeatedly ask for consent. Do not wait for background GRA, busy-poll, or automatically retry failed reviews.'] : []),
+        ...(!compactCliContext ? ['Read the current Design Files when this notification has no save diff (for example after restarting the companion). File bytes are authoritative; do not reapply already saved edits.'] : []),
         text,
-      ].join('\n\n'), { requestId: attempt.requestId, saved: attempt.entries.map(({ eventId, commit }) => ({ eventId, commit })) })
+      ].join('\n\n'), { requestId: attempt.requestId, messageText: text, saved: attempt.entries.map(({ eventId, commit }) => ({ eventId, commit })) })
       } catch (error) {
         if (attempt.entries.length) await savedContinuation.settle(attempt.requestId, { accepted: false, status: 'unknown', notSubmitted: !dispatched || error?.notSubmitted === true })
         throw error
@@ -542,20 +799,22 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       // A native transport may return held/refused/unknown without throwing.
       // Explicit queue acceptance retires this pending note, not an Agent turn.
       if (result?.accepted === true) {
-        for (const [id, note] of notes) if (pendingNotes.get(id) === note) pendingNotes.delete(id)
+        for (const [id, , diff] of notes) if (pendingDiffs.get(id) === diff) pendingDiffs.delete(id)
       }
       return result
     },
     async listSkills() {
-      await refreshAccess()
-      return { mindset: access.writable ? kit.name : undefined,
-        mindsetMethod: access.writable ? kit.sourceLocation?.mindsetPath ?? join(kit.sourceRoot ?? kitRoot, 'mindset.md') : undefined,
-        skills: (access.writable ? kit.skills : []).map(skill => ({ id: skill.name, description: skill.description,
-          manifest: skill.metadata.skillManifest, execution: { ...skill.execution, mode: skill.execution.mode ?? 'subagent' } })) }
+      if ((await refreshAccess()).mode === 'unconfigured') return { skills: [] }
+      return projectKitInteractionContext(assertWritable(), kitRoot)
     },
     async listProjects() {
-      await refreshAccess()
-      return { currentProjectId: project.metadata.id, projects: [{ projectId: project.metadata.id, name: project.metadata.name, root: project.root, updatedAt: project.metadata.createdAt, kit: project.metadata.kit }], mindsets: [{ name: kit.name, version: kit.version }] }
+      const current = await refreshIdentity()
+      // An unavailable catalog must not hide the project being repaired.
+      const available = definition && sameProjectContentPin(current.metadata.kit, project.metadata.kit)
+        ? definition.kit : await contentLibrary.loadInstalled().catch(() => undefined)
+      return { currentProjectId: current.metadata.id,
+        projects: [{ projectId: current.metadata.id, name: current.metadata.name, root: current.root, updatedAt: current.metadata.createdAt, kit: current.metadata.kit }],
+        mindsets: available ? [{ name: available.name, version: available.version }] : [] }
     },
   }
   return api

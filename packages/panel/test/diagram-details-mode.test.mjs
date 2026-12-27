@@ -59,10 +59,10 @@ test('renderer readiness places active progress with the placeholder and preserv
     logRequests.push(runId)
     return { found: true, revision: 'one', entries: [{ seq: 1, timestamp: 1, eventType: 'message', message: 'Writing this process' }] }
   }
-  const show = (phase = 'working') => React.act(async () => root.render(React.createElement(PanelLocaleContext.Provider, { value: 'en-US' }, React.createElement(DiagramWorkspace, {
+  const show = (phase = 'working', role = 'worker') => React.act(async () => root.render(React.createElement(PanelLocaleContext.Provider, { value: 'en-US' }, React.createElement(DiagramWorkspace, {
     node, manifest, data, options: { skill: 'synthetic', editable: true, artifactFiles: { [file]: revision }, readArtifact, readExecutionLog,
       executionAttempts: [{ artifactId: 'a', artifactFile: file, artifactKind: 'test_diagram', invocationId: 'current',
-        attemptId: 'one', runId: 'exact-flow-run', sequence: 1, phase, role: 'worker' }],
+        attemptId: 'one', runId: 'exact-flow-run', sequence: 1, phase, role }],
       registerBeforeSave: () => () => {}, onStageArtifact: value => staged.push(value) },
     render: () => React.createElement('p', null, 'Details'),
   }))))
@@ -70,6 +70,9 @@ test('renderer readiness places active progress with the placeholder and preserv
     // Only the external engine's import outcome is mocked. This is not a
     // real BPMN renderer or native-host visual acceptance test.
     importError = 'no diagram to display'
+    await show('working', 'producer')
+    assert.equal(container.querySelector('[data-execution-log]'), null)
+    assert.deepEqual(logRequests, [], 'the diagram must never request the Producer transcript')
     await show()
     assert.equal(container.querySelectorAll('.dsh-artifact-placeholder [data-content-state]').length, 0, 'structural generation has one actual progress surface')
     assert.ok(container.querySelector('.dsh-artifact-placeholder [data-execution-log]'), 'the exact active log belongs to the centered group')
@@ -83,7 +86,7 @@ test('renderer readiness places active progress with the placeholder and preserv
     assert.equal(container.querySelector('.dsh-artifact-placeholder'), null)
     const canvas = container.querySelector('.dsh-bpmn-canvas'), runtimeCount = instances.length
     assert.equal(canvas.hidden, false)
-    assert.ok(container.querySelector('.dsh-bpmn-surface > [data-execution-log]'))
+    assert.equal(container.querySelector('[data-execution-log]'), null, 'the first readable frame replaces the Worker log')
     assert.ok(container.querySelector('.dsh-bpmn-toolbar'))
     await show('queued')
     assert.equal(container.querySelector('.dsh-bpmn-canvas'), canvas, 'active status changes keep the same readable canvas')

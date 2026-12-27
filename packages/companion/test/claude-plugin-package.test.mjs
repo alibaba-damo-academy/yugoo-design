@@ -5,7 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { pathToFileURL } from 'node:url'
+import { pathToFileURL, fileURLToPath } from 'node:url'
+import { readProductRelease } from '../../../scripts/product-release.mjs'
 import { packagePlugin } from '../build-plugin.mjs'
 import { BROWSER_LICENSE_NOTICE, BUNDLED_JS_LICENSE_NOTICE } from '../../../scripts/companion-bundled-license.mjs'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -33,7 +34,9 @@ test('Claude package relocates shared operations and hook modules without repo i
     assert.ok(!files.includes('.codex-plugin') && !files.includes('.qoder-plugin') && !files.includes('node_modules'))
     const manifest = JSON.parse(await readFile(join(packaged, '.claude-plugin/plugin.json'), 'utf8'))
     assert.equal(manifest.name, 'yugoo-design')
-    assert.match(manifest.version, /^0\.1\.0\+claude-code\./)
+    const product = await readProductRelease(fileURLToPath(new URL('../../../', import.meta.url)))
+    assert.equal(manifest.version.split('+')[0], product.version)
+    assert.match(manifest.version.split('+')[1], /^claude-code\.[0-9]+-[a-f0-9]{8}$/)
     assert.equal(await readFile(join(packaged, 'skills/yugoo/native-execution.md'), 'utf8'),
       await readFile(new URL('../plugin/design-system/skills/design-panel/native-execution.md', import.meta.url), 'utf8'))
     const transport = await import(pathToFileURL(join(packaged, 'scripts/claude-hook-transport.mjs')))

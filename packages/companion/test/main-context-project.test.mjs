@@ -1,23 +1,26 @@
 /** Real project mutation lane and persisted authority; no Host, model or browser. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { cp, mkdir, mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, rm, readFile, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { fileURLToPath } from 'node:url'
 import { randomUUID } from 'node:crypto'
+import { parse } from 'yaml'
 import { DesignProjectManager, readDesignClarityAuthority, designProjectRecordsRoot } from '../../core/lib/index.js'
 import { createCompanionMainContext } from '../src/main-context.mjs'
 import { createCompanionReviews } from '../src/reviews.mjs'
+import { copyFixtureKit } from './fixture.mjs'
 
 test('main UST uses the real project lane and a later evaluator cannot replace its current authority', { timeout: 15000 }, async t => {
   const { openCompanionProject } = await import(process.env.DSH_TEST_PROJECT_MODULE ?? '../src/project.mjs')
   const root = await mkdtemp(join(tmpdir(), 'main-ust-project-')); t.after(() => rm(root, { recursive: true, force: true }))
-  const kitRoot = join(root, 'kit'), projectRoot = join(root, 'project'), stateRoot = join(root, 'runtime'), threadId = randomUUID()
-  await mkdir(join(kitRoot, 'skills'), { recursive: true })
-  await cp(fileURLToPath(new URL('../../skills-web-app/kits/web_app/mindset.md', import.meta.url)), join(kitRoot, 'mindset.md'))
-  await cp(fileURLToPath(new URL('../../skills-web-app/bundles', import.meta.url)), join(kitRoot, 'skills'), { recursive: true })
-  await new DesignProjectManager().create({ root: projectRoot, name: 'Main UST fixture', knowledge: { provider: 'ladybug-wasm' }, kit: { name: 'web_app', version: '1.1' } })
+  const kitRoot = await copyFixtureKit(root, ['smart_questions'])
+  const projectRoot = join(root, 'project'), stateRoot = join(root, 'runtime'), threadId = randomUUID()
+  // Exercise the publication and authority lane with the actual mounted
+  // Bundle, without the unrelated full Web App installation cost.
+  const mindset = await readFile(join(kitRoot, 'mindset.md'), 'utf8')
+  const version = String(parse(mindset.split('---')[1]).version)
+  await new DesignProjectManager().create({ root: projectRoot, name: 'Main UST fixture', knowledge: { provider: 'ladybug-wasm' }, kit: { name: 'web_app', version } })
   const connectionPath = join(root, 'private.json')
   const transcriptPath = join(root, 'synthetic-native.jsonl'); await writeFile(transcriptPath, '{}\n')
   const project = await openCompanionProject({ projectRoot, kitRoot, stateRoot, connection: { threadId, send: async () => ({ accepted: true }) }, getConnectionPath: () => connectionPath })

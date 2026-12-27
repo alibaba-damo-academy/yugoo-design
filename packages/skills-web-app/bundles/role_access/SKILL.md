@@ -21,17 +21,14 @@ new design and reconstruction without replacing domain-specific rules.
 Before authoring, read [the output contract](reference/artifact-contract.md)
 for field meanings, examples and checks shared by design and reconstruction.
 
-`role_access/role_access.json` is the only canonical state. The foreground
-Producer uses project-scoped `list` and `read` to inspect that state, GROUND,
-and the smallest relevant Design evidence. It uses `write` or `edit` to maintain
-the complete authorization design in its owned WorkingCopy. This lightweight
-skill is completed directly by the Producer.
+`role_access/role_access.json` is the only canonical state. The active executor, selected by `execution.mode`,
+uses project-scoped `list` and `read_design_file` to inspect that state and the smallest relevant Design evidence. It uses `write` or `edit` to maintain
+the complete authorization design in its owned WorkingCopy. The executor completes this lightweight skill directly; no Workers are needed.
 
-The Producer calls
-`design_validate({outcome:"complete"})`, repairs every schema or declarative validation diagnostic in
-the same WorkingCopy, and repeats
-until valid. It then calls `design_publish({action:"complete"})` to publish the
-reviewable proposal. A panel save already persists the
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
+A panel save already persists the
 user's edits; later runs read and preserve them.
 
 ## Maintaining existing design
@@ -40,7 +37,7 @@ The saved `role_access` state is the authority for the current authorization des
 
 - Read the current state before a material revision when the relevant role, assignment rule, permission, condition, or extra requirement is not already visible in the current design context.
 - Preserve unaffected role and policy IDs, order, wording, conditions, and requirements. A policy belongs to one role only, so editing one role must never alter another role's policy record.
-- For the first material role design and for any later add, rename, delete, reassignment, permission change, or condition refinement, maintain the complete updated state in the Producer's WorkingCopy, preserving unaffected records and including the complete changed order list. A deletion drops the role or policy from the state and from its order list. Panel saves already persist edits and must not be repeated merely to continue the conversation.
+- For the first material role design and for any later add, rename, delete, reassignment, permission change, or condition refinement, maintain the complete updated state in the executor's WorkingCopy, preserving unaffected records and including the complete changed order list. A deletion drops the role or policy from the state and from its order list. Panel saves already persist edits and must not be repeated merely to continue the conversation.
 - Preserve existing inheritance edge IDs, direction and explanation. Removing a role
   removes its own policies and incident inheritance edges in the same state; it
   never deletes another role or copies a removed parent's permissions to its children.
@@ -52,9 +49,9 @@ The saved `role_access` state is the authority for the current authorization des
 
 This Bundle deepens established capabilities and protected journey actions from `function_modules` and `flow_design`. Treat their persisted records as references and never copy them into a parallel function or flow model. When either source is absent, keep only roles and permissions grounded by the current request and visible design evidence; do not invent actors or protected actions to complete the panel. The user may explicitly authorize reasonable assumptions, but unsupported decisions remain assumptions rather than facts attributed to another Bundle. This evidence relationship is not a fixed execution order.
 
-## Post-write Design projection self-check
+## Review affected decisions
 
-After material changes and before ending this skill, compare the affected roles and permission decisions in the refreshed revision-pinned Design projection with the available `function_modules` and `flow_design` evidence. Reuse unchanged evidence already in context. Repair source-proven issues owned by `role_access` within the requested scope, then recheck the affected result. Ask the user when a real authorization decision is required. If an upstream Bundle or record is missing, malformed, or unresolved, report that non-blocking evidence gap without undoing the valid write, editing another Bundle, or retrying indefinitely. After the write enters the Design Project Git history, G/R/A owns ongoing cross-Bundle drift checks.
+For material changes, compare affected roles and permission decisions in the current WorkingCopy before publication, or in the already-saved records when reviewing a user save, with relevant evidence from `function_modules` and `flow_design`. Reuse evidence already in context and read missing or changed evidence as needed. Repair source-proven issues owned by this Bundle within the requested scope and recheck the affected result. Ask the user when a real authorization decision is needed. Report missing, malformed or unresolved source evidence without undoing a valid save or editing another Bundle. After publication, G/R/A owns ongoing cross-Bundle drift checks.
 
 ## When to use
 
@@ -66,27 +63,26 @@ The general Web App model assumes one current role per user or service identity 
 
 ## Close-out evidence
 
-Close only after the visible roles, assignment rules, and material permission decisions are persisted and reviewed through the native panel, with every completion issue repaired. A reviewed role design primarily adds S and T evidence because authorization boundaries and observable allowed behavior become inspectable. It may improve U only when resolving roles clarifies who the product actually serves. Report the persisted evidence behind those changes; role or permission count alone adds no clarity.
+Close after persisting scoped roles, assignment rules and material permission decisions with every completion issue repaired. Present the editable panel for optional review. Persisted role decisions contribute S and T evidence about authorization boundaries and observable behavior; clarifying actors or product boundaries can also provide U evidence. Distinguish proposals from adopted decisions and report remaining gaps for the shared main-conversation assessment. Role or permission count alone adds no clarity.
 
 ### Typical evidence guidance
 
-- Reviewed roles, assignment conditions and material permission decisions provide evidence about authorization structure and observable allowed behavior under the shared rubric; no fixed S/T increment follows from producing a role design.
-- Resolving an unclear actor or product boundary can also provide U evidence; any score change follows the saved facts and current agreed scope, not a fixed range.
+- No fixed increment follows from producing a role design; assessment depends on actual saved facts and agreed scope.
 - Empty roles, permissions copied from job descriptions, uncovered protected actions, or broad access without a grounded condition may leave scores unchanged or lower them.
 
 ## Inputs and authority
 
-Before proposing roles, inspect GROUND and the smallest relevant set of persisted design evidence:
+Before proposing roles, use the current request and the smallest relevant set of persisted design evidence:
 
 | Prior evidence | Extract | Use in this skill |
 |---|---|---|
-| `smart_questions` / GROUND | established users, account mode, membership or invitation facts | identify grounded identities and assignment rules |
+| `smart_questions` and established product decisions | established users, account mode, membership or invitation facts | identify grounded identities and assignment rules |
 | `function_modules` | active user-facing capabilities | find product areas that may contain protected operations; do not turn every function into a permission |
 | `flow_design` | actors, approvals, handoffs, exceptional actions | inventory who performs material actions; a lane is evidence, not automatic permission |
 | `business_data` / `business_rules` | business things, visible states, eligibility and prohibitions | write a natural `applies_when` or explicit deny only when required |
 | `page_design` | visible actions on lists, details, forms, and workspaces | check that every protected user action has a role decision |
 
-If those artifacts do not exist, use the user's current requirement conservatively. Prefer simple roles such as User and Administrator over fabricated department titles. Never invent identity-provider groups, organization levels, API scopes, endpoint names, or database identifiers.
+If those artifacts do not exist, use the user's current requirement conservatively. Give evidenced participants simple recognizable role names; add an administrator only when an actual administrative permission is needed. Never invent identity-provider groups, organization levels, API scopes, endpoint names, or database identifiers.
 
 The output contract defines `roles` and `policies` as ID-keyed mappings,
 `role_order` and `policy_order` as ordered ID lists, and each policy's singular
@@ -96,7 +92,7 @@ The output contract defines `roles` and `policies` as ID-keyed mappings,
 
 ### 1. Build an action inventory from evidence
 
-List the material product operations implied by established flows and pages before creating roles. Focus on operations that change data, reveal non-public information, approve or reject work, manage other users, export information, or alter configuration. Ordinary navigation and viewing public content do not need role records.
+Identify the material operations in the user's request and relevant design evidence, including existing flows and pages. Focus on operations that change data, reveal non-public information, approve or reject work, manage other users, export information, or alter configuration. Ordinary navigation and viewing public content do not need role records.
 
 For each protected operation, identify:
 
@@ -136,56 +132,60 @@ belong in `applies_when`. Neither implies `confirm`.
 Restoration preserves the evidenced grants and verification even when a better
 policy could be proposed; policy improvements are separate design work.
 
+### Compare conditions for the same operation
+
+Compare the meaning of the protected resource and operation, role, target range
+and runtime condition together; matching titles alone do not establish the
+same scope. Include local policies of the same role, not only inheritance.
+Walk a concrete eligible target and action through every relevant allow and
+deny, then vary the ownership, state or other material predicate. A conditional
+allow can overlap an unconditional-looking deny precisely on its intended
+success path, even when each sentence looks reasonable on its own.
+
+Use the output contract's [overlap examples](reference/artifact-contract.md#overlapping-allow-and-deny)
+to distinguish a real overlap from disjoint conditions. If the same role can
+both allow and deny the same action on the same target under one established
+condition, name the policy IDs and that concrete witness. Find the relevant
+user decision, business rule, configuration or observed behavior that actually
+defines an exception or priority. Neither `policy_order`, specificity, a deny
+label, nor a local/ancestor relationship supplies one. Report its source when
+known; preserve a consequential unknown and ask through the existing
+conversation rather than choosing a winner. Valid drafts remain saveable.
+
+With an authorized clarification, refine only the affected conditions while
+preserving IDs, owners, original evidence and extra verification. Recheck both
+the intended allowed case and the cases that must remain denied. This is
+professional design review, not a new permission evaluator, mandatory test
+matrix, completion gate or reason to add confirmation requirements.
+
 ### Optional permission inheritance
 
-Start with flat roles. Add `inheritances` only when the request or observed access
-behavior establishes that one role receives another role's permission set. A job
-title, seniority, flow lane, larger scope, or similar capability names do not prove
-inheritance. An administrator needing a wider target range does not inherit a
-member's narrower grant merely because the administrator looks more senior.
-
-Use one edge from child `source` to parent `target`, with `kind="inherits"`.
-Each child has at most one parent; a parent may have multiple children, and
-chains may span multiple levels. Reject self-links, cycles, missing endpoints
-and duplicate parent edges. Never add `roles.parent_ref` as a second authority.
-
-Local policies remain attached through their original singular `role_ref`.
-Show inherited policies read-only with the originating role, preserving the
-original `effect`, target range and `applies_when`, `requirements`, and
-`custom_requirement` at every level. Do not copy those policies to the child,
-remove verification, rewrite “own records” as “all records”, or inherit the
-parent's `assignment_rule`. Edit a sourced policy at its owning role only when
-that change and its descendant impact are authorized.
-
-Walk a concrete protected action for the child through the entire parent chain.
-If local and ancestor decisions might overlap or contradict, explain the source
-roles, conditions and unresolved decision in the handoff and ask when needed.
-Do not infer that a local rule overrides a parent, that deny always wins, or that
-identical natural-language capability text establishes the same authorization
-scope. This Bundle designs inspectable access facts, not an enterprise ACL
-evaluator. Do not claim the inheritance design is resolved while a consequential
-allow/deny conflict remains unclear. Reconstruction preserves supported source
-semantics and reports unsupported composition rather than inventing precedence.
+Start with flat roles. A job title, seniority or similar capability name does
+not establish inheritance. When inheritance is evidenced or an existing chain
+is affected by a revision, read [the inheritance method](reference/permission-inheritance.md)
+before authoring or resolving its conditions. Preserve the original policy owner,
+verification and uncertainty; do not invent a precedence evaluator.
 
 ### 4. Reconcile coverage and least privilege
 
-Before writing or closing, check the design in both directions:
+Review the whole permission design for a new design, or the affected protected actions, roles and inherited policies for a scoped revision, in both directions:
 
-1. Every protected action established in a flow or page has one grounded allow decision for the role expected to perform it.
-2. Every allow decision traces to an established user task; remove speculative or convenience access.
+1. For each established protected action in scope, check whether the expected role has a grounded allow decision. Report any gap without granting access by inference.
+2. Each affected allow decision traces to an established user task; remove speculative or convenience access within scope.
 3. Every `role_ref` resolves to one existing role, and each role has at least one material local or explicitly inherited permission.
 4. Similar role titles do not hide identical permission sets that should be merged.
 5. Conditions do not contradict business rules or lifecycle states.
 6. A role cannot approve, administer, export, or view sensitive information merely because it participates in the same flow.
-7. Every inheritance edge is evidenced, single-parent, acyclic and endpoint-valid;
-   inherited permissions retain their original conditions and verification, with
-   any consequential conflict resolved explicitly rather than guessed.
+7. Every inheritance edge is evidenced, single-parent, acyclic and endpoint-valid.
+   Preserve inherited conditions and verification. Apply an established exception
+   or priority where supported. Otherwise report the conflicting policies and
+   the case that remains undecided.
 
 If a required identity fact is missing, preserve the smallest safe design and report the gap in close-out. Do not silently broaden access to make a workflow appear complete.
 
 ## Present the proposal
 
-Present the native role-centric panel so the user can inspect authorization
+Present the role-centric panel so the user can inspect authorization
 decisions and revise them. Preserve the distinction between established access
 facts, proposals and unresolved choices; publishing or saving a proposal does
 not confirm it. Ask through the existing conversation when a consequential

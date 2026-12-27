@@ -2,8 +2,8 @@
  * Advisory Review Card acceptance smoke (node, SSR + pure helpers): renders
  * only current pending/deferred human-review advisories deduplicated by id
  * (stale pending entries remain reviewable); acceptance saves its receipt before
- * confirming the Host continuation delivery and keeps the
- * card retryable on failure; reject/defer never deliver a prompt. The inbox
+ * confirming Host delivery. An unknown delivery cannot be resent.
+ * Reject and defer never deliver a prompt. The inbox
  * stays on the host composer card width when the Design dock is open. Run (from
  * packages/panel): node smoke-advisory-card.mjs. Source-only checks:
  * PANEL_ADVISORY_SOURCE=1 node --import tsx smoke-advisory-card.mjs
@@ -40,14 +40,9 @@ assert.match(
   'advisory inbox must remain mounted in the conversation input dock',
 )
 assert.match(client, /id='dsh-advisory-composer-inbox'/, 'the composer inbox must be the sidebar trigger target')
-assert.match(client, /const pending = pendingAdvisoryCount\(entries\)/, 'the single inbox must retain every unresolved retryable review')
 assert.match(client, /useAdvisoryInboxExpanded\(sessionId\)/, 'sidebar and composer slots must share one controlled visibility state')
-assert.match(client, /workspace\.projectId === null \|\| !expanded/, 'collapsed state must unmount the composer inbox; open empty state remains visible')
-assert.match(
-  client,
-  /if \(hasNewPending && !expanded\)/,
-  'new arrivals reopen a closed inbox but never interrupt an open card',
-)
+assert.match(client, /if \(!expanded\) \{\s*return <AdvisoryComposerMount key=\{advisoryScope\} sessionId=\{sessionId\}><AdvisoryArrivalNotice/, 'only collapsed sessions show an arrival strip in the same mount')
+assert.match(client, /if \(focus\) revealAdvisoryComposerInbox\(sessionId\)/, 'hover must leave the composer focus alone')
 const advisoryRule = styles.match(/\.dsh-advisory-inbox\{([^}]+)\}/)?.[1]
 assert.notEqual(advisoryRule, undefined, 'advisory inbox CSS rule must exist')
 assert.match(advisoryRule, /box-sizing:border-box/)
@@ -147,21 +142,7 @@ assert.equal(adjacentAdvisoryIndex(0, 2, -1), 0, 'previous stays disabled at the
 assert.equal(adjacentAdvisoryIndex(0, 2, 1), 1, 'next switches to the second card')
 assert.equal(adjacentAdvisoryIndex(1, 2, 1), 1, 'next stays disabled at the last card')
 assert.match(advisoryComponent, /if \(expandedId !== null\) setExpandedId\(next\.id\)/, 'switching cards preserves expanded mode')
-assert.match(
-  advisoryComponent,
-  /if \(!result\.receiptRecorded \|\| !result\.promptDelivered\)[\s\S]*?addTo\(setFailed, advisory\.id\)[\s\S]*?return[\s\S]*?addTo\(setLocallyHandled, advisory\.id\)/,
-  'successful acceptance must leave the carousel while failed delivery remains retryable',
-)
-assert.match(
-  advisoryComponent,
-  /await onDismiss\(advisory, decision\)[\s\S]*?setExpandedId\(\(current\) => current === advisory\.id \? null : current\)[\s\S]*?if \(decision === 'rejected'\) addTo\(setLocallyHandled, advisory\.id\)[\s\S]*?else onDeferred\(\)/,
-  'defer collapses the shared inbox while reject removes the card from the review surface',
-)
-assert.match(
-  client,
-  /onDeferred=\{\(\) => \{ advisoryInboxVisibility\.setExpanded\(sessionId, false\) \}\}/,
-  'the composer host must collapse the same shared inbox controlled by the sidebar bubble',
-)
+assert.match(client, /onBatchComplete=\{close\}/, 'the composer closes its shared inbox after the last decision')
 assert.match(
   client,
   /setExpanded: \(sessionId: string \| undefined, expanded: boolean, target\?: string\): void => \{[\s\S]*?isExpanded\(sessionId\) === expanded[\s\S]*?advisoryInboxVisibilityBySession\.set\(sessionId, expanded\)/,
@@ -232,6 +213,18 @@ assert.doesNotMatch(zeroReceiptPrompt, /acceptance-zero/)
   )
   assert.deepEqual(retry, { promptDelivered: true, receiptRecorded: true, receiptId: 'acceptance-1' })
   assert.deepEqual(order, ['record', 'record', 'deliver:action-1'], 'acceptance is receipt-first and dispatch receives its exact action authority')
+}
+{
+  let deliveries = 0
+  const result = await completeAdvisoryAcceptance(
+    reflectionAdvisory,
+    async () => ({ ...exactAuthority, notification: 'failed', delivery: 'unknown' }),
+    async () => { deliveries++ },
+  )
+  assert.equal(deliveries, 0, 'an unconfirmed notice must not be sent again')
+  assert.deepEqual(result, {
+    receiptRecorded: true, receiptId: exactAuthority.acceptanceReceiptId, promptDelivered: false, delivery: 'unknown',
+  })
 }
 {
   const calls = []

@@ -7,7 +7,9 @@ import { pathToFileURL } from 'node:url'
 
 const actions = new Set(['include', 'exclude', 'review'])
 export const EXPORT_FILE_BYTE_LIMIT = 32 * 1024 * 1024
-export const EXPORT_TOTAL_BYTE_LIMIT = 64 * 1024 * 1024
+// Staging writes one blob at a time. The total covers the whole tree, including
+// reviewed media. Keep the single-blob and in-memory text scan limits separate.
+export const EXPORT_TOTAL_BYTE_LIMIT = 128 * 1024 * 1024
 const reviewableFindings = new Set(['large_file_manual_review', 'binary_manual_review'])
 function git(source, args, options = {}) {
   return execFileSync('git', ['--no-replace-objects', '-C', source, ...args], {

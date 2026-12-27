@@ -5,6 +5,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import fs from 'node:fs'
 import { appendFile, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createDesignMcp } from '../src/mcp.mjs'
@@ -92,12 +93,10 @@ test('WorkBuddy ordinary report reaches project authority through MCP without na
   } finally { await reopened?.close(); await client.close(); await server.close(); await f.close() }
 })
 
-test('observing new background readiness cannot resume an admitted review queue', async () => {
+test('WorkBuddy readiness enables manual review without enabling automatic conversation notices', async () => {
   const sent = []
-  let delivered
-  const delivery = new Promise(resolve => { delivered = resolve })
   const f = await fixture({ withTranscript: true, serverOptions: { host: 'workbuddy', workbuddyProducer: true,
-    connection: { host: 'workbuddy', threadId, async send(text) { sent.push(text); delivered(); return { accepted: true, threadId } } },
+    connection: { host: 'workbuddy', threadId, async send(text) { sent.push(text); return { accepted: true, threadId } } },
   } })
   const call = (method, params = {}) => callCompanion(f.server.connectionPath, { method, params })
   const event = (type, extra) => ({ type, id: crypto.randomUUID(), timestamp: Date.now(),
@@ -109,7 +108,7 @@ test('observing new background readiness cannot resume an admitted review queue'
     await call('savePanel', { skill: 'smart_questions', eventId: 'status-no-review-launch', includeDerivedStatus: false,
       state: { questions: { goal: { prompt: 'Goal?', kind: 'text', answer: 'Private notebook', detail: '' } } } })
     await new Promise(resolve => setTimeout(resolve, 50))
-    assert.equal(sent.length, 0, 'publication retains the queue while background capability is unavailable')
+    assert.equal(sent.length, 0, 'publication never uses the conversation as its executor')
     const now = Date.now(), callId = 'native-spawn', runId = 'agent-native-ready'
     await append(event('function_call', { name: 'Agent', callId, arguments: JSON.stringify({ run_in_background: true }) }),
       event('function_call_result', { name: 'Agent', callId, status: 'completed', providerData: { toolResult: { subAgent: { sessionId: runId,
@@ -122,12 +121,125 @@ test('observing new background readiness cannot resume an admitted review queue'
     await new Promise(resolve => setTimeout(resolve, 50))
     assert.equal(sent.length, 0, 'status changes no scheduler configuration and sends no review notice')
     assert.ok(observed.services.gra.reviews.every(review => review.status !== 'running'))
-    // An explicit policy operation still owns normal queue resumption.
+    assert.equal(observed.hostCapabilities.automaticReviews, false)
+    assert.equal(observed.services.gra.dispatchAllowed, false)
     await call('updateReviewPolicy', { policy: { mode: 'auto', autoMergeWindowMs: 0 } })
-    let timeout
-    try { await Promise.race([delivery, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Explicit policy did not resume its admitted queue')), 5000) })]) }
-    finally { clearTimeout(timeout) }
-    assert.equal(sent.length, 1)
-    assert.match(sent[0], /Background GRA rule notice/)
+    const manual = await call('recheckReviews', { requestId: 'human-ready', profiles: ['alignment'] })
+    assert.equal(manual.requests[0].dispatch, true)
+    assert.deepEqual(sent, [])
   } finally { await f.close() }
+})
+
+for (const scenario of ['idle', 'Bundle fallback', 'policy off']) test(`Qoder resumes a waiting publication only while enabled, without conversation polling (${scenario})`, async t => {
+  const idle = scenario !== 'Bundle fallback'
+  const watch = fs.watch
+  let watching = false
+  t.mock.method(fs, 'watch', (path, options, callback) => {
+    if (!idle) throw Error('native watch unavailable')
+    const watcher = watch(path, options, callback)
+    watching = true
+    watcher.once('close', () => { watching = false })
+    return watcher
+  })
+  const host = 'qoder'
+  const notices = [], executed = []
+  let observations = 0
+  const f = await fixture({ withTranscript: true, bundleNames: ['smart_questions', 'page_design'], serverOptions: {
+    host,
+    async reviewExecutor({ outputSchema }) {
+      const field = ['inconsistencies', 'researchNeeds', 'questions'].find(key => Object.hasOwn(outputSchema.properties, key))
+      executed.push(field)
+      return { result: { schemaVersion: 1, [field]: [] } }
+    },
+    connection: {
+      host, threadId,
+      async readMessageDeliveries() { observations++; return [] },
+      async send(text) { notices.push(text); return { accepted: true, threadId } },
+    },
+  } })
+  const connection = f.server.connectionPath
+  const call = (method, params = {}) => callCompanion(connection, { method, params })
+  const log = event => appendFile(f.options.transcriptPath, JSON.stringify({
+    sessionId: threadId, cwd: f.options.projectRoot, timestamp: new Date().toISOString(), ...event,
+  }) + '\n')
+  // Read the registry directly. A conversation read could itself wake the scheduler.
+  const file = join(f.options.stateRoot, f.server.project.project.metadata.id, 'reviews-managed.json')
+  const state = async () => JSON.parse(await readFile(file, 'utf8'))
+  const waitFor = async (predicate, reason) => {
+    const end = Date.now() + 30000
+    do {
+      const current = await state()
+      if (predicate(current)) return current
+      await new Promise(resolve => setTimeout(resolve, 20))
+    } while (Date.now() < end)
+    assert.fail(reason)
+  }
+  const server = createDesignMcp(), client = new Client({ name: 'answer-continuation', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  const prepare = async () => {
+    const result = await client.callTool({ name: 'design_prepare_bundle', arguments: { connection, skill: 'page_design' } })
+    assert.ok(!result.isError, result.content[0]?.text)
+    const { method, executionContract } = JSON.parse(result.content[0].text)
+    assert.equal(method.match(/Never navigate the live Panel/g)?.length, 1)
+    assert.equal(executionContract.instructions, undefined)
+    assert.match(method, /I have read/)
+  }
+  try {
+    await Promise.all([client.connect(a), server.connect(b)])
+    await call('updateReviewPolicy', { policy: { mode: 'auto', autoMergeWindowMs: 1000 } })
+    const saved = await call('savePanel', { skill: 'smart_questions', state: { questions: {} },
+      eventId: 'qoder-wait', includeDerivedStatus: false })
+    // The initial scheduling pass has read the original transcript. Open
+    // a question before the merge timer fires, as in a normal design turn.
+    await waitFor(s => observations === 1 && s.publicationQueue?.pending?.length, 'publication was not scheduled')
+    await log({ type: 'assistant', uuid: 'q', message: { content: [{ type: 'tool_use', name: 'AskUserQuestion', id: 'ask',
+      input: { questions: [{ question: 'Next?', options: [{ label: 'Prototype' }] }] } }] } })
+    await waitFor(() => observations >= 2, 'the merge deadline did not check the question')
+    if (idle) await waitFor(() => watching, 'no observation of the bound Ask')
+    if (scenario === 'policy off') {
+      await call('updateReviewPolicy', { policy: { mode: 'off', autoMergeWindowMs: 1000 } })
+      await waitFor(() => !watching, 'policy off leaves a live watcher')
+      assert.equal(notices.length, 0)
+      return
+    }
+    const before = observations
+    await call('readWorkspace', { includeConversation: false, panelOnly: true, presentationOnly: true })
+    await assert.rejects(call('prepareBundle', { skill: 'missing' }))
+    assert.equal(observations, before, 'panel polling and failed tools do not read the conversation')
+    await prepare()
+    await waitFor(() => observations > before, 'the Bundle action did not observe the open question')
+    assert.equal((await state()).publicationQueue.pending[0]?.target.checkpoint, saved.commit)
+    assert.equal(notices.length, 0)
+
+    // Losing sight of the question is not an answer. Also cover a result for
+    // another tool and a split JSONL append, without asking for conversation UI.
+    const beforeBranch = observations
+    await log({ type: 'user', uuid: 'branch', message: { content: [{ type: 'tool_result', tool_use_id: 'other' }] } })
+    await prepare()
+    await waitFor(() => observations > beforeBranch, 'the other branch was not observed')
+    const beforePartial = observations
+    await appendFile(f.options.transcriptPath, JSON.stringify({
+      type: 'user', uuid: 'answer', parentUuid: 'q', sessionId: threadId, cwd: f.options.projectRoot,
+      timestamp: new Date().toISOString(), message: { content: [
+        { type: 'tool_result', tool_use_id: 'ask', content: 'Prototype' },
+      ] },
+    }))
+    await prepare()
+    await waitFor(() => observations > beforePartial, 'the incomplete log was not checked')
+    assert.equal((await state()).publicationQueue.pending.length, 1)
+    assert.equal(notices.length, 0)
+    await appendFile(f.options.transcriptPath, '\n')
+    if (!idle) await Promise.all([prepare(), prepare()])
+    const delivered = await waitFor(s => Object.values(s.requests ?? {}).filter(r => r.status === 'completed').length === 3,
+      'the answered publication remained pending')
+    assert.equal(watching, false, 'a resolved Ask leaves no file watcher')
+    assert.ok(Object.values(delivered.requests).every(r => r.revision.checkpoint === saved.commit))
+    assert.equal(delivered.publicationQueue.pending.length, 0)
+    assert.deepEqual(executed, ['inconsistencies', 'researchNeeds', 'questions'])
+    const afterDelivery = observations
+    await prepare()
+    assert.equal(observations, afterDelivery, 'normal work does not re-read the conversation')
+    assert.equal(Object.keys((await state()).requests).length, 3)
+    assert.equal(notices.length, 0, 'automatic GRA never sends the main Agent a dispatch notice')
+  } finally { await client.close(); await server.close(); await f.close() }
 })

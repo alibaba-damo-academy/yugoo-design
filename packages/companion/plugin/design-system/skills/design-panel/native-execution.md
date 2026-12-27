@@ -28,12 +28,27 @@ calling child's identity from the connection, which belongs to the main session.
 | `mainContext`, `reportMainClarity` | `design_main_context`, `report_design_clarity` |
 | `readReviewPolicy`, `updateReviewPolicy` | `design_read_review_policy`, `design_update_review_policy` |
 
+### Choose the current design action
+
+At Kit activation or project opening, reuse the returned `designContext` for the
+selected project: current Bundle IDs, descriptions, execution declarations,
+`mindsetContent` and `interactionGuidance`. When that context is absent or the
+project definitions change, use `design_list_bundles` with the exact connection
+and read the returned `mindsetMethod`. Use the Kit as domain guidance to identify
+the concrete decision or result the user needs now. A recommendation request
+opens a choice, and an already authorized design task can proceed directly.
+Focused conversation or a native question can resolve a choice; a question
+Bundle helps organize related decisions into a durable, editable record. Use
+the actual answers in the appropriate design records within the agreed scope.
+
 ### Main U/S/T after saved output
 
-After meaningful saved output, `design_main_context` returns the saved
-project/Kit/Git `input`, shared rubric, current assessment and KAG status.
-Reuse useful current reasoning, or assess the evidence against the agreed
-conversation scope and call `report_design_clarity`. New intent or corrected
+After the last meaningful saved output for the current authorized task, the
+main Agent assesses the Design before asking the next question, recommending
+another Bundle or replying. Reuse a current assessment for the same evidence
+and intent. Otherwise read `design_main_context` once for the saved project/Kit/Git
+`input`, shared rubric and current assessment, then assess the Design against
+the agreed scope and call `report_design_clarity`. New intent or corrected
 reasoning can justify another report on the same checkpoint. Reports require
 current project/Kit/Design evidence, not native transcript, turn or call-id proof.
 An identical current report is reused. If Design evidence or Kit changed, read
@@ -44,6 +59,27 @@ does not alter Design Files or require a second evaluator/background GRA. Missin
 or failed assessment never blocks authorized work. U/S/T guides evidence gaps,
 not mandatory stages. Knowledge and GRA advice are independent; pending indexing
 or unavailable background capability does not gate saving or ordinary design.
+
+With the CLI fallback, request `{"method":"mainContext","params":{}}` once
+for the current evidence. The returned `input` supplies the report pins,
+`clarity` supplies the existing assessment, and `method` contains the rubric
+and domain calibration. Read the relevant text together. To submit, construct
+`{"method":"reportMainClarity","params":{...}}` with these fields in `params`:
+
+- `input`: the current response's `input` object, unchanged.
+- `summary`: the assessment summary.
+- `u`, `s`, `t`: lowercase, each an object with `score` (integer 0–100) and
+  `evidence` (nonempty text supporting that score).
+- `nextGap` records an optional assessment gap for internal use.
+- `nextAction` is the optional recommendation shown to the user. When the
+  current task is complete and the next decision is open, include one concrete
+  next step and why it matters in the conversation language. Omit it if the
+  user chose the next action, work is deferred or awaiting input, or there is
+  no useful recommendation.
+
+Keep these fields directly in `params`. Use the same evidence pins to correct a
+definite parameter rejection. Refresh them if the project, Kit or Design evidence
+changes. Check the CLI exit status before parsing its output.
 
 ### Serial artifact focus
 
@@ -111,12 +147,17 @@ definite parameter rejection may be corrected; uncertain delivery of a write,
 launch or notification is not permission to replay it through another transport.
 The common operations below are available only while this companion is running.
 
+Before directing the user to a Panel action, check the visible project and
+that the action is available without activating it. If the view cannot be
+inspected, state what is unverified. A service response alone cannot show
+what the user sees.
+
 ## Producer
 
-`prepareBundle` also returns shared `cooperationMethod`, `workerMethod` and
-`knowledgeMethod` guidance. Apply cooperationMethod and knowledgeMethod in the
-Bundle executor, whether main or Producer. Forward workerMethod and
-knowledgeMethod along with a bounded task/evidence brief to native Workers.
+Give the executor the returned `cooperationMethod` and `knowledgeMethod`.
+When delegating, include `workerMethod` if returned, the relevant knowledge
+guidance and a bounded task/evidence brief. For browser checks identify a
+separate test target the Worker can control. Keep user tabs untouched.
 Source locators and relevant excerpts avoid blanket rereads; exact assets and
 validator inputs remain file-backed. Query KAG only when useful to the task,
 passing actual returned pins to children; missing capability/pins fall back to
@@ -130,10 +171,11 @@ the host cannot support it.
 
 For `main`, call `beginMainBundle` (`design_begin_main_bundle`) with the skill.
 Keep its exact `invocationId`; this is a Bundle invocation, **not** a native run
-ID. Read the returned method/resources yourself, maintain canonical JSON and
-perform the same validation. Call `finishMainBundle`
-(`design_finish_main_bundle`) with that invocation ID and the same scope/outcome
-described below. Correct validation failures here before retrying settlement.
+ID. Read the method and resources from `prepareBundle` yourself, maintain
+canonical JSON and perform the required Bundle checks. To validate and publish,
+call `finishMainBundle` (`design_finish_main_bundle`) with that invocation ID
+and the scope/outcome described below. Correct validation failures here
+before retrying settlement.
 Cancel/wait for any Workers before settling; a new main Bundle cannot start until
 the current one is settled. Never register the main Agent as a Producer child.
 Completing the Bundle does not end the main conversation. A focused main artifact
@@ -143,10 +185,11 @@ rolling log or attempt is fabricated. Real Workers retain ordinary status and lo
 The following child-registration steps apply to `subagent` mode:
 
 1. Request `prepareBundle` with `{ "skill": "page_design" }` (the selected
-   Bundle name, not a fixed Page default). Read the returned Bundle method,
-   referenced artifact contract and the applicable Mindset. Pass a bounded user
-   task, exact returned resource paths and the same project context to a native
-   Producer child. The parent owns registration; the child does not scan sessions
+   Bundle name, not a fixed Page default). Give the native Producer the returned
+   `method` once, including its native instructions, the bounded user task,
+   exact resource paths and project context. The executor reads the referenced
+   artifact contract and applicable Mindset. Reuse that context within the attempt.
+   The parent owns registration; the child does not scan sessions
    or rediscover the installed Bundle. A not-yet-created output directory is normal.
 2. Register that child using `registerNativeRun`: `role: "producer"`, `skill`,
    `artifactId` (Bundle name for its root), and exact native `runId`. For `host=codex` only,
@@ -169,13 +212,17 @@ The following child-registration steps apply to `subagent` mode:
    Bundle Git publication path. Fix actionable diagnostics in the generator.
    On failure/cancellation call it with `outcome: "failed"`/`"cancelled"` to
    audit existing facts; Git cadence does not depend on design success.
-   In WorkBuddy's ordinary foreground path, the child returns after authoring
-   and optional preflight; main settles its exact registered run after that
-   return. Main never repairs the child's files. Validation rejection goes back
-   to the same Producer before another finish. An accepted settlement closes
-   that invocation; another revision needs a new attempt. Repeating the same
-   settled scope/outcome returns its receipt, not a new publication. A committed
-   recovery receipt retains its own specific recovery instruction.
+   If the Producer is waiting for registration or validation rejects its work,
+   resume that same Producer. An accepted settlement closes its run, including
+   `state` / `pause`. When the user continues a saved handoff, use the saved
+   design and latest edits. If no Producer has taken over that continuation,
+   launch and register a new Producer with its own `runId`.
+   Repeating the same settled scope/outcome returns the original receipt.
+   Follow any specific recovery instruction on a committed receipt.
+
+In WorkBuddy's ordinary foreground path, the child returns after authoring
+and optional preflight. Main settles its exact registered run after that
+return. Main never repairs the child's files.
 
 Native terminal events, not this bridge call, drive execution indicators. Panel
 content is read from files even before settlement. If the Producer forgot the
@@ -213,9 +260,15 @@ settles its Bundle. Do not hide failure by substituting another file.
 | `design_delegate` | Native child spawn, followed by exact run/target registration |
 | `read_skill_resource` | Read the referenced file under returned Bundle resources |
 | `list`, `read`, `write`, `edit` and worker artifact tools | Native filesystem tools on the same Design Files project |
-| `run_skill_script` | Native shell, run the actual Bundle script with its documented file-path arguments; use Design Files as cwd |
-| `design_validate` | Packaged `validate --project … --skill … --scope …` |
+| `run_skill_script` | From the Design Files directory, run the pinned Bundle script using its documented arguments and stdin format. Capture stdout according to its contract. |
+| `design_validate` | Optional independent preflight with packaged `validate --project … --skill … --scope …` |
 | `design_publish`, `design_finish` | `finishNativeRun` for a Producer, `finishMainBundle` for main execution; state scope preserves the same handoff |
+
+The host tool's `input_file`, `input_context` and `output_file` describe how
+the host supplies bytes and collects results. On the shell, pass path flags
+only when the script defines them. When transforming a file via stdin/stdout,
+capture artifact output in a sibling temporary file and replace the target
+only after success. Keep validator diagnostics separate from artifact output.
 
 These mappings adapt execution, not the Bundle's schema, generation method or
 validation criteria. Native permissions remain authoritative. Never disable
@@ -256,12 +309,12 @@ they must not contact the main session or use its MCP connection.
 
 ### GRA execution choice
 
-First read this connection's `design_status.hostCapabilities`, `reviewDispatchOwner`
+For a user-requested check, read this connection's `design_status.hostCapabilities`, `reviewDispatchOwner`
 and `reviewPolicy`. Background capability and review capability are different.
 If background execution is unavailable or keeps the main conversation occupied,
 do not launch an automatic foreground
 substitute or claim that a synchronous Agent call proves background execution.
-When GRA is requested or useful pending work needs a decision, explain the limit
+When the user requests a review, explain the limit
 and offer: **turn off automatic GRA, keeping manual checks**, or **run this check
 synchronously in the main conversation, temporarily occupying it**. Use the
 Host's native question tool when available, otherwise ask in ordinary conversation.
@@ -302,10 +355,12 @@ launch procedure below for this batch.
 
 ### Background dispatch
 
-The remaining native launch instructions require available background execution
-and an exact `dispatch:true` reference. If it is unavailable, keep background
-requests pending and use the user choice above rather than starting real reviews
-as probes. Clarity remains a separate main-Agent assessment.
+Only follow this section when `reviewDispatchOwner` is `main` for a requested
+native review. Companion schedules automatic GRA. When the owner is `companion`,
+the service starts the reviewer and collects its result. Skip native readiness
+checks and never launch another reviewer for it. If background execution is
+unavailable, keep requests pending and use the user choice above. Never probe
+with real reviews. Clarity remains a separate main-Agent assessment.
 
 For WorkBuddy, read `design_status.hostCapabilities` immediately before any real
 review dispatch. Its `backgroundReviewReadiness` must be `ready`; the public
@@ -330,7 +385,9 @@ structured `agent-output` receipt supplies native status. Externalized/missing
 status or newer unbound child activity remains unknown. Do not follow paths in
 tool text, busy-poll, wait for review completion or block the main user task.
 
-QwenWork has a separate native background contract. Read its current
+QwenWork has a separate native background contract for a user-requested check
+with `reviewDispatchOwner: "main"`. If Companion owns dispatch, skip native
+readiness and binding. For main-owned dispatch, read the current
 `hostCapabilities.backgroundReviewReadiness` and `backgroundReviewProtocol`;
 only `ready` permits background review dispatch. An explicitly requested content-free
 bootstrap may establish readiness after this exact connection opened, but never
@@ -348,22 +405,26 @@ contract and limitations live in the QwenWork integration entry.
 
 When `design_status` reports `reviewDispatchOwner: "companion"`, or preparation
 returns `dispatchOwner: "companion"`, the service owns background review execution.
-Do not prepare, spawn, bind, follow up, or wait for reviewer children. Continue the
-user's design work; review results appear in the existing background area,
-advisory queue and clarity score. The native-child instructions below apply only
-when the main Agent owns dispatch. Enabling `serve --background-reviews` is an
-explicit account-quota decision, not something to enable silently during setup.
+Continue the user's work without preparing or managing reviewer children.
+The installed entry selects the host's own review runtime. Independent
+reviews use that runtime's account quota. Never start a second process
+from the main conversation. Publications and recovery cover grounding,
+reflection and alignment. The main Agent still assesses U/S/T. A separate
+`clarity` review requires an explicit request. The native-child instructions
+below apply only when the main Agent owns dispatch.
 
-Successful Panel saves and Bundle publications automatically admit KAG maintenance;
-graph reads and Worker drafts do not trigger it. `design_status` also exposes the
-project `reviewPolicy`: auto combines Agent initiative with a publication rule
-after a configurable quiet window (default 30 seconds), continuous checks the
-latest published checkpoint every configured N minutes even without file changes,
-and off forbids autonomous GRA but still permits an
-explicit human `design_recheck_reviews` request in either supported mode. Change
-this policy only for an explicit user choice. Clarity is independent. In native-dispatch mode the rule queues a notice
-with exact prepared review IDs; it does not itself spawn native children. Queue
-acceptance is not execution, and uncertain delivery must not be blindly replayed.
+Companion sends a completed Bundle publication or the successful save in
+Save and continue to the same Core policy. Auto merges publications during
+the quiet window (default 30 seconds). Continuous checks the latest published
+checkpoint at the configured interval. Off still allows a human recheck.
+Change policy only at the user's request. KAG maintenance runs independently.
+
+Companion calls its background executor when work is due. With
+`hostCapabilities.automaticReviews: false`, automatic execution is unavailable.
+Do not dispatch automatic reviews from the main conversation, use file events
+to start them, or call `design_prepare_reviews` to bypass the quiet window.
+Continue the user's work immediately. Worker drafts, status, U/S/T and
+replayed receipts do not start reviews.
 
 Save/finish responses and `design_status` expose the same derived `reviews`
 summary. It is a read-only reminder. `due` means evidence or
@@ -373,37 +434,95 @@ not a result; `unsubmitted`, `failed`, `interrupted` and `unavailable` require
 inspection, not a claim that review passed or an automatic retry loop. Do not
 poll in the main conversation or wait for reviews before continuing user work.
 
-For useful Agent initiative in auto mode, use one
-`prepareReviews` call, normally omitting `profiles`; it bypasses the rule's wait
-and reuses current work. Do not mechanically call it after every save. In off
-mode use `design_recheck_reviews` only for an explicit human request, with one
-stable requestId across retries, without changing the policy. The service
-considers the three GRA profiles, reusing current requests without dispatching
-duplicates. Main U/S/T does not require another clarity reviewer. A paraphrased
-context does not create a new default review. Explicit `profiles` remain for a
-user-requested scoped reassessment or diagnostics, not arbitrary omission and
-later catch-up rounds. These remain independent reviews, not one merged review.
-Only entries with `dispatch:true` authorize a new launch in this batch. Reused
-prepared requests require inspection of any prior launch before recovery; do not
-spawn duplicates after an uncertain response. A batch shares preparation context,
-not an immutable file snapshot: `revisionChanged:true` means do not dispatch it.
-An explicit publication-rule notice is different: its exact requests deliberately
-pin immutable historical Git commits. Read only that checkpoint, not live files;
-historical results cannot become current advice, Clarity, or KAG observations.
+For an explicit human request, use `design_recheck_reviews` with one stable
+`requestId` across retries. Leave the policy unchanged. The service considers
+grounding, reflection and alignment independently and reuses equivalent work.
+Use `profiles` for a requested scope or diagnostics. Main U/S/T needs no
+additional clarity reviewer.
+
+Use one fresh `design_status` for an immediate batch on the same connection.
+Check capability, dispatch owner and policy together. Match the original ID
+and profile to a prepared, unbound row and read its source there. If unclear, check
+that ID with `design_read_review` (`view: "status"`). Never substitute a newer
+ID for the same profile. Refresh batch status after waits or changes.
+
+New work in a main-owned manual batch requires `dispatch: true` in its response.
+An old notice or status alone cannot authorize a launch. On overlap or
+recovery check native launch records, bind existing children and skip uncertain
+attempts. A missing binding alone proves nothing. Launch only confirmed
+unstarted original IDs, each in a separate native background agent. Bind the
+launches and continue user work without waiting or preparing another batch.
+
+A current-worktree check follows
+live files, including unpublished edits. If `revisionChanged:true`, do not
+dispatch that worktree check. For a publication-pinned review, read the named
+commit through `design_git_read`. Unpublished Design Files edits neither enter
+that review nor make it stale. The pin preserves the evidence even if a later
+publication makes the automatic target obsolete. The rule entry
+records auto/continuous provenance on the admitted target and preserves it through
+queue recovery, policy changes and delivery retries. New requests inherit
+`dispatchSource: "automatic-publication"` from that target; do not infer the source
+from the policy at dispatch time, `exactPublication`, a missing manual ID, or an old
+notice alone. Reusing an existing equivalent request preserves its original source
+and pin; provenance alone does not authorize a second evaluator.
+Do not launch unbound automatic requests from the main conversation. The child checks its full request before
+investigating or binding. If still unbound and obsolete or unverifiable,
+stop. Bound reviews keep their original pins.
+Explicit manual historical reviews and source-unknown requests keep their
+existing behavior. Explicit `every-publication` mode retains its per-publication
+historical coverage and is not marked as current-only automatic work.
+Ordinary request reads stay read-only. Historical results cannot become current advice,
+Clarity, or KAG observations.
 WorkBuddy requests also pin committed evidence for Agent-initiated preparation;
 follow each exact request's checkpoint and `design_git_read` pagination contract.
+Keep combined visible output bounded when batching source pages; printing whole
+MCP wrappers or many complete replies together can clip otherwise valid results.
+Use the Host's existing same-run result retention, when available, to display
+missing relevant text without repeating original reads. Retain exact source pins
+and ranges, and only reuse text actually displayed. Stored replies or
+`page.complete` alone do not prove that omitted text was seen. Preserve the
+evidence necessary for each finding and follow only the returned `nextOffset`.
 Pass `userContext` with the current user request, relevant requests to simplify
 or defer, and concrete work still being edited. Do not invent user preferences.
+When that current task explicitly names saved subjects to compare, resolve those
+subjects through the existing project files and pass `investigationFocus` on the
+same `design_prepare_review`, `design_prepare_reviews` or human-requested
+`design_recheck_reviews` call. Its shape is `{projectId, taskId, paths}`: use the
+current bound project ID, a stable identifier for this user task/turn, and exact
+project-relative `design_files/<Bundle>/...` paths. Keep the actual request,
+including relevant record IDs, in `userContext`. For example, a request to check a
+named flow against its rules and access policy can identify those saved files;
+it does not license preloading every file a previous reviewer happened to read.
+Only provide established current-task scope. Omit the field when none is known;
+do not manufacture an active edit, parse intent with a new classifier, or add a
+KAG/model job to fill it. Paths are locators, not observed reads or business
+truth. They are checked against the pinned project/Kit and source inventory;
+unavailable paths remain disclosed and ordinary scoped investigation continues.
+The normalized focus is retained in the request and its identity. A changed or
+omitted focus cannot reuse a request carrying another task's scope. Retrying the
+same explicit manual request ID still replays its original immutable request;
+use a new request ID for a genuinely new human recheck. Automatic publication
+notices do not inherit a previous task's focus. This input changes neither the
+user's review policy nor the obligation to keep foreground work moving.
+
 Observed running targets are not exclusions: an Agent can still be alive after
 settlement or resume after a pause. Review saved evidence and avoid judging
 in-progress output as complete. Report any coverage limitation separately to the
 parent; when that editing scope clears, check for a follow-up review even if the
 file revision did not change.
 The response supplies short request references. Reviewers use `readReview` with
-their exact `reviewId` and `connection` to obtain the full prompt and schema;
+their exact `reviewId` and `connection` to obtain the full prompt, schema and pinned input (omit `view`, or use `view: "full"`);
 the parent need not read or rewrite them. Native reviewer requests supply KAG
 query pins rather than preloading graph contents; use the existing pinned
 knowledge query and source-file readers for the evidence actually needed.
+A request may supply related original-source locators from bounded pinned graph
+queries. These are unread candidates, not read receipts or verified Design facts;
+semantic or Agent relationships do not establish source authority. Verify useful
+locators through the ordinary pinned source reader. A JSON pointer is not a text
+page offset. Partial/empty candidates preserve your existing scoped discovery;
+do not infer no dependencies, reread every file, or require an index refresh.
+Previously observed original excerpts, when supplied separately, still carry
+current-source validation and do not reuse old review conclusions.
 The reviewer starts from the project file directory and its profile's question,
 selects relevant sources and follows references as needed. Complete each source
 page it relies on, preserving the request's pins; reading every project file,
@@ -422,29 +541,84 @@ the native Agent prompt. WorkBuddy and QwenWork verify both the current launch
 boundary and this request assignment on first binding; an old task or READY
 probe cannot become a new Reviewer, even when it belongs to the same session.
 Exact already-bound historical evidence remains readable after reopening.
-Launch independent children together when
-the host supports it. Use one `bindReviewRuns` call with
+Launch independent children together when the host supports it.
+
+On Codex Desktop, use the current conversation's native `collaboration.spawn_agent`
+directly. Skip readiness tasks, sleeps and history scans. If the reviewer lacks
+its own launch locator, send it the locator and its `reviewId` once via
+`collaboration.followup_task` and continue foreground work. Prefer the exact
+`runId`, then the launch's `launchCallId`. Use `agentPath` only if unique.
+Resolve an ambiguous locator from the same launch receipt.
+
+The Desktop reviewer reads its full request and checks the returned status.
+For an eligible unbound request, call `design_bind_review` with
+`{connection, reviewId, nativeRun: {runId}}`. If the parent already bound the
+same launch, reuse that binding. Submit with the registered `nativeRun`.
+When reading pinned text with `design_git_read`, pass `connection`,
+`action: "read"`, `project`, `checkpoint` and `path`. Include the optional
+`reviewId` to associate the returned page with this bound review for reuse.
+A missing reuse receipt leaves ordinary reads and submission available.
+
+For hosts where main owns binding, use one `bindReviewRuns` call with
 `{bindings:[{reviewId,nativeRun},...]}` for the exact native launch results;
 `nativeRun` can contain just the actual `runId` (or, for `host=codex` only, an exact launch reference
 as above); the service fills paths and verifies native evidence. Do not send
 reviewers to scan logs for their identity. Inspect per-entry errors: partial
 success is possible, and successful bindings must not be relaunched. Never guess
-the latest log path. The child reads the registered binding from `readReview`
-before submission, eliminating a separate parent message carrying that binding.
-It may read evidence while binding is pending. If still unbound when ready to
+the latest log path. After the first full request read, the child checks the registered binding with
+`readReview({reviewId, view: "status"})` before submission, eliminating a separate
+parent message carrying that binding. This compact read returns current request
+status, source pins, revision, changed/superseded flags and the actual `nativeRun`;
+it does not repeat the method, schema or evidence, and cannot establish initial
+full-request consumption. If the full request was unavailable or lost, explicitly
+read `view: "full"` again. Staleness never silently expands a status read into a
+full request or authorizes an automatic restart.
+Before investigating or binding its own launch, the reviewer needs a parseable
+full response containing
+the complete prompt, schema and input pins, plus any supplied `evidenceReuse.reads`
+originals and their source/range pins. The prompt references these separate
+originals; prompt-only text or evidence counters do not replace them.
+A successful MCP call, nested wrapper,
+truncation marker or `READ_OK` text is not proof of consumption. If required
+material is missing or clipped, stop and report the transport failure to the
+parent; do not continue reasoning, submit from partial material, scan logs or
+start repeated model attempts. Keep the exact child, service and request identity
+when recovering missing material. Desktop verifies the launch at binding and
+uses the saved binding on submission.
+Both status and full reads retain the original request pins. A full read with
+`revisionChanged: null` means currentness is unknown. For an unbound
+`dispatchSource: "automatic-publication"` request, report that uncertainty and
+stop before investigation or binding. Bound and explicit historical reviews
+continue against their original pins.
+For an unbound automatic request, `revisionChanged: true` or `superseded: true` means stop
+before investigation or binding and report the obsolete request without a
+result. If the request becomes obsolete between that read and its first binding,
+the existing binding entry settles it as `stale`; stop without inventing an empty
+review result. This does not cancel an already bound review: finish its bounded
+pass and submit normally, letting existing settlement retain an outdated result
+as history. Complete-consumption proof, manual historical review and unknown-source
+compatibility remain separate from this automatic start decision.
+If the session's already-loaded MCP schema lacks `view`, use the existing
+[Common bridge](#common-bridge) CLI fallback for this later read with request
+`{"method":"readReview","params":{"reviewId":"<exact reviewId>","view":"status"}}`
+and the same exact connection. Do not reload global Host configuration. A
+status read cannot supply the full assignment. A reviewer may read evidence while binding is pending.
+On parent-bound hosts, if still unbound when ready to
 submit, report the pending binding and yield; do not poll or claim success.
 If that same child has already yielded for binding (or ended without submitting),
 after successful binding use one native follow-up/resume to tell it to read its
-registered request and submit. Reuse the same child, not a new spawn. This is
+registered binding with `view: "status"` and submit using its already-read schema.
+Reuse the same child, not a new spawn. This is
 recovery for an early finish, not a mandatory message for every running reviewer.
 If the request is superseded or its revision changed, report that limitation;
-do not present the old assessment as current. A reviewer
-may handle another bounded profile or later revision with its own review ID and
-schema; this does not reuse the previous result or grant editing authority.
+do not present the old assessment as current. Desktop binds one native run
+to one review. Where a Host permits a reviewer to handle another profile or
+revision, use its own review ID and schema. Prior results and editing
+permissions do not transfer.
 Submit with `submitReview` params `{reviewId, nativeRun, result}`. The child may
 read evidence while registration completes, but cannot publish before binding.
-The single-review prepare/bind tools remain compatibility paths, not the default
-multi-profile orchestration. Do not use them to reproduce separate preparation rounds for the default batch.
+Keep default batch preparation together even when individual Desktop
+reviewers bind their own launches.
 If a user save or message arrives during preparation, handle the user's work
 first. Reconcile the existing requests at the next settled checkpoint, without
 automatically completing the old batch or restarting it in the foreground.
@@ -471,8 +645,9 @@ to repair the transport. A successful submission receipt, not a local result
 file or the child's final prose, establishes completion. This is a bounded
 reviewer recovery instruction, not permission for the main conversation to wait,
 poll or submit the child's result on its behalf.
-An accepted advisory with `knowledgeError` is already submitted. Report that
-optional graph warning without resubmitting or withholding the accepted advice.
+A completed review with `knowledgeError` is already submitted. Report the
+optional graph warning without resubmitting. Returned advisory IDs identify
+proposals. Even in a foreground review, leave the design unchanged.
 Do not force stale results onto newer project evidence. UI reads and polling
 must never launch reviews. Native permission/cancellation remains with the Host.
 
@@ -497,15 +672,18 @@ workflow coordination, not a replacement for native host permissions.
 
 ## Return control to the user
 
-After the foreground Bundle settles, honor any already requested next task.
-Otherwise briefly explain the result and, when a user choice is needed, offer
-the most relevant next steps through the host's native question tool if it is
-available in the current mode. Do not wait for GRA; use available evidence and
+At initial entry, a request for guidance, or a completed foreground Bundle,
+honor any already authorized task. When the user's next design decision remains
+open, identify the concrete matters worth resolving from current intent and
+saved evidence, and present useful choices with their consequences. A declared
+pending handoff stays focused on its current action until the user directs
+otherwise. Use the host's native question tool when it is available in the
+current mode. Do not wait for GRA; use available evidence and
 report unavailable clarity honestly. Ask about consequential choices, not routine
 bookkeeping, and retain the option to adjust or stop.
 
-If the native question tool is unavailable in this session/mode, do not omit the
-next-step choice: ask one concise question in the main conversation with concrete
+When a choice remains open and the native question tool is unavailable in this
+session/mode, ask one concise question in the main conversation with concrete
 options and a short recommendation, including adjusting or stopping where useful.
 A recommendation sentence alone is not a choice handoff: finish with an actual
 question the user can answer, such as “继续梳理核心流程，还是先调整这些功能？”.
@@ -518,7 +696,7 @@ never present a queued message as an answer to a pending native question.
 
 ## Development handoff and existing specs
 
-When the user requests implementation or a development brief from a Design Project, use the selected project and the specified coding workspace; this is not a request to run another design Bundle. Confirm the actual project root, Kit pin and published design checkpoint with available host readers. Keep unpublished differences separate. Read only the records and artifacts relevant to the authorized task; KAG is a discovery aid, not a substitute for those originals, and unavailable or partial knowledge does not prevent reading the files.
+When the user requests implementation or a development brief from a Design Project, use the selected project and the specified coding workspace; this is not a request to run another design Bundle. Confirm the actual project root, Kit pin and published design checkpoint with available host readers. Keep unpublished differences separate. Read the relevant original records and artifacts at the selected checkpoint using design_git_read or the Host's equivalent Git readers. KAG helps discover relevant sources, and unavailable or partial knowledge does not prevent reading the files.
 Inspect the target repository's instructions and existing specs before proposing an output location. Recognize GitHub Spec Kit's specs/<feature>/spec.md, plan.md and tasks.md; OpenSpec's openspec/specs/<domain>/spec.md and openspec/changes/<change>/ proposal, spec deltas, design and tasks; and Kiro's .kiro/specs/<feature>/requirements.md, design.md and tasks.md. Preserve the actual repository's structure and responsibilities, including its current-spec versus proposed-change distinction. These paths are discovery hints, not permission to create every file or assume a framework is active. If several conventions coexist, follow the one governing this task. For compose_spec with no existing convention, use Spec Kit's spec.md / plan.md / tasks.md organization; an ordinary development brief may instead use plain Markdown. Resolve the output location before writing. Do not install a framework or invent a Yugoo spec schema.
 For the task-scoped brief, use ordinary Markdown links to the actual design source paths, relevant artifact paths and precise record IDs or JSON pointers, with the project, Kit pin and verified published checkpoint beside the links. Use relative links where the target workspace can resolve them; disclose external project paths instead of claiming they are portable. Do not invent a remote URL, copy all design artifacts, or treat a prototype, inference, score or unanswered field as a confirmed requirement. Organize the affected user behavior and scope, important exceptions and constraints, implementation tasks and observable acceptance criteria in the repository's existing requirement/design/task sections; keep design decisions, implementation proposals and unresolved product decisions distinct.
-Produce the brief before coding when scope needs agreement. Existing user authorization carries forward; ask only about consequential unresolved scope or product decisions. Updating target specs or code requires that workspace's authorization, and this guidance grants none. Implement only the agreed slice and report checks actually run. For a design change, return the discrepancy to its owning Bundle's ordinary validation and publication route; after publication, update only affected spec links, tasks and acceptance criteria against the new checkpoint. Development specs and code do not write back to Design Files or silently become design authority. No second requirements store, automatic bidirectional synchronization or required full-project rewrite is introduced.
+Produce the brief before coding when scope needs agreement. Existing user authorization carries forward; ask only about consequential unresolved scope or product decisions. Updating target specs or code requires that workspace's authorization, and this guidance grants none. Implement only the agreed slice. With or without a brief, carry the agreed outcomes, outcome-changing alternatives and explicit exclusions through any planning and delegation into implementation. For important behavior that depends on a saved design decision, retain its project, checkpoint and source locator alongside the related task, specification or business test in the existing code repository so another Agent can recover the same evidence. Check the result against the original in-scope decisions, even if a shorter plan omits one. Under the relevant conditions, follow each affected entry through the action to its observable result or handoff and check that excluded effects stay absent. For UI claims, exercise the user path; API checks alone cannot establish UI behavior. Describe the outcome, report checks actually run, and identify omitted or unverified behavior. For a design change, return the discrepancy to its owning Bundle's ordinary validation and publication route. For updates, compare the last implemented checkpoint (from) with the selected publication (checkpoint). A single-commit diff can miss intervening rule changes. Check relevant dependencies even when direct links still match. If the baseline is unknown, verify current sources against the implementation. Update affected code, spec links, tasks and tests, then recheck behavior and exclusions. Development specs and code do not write back to Design Files or silently become design authority. No second requirements store, automatic bidirectional synchronization or required full-project rewrite is introduced.

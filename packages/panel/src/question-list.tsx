@@ -1,6 +1,7 @@
 import { PanelTextarea } from './panel-textarea.tsx'
 import { useEffect, useId, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react'
-import { PanelDisclosureIcon, PanelRecordHeader, PanelRecordId, PanelWorkspace, PanelWorkspaceNavigation, type PanelWorkspaceNavItem } from './panel-workspace.tsx'
+import { PanelDisclosureIcon, PanelEditableTitle, PanelRecordHeader, PanelRecordId, PanelWorkspace, PanelWorkspaceNavigation, type PanelWorkspaceNavItem } from './panel-workspace.tsx'
+import type { NavigationPlacement } from './navigation-reorder.tsx'
 import { QuestionAttachments, type StandardQuestionAttachment } from './question-attachments.tsx'
 import type { SidebarIcon } from './dsl.ts'
 import { sidebarIcon } from './sidebar-icon.tsx'
@@ -70,7 +71,6 @@ export interface StandardQuestionListProps {
   allowChoiceActions?: boolean
   choiceActionExcludedIds?: readonly string[]
   onDetailChange?: (id: string, detail: string) => void
-  onDetailChanges?: (changes: readonly { id: string; detail: string }[]) => void
   onRejectedChange?: (id: string, rejected: boolean) => void
   protectedQuestionIds?: readonly string[]
   onAttachmentsChange?: (id: string, attachments: readonly StandardQuestionAttachment[]) => void
@@ -116,14 +116,12 @@ function QuestionActionIcon({ action }: { action: 'edit' | 'skip' | 'restore' | 
   </svg>
 }
 
-function QuestionDetail(props: { label: string; value: string; disabled: boolean; multiline?: boolean; showLabel?: boolean; testId?: string; onChange: (value: string) => void }): ReactElement {
-  const control = { placeholder: props.label, className: 'dsh-standard-question-detail',
-    'data-testid': props.testId ?? 'standard-question-detail', value: props.value, disabled: props.disabled }
+function QuestionDetail(props: { label: string; value: string; disabled: boolean; showLabel?: boolean; onChange: (value: string) => void }): ReactElement {
   return <label className='dsh-standard-question-detail-label'>
     <span className={props.showLabel ? 'dsh-design-field-label' : 'dsh-question-visually-hidden'}>{props.label}</span>
-    {props.multiline
-      ? <PanelTextarea {...control} rows={3} onChange={event => { if (!props.disabled) props.onChange(event.target.value) }} />
-      : <input {...control} type='text' onChange={event => { if (!props.disabled) props.onChange(event.target.value) }} />}
+    <PanelTextarea placeholder={props.label} className='dsh-standard-question-detail' data-testid='standard-question-detail'
+      rows={3} value={props.value} disabled={props.disabled}
+      onChange={event => { if (!props.disabled) props.onChange(event.target.value) }} />
   </label>
 }
 
@@ -231,7 +229,7 @@ function StandardQuestionCard(props: {
     )
 
   const supplement = props.question.kind === 'text' ? answerControl : showDetail ? (
-    <QuestionDetail label={props.labels.detail} value={props.question.detail ?? ''} disabled={!canEdit}
+    <QuestionDetail showLabel={compact} label={props.labels.detail} value={props.question.detail ?? ''} disabled={!canEdit}
       onChange={value => props.onDetailChange?.(props.question.id, value)} />
   ) : null
 
@@ -384,19 +382,6 @@ export function StandardQuestionList(props: StandardQuestionListProps): ReactEle
       renderAccessory={props.renderAccessory}
     />
   )
-  const renderGroupContext = (members: readonly StandardQuestionItem[]) => {
-    const choices = members.filter(question => question.kind !== 'text')
-    if (choices.length === 0) return null
-    const detail = choices.map(question => question.detail ?? '').filter(value => value !== '').join('\n\n')
-    const canEdit = editable && !props.disabled && choices.every(question => !question.rejected)
-    return <QuestionDetail label={labels.detail} value={detail} disabled={!canEdit} multiline showLabel testId='question-group-context'
-      onChange={value => {
-        const changes = choices.map((question, index) => ({ id: question.id, detail: index === 0 ? value : '' }))
-          .filter(change => change.detail !== (choices.find(question => question.id === change.id)?.detail ?? ''))
-        if (props.onDetailChanges) props.onDetailChanges(changes)
-        else changes.forEach(change => props.onDetailChange?.(change.id, change.detail))
-      }} />
-  }
   return (
     <div className={`dsh-standard-question-list${props.className ? ` ${props.className}` : ''}`}>
       {invalid ? <p role='alert'>{t('invalidQuestionCardGroup')}</p> : null}
@@ -408,10 +393,8 @@ export function StandardQuestionList(props: StandardQuestionListProps): ReactEle
           ? <section key={question.id} className={`dsh-standard-question-card-group${group.presentation?.alwaysExpanded ? ' dsh-panel-content-group is-compact' : ''}`} data-question-card-group={group.id}>
               <h3 className='dsh-standard-question-card-group-title'>{group.title}</h3>
               {group.presentation?.alwaysExpanded
-                ? <div className='dsh-standard-question-group-fields'>{props.questions.slice(index, index + group.questionIds.length).map(item => renderCard(item, true, { ...group.presentation, showDetail: false }))}</div>
+                ? <div className='dsh-standard-question-group-fields'>{props.questions.slice(index, index + group.questionIds.length).map(item => renderCard(item, true, group.presentation))}</div>
                 : props.questions.slice(index, index + group.questionIds.length).map(item => renderCard(item, true, group.presentation))}
-              {group.presentation?.alwaysExpanded && group.presentation.showDetail !== false
-                ? renderGroupContext(props.questions.slice(index, index + group.questionIds.length)) : null}
             </section>
           : renderCard(question)
       })}
@@ -421,6 +404,8 @@ export function StandardQuestionList(props: StandardQuestionListProps): ReactEle
 
 export interface StandardQuestionGroup {
   id: string
+  /** Canonical metadata key; independent of display position and round caption. */
+  roundKey?: string
   label: string
   title?: string
   /** Independent round context; absence preserves the authored legacy title projection. */
@@ -434,6 +419,13 @@ export interface StandardQuestionWorkspaceProps extends Omit<StandardQuestionLis
   groups?: readonly StandardQuestionGroup[]
   /** Explicit context keyed by numeric round strings; empty means no authored context. */
   rounds?: Readonly<Record<string, { title: string; description: string }>>
+  roundOrder?: readonly string[]
+  roundParents?: Readonly<Record<string, string>>
+  roundTitleLabel?: string
+  roundTitleRequired?: boolean
+  isRoundTitleEditable?: (roundKey: string) => boolean
+  onRoundTitleChange?: (roundKey: string, title: string) => void
+  onRoundMove?: (roundKey: string, targetKey: string, placement: NavigationPlacement) => void
   title?: string
   description?: string
   firstRoundIds?: readonly string[]
@@ -472,6 +464,7 @@ export function inferredQuestionGroups(questions: readonly StandardQuestionItem[
   const ordered = [...rounds.entries()].sort((a, b) => b[0] - a[0])
   return ordered.map(([round, questionIds], index) => ({
     id: `round-${round}`,
+    roundKey: String(round),
     label: numberedRounds ? panelText('round', locale, { number: ordered.length - index }) : ordered.length === 1 ? panelText('currentQuestions', locale) : round > 0 ? panelText('round', locale, { number: round }) : panelText('baseQuestions', locale),
     title: context !== undefined ? context[String(round)]?.title : numberedRounds ? questions.find(question => question.id === questionIds[0])?.prompt : undefined,
     description: context !== undefined ? context[String(round)]?.description : undefined,
@@ -483,9 +476,17 @@ export function inferredQuestionGroups(questions: readonly StandardQuestionItem[
 /** Full question workspace: reusable navigation, round context, cards and attachments. */
 export function StandardQuestionWorkspace(props: StandardQuestionWorkspaceProps): ReactElement {
   const { t, locale } = usePanelI18n()
-  const groups = props.groups ?? inferredQuestionGroups(props.questions, props.firstRoundIds, props.numberedRounds, locale, props.rounds)
-  const [selected, setSelected] = useState(groups[0]?.id ?? '')
-  const latest = groups.find(group => group.current)?.id ?? groups[0]?.id ?? ''
+  const chronological = props.groups ?? inferredQuestionGroups(props.questions, props.firstRoundIds, props.numberedRounds, locale, props.rounds)
+  // Only real question groups exist here. Metadata alone never creates a round.
+  // Omitted newly published groups remain reachable after the saved order.
+  const byKey = new Map(chronological.filter(group => group.roundKey !== undefined).map(group => [group.roundKey!, group]))
+  const orderedKeys = [...new Set(props.roundOrder ?? [])]
+  const groups = props.roundOrder === undefined ? chronological : [
+    ...orderedKeys.flatMap(key => byKey.get(key) ?? []),
+    ...chronological.filter(group => group.roundKey === undefined || !orderedKeys.includes(group.roundKey)),
+  ]
+  const latest = chronological.find(group => group.current)?.id ?? chronological[0]?.id ?? ''
+  const [selected, setSelected] = useState(latest)
   const previousLatest = useRef(latest)
   useEffect(() => {
     if (previousLatest.current !== latest) {
@@ -510,19 +511,37 @@ export function StandardQuestionWorkspace(props: StandardQuestionWorkspaceProps)
   const roundCopy = copyOf(group)
   const navItems: PanelWorkspaceNavItem[] = groups.map(candidate => {
     const title = copyOf(candidate).title
-    return { id: candidate.id, label: title ?? candidate.label, eyebrow: title ? candidate.label : undefined }
+    // An authored title can describe a persistent topic, not an interview round.
+    // Preserve the round caption only when numbering is requested or no
+    // separate authored context was supplied (the existing legacy grouping).
+    const showRoundCaption = props.numberedRounds || props.rounds === undefined
+    const parent = candidate.roundKey === undefined ? undefined : props.roundParents?.[candidate.roundKey]
+    return { id: candidate.roundKey ?? candidate.id, label: title ?? candidate.label, eyebrow: title && showRoundCaption ? candidate.label : undefined,
+      parentId: parent || undefined }
   })
   return (
     <PanelWorkspace
       guidance={props.description}
       className='dsh-question-workspace'
       autoSaveId='question-workspace'
-      sidebar={<PanelWorkspaceNavigation icon={sidebarIcon(props.sidebarIcon)} title={props.title ?? t('questions')} items={navItems} selectedId={group?.id ?? ''} onSelect={setSelected} />}
+      sidebar={<PanelWorkspaceNavigation icon={sidebarIcon(props.sidebarIcon)} title={props.title ?? t('questions')} items={navItems} selectedId={group?.roundKey ?? group?.id ?? ''}
+        onSelect={id => { const found = groups.find(value => (value.roundKey ?? value.id) === id); if (found) setSelected(found.id) }}
+        onMove={props.editable && props.onRoundMove ? (id, target, placement) => {
+          const from = groups.find(value => (value.roundKey ?? value.id) === id)?.roundKey
+          const to = groups.find(value => (value.roundKey ?? value.id) === target)?.roundKey
+          if (from !== undefined && to !== undefined) props.onRoundMove?.(from, to, placement)
+        } : undefined} />}
     >
       <div className='dsh-panel-workspace-content dsh-question-workspace-content'>
         <PanelRecordHeader placement='workspace' context={roundCopy.description}>
           <div className='dsh-panel-header-title-group'>
-            <h2 className='dsh-panel-header-heading'>{roundCopy.title ?? group?.label ?? props.title ?? t('questions')}</h2>
+            <h2 className='dsh-panel-header-heading'>{props.editable && props.onRoundTitleChange && group?.roundKey !== undefined
+              && props.isRoundTitleEditable?.(group.roundKey) !== false
+              ? <PanelEditableTitle aria-label={props.roundTitleLabel ?? t('editTitle')}
+                aria-required={props.roundTitleRequired || undefined}
+                value={props.rounds?.[group.roundKey]?.title ?? ''} placeholder={roundCopy.title ?? group.label}
+                onChange={event => props.onRoundTitleChange?.(group.roundKey!, event.currentTarget.value)} />
+              : roundCopy.title ?? group?.label ?? props.title ?? t('questions')}</h2>
             <span className='dsh-panel-header-meta'>{visible.filter(standardQuestionAnswered).length}/{visible.length} {t('answered')}</span>
           </div>
         </PanelRecordHeader>

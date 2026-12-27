@@ -35,6 +35,8 @@ preserve them.
 
 The saved state is authoritative. Preserve unaffected rule IDs, wording, notes, and order. After a material rule set exists, maintain the complete updated state for any change in the Producer's WorkingCopy, including the complete `rule_order` whenever membership or order changes; a removal drops the rule from the state and from the order list. Renaming changes `title`, not `id`. Split rules with independent outcomes and merge only duplicate decisions. A panel save already persists user edits.
 
+Optional `group` is a free navigation label for what a rule governs. Use useful labels from the actual product, preserve existing classifications, and leave it absent when grouping adds no value. It does not create parent rules, dependencies, priority or new policy; never invent rules to fill a group.
+
 ## Prerequisite evidence
 
 This Bundle deepens established capabilities and journey decisions from `function_modules` and `flow_design`. Use their persisted records as references and never copy them into a parallel function or flow model. When source behavior is absent, keep only rules grounded by the current request and visible design evidence; do not manufacture conditions or outcomes to fill the panel. The user may explicitly authorize reasonable assumptions, but unsupported decisions remain assumptions rather than facts attributed to another Bundle. This evidence relationship is not a fixed execution order.
@@ -69,3 +71,7 @@ Close only after material rules are persisted and reviewable, with every complet
 ## Present the proposal
 
 After producing a valid proposal, present the native panel for review and optional editing. Do not self-confirm rules or rewrite a successful panel save. Keep unresolved conditions and conflicting decisions explicit and ask through the existing conversation when a real choice is needed; an arbitrary field edit is not required to continue the user's request.
+
+## Organization hierarchy
+
+The optional `parent` references another item in the same collection. It only organizes reading and editing: children retain their own fields, conditions and results; they do not inherit business meaning or satisfaction from a parent. Omitted or empty `parent` means top level. Keep existing IDs, groups, order, user content and sources when arranging items. Never infer parentage from a group label. New child items use the same manual draft/save/cancel path as top-level items; the initial classification follows the chosen creation context; classification and parent remain independently stored facts. Users can change the parent or clear it to return an existing item to the top level. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.

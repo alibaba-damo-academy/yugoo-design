@@ -9,9 +9,10 @@ const reactUrls = new Map(['react', 'react/jsx-runtime', 'react/jsx-dev-runtime'
 const hooks = registerHooks({ resolve(specifier, context, next) { return reactUrls.has(specifier) ? { url: reactUrls.get(specifier), shortCircuit: true } : next(specifier, context) } })
 const virtualConsole = new VirtualConsole()
 virtualConsole.on('jsdomError', error => { if (error.type !== 'css parsing' && error.type !== 'unhandled exception') throw error })
-const dom = new JSDOM('<div id="root"></div>', { url: 'https://studio.test/', virtualConsole })
-for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
+const dom = new JSDOM('<div id="root"></div>', { url: 'https://studio.test/', virtualConsole, pretendToBeVisual: true })
+for (const key of ['window', 'document', 'navigator', 'HTMLElement', 'Element', 'Node', 'Event', 'MouseEvent', 'MutationObserver', 'requestAnimationFrame', 'MessageChannel']) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
 globalThis.IS_REACT_ACT_ENVIRONMENT = true
+window.HTMLElement.prototype.scrollTo = function ({ top }) { this.scrollTop = top }
 globalThis.ResizeObserver = class { observe() {} unobserve() {} disconnect() {} }
 window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
 const React = await import('react'); globalThis.React = React
@@ -36,6 +37,7 @@ for (const studio of [false, true]) test(`failed sends preserve input with ${stu
     send: async () => { sends++; throw Error('Fixture transport rejected request') },
     ...(studio ? { renderError: (message, source) => h(StudioFeedback, { feedbackId: source, tone: 'error', title: 'Request failed', details: [{ message }], locale: 'en' }) } : {}),
   })))
+  await until(() => !host.querySelector('button[type=submit]').disabled)
   await React.act(async () => host.querySelector('form').dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
   await until(() => studio ? host.querySelector('.ygd-studio-error-entry') : host.querySelector('[role=alert]'))
   assert.equal(sends, 1)

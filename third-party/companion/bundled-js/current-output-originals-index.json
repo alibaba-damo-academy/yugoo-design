@@ -1,8 +1,9 @@
 {
-  "scope": "nine-identified-rendered-components-in-normal-build",
+  "scope": "identified-rendered-components-in-recorded-normal-builds",
   "reportedOutputRecordSha256": {
     "web": "e91f7c602c39d0810a337ad779c950f94f8ba757a98254e5e21a8e22680a7475",
-    "server": "9cc4281f3f5595dd7d0071e2edd9b7f5e12b20bc4b896ed62be00b0012fc4fee"
+    "server": "9cc4281f3f5595dd7d0071e2edd9b7f5e12b20bc4b896ed62be00b0012fc4fee",
+    "assistantUiWebPreparation": "319599d6f883b0bfd463a402df00a7ee41f8231015ff5ea2701cb955cc8be7cd"
   },
   "materials": [
     {
@@ -100,8 +101,231 @@
       "members": [
         "package/payload/shared/web/dist-Cw9TdLrU.js"
       ]
+    },
+    {
+      "package": "@assistant-ui/core",
+      "version": "0.1.17",
+      "license": "MIT",
+      "path": "@assistant-ui/core@0.1.17/LICENSE",
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@assistant-ui/core@0.1.17/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "@assistant-ui/react",
+      "version": "0.12.28",
+      "license": "MIT",
+      "path": "@assistant-ui/react@0.12.28/LICENSE",
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@assistant-ui/react@0.12.28/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "@assistant-ui/store",
+      "version": "0.2.9",
+      "license": "MIT",
+      "path": "@assistant-ui/store@0.2.9/LICENSE",
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@assistant-ui/store@0.2.9/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "@assistant-ui/tap",
+      "version": "0.5.10",
+      "license": "MIT",
+      "path": "@assistant-ui/tap@0.5.10/LICENSE",
+      "sha256": "71fd4b7b76d27a09af2e8b2bedf14e51f4c229e32b59654d327cc24dc63e60d7",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@assistant-ui/tap@0.5.10/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "@radix-ui/react-use-callback-ref",
+      "version": "1.1.5",
+      "license": "MIT",
+      "path": "@radix-ui/react-use-callback-ref@1.1.5/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@radix-ui/react-use-callback-ref@1.1.5/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "@radix-ui/react-use-escape-keydown",
+      "version": "1.1.6",
+      "license": "MIT",
+      "path": "@radix-ui/react-use-escape-keydown@1.1.6/LICENSE",
+      "sha256": "0e80a2d229d2fd4fc7e8636142ec5d0ff0bc031f14c15b682e2ac01dfd5b5138",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "@radix-ui/react-use-escape-keydown@1.1.6/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "assistant-stream",
+      "version": "0.3.59",
+      "license": "MIT",
+      "path": "assistant-stream@0.3.59/LICENSE",
+      "sha256": "eafb05991a572efa34097474b31fef45b14a8879ed1d1a8fd77de62e6fa7d275",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "assistant-stream@0.3.59/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "nanoid",
+      "version": "5.1.16",
+      "license": "MIT",
+      "path": "nanoid@5.1.16/LICENSE",
+      "sha256": "4383cb2c3608397ce7a4159502614ed66890f8999c2a9c056dd3b1024d6721f0",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "nanoid@5.1.16/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "react-textarea-autosize",
+      "version": "8.5.9",
+      "license": "MIT",
+      "path": "react-textarea-autosize@8.5.9/LICENSE",
+      "sha256": "2c2a938456c54cab1c4ecd38ea08230c063d9f1a478fc30ec5b172682f9fb1b1",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "react-textarea-autosize@8.5.9/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "secure-json-parse",
+      "version": "4.1.1",
+      "license": "BSD-3-Clause",
+      "path": "secure-json-parse@4.1.1/LICENSE",
+      "sha256": "354dacd69de5070d69b2e4c5598bd1f51d980775422c3ee663160f9da88ebf63",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "secure-json-parse@4.1.1/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "use-composed-ref",
+      "version": "1.4.0",
+      "license": "MIT",
+      "path": "use-composed-ref@1.4.0/UPSTREAM-PACKAGE.json",
+      "sha256": "f1bb61c939b089aa90f631b513f14c7d2eaff3093395634365243127f2ba8547",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "use-composed-ref@1.4.0/SOURCE.json",
+      "materialKind": "original-package-metadata",
+      "originalLicenseTextLocated": false,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "use-effect-event",
+      "version": "2.0.4",
+      "license": "MIT",
+      "path": "use-effect-event@2.0.4/LICENSE",
+      "sha256": "0c0014ad61d54783a1c7c71585fc62a8e9e4ae1c913bc8606d9b9183dfd652b4",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "use-effect-event@2.0.4/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "use-isomorphic-layout-effect",
+      "version": "1.2.1",
+      "license": "MIT",
+      "path": "use-isomorphic-layout-effect@1.2.1/LICENSE",
+      "sha256": "82fb62378a03a80df2a21d491d70cc8928912e35a8e8378fb0fcbe6e5493aec5",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "use-isomorphic-layout-effect@1.2.1/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "use-latest",
+      "version": "1.3.0",
+      "license": "MIT",
+      "path": "use-latest@1.3.0/LICENSE",
+      "sha256": "c2452d345744508572ba50731ccbe84faea80ba507bd6d52c2a34f831ce95574",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "use-latest@1.3.0/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
+    },
+    {
+      "package": "zustand",
+      "version": "5.1.0",
+      "license": "MIT",
+      "path": "zustand@5.1.0/LICENSE",
+      "sha256": "c1e6e266563517467b1bf874817d23e426f3149252bd7d42758cd697514b8417",
+      "members": [
+        "package/payload/shared/web/client.js"
+      ],
+      "correspondence": "zustand@5.1.0/SOURCE.json",
+      "materialKind": "original-license",
+      "originalLicenseTextLocated": true,
+      "observation": "assistant-ui-preparation"
     }
   ],
   "completeBundledInventory": false,
-  "note": "Member locations correspond to the recorded normal build. A later output or archive must be associated independently; this record is not a full SBOM."
+  "note": "Member locations and hashes refer to their recorded builds, including the assistant-ui preparation observation. Final-archive associations must be independently checked against that final normal build. This is not a full SBOM; use-composed-ref retains only exact original package metadata and an explicit missing-text attribution.",
+  "recordedObservations": {
+    "assistant-ui-preparation": {
+      "sourceCommit": "f853fb233f219ae4face4bcb8a18a98ed6da9b8b",
+      "fixedUiCommit": "03cc52e8d38f486ce2f248eedc5d2d936aaf2daf",
+      "observation": "normal-tsdown-build-done-hook",
+      "currentInputFileHashesVerified": true,
+      "outputs": {
+        "package/payload/shared/web/client.js": "40f1a3597e4b866801c7dcdb807f000e20701d5af3fe784da7bc207a3ecff56d"
+      },
+      "componentSelection": "15 new rendered physical package versions compared with the retained 358bff7e normal browser build",
+      "completeBundledInventoryVerified": false
+    }
+  }
 }

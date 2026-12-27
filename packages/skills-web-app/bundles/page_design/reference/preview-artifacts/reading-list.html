@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>阅读列表</title>
+  <link rel="stylesheet" href="../tokens.css">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; color: var(--ds-text); background: var(--ds-background); font-family: var(--ds-body-font); font-size: var(--ds-base-font-size); line-height: var(--ds-line-height); }
+    main { max-width: var(--ds-content-width); margin: auto; padding: var(--ds-density-padding); }
+    header { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-density-gap); margin-bottom: var(--ds-space-6); }
+    h1 { font-family: var(--ds-heading-font); font-size: var(--ds-font-size-2xl); font-weight: var(--ds-heading-weight); margin: 0; }
+    p { margin: var(--ds-space-2) 0; }
+    .muted { color: var(--ds-text-secondary); }
+    label { display: block; margin-bottom: var(--ds-space-2); }
+    input { width: 100%; padding: var(--ds-space-3); border: 1px solid var(--ds-border); border-radius: var(--ds-radius); color: var(--ds-text); background: var(--ds-surface); font: inherit; }
+    article { display: flex; align-items: center; justify-content: space-between; gap: var(--ds-density-gap); padding: var(--ds-density-padding); margin-top: var(--ds-space-4); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius); box-shadow: var(--ds-shadow); }
+    h2 { font-size: var(--ds-font-size-lg); margin: 0; }
+    button { cursor: pointer; font: inherit; color: var(--ds-surface); background: var(--ds-primary); border: 0; border-radius: var(--ds-radius); padding: var(--ds-space-2) var(--ds-space-4); }
+    button:hover { background: var(--ds-primary-dark); }
+    button:focus-visible, input:focus-visible { outline: 2px solid var(--ds-primary); outline-offset: 2px; }
+    [hidden] { display: none !important; }
+    @media(max-width: 540px) { header, article { align-items: flex-start; flex-direction: column; } }
+  </style>
+</head>
+<body>
+  <main>
+    <header><div><p class="muted">阅读空间</p><h1>阅读列表</h1><p>找到想继续阅读的材料。</p></div><span class="muted">Studio 合成样例</span></header>
+    <label for="search">搜索材料</label><input id="search" type="search" placeholder="输入标题关键词">
+    <article id="material"><div><h2>我的阅读笔记</h2><p class="muted">已保存的材料与笔记</p></div><button type="button" data-prototype-id="open-material" data-prototype-label="查看材料" data-prototype-connection="PC-001" data-prototype-page="PG-002">查看材料</button></article>
+    <p id="empty" class="muted" hidden>没有匹配的材料。试试其他关键词。</p>
+  </main>
+  <script>
+    document.getElementById('search').addEventListener('input', event => {
+      const match = '我的阅读笔记'.includes(event.target.value.trim());
+      document.getElementById('material').hidden = !match;
+      document.getElementById('empty').hidden = match;
+    });
+  </script>
+</body>
+</html>

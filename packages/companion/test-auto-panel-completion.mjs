@@ -29,6 +29,10 @@ test('UI preparation failure preserves successful Design File settlement; only U
 })
 
 test('Worker/failure/cancel/no-progress/non-auto do not prepare UI', async () => {
+  const unavailable = fixture({ skill: 'example', settledOutcome: 'complete' })
+  unavailable.request.project.installedKit = undefined
+  assert.deepEqual(await finishWithAutoPanel(unavailable.request), unavailable.settled)
+  assert.equal(unavailable.prepared(), 0)
   for (const outcome of ['failed', 'cancelled', 'no-progress']) {
     const f = fixture({ skill: 'example', settledOutcome: outcome })
     assert.deepEqual(await finishWithAutoPanel(f.request), f.settled); assert.equal(f.prepared(), 0)

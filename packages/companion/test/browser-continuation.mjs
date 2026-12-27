@@ -17,9 +17,37 @@ const state = { rounds: { 'R-001': { round_id: 'R-001', stage: 'identified', top
   directions: { 'D-001': { direction_id: 'D-001', title: 'Literature', research_points: ['Find primary evidence'] } },
   direction_order: ['D-001'] } }, round_order: ['R-001'], current_round_id: 'R-001' }
 const errors = [], methods = [], sends = []
+// An independent automatic review notification uses the same fixture transport.
+// Count only the actual continuation submissions when checking for replay.
+const continuationMessages = () => f.messages
 const evidence = process.env.COMPANION_EVIDENCE
 try {
-  browser = await chromium.launch({ headless: true })
+  browser = await chromium.launch({ headless: true, channel: process.env.COMPANION_BROWSER_CHANNEL })
+  // A new project shares the same chat and settings controls as a resumed one.
+  const empty = await browser.newPage({ locale: 'zh-CN' })
+  const resume = empty.getByRole('button', { name: '继续对话', exact: true })
+  const message = empty.locator('[data-composer-card] textarea')
+  for (const view of ['panel-only', 'full']) {
+    await empty.goto(f.server.url + '?view=' + view)
+    await empty.getByText('在对话中告诉 Agent 你的设计目标，生成的面板会显示在这里。').waitFor()
+    assert.equal(await resume.count(), view === 'full' ? 1 : 0)
+    if (view === 'full') {
+      await message.fill('保留输入')
+      await resume.click()
+      assert.equal(await message.evaluate(node => node === document.activeElement), true)
+      assert.equal(await message.inputValue(), '保留输入')
+      await empty.getByRole('button', { name: '关闭对话区域', exact: true }).click()
+      await resume.click()
+      await empty.waitForFunction(() => document.activeElement?.matches('[data-composer-card] textarea'))
+      assert.equal(await message.inputValue(), '保留输入')
+    }
+    await empty.getByRole('button', { name: '设置', exact: true }).click()
+    const policy = empty.locator('.companion-settings-dialog[open] .companion-policy')
+    await policy.getByRole('combobox').waitFor()
+    assert.match(await policy.innerText(), /当前会话无法自动评审/)
+  }
+  assert.equal(f.messages.length, 0)
+  await empty.close()
   await mkdir(join(f.options.projectRoot, 'design_files/research'), { recursive: true })
   const researchPath = join(f.options.projectRoot, 'design_files/research/research.json')
   await writeFile(researchPath, JSON.stringify(state))
@@ -110,7 +138,7 @@ try {
   assert.equal(sends.length, 1)
   assert.equal(sends[0].text, second.label.zh)
   assert.ok(sends[0].requestId, 'normal request identity is supplied')
-  assert.equal(f.messages.length, 1, 'one real server admission to the fixture transport')
+  assert.equal(continuationMessages().length, 1, 'one real server admission to the fixture transport')
   assert.equal(await composer.inputValue(), '保留原会话草稿')
   await go.evaluate(node => { node.click(); node.click() })
   await page.waitForResponse(response => response.request().postData()?.includes('readWorkspace') === true)
@@ -131,7 +159,7 @@ try {
     assert.equal(await localized.getByTestId('dsh-design-continuation-continue').innerText(), third.label.en)
     assert.equal(await localized.getByTestId('dsh-design-continuation-adjust').count(), 0)
   } finally { await english.close() }
-  assert.equal(f.messages.length, 1, 'reading another locale never submits')
+  assert.equal(continuationMessages().length, 1, 'reading another locale never submits')
   const readWorkspace = f.server.project.readWorkspace.bind(f.server.project)
   f.server.project.readWorkspace = async (...args) => {
     const value = await readWorkspace(...args)

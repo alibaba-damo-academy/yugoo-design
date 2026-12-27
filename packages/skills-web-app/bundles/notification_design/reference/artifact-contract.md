@@ -88,7 +88,7 @@ Contract rules:
 - `notification_order` contains every notification ID exactly once and no unknown ID.
 - A persisted notification has no evidence-review `status`; it is the current notification fact and may be edited by a later save.
 - Recipients are non-empty, unique user or role names.
-- `in_app` is the only reserved built-in channel value. Other values are non-empty, unique natural-language external delivery names and require corresponding integration evidence.
+- `in_app` is the only reserved built-in channel value. Other values are non-empty, unique natural-language external delivery names. An intended channel can be recorded while its delivery integration is unresolved; claiming delivery support requires corresponding evidence.
 - Do not add top-level title or summary, message templates, HTML, machine endpoints, dashboards, reports, metrics, exports, audit logs, or implementation-only delivery settings.
 
 ## Quality gates

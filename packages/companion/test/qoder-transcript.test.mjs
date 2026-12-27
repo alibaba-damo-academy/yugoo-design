@@ -18,7 +18,7 @@ test('Qoder run ownership is isolated by native host and main session',async()=>
   }finally{await rm(root,{recursive:true,force:true})}
 })
 
-test('Qoder uses exact task/parent identities, native status and selected history without raw tool payloads',async()=>{
+test('Qoder uses exact task/parent identities, native status and selected history with separate tool details',async()=>{
   const root=await mkdtemp(join(tmpdir(),'qoder-observer-'))
   try{
     const sessionId='11111111-1111-4111-8111-111111111111',agentId='aExplore-1234'
@@ -37,7 +37,7 @@ test('Qoder uses exact task/parent identities, native status and selected histor
     const first=await observer.read()
     assert.equal(first.recordedStatus,'running','end_turn does not override a still-running native task')
     assert.equal(first.rows.find(r=>r.id==='tool-1').status,'completed')
-    assert.doesNotMatch(JSON.stringify(first.rows),/PRIVATE|HIDDEN|SECRET OUTPUT/)
+    assert.doesNotMatch(JSON.stringify(first.rows),/PRIVATE/);assert.deepEqual(first.rows.find(r=>r.id==='tool-1').toolDetails.input,{secret:'HIDDEN'});assert.equal(first.rows.find(r=>r.id==='tool-1').toolDetails.output,'SECRET OUTPUT')
     assert.equal((await verifyQoderChild({runId:agentId,parentRunId:sessionId,transcriptPath:path,taskPath,sessionId,projectRoot:root})).available,true)
     await assert.rejects(verifyQoderChild({runId:agentId,parentRunId:'different-agent',transcriptPath:path,taskPath,sessionId,projectRoot:root}))
     await writeFile(taskPath,JSON.stringify({...task,status:'completed'}))
@@ -55,4 +55,39 @@ test('Qoder uses exact task/parent identities, native status and selected histor
     await writeFile(taskPath,JSON.stringify({...task,agentId:'wrong'}))
     assert.equal((await observer.read()).available,false)
   }finally{await rm(root,{recursive:true,force:true})}
+})
+
+test('Qoder question recovery follows the selected call past the history window and reads a coalesced append to its end', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'qoder-question-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const sessionId = '11111111-1111-4111-8111-111111111111', path = join(root, 'main.jsonl')
+  const event = (uuid, parentUuid, type, content) => JSON.stringify({
+    sessionId, uuid, parentUuid, type, cwd: root, timestamp: new Date().toISOString(), message: { content },
+  }) + '\n'
+  const ask = [{ type: 'tool_use', name: 'AskUserQuestion', id: 'q', input: { questions: [{ question: 'Continue?' }] } }]
+  const result = [{ type: 'tool_result', tool_use_id: 'q', content: 'private reply' }]
+  await writeFile(path, event('original', null, 'assistant', ask))
+  const reader = createQoderTranscript({ path, sessionId, projectRoot: root })
+  const [question] = (await reader.read()).rows
+  assert.ok(question.questions?.length)
+  await appendFile(path, event('next-turn', 'original', 'user', 'New task'))
+  await reader.readChanges()
+  assert.equal(reader.questionReleased(question), true, 'later user work supersedes an abandoned Ask on that branch')
+  await appendFile(path, event('other', null, 'assistant', ask) + event('r', 'other', 'user', result))
+  await reader.readChanges()
+  assert.equal(reader.questionReleased(question), false, 'a reused call ID on another branch is unrelated')
+  const tail = Array.from({ length: 201 }, (_, i) => event(String(i), i ? String(i - 1) : 'original', 'assistant', 'working')).join('')
+  await appendFile(path, tail + event('large', '200', 'attachment', 'x'.repeat(2 ** 21)) + event('answer', 'large', 'user', result).trimEnd())
+  const partial = await reader.readChanges()
+  assert.equal(partial.catchingUp, true)
+  assert.equal(reader.questionReleased(question), false)
+  await appendFile(path, '\n' + event('more', 'answer', 'attachment', 'x'.repeat(2 ** 21)))
+  const current = await reader.readChanges()
+  assert.equal(current.catchingUp, false)
+  assert.equal(current.rows.some(row => row.id === 'q'), false)
+  assert.equal(reader.questionReleased(question), true)
+  assert.doesNotMatch(JSON.stringify(current), /private reply/)
+  await appendFile(path, event('dup', 'more', 'user', result))
+  await reader.readChanges()
+  assert.equal(reader.questionReleased(question), false, 'ambiguous results cannot identify an answer')
 })

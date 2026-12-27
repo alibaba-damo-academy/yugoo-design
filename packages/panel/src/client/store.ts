@@ -8,7 +8,7 @@
  * external store, so inactive panels can unmount without losing local edits.
  */
 import type { DesignProjection, SkillManifestLite } from './types.ts'
-import { panelPresentation, type NativePanelRegistry } from './native-panel-registry.ts'
+import { panelNavigation, panelPresentation, type NativePanelRegistry } from './native-panel-registry.ts'
 
 /** The store's immutable snapshot (identity changes on every update). */
 export interface PanelStoreState {
@@ -19,6 +19,8 @@ export interface PanelStoreState {
   originals: Record<string, unknown>
   /** Original content on which each local draft was started, held until save/cancel. */
   draftBases: Record<string, unknown>
+  draftCheckpoints: Record<string, string | undefined>
+  latestCheckpoint?: string
   manifests: Record<string, SkillManifestLite>
   /** Latest Design File publication sequence processed for each skill. */
   changedSeqs: Record<string, number>
@@ -36,6 +38,7 @@ let snap: PanelStoreState = {
   drafts: {},
   originals: {},
   draftBases: {},
+  draftCheckpoints: {},
   manifests: {},
   changedSeqs: {},
   unread: {},
@@ -51,6 +54,8 @@ let readScope: string | undefined
 let receipts: Record<string, { fingerprint: string; unread: boolean }> = {}
 let savedReceipts: string | undefined
 const memoryReceipts = new Map<string, typeof receipts>()
+let tabOrder: string[] = []
+const memoryTabOrders = new Map<string, string[]>()
 let panelVisible = false
 let readableSkills: ReadonlySet<string> | undefined
 let hasProjection = false
@@ -145,6 +150,7 @@ export function syncProjection(
   artifactFiles?: Readonly<Record<string, string>>,
   renderedSkills?: readonly string[],
   pendingSkills?: ReadonlySet<string>,
+  checkpoint?: string | null,
 ): void {
   if (design === undefined) return
   panelVisible = dockOpen
@@ -154,6 +160,7 @@ export function syncProjection(
   const originals = { ...snap.originals }
   const drafts = { ...snap.drafts }
   const draftBases = { ...snap.draftBases }
+  const draftCheckpoints = { ...snap.draftCheckpoints }
   const manifests = { ...snap.manifests }
   const changedSeqs = { ...snap.changedSeqs }
   let changed = false
@@ -170,10 +177,12 @@ export function syncProjection(
   const fresh = projectedSkills
     .filter((skill) => !known.has(skill))
     .sort((a, b) => compareFreshSkills(a, b, design, manifests, initialWorkspace))
-  // Manifest order establishes the first workspace layout. Afterwards, tab
-  // position is interaction history: retained tabs never move and new tabs
+  // Manifest order establishes the first workspace layout. Afterwards,
+  // polling retains the current tab order and newly discovered tabs
   // always append, even when their manifest order is lower.
-  const skills = [...snap.skills.filter((skill) => projected.has(skill)), ...fresh]
+  const discovered = [...snap.skills.filter((skill) => projected.has(skill)), ...fresh]
+  const preferred = new Set(tabOrder)
+  const skills = [...tabOrder.filter(skill => projected.has(skill)), ...discovered.filter(skill => !preferred.has(skill))]
   const firstAppearanceFocus = activitySkill !== undefined && fresh.includes(activitySkill)
     ? activitySkill
     : undefined
@@ -210,6 +219,8 @@ export function syncProjection(
     if (!dirty || (ownSaveEcho && pendingSkills?.has(skill) !== true)) {
       drafts[skill] = entry.state
       draftBases[skill] = entry.state
+      if (draftCheckpoints[skill] !== (checkpoint ?? undefined)) changed = true
+      draftCheckpoints[skill] = checkpoint ?? undefined
     }
     // Content (including owned artifacts), not publication/object identity,
     // determines updates. A matching dirty draft is this panel's save echo;
@@ -222,12 +233,16 @@ export function syncProjection(
     }
   }
   let active = snap.active
+  const primary = skills.filter(skill => panelNavigation(manifests[skill]) === 'primary')
+  const freshPrimary = fresh.filter(skill => panelNavigation(manifests[skill]) === 'primary')
+  const fallback = primary.length ? primary : skills
   if (active === undefined || !skills.includes(active)) {
-    active = firstAppearanceFocus ?? (initialWorkspace ? skills[0] : fresh.at(-1) ?? skills[0])
-  } else if (fresh.some((skill) => skill !== active)) {
-    // The newest brand-new skill is the rightmost appended tab and steals
-    // focus once. Existing publications never participate in this branch.
-    active = firstAppearanceFocus ?? fresh.at(-1) ?? active
+    active = firstAppearanceFocus ?? (initialWorkspace ? fallback[0] : freshPrimary.at(-1) ?? fallback[0])
+  } else if (firstAppearanceFocus !== undefined || freshPrimary.some((skill) => skill !== active)) {
+    // New primary Panels retain the existing one-time focus behavior. Loading
+    // a secondary owner alone does not navigate away, but an explicit existing
+    // activity target still selects it. Publications never enter this branch.
+    active = firstAppearanceFocus ?? freshPrimary.at(-1) ?? active
   }
   if (active !== undefined && visible(active) && unread[active] === true) {
     delete unread[active]
@@ -238,8 +253,23 @@ export function syncProjection(
     flash = undefined
     changed = true
   }
-  if (!changed && active === snap.active && skills.join(',') === snap.skills.join(',')) return
-  emit({ ...snap, skills, active, originals, drafts, draftBases, manifests, changedSeqs, unread, flash })
+  if (!changed && snap.latestCheckpoint === (checkpoint ?? undefined) && active === snap.active && skills.join(',') === snap.skills.join(',')) return
+  emit({ ...snap, skills, active, originals, drafts, draftBases, draftCheckpoints, latestCheckpoint: checkpoint ?? undefined, manifests, changedSeqs, unread, flash })
+}
+
+/** Place an open panel beside another without navigating or changing its draft. */
+export function moveTab(skill: string, target: string, after: boolean): void {
+  if (skill === target || !snap.skills.includes(skill) || !snap.skills.includes(target)) return
+  const skills = snap.skills.filter(open => open !== skill)
+  skills.splice(skills.indexOf(target) + (after ? 1 : 0), 0, skill)
+  if (skills.indexOf(skill) !== snap.skills.indexOf(skill)) {
+    tabOrder = skills
+    if (readScope !== undefined) {
+      memoryTabOrders.set(readScope, [...skills])
+      try { globalThis.localStorage?.setItem(`dsh-design-tab-order-v1:${readScope}`, JSON.stringify(skills)) } catch { /* Storage is optional. */ }
+    }
+    emit({ ...snap, skills })
+  }
 }
 
 /** Switch the visible tab and acknowledge its unread badge. */
@@ -257,12 +287,13 @@ export function editDraft(skill: string, next: unknown): void {
 }
 
 /** Replace a just-saved transient editor draft with its canonical wire state. */
-export function settleSavedDraft(skill: string, state: unknown): void {
+export function settleSavedDraft(skill: string, state: unknown, commit?: string): void {
   // An already observed newer Host update must remain the Cancel/read baseline.
   const original = snap.originals[skill]
   const originals = canonical(original) === canonical(snap.draftBases[skill])
     ? { ...snap.originals, [skill]: state } : snap.originals
   emit({ ...snap, originals, drafts: { ...snap.drafts, [skill]: state },
+    draftCheckpoints: { ...snap.draftCheckpoints, [skill]: commit ?? snap.latestCheckpoint },
     draftBases: { ...snap.draftBases, [skill]: state }, error: undefined })
 }
 
@@ -282,7 +313,8 @@ export function hasPendingChanges(nativePanels: NativePanelRegistry): boolean {
 export function revertAll(): void {
   const drafts: Record<string, unknown> = {}
   for (const skill of snap.skills) drafts[skill] = snap.originals[skill]
-  emit({ ...snap, drafts, draftBases: { ...drafts }, error: undefined })
+  const draftCheckpoints = Object.fromEntries(snap.skills.map(skill => [skill, snap.latestCheckpoint]))
+  emit({ ...snap, drafts, draftBases: { ...drafts }, draftCheckpoints, error: undefined })
 }
 
 /** Mark the save round-trip in flight (or finished with an error). */
@@ -318,6 +350,13 @@ export function areRenderEqual(
 /** Reset the store (session switch). */
 export function resetPanelStore(scope?: string): void {
   readScope = scope
+  tabOrder = scope === undefined ? [] : [...(memoryTabOrders.get(scope) ?? [])]
+  if (scope !== undefined) {
+    try {
+      const saved: unknown = JSON.parse(globalThis.localStorage?.getItem(`dsh-design-tab-order-v1:${scope}`) ?? 'null')
+      if (Array.isArray(saved) && saved.every(id => typeof id === 'string' && id.length > 0)) tabOrder = [...new Set(saved)]
+    } catch { /* Unavailable or invalid storage keeps the ordinary manifest order. */ }
+  }
   savedReceipts = undefined
   receipts = scope === undefined ? {} : { ...memoryReceipts.get(scope) }
   if (scope !== undefined) {
@@ -343,6 +382,7 @@ export function resetPanelStore(scope?: string): void {
     drafts: {},
     originals: {},
     draftBases: {},
+    draftCheckpoints: {},
     manifests: {},
     changedSeqs: {},
     unread: {},

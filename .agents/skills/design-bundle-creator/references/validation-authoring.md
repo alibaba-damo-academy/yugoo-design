@@ -105,6 +105,7 @@ rules:
 | `member_of_map` | `{ member_of_map: { value: selected_role, map: roles } }`；可选 `allow_empty: true` 接受空字符串 |
 | `members_of_map` | `{ members_of_map: { value: role_ids, map: roles } }`；value 是 ID 数组 |
 | `source_reference_map` | `{ source_reference_map: references }`；结构化源引用可选，填写后须合法，不是普通 URL 列表 |
+| `fields_absent` | `{ fields_absent: [field_name] }`，当前对象不能包含列出的键，可用于指出字段放错层级。 |
 | `fields_absent_when` | `{ fields_absent_when: { field: kind, equals: generalization, fields: [source_count, target_count] } }`；直接字段的条件性缺省 |
 | `exclusive_fields` | `{ exclusive_fields: { fields: [node_id, group_id], allow_empty: true } }`；互斥的直接字符串字段 |
 | `for_each_in_map` | `{ for_each_in_map: notes, non_empty_string: text }` |

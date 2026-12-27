@@ -9,7 +9,7 @@ const root = resolve('/fixture/archive_kit')
 const sha = bytes => createHash('sha256').update(bytes).digest('hex')
 function source() {
   const map = new Map(Object.entries({
-    'mindset.md': '---\nname: archive_kit\nversion: "1.0"\ndescription: Archive fixture\n---\n# Method\n<design_skills>\n## alpha\nAlpha method.\n## beta\nBeta method.\n</design_skills>\n',
+    'mindset.md': '---\nname: archive_kit\nrun_mode: interactive\nversion: "1.0"\ndescription: Archive fixture\n---\n# Method\n<design_skills>\n## alpha\nAlpha method.\n## beta\nBeta method.\n</design_skills>\n',
     'LICENSE': 'Fixture license content\n',
     'NOTICE': 'Fixture notice\n',
     ...Object.fromEntries(['alpha', 'beta'].flatMap(name => [

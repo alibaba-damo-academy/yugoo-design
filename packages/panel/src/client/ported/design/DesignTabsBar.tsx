@@ -2,6 +2,7 @@ import React, {
   useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from 'react';
@@ -15,9 +16,9 @@ import { Ellipsis } from 'lucide-react';
  * DesignTabsBar - 设计子面板的浏览器 tab 式管理条（Chrome 标签条风格）。
  *
  * 布局：`[ tab tab tab … ＋（横向可滚动） ] [… 全部面板菜单（溢出时）]`
- * - 标签区：所有 tab 常驻并横向滚动，不折叠隐藏；激活 tab 自动滚动进可视
+ * - 标签区：主 tab 常驻，按需 tab 仅在选中时显示；激活 tab 自动滚动进可视
  *   范围，鼠标滚轮纵向滚动映射为横向滚动；＋ 紧跟最后一个 tab 一起滚动。
- * - 右侧「全部面板」下拉：仅在标签溢出时出现，列出**全部**面板供快速跳转。
+ * - 右侧「全部面板」下拉：有按需项或标签溢出时出现，始终列出全部 owner。
  *
  * 该组件只做「哪些 tab 显示 / 滚动 / 跳转」与「+ 点击」，不负责选择器内容与消息发送。
  */
@@ -25,6 +26,7 @@ export interface IDesignTabsBarProps {
   value: string;
   onChange: (value: string) => void;
   options: ITabOption[];
+  onReorder?: (skill: string, target: string, after: boolean) => void;
   /** 点击右侧 + 按钮：打开新空面板（技能目录选择器）。 */
   onAddPanel: () => void;
   /** Disable new-skill engagement while the selected project is read-only. */
@@ -73,13 +75,17 @@ const TabButton: React.FC<{
   option: ITabOption;
   isActive: boolean;
   flash: { type: string; nonce: number } | null;
+  dragProps?: Pick<React.ButtonHTMLAttributes<HTMLButtonElement>, 'draggable' | 'onDragStart' | 'onDragOver' | 'onDrop' | 'onDragEnd'>;
+  dropSide?: 'before' | 'after';
   onClick: () => void;
-}> = ({ option, isActive, flash, onClick }) => (
+}> = ({ option, isActive, flash, onClick, dragProps, dropSide }) => (
   <button
     type='button'
     data-testid={`chat-design-tab-${option.value}`}
     data-state={isActive ? 'active' : 'inactive'}
     aria-pressed={isActive}
+    data-drop-side={dropSide}
+    {...dragProps}
     title={option.label}
     onClick={onClick}
     className={cn(
@@ -112,6 +118,7 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
   onChange,
   options,
   onAddPanel,
+  onReorder,
   flashTab,
   className,
   addDisabled,
@@ -119,8 +126,20 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
   const rootRef = useRef<HTMLDivElement | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const menuTrigger = useRef<HTMLButtonElement | null>(null);
+  const dragged = useRef<string | null>(null);
+  const [drop, setDrop] = useState<{ target: string; after: boolean } | null>(null);
+  const clearDrag = () => {
+    dragged.current = null;
+    setDrop(null);
+  };
+  const inRightHalf = (event: React.DragEvent<HTMLButtonElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return event.clientX >= rect.left + rect.width / 2;
+  };
   const [menuOpen, setMenuOpen] = useState(false);
   const [isOverflowing, setIsOverflowing] = useState(false);
+  const stripOptions = useMemo(() => options.filter(option => !option.secondary || option.value === value), [options, value]);
+  const showAllPanels = isOverflowing || options.some(option => option.secondary);
 
   // 在屏 tab 更新的瞬时闪烁（复用 DesignTabs 的 nonce 淡出）。
   const [flash, setFlash] = useState<{ type: string; nonce: number } | null>(
@@ -147,7 +166,7 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
 
   useLayoutEffect(() => {
     checkOverflow();
-  }, [checkOverflow, options]);
+  }, [checkOverflow, stripOptions]);
 
   useEffect(() => {
     if (typeof ResizeObserver === 'undefined') return;
@@ -159,10 +178,10 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
   }, [checkOverflow]);
 
   useEffect(() => {
-    if (isOverflowing || !menuOpen) return;
+    if (showAllPanels || !menuOpen) return;
     setMenuOpen(false);
     scrollRef.current?.querySelector<HTMLButtonElement>('[data-state="active"]')?.focus();
-  }, [isOverflowing, menuOpen]);
+  }, [showAllPanels, menuOpen]);
 
   // 激活 tab 始终滚动进可视范围（新预发 / 手动切换 / 下拉跳转后不被滚动位置藏住）。
   // rAF 等布局稳定后再滚，避免切换当帧量到旧布局导致不滚动。
@@ -218,18 +237,44 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
         className
       )}
     >
-      {/* 横向可滚动标签区：所有 tab 常驻，不折叠。隐藏滚动条。
+      {/* 横向可滚动标签区：主项及当前选中的按需项。隐藏滚动条。
           + 紧跟最后一个 tab（Chrome 风格），随标签一起滚动。 */}
       <div
         ref={scrollRef}
         className='dsh-design-tabs-scroll'
+        onDragLeave={event => {
+          if (!(event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget))) setDrop(null);
+        }}
       >
-        {options.map(option => (
+        {stripOptions.map(option => (
           <TabButton
             key={option.value}
             option={option}
             isActive={option.value === value}
             flash={flash}
+            dropSide={drop?.target === option.value ? (drop.after ? 'after' : 'before') : undefined}
+            dragProps={!onReorder || option.fixed ? undefined : {
+              draggable: true,
+              onDragStart: event => {
+                dragged.current = option.value;
+                event.dataTransfer.effectAllowed = 'move';
+                event.dataTransfer.setData('application/x-yugoo-panel-tab', option.value);
+              },
+              onDragOver: event => {
+                if (!dragged.current || dragged.current === option.value) { setDrop(null); return; }
+                event.preventDefault();
+                event.dataTransfer.dropEffect = 'move';
+                const after = inRightHalf(event);
+                if (drop?.target !== option.value || drop.after !== after) setDrop({ target: option.value, after });
+              },
+              onDrop: event => {
+                if (!dragged.current) return;
+                event.preventDefault();
+                onReorder(dragged.current, option.value, inRightHalf(event));
+                clearDrag();
+              },
+              onDragEnd: clearDrag,
+            }}
             onClick={() => handleSelect(option.value)}
           />
         ))}
@@ -251,9 +296,9 @@ export const DesignTabsBar: React.FC<IDesignTabsBarProps> = ({
         </button>
       </div>
 
-      {/* 「全部面板」下拉：固定在标签栏右侧，仅溢出时出现，列出全部
+      {/* 「全部面板」下拉：固定在标签栏右侧，有按需项或溢出时出现，列出全部
           面板供快速跳转。 */}
-      {isOverflowing ? (
+      {showAllPanels ? (
         <div className='dsh-design-tabs-more'>
           <button
             ref={menuTrigger}

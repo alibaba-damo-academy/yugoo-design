@@ -60,7 +60,7 @@ async function dshNativeInstallation(values, npmRoot) {
         { action: 'install-native-bundle', tool,
           message: 'In this DSH conversation, use its exposed native plugin_manager operation with these arguments. The host owns the current profile, package manager, registration and activation. Reuse an already loaded matching version. Follow the host result for any required approval, build permission or restart; do not recreate host configuration or calculate executable fingerprints. If this tool is not exposed, use the normal Plugins UI with the same exact target. A denied or failed action is not permission to retry through another route.' },
         { action: 'verify-native-entry',
-          message: 'Confirm the loaded version in Plugins and invoke /yugoo in this conversation. Report incomplete activation. Installation does not require creating a project, running GRA, downloading an embedding model or repeating package checks. Give one first-project request using Web App Kit.' },
+          message: 'Confirm the loaded version in Plugins and invoke /yugoo in this conversation. If activation fails, report the running DSH version, selected Yugoo version and unmet requirement from Plugins. Check the selected Core package’s engines.dsh and the DSH compatibility notes in HOSTS.md before recommending a compatible release. Installation does not require creating a project, running GRA, downloading an embedding model or repeating package checks. Give one first-project request using Web App Kit.' },
       ],
     },
   }

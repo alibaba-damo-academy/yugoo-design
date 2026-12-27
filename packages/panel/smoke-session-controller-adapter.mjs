@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { createPanelSessionAdapter, createPanelProjectFolderActions } from './src/client/session-controller-adapter.ts'
 
 function observable(initial) {
@@ -110,4 +111,31 @@ const refused = createPanelProjectFolderActions({
   openWorkspacePath: async () => ({ ok: false, error: { message: 'native denied' } }),
 })
 await assert.rejects(refused.openProjectFolder(exactPath), /native denied/)
+// A bare property access throws in Cordis when a namespace is registered
+// but not injected. Making that namespace required would break older clients.
+const client = await readFile(new URL('./src/client/index.tsx', import.meta.url), 'utf8')
+assert.doesNotMatch(client, /\.remote\.desktopFiles\b/)
+assert.match(client, /ctx\.get\('remote\.desktopFiles'\)/)
+// A mounted desktopFiles service owns this capability, including a refusal.
+const desktop = {
+  available: true,
+  async canOpen() { return { ok: true, value: this.available } },
+  async open(request) { assert.equal(this, desktop); opened.push(request); return { ok: true, value: { opened: true } } },
+}
+let service
+const current = createPanelProjectFolderActions(remote, () => service)
+assert.equal(await current.canOpenProjectFolder(), false, 'shell can mount before the desktop namespace')
+service = desktop
+assert.equal(await current.canOpenProjectFolder(), true)
+await current.openProjectFolder(exactPath)
+assert.deepEqual(opened[1], { path: exactPath })
+assert.equal(await createPanelProjectFolderActions(undefined, () => desktop).canOpenProjectFolder(), true)
+remote.available = true
+desktop.available = false
+await assert.rejects(current.openProjectFolder(exactPath), /cannot open/)
+assert.equal(await createPanelProjectFolderActions(remote, () => ({ canOpen: desktop.canOpen })).canOpenProjectFolder(), false)
+desktop.available = true
+desktop.open = async () => ({ ok: false, error: { message: 'desktop denied' } })
+await assert.rejects(current.openProjectFolder(exactPath), /desktop denied/)
+assert.equal(opened.length, 2, 'never retry through session after the desktop Host refused')
 console.log('SESSION CONTROLLER ADAPTER AND PROJECT FOLDER ACTION OK')

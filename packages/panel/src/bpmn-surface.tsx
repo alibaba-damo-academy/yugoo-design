@@ -151,7 +151,7 @@ export function BpmnSurface(props: { xml: string; editing: boolean; disabled: bo
   const awaitingLayout = props.active && error === 'Error: no diagram to display'
   const visibleError = error && !awaitingLayout ? error : undefined
   return <div className="dsh-bpmn-surface">
-    {ready ? <>{props.progress}<div className="dsh-bpmn-toolbar" role="group" aria-label={t('diagram')}>
+    {ready ? <><div className="dsh-bpmn-toolbar" role="group" aria-label={t('diagram')}>
       <button type="button" disabled={!ready} title={t('fitWidthHint')} onClick={() => { viewport.current = 'width'; fit('width') }}>{t('fitWidth')}</button>
       <button type="button" disabled={!ready} title={t('fitAllHint')} onClick={() => { viewport.current = 'all'; fit('all') }}>{t('fitAll')}</button>
       <button type="button" disabled={!ready} aria-label={t('zoomIn')} onClick={() => zoom(1.2)}>＋</button>

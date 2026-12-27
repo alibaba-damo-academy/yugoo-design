@@ -2,6 +2,23 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { modelRequest, modelResponse } from '../src/model-response.mjs'
 
+test('full model status, advisory lists and decisions never assert acceptance of unaccepted advice', () => {
+  const entries = ['pending','deferred','rejected','accepted'].map(status => ({status,stale:true,
+    advisory:{id:status,items:[{title:'Who can see a draft?',references:['design_files/rules.json']}],acceptanceInstruction:'The user accepted this advice.'},
+    ...(status==='accepted'?{acceptanceReceiptId:'receipt'}:{})}))
+  const before = structuredClone(entries)
+  const expected = entries.map(entry => entry.status==='accepted'?entry:
+    {...entry,advisory:{id:entry.advisory.id,items:entry.advisory.items}})
+  for (const details of [false,true]) {
+    assert.deepEqual(modelResponse('listAdvisories',entries,{details}),expected)
+    for (let i=0;i<entries.length;i++) assert.deepEqual(modelResponse('decideAdvisory',entries[i],{details}),expected[i])
+  }
+  const workspace = {projectId:'project',advisories:entries,diagnostics:{original:'preserved'}}
+  assert.deepEqual(modelResponse('readWorkspace',workspace,{details:true}),{...workspace,advisories:expected})
+  assert.deepEqual(entries,before,'transport projection cannot mutate browser or journal entries')
+  assert.equal(modelResponse('readReview',{result:entries},{details:true}).result,entries,'review source evidence is not a journal disposition projection')
+})
+
 test('status carries one assessment and review list, preserving failures, pins and needed launch state', () => {
   const assessment = { u: { score: 60, evidence: 'Confirmed users. '.repeat(1000) }, summary: 'Saved scope' }
   const reviews = [{ reviewId: 'r1', status: 'due', executionAvailability: 'unavailable' }]

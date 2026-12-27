@@ -40,6 +40,10 @@ export function navigationFormUpdates(state: Record<string, unknown>, binding: N
         const entries = pathGet(proposed, binding.entry_ids)
         if (Array.isArray(entries)) updates[binding.entry_ids] = entries.filter(id => !removed.has(id))
       }
+      for (const path of binding.reference_values ?? []) {
+        const value = pathGet(proposed, path)
+        if (typeof value === 'string' && removed.has(value)) updates[path] = null
+      }
       for (const ref of binding.reference_lists ?? []) {
         const rows = pathGet(proposed, ref.path)
         if (Array.isArray(rows)) updates[ref.path] = rows.filter(row => !row || typeof row !== 'object'

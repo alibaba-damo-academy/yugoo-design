@@ -2,7 +2,7 @@
 import type DesignService from 'dsh-design-core'
 import { DesignKitVersion } from 'dsh-design-core'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
-import { createStudioInstanceAdapters, type StudioInstanceAdapters, type StudioInstances } from 'dsh-design-studio/node'
+import { createStudioInstanceAdapters, type StudioInstanceAdapters, type StudioProjectKitSource } from 'dsh-design-studio/node'
 import type { DesignBundleVersionPin, DesignKitVersionPin } from 'dsh-design-studio'
 import { kitFileError, openInstalledSourceFiles } from './kit-files.ts'
 
@@ -14,27 +14,35 @@ export interface DshStudioInstanceSources {
 /** A trusted library source for initial project copies, never a project registry. */
 export function registerDshStudioCurrentKitSource(
   design: Pick<DesignService, 'registerCurrentKitSource' | 'listKits'>,
-  instances: Pick<StudioInstances, 'list' | 'editCurrent' | 'loadKit'>,
+  source: StudioProjectKitSource,
 ): () => void {
-  // Ordinary model requests need saved identity/description, not every mounted
-  // definition's validation. The selected Kit is checked by loadKit itself.
-  const records = async () => (await instances.list({ kind: 'kit', includeReadiness: false })).filter(record => record.kit)
+  // Discovery and selection use the same local overrides. Reading the installed
+  // default must not materialize a Studio editing record.
+  const records = async (installed: ReturnType<DesignService['listKits']>) =>
+    (await source.list(installed.map(kit => kit.name))).filter(record => record.kit)
   return design.registerCurrentKitSource({
     async load(name) {
-      const matches = (await records()).filter(record => record.kit!.name === name)
+      const installed = design.listKits()
+      const registered = installed.find(kit => kit.name === name)
+      if (registered) return source.load(name, registered)
+      const library = await records(installed)
+      let matches = library.filter(record => record.kit!.name === name)
+      if (!matches.length) {
+        matches = library.filter(record => record.title?.zh === name || record.title?.en === name)
+        if (new Set(matches.map(record => record.kit!.name)).size > 1) {
+          throw new Error(`design: more than one Kit has the exact title ${JSON.stringify(name)}; select its catalog name`)
+        }
+      }
       const selected = matches.find(record => record.current) ?? matches[0]
-      if (selected) return instances.loadKit({ id: selected.id, expectedRevision: selected.revision })
-      const installed = design.listKits().find(kit => kit.name === name)
-      if (!installed) return undefined
-      const current = await instances.editCurrent({ kind: 'kit', kit: { name: installed.name, version: String(installed.version) } })
-      return instances.loadKit({ id: current.id, expectedRevision: current.revision })
+      const identity = selected?.kit?.name ?? name
+      return source.load(identity, installed.find(kit => kit.name === identity))
     },
     async list() {
-      return (await records()).map(record => {
+      return (await records(design.listKits())).map(record => {
         // Users name local Kits by their display title, not the generated identity.
         // This is discovery copy only; the saved Mindset remains unchanged.
         const description = [...new Set([record.title?.zh, record.title?.en, record.description].filter(Boolean))].join(' · ')
-        return { name: record.kit!.name, version: record.kit!.version, ...(description ? { description } : {}) }
+        return { name: record.kit!.name, version: record.kit!.version, titles: [record.title?.zh, record.title?.en].filter((title): title is string => Boolean(title)), ...(description ? { description } : {}) }
       })
     },
   })

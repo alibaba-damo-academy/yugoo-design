@@ -9,7 +9,7 @@ rules:
     scope: [state]
     code: page_design.referenced_artifact_invalid
     check:
-      referenced_files: ["pages.*.artifact_file"]
+      referenced_files: ["pages.*.artifact_file", "config.images.*.path", "config.brand.logo_image.path"]
 
   - id: empty_map
     scope: [state]
@@ -102,3 +102,16 @@ rules:
     check:
       for_each_in_order: { order: connection_order, map: connections }
       member_of_map: { value: target_page_id, map: pages }
+
+  - id: sample_refs_page
+    scope: [state]
+    code: page_design.sample_refs_page
+    message: "sample_page_id references an unknown page."
+    repair_hint: "Choose the existing Page ID; the preview uses that page's artifact_file."
+    check: { member_of_map: { value: sample_page_id, map: pages } }
+
+  - id: required_visual_files
+    scope: [completion]
+    code: page_design.required_visual_file
+    check:
+      required_files: [page_design/DESIGN.md, page_design/tokens.css]

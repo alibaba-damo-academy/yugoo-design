@@ -20,7 +20,7 @@ Help a non-professional user answer one question:
 
 This skill owns acceptance requirements. Each requirement has one user-facing name, one checking condition, one passing result, and an optional plain-language verification method. An optional free `group` label, such as “AI 能力”, can organize the list without changing what passes.
 
-It reads established product behavior from functions, flows, business data, business rules, roles, pages, integrations, notifications, AI capabilities, GROUND, and explicit user decisions. Those sources remain authoritative for what the product does. This skill does not copy or redefine them. Use an AI design's actual actions, conditions, result adoption and exceptions when they matter to acceptance; do not require an AI Bundle for unrelated behavior or automatically write acceptance records from it.
+It reads established product behavior from functions, flows, business data, business rules, roles, pages, integrations, notifications, AI capabilities, and explicit user decisions. Those sources remain authoritative for what the product does. This skill does not copy or redefine them. Read AI design only for behavior within the requested acceptance scope. Its records do not automatically become acceptance requirements.
 
 ## Ownership and tools
 
@@ -28,16 +28,14 @@ Before authoring, read [the output contract](reference/artifact-contract.md)
 for field meanings, examples and checks shared by design and reconstruction.
 
 `quality_acceptance/quality_acceptance.json` is the only canonical state. The
-foreground Producer uses project-scoped `list` and `read` to inspect that state,
-GROUND, and the smallest relevant Design evidence. It uses `write` or `edit` to
-maintain the complete acceptance design in its owned WorkingCopy. This
-lightweight skill is completed directly by the Producer.
+executor selected by `execution.mode` reads the saved state and
+relevant evidence with project-scoped file tools. It writes or edits the
+complete acceptance state in its own WorkingCopy. No Workers are needed.
 
-Before publication, the Producer runs
-`design_validate({outcome:"complete"})`, repairs every completion issue, and
-calls `design_publish({action:"complete"})` to atomically publish the canonical
-state. A panel save already persists the user's edits; later runs read and
-preserve them.
+Use the current Host's validation and publication tools.
+In DSH, call `design_publish({action:"complete"})` to validate and save the finished
+proposal for review. On `invalid`, fix the reported issues in the same
+WorkingCopy and retry. Use `design_validate` only for a separate check.
 
 ## Maintaining existing design
 
@@ -46,16 +44,16 @@ The saved `quality_acceptance` state is the authority for current acceptance req
 - Preserve unaffected requirement IDs, order, group labels, condition, pass criteria, and verification. Do not classify existing ungrouped requirements merely to fill the new optional field.
 - Update an existing requirement when the same product promise changes; do not leave an obsolete parallel requirement.
 - Split one requirement only when it contains independently passable promises.
-- Remove a requirement when its source behavior was removed or it no longer affects acceptance.
-- Maintain the complete updated state in the Producer's WorkingCopy for the first material design and every later addition, change, or removal. Include the complete `requirement_order` whenever membership or order changes; a removal drops the requirement from the state and from the order list. Panel saves already persist their own edits.
+- Remove a requirement when the changed source or user decision retires that promise. A narrow request leaves unrelated requirements in place.
+- Keep `requirement_order` complete whenever membership or order changes. Removing a record also removes its ID from the order. A Panel save already persists the user's edits; continue from that saved state.
 
 ## Prerequisite evidence
 
-This Bundle turns established goals from `smart_questions` and situations from `flow_design` into verifiable standards. Treat their persisted records as references and never copy them into a parallel goal or flow model. When either source is absent, keep only acceptance requirements grounded by the current request and visible design evidence; do not invent product behavior in order to test it. The user may explicitly authorize reasonable assumptions, but unsupported behavior remains an unresolved source decision rather than a passing criterion. This evidence relationship is not a fixed execution order.
+Start with the product promise under review. Use the current request and the records that establish it. Goals in `smart_questions` and situations in `flow_design` provide context when available. Reference them without duplicating their models. Do not invent behavior to test. The user may explicitly authorize reasonable assumptions, but unsupported behavior remains an unresolved source decision rather than a passing criterion. This evidence relationship is not a fixed execution order.
 
-## Post-write Design projection self-check
+## Review affected decisions
 
-After material changes and before ending this skill, compare the affected acceptance requirements in the refreshed revision-pinned Design projection with the available `smart_questions` and `flow_design` evidence. Reuse unchanged evidence already in context. Repair source-proven issues owned by `quality_acceptance` within the requested scope, then recheck the affected result. Ask the user when a real acceptance or quality decision is required. If an upstream Bundle or record is missing, malformed, or unresolved, report that non-blocking evidence gap without undoing the valid write, editing another Bundle, or retrying indefinitely. After the write enters the Design Project Git history, G/R/A owns ongoing cross-Bundle drift checks.
+For material changes, compare affected acceptance requirements in the current WorkingCopy before publication, or in the already-saved records when reviewing a user save, with the sources of the behavior and its limits. For example, check an approval against the applicable business rules and permissions, including when approval must be denied. Reuse evidence already in context and read missing or changed evidence as needed. Repair source-proven issues owned by this Bundle within the requested scope and recheck the affected result. Ask the user when a real acceptance or quality decision is needed. Report missing, malformed or unresolved source evidence without undoing a valid save or editing another Bundle. After publication, G/R/A owns ongoing cross-Bundle drift checks.
 
 ## When to use
 
@@ -71,7 +69,7 @@ Use evidence in this order:
 
 1. Explicit user acceptance criteria and quality constraints.
 2. Confirmed behavior in existing design state and artifacts.
-3. Stable product context in GROUND.
+3. Established product context from the current request and saved Design evidence.
 4. Conservative defaults only when they follow directly from established behavior.
 
 Never turn an implementation preference into product acceptance. “Use Redis”, “write unit tests”, and “deploy with Kubernetes” are activities or technical choices, not passing results.
@@ -80,7 +78,9 @@ Never turn an implementation preference into product acceptance. “Use Redis”
 
 ### 1. Find promises worth accepting
 
-Select requirements from:
+For whole-product acceptance, look for promises in the following sources. For a
+request about one behavior or quality target, select the relevant promises
+and preserve the rest of the saved list.
 
 - the smallest successful path that delivers the product's main value;
 - important denial, validation, recovery, permission, or external-dependency boundaries already defined elsewhere;
@@ -97,8 +97,8 @@ For AI behavior, distinguish producing a response from adopting it into product 
 Before saving, verify:
 
 - each item has one clear reason to pass or fail;
-- core product value has at least one requirement with an observable passing result;
-- measurable thresholds exist only for material quality concerns;
+- a whole-product list covers its core value, and a scoped change covers the requested promise;
+- preserve evidenced business quantity limits and use measurable thresholds or observable criteria for material quality concerns;
 - wording is understandable without reading internal schemas;
 - requirements do not contradict their source functions, rules, permissions, pages, or integrations.
 
@@ -111,3 +111,7 @@ This primarily adds T evidence. After the evidence is persisted, report how conc
 ## Interaction gate
 
 This panel is editable but does not use `must_edit`. Acceptance can be refined without blocking an explicit PRD or development request.
+
+## Organization hierarchy
+
+Use the [organization hierarchy contract](reference/artifact-contract.md#organization-hierarchy). Parentage organizes independent records without inheriting business meaning. Preserve existing identities, reading order and user content. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.

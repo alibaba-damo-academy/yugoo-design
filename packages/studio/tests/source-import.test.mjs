@@ -210,10 +210,10 @@ test('invalid Kit declaration is importable and repaired through existing mount 
   assert.deepEqual(record.readiness, { ready: true, diagnostics: [] }, 'explicit re-selection can repair an incomplete imported mount at the same exact pin')
 })
 
-test('minimal imported Kit saves exact mounts as a draft before its method catalog exists, then reopens and repairs normally', async t => {
+test('minimal imported Kit retains exact mounts while repairing invalid method metadata without a duplicate catalog', async t => {
   const { service, options } = await fixture(t)
   let record = await service.importSources({ kind: 'kit', files: [
-    entry('mindset.md', '---\nname: minimal_kit\nversion: "1.0"\ndescription: Human method being authored.\n---\n# Human method\nPreserve this unfinished guidance.\n'),
+    entry('mindset.md', '---\nname: minimal_kit\nversion: "1.0"\nrun_mode: invalid\ndescription: Human method being authored.\n---\n# Human method\nPreserve this unfinished guidance.\n'),
     entry('kit.yaml', 'version: 1\nmounts: []\n'),
   ] })
   assert.equal(record.readiness.ready, false)
@@ -224,13 +224,12 @@ test('minimal imported Kit saves exact mounts as a draft before its method catal
   assert.equal(record.mounts[0].bundle.name, pin.name)
   assert.equal(record.mounts[0].bundle.version, pin.version)
   assert.equal(record.readiness.ready, false, 'saving mounts is not complete-method validation')
-  assert.match(record.readiness.diagnostics[0].message, /design_skills/)
-  assert.match(record.readiness.diagnostics[0].message, /mindset.md.*尚未完善/)
+  assert.match(record.readiness.diagnostics[0].message, /run_mode.*mindset\.md/)
   assert.doesNotMatch(record.readiness.diagnostics[0].message, new RegExp(record.kit.name))
   const candidate = await service.prepareChanges({ id: record.id, expectedRevision: 1,
     changes: [{ path: 'mindset.md', content: method.content + '\nMore human guidance.\n' }] })
   assert.equal(candidate.valid, false)
-  assert.equal(candidate.diagnostics[0].subject, 'mindset.md')
+  assert.match(candidate.diagnostics[0].message, /run_mode.*mindset\.md/)
   assert.doesNotMatch(candidate.diagnostics[0].message, new RegExp(record.kit.name))
   assert.equal((await service.readFile({ id: record.id, path: 'mindset.md' })).content, method.content,
     'mount repair preserves the unfinished human method without inventing catalog prose')
@@ -242,8 +241,11 @@ test('minimal imported Kit saves exact mounts as a draft before its method catal
   assert.equal(archive.files.find(file => file.path.endsWith('reference/preserved.bin')).base64,
     originalFiles.find(file => file.path.endsWith('.bin')).base64)
   record = await reopened.saveFile({ id: record.id, expectedRevision: 1, path: 'mindset.md',
-    content: method.content + '\n<design_skills>\n## observations\nRecord supplied observations.\n</design_skills>\n' })
+    content: method.content.replace('run_mode: invalid', 'run_mode: interactive') })
   assert.deepEqual(record.readiness, { ready: true, diagnostics: [] })
+  assert.doesNotMatch((await reopened.readFile({ id: record.id, path: 'mindset.md' })).content, /<design_skills>/)
+  const resolved = await reopened.projectKitSource.load(record.kit.name)
+  assert.deepEqual(resolved.skills.map(skill => skill.name), [pin.name])
   const empty = await reopened.updateMounts({ id: record.id, expectedRevision: record.revision, bundles: [] })
   assert.equal(empty.mounts.length, 0)
   assert.equal(empty.revision, record.revision + 1)
@@ -272,6 +274,34 @@ test('Bundle preparation and preview pinpoint manifest identity and version whil
   const wrongVersion = await reopened.prepareChanges({ ...fixed,
     changes: [{ path: 'skill.yaml', content: fixed.changes[0].content.replace('version: "1.0"', 'version: "9.0"') }] })
   assert.equal(wrongVersion.valid, true, JSON.stringify(wrongVersion.diagnostics))
+})
+
+test('undecodable method descriptions stay local to the imported draft after writes and reopen', async t => {
+  const { service, options } = await fixture(t)
+  const original = await service.create({ kind: 'kit', title: { zh: '记录', en: 'Records' } })
+  const kit = await service.updateMounts({ id: original.id, expectedRevision: original.revision, bundles: [pin] })
+  const invalid = Buffer.from('\ufeffab', 'utf16le').toString('base64')
+  const imported = await service.importSources({ kind: 'bundle', files: [{ path: 'SKILL.md', base64: invalid }] })
+  assert.equal(imported.readiness.ready, false)
+  assert.equal(imported.description, undefined)
+  assert.equal(imported.files[0].editable, false)
+  const archive = readStudioContentArchive(await service.exportArchive({ id: imported.id, expectedRevision: imported.revision }))
+  assert.equal(archive.files.find(file => file.path === 'SKILL.md').base64, invalid)
+  const another = await service.create({ kind: 'kit', title: { zh: '另一套', en: 'Another' } })
+  assert.ok(another.availableBundles.some(item => item.instanceId === imported.id))
+  const path = 'mindset.md', id = kit.id
+  const { content } = await service.readFile({ id, path })
+  const save = { id, path, expectedRevision: kit.revision, content: content + '\nFirst change.' }
+  const first = await service.saveFile(save)
+  assert.equal(first.revision, kit.revision + 1)
+  await assert.rejects(service.saveFile(save), /changed elsewhere/)
+  const final = await draft(service, first, [{ path, content: content + '\nSecond change.' }])
+  const reopened = await createStudioInstances(options)
+  assert.equal((await reopened.list()).length, 3)
+  assert.equal((await reopened.read(id)).revision, kit.revision + 2)
+  assert.equal((await reopened.readFile({ id, path })).content, content + '\nSecond change.')
+  assert.match((await reopened.projectKitSource.load(final.kit.name)).mindsetSource, /Second change/)
+  assert.equal((await reopened.read(imported.id)).readiness.ready, false)
 })
 
 test('missing import core rejects while malformed optional definitions remain editable; existing bounds and CAS still apply', async t => {

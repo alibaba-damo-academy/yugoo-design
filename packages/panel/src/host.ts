@@ -27,7 +27,7 @@ export { pathGet, pathSet, sectionBindingOf, recordsAtPath, applyDesignEditToDra
 export { QUESTION_MAX_ATTACHMENTS, QUESTION_MAX_ATTACHMENT_BYTES, type StandardQuestionAttachment } from './question-attachment-contract.ts'
 export { clarityIndex, isClarityAssessment, parseClarityView, CLARITY_WEIGHTS, type DesignClarityAssessment, type DesignClarityView } from './client/clarity.ts'
 export { workspacePollAdmission, type WorkspacePollAdmission } from './client/workspace-poll-policy.ts'
-export { cancelPendingDesignNextStepQuestion, DESIGN_NEXT_STEP_QUESTION_ID, type PendingInteractionSource } from './client/next-step-question.ts'
+export { DESIGN_NEXT_STEP_QUESTION_ID, type PendingInteractionSource } from './client/next-step-question.ts'
 export { canNavigate } from './client/navigation.ts'
 export { NativePanelRegistry, panelPresentation, panelScrollOwner, prepareDeclarativePanelSave, type NativePanelDefinition, type NativePanelMetadata, type NativePanelFeatureEntry, type PanelPresentation } from './client/native-panel-registry.ts'
 export { automaticDesignDockWidth, clampDesignDockWidth, COLLAPSED_NAV_WIDTH, CONVERSATION_MIN_WIDTH, DESIGN_DOCK_MIN_WIDTH, DESIGN_DOCK_RATIO } from './client/dock-layout.ts'

@@ -27,9 +27,11 @@ refer to that established permission without defining a second permission policy
 
 ## State contract
 
-Write `schema_version: 4`, `rules` keyed by stable rule ID, and `rule_order` containing every key exactly once. Every rule has `id`, `title`, optional `condition`, required `outcome`, and optional `notes`. Empty optional values are `""`. Map keys equal nested IDs.
+Write `schema_version: 4`, `rules` keyed by stable rule ID, and `rule_order` containing every key exactly once. Every rule has `id`, `title`, optional `condition`, required `outcome`, optional `notes`, optional free-text `group`, and optional organization reference `parent`. Empty optional values are `""`. Map keys equal nested IDs.
 
-Do not add acceptance status, classification, scope, parameters, structured examples, failure branches, assumptions, or references.
+`group` is a navigation label for what the rule governs, not a rule type, parent, dependency or priority. Preserve existing labels; missing or blank labels remain valid and appear under the shared ungrouped label. Group order follows first appearance in `rule_order`; grouping does not change rule identity or content. Choose labels from this product rather than copying a fixed taxonomy.
+
+Do not add separate fields for acceptance status, other classification models, scope, parameters, structured examples, failure branches, assumptions, or references.
 
 ```json
 {
@@ -38,9 +40,10 @@ Do not add acceptance status, classification, scope, parameters, structured exam
     "large-order-approval": {
       "id": "large-order-approval",
       "title": "大额订单需要经理审批",
+      "group": "订单审批",
       "condition": "订单含税总额超过 100,000 元",
       "outcome": "订单进入经理审批，审批通过后才能继续",
-      "notes": "金额等于 100,000 元时不进入经理审批。"
+      "notes": "含税总额正好为 100,000 元时不触发本条规则。其他审批条件仍按各自规则判断。"
     }
   },
   "rule_order": ["large-order-approval"]
@@ -50,3 +53,7 @@ Do not add acceptance status, classification, scope, parameters, structured exam
 ## Quality gates
 
 Every rule expresses one independent decision, has a recognizable title and deterministic outcome, and includes a condition only when behavior depends on a situation, trigger, threshold, or input. Calculations identify inputs and formula/result. Notes clarify rather than add hidden branches. Similar rules do not overlap or contradict. IDs remain stable and the order is complete and duplicate-free.
+
+## Organization hierarchy
+
+The optional `parent` references another item in the same collection. It only organizes reading and editing: children retain their own fields, conditions and results; they do not inherit business meaning or satisfaction from a parent. Omitted or empty `parent` means top level. Keep existing IDs, groups, order, user content and sources when arranging items. Never infer parentage from a group label. New child items use the same manual draft/save/cancel path as top-level items; the initial classification follows the chosen creation context; classification and parent remain independently stored facts. Users can change the parent or clear it to return an existing item to the top level. Confirm the scope before deleting a parent with children: cancel, remove only the parent and promote direct children, or explicitly remove the subtree.

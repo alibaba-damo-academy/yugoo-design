@@ -114,10 +114,14 @@ export interface DesignKit {
   readonly name: string
   /** Published version declared by the Kit's mindset frontmatter. */
   readonly version: DesignKitVersion
+  /** Exact titles declared by the Kit for selection; Studio owns its record's display title. */
+  readonly titles?: readonly string[]
   /** Human description surfaced in the mindset-selection catalog. */
   readonly description?: string
   /** Optional bilingual display copy; never replaces the Mindset or routing description. */
   readonly pickerDescription?: DesignBilingualText
+  /** Foreground collaboration policy declared by the project-owned Mindset. */
+  readonly runMode: 'interactive'
   /** Complete raw mindset.md text, including frontmatter, exactly as installed. */
   readonly mindsetSource: string
   /** Parsed Mindset body (frontmatter stripped) injected into the system prompt when active. */
@@ -239,6 +243,8 @@ export interface DesignClarityReportedPayload {
   readonly u: DesignClarityDimensionInput
   readonly s: DesignClarityDimensionInput
   readonly t: DesignClarityDimensionInput
+  /** Optional user-facing recommendation supplied with the Companion main assessment. */
+  readonly nextAction?: string
   readonly nextGap?: string
 }
 
@@ -250,6 +256,8 @@ export interface DesignChangedPayload {
   readonly state: unknown
   readonly origin: 'agent' | 'panel'
   readonly commit?: string
+  /** Restored Panel fact for an earlier commit. Keep the current project review target. */
+  readonly historicalPanel?: true
   /** Producer publication authority; panel-origin changes never carry it. */
   readonly execution?: Readonly<{
     readonly invocationId: string

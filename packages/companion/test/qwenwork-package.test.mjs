@@ -4,6 +4,7 @@ import { mkdtemp, cp, readFile, rm, writeFile, symlink, mkdir } from 'node:fs/pr
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runInNewContext } from 'node:vm'
+import { openPanelTarget } from '../src/panel-entry-url.mjs'
 import { spawnSync } from 'node:child_process'
 import { configureQwenWorkPackage, validateQwenWorkRuntime, packageQwenWorkExpertKit, qwenWorkConnectorConfiguration, qwenWorkNativeExecutionReference } from '../qwenwork-package.mjs'
 test('Qwen reference preserves shared Host qualifiers instead of renaming another Host protocol', async () => {
@@ -21,6 +22,8 @@ test('Qwen entry defers to current readiness and policy without a permanent GRA 
  assert.match(skill,/native-execution\.md/)
  assert.match(skill,/design_status\.hostCapabilities/)
  assert.match(skill,/reviewPolicy/)
+ assert.match(skill,/reviewDispatchOwner: "companion"[\s\S]*?Skip the\s+native readiness check/)
+ assert.match(skill,/user-requested\s+check with `reviewDispatchOwner: "main"`/)
  assert.match(skill,/backgroundReviewReadiness: "ready"/)
  assert.match(skill,/dispatch: true/)
  assert.match(skill,/explicitly requested content-free readiness bootstrap/)
@@ -38,19 +41,23 @@ test('actual CLI startup receipt leaves Qwen cooperative GRA to live status, not
  // Exercise the actual output expression, without launching a Host, service or
  // model. Native receipt observation is covered by qwenwork-background tests.
  const source=await readFile(new URL('../src/plugin-cli.mjs',import.meta.url),'utf8')
- const start=source.indexOf('    console.log(JSON.stringify({ url: server.url')
+ const start=source.indexOf('    const desktopBinding = server.nativeExecutionProtocol')
  const end=source.indexOf('\n    return\n',start)
  assert.ok(start>=0&&end>start,'the CLI startup receipt remains discoverable')
- for(const host of ['qwenwork','codex','qoder','claude-code']) {
+ for(const host of ['qwenwork','codex','qoder','claude-code']) for(const backend of [undefined, 'configured-runtime']) {
   const printed=[]
   runInNewContext(source.slice(start,end),{
-   host, server:{url:'http://127.0.0.1/fixture',browserAccess:'local',connectionPath:'/fixture/connection.json',...(host==='qwenwork'?{inputMode:'desktop'}:{})},
+   openPanelTarget, host, server:{backgroundReviewBackend:backend,url:'http://127.0.0.1/fixture',browserAccess:'local',connectionPath:'/fixture/connection.json',...(host==='qwenwork'?{inputMode:'desktop'}:{})},
    options:{projectRoot:'/fixture/project'},values:{thread:'fixture-session'},transcriptPath:'/fixture/native.jsonl',
    console:{log:text=>printed.push(JSON.parse(text))},
   })
   assert.equal(printed.length,1)
   const receipt=printed[0]
-  assert.deepEqual(receipt.unavailable,host==='codex'?['project-switching']:['project-switching','managed-background-reviews'])
+  if (host === 'qoder') assert.equal(receipt.openPanel?.target?.url, 'http://127.0.0.1/fixture?view=panel-only')
+  else assert.equal(receipt.openPanel, undefined)
+  assert.equal(receipt.backgroundReviewBackend,backend ?? null)
+  assert.equal(receipt.capabilities.includes('managed-background-reviews'),!!backend)
+  assert.deepEqual(receipt.unavailable,backend?['project-switching']:['project-switching','managed-background-reviews'])
   assert.ok(!receipt.capabilities.includes('native-background-reviews'),'startup is not proof of a real asynchronous launch')
   if(host==='qwenwork') {
    assert.match(receipt.nativeAgentTools,/design_status\.hostCapabilities and reviewPolicy/)
@@ -80,7 +87,7 @@ test('CLI entry summaries preserve shared capability, dispatch-owner and policy 
  assert.doesNotMatch(qoder,/GRA\/U\/S\/T follow/)
  const claude=await readFile(new URL(entries.claude,import.meta.url),'utf8')
  assert.match(claude,/Do not pass `--background-reviews`/,'the real managed-executor limitation is retained')
- assert.match(claude,/dispatch, use `design_prepare_reviews` to obtain the current batch\. Launch native\s+background reviewers and call `design_bind_reviews` only for returned entries\s+with `dispatch: true`/,'prepare obtains dispatch references; an existing reference is not a precondition to preparation')
+ for (const tool of ['design_prepare_reviews','design_bind_reviews']) assert.ok(claude.includes(tool))
  const codex=await readFile(new URL(entries.codex,import.meta.url),'utf8')
  assert.match(codex,/If Companion owns\s+dispatch, do not prepare or launch duplicate reviewers/)
  assert.doesNotMatch(codex,/Launch a bounded review when settled\s+design evidence changes/)

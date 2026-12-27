@@ -2,6 +2,7 @@
 import { useMemo, useState, type ReactElement } from 'react'
 import { PANEL_COMPONENT_CATALOG, type ComponentKind } from '../../panel/src/dsl.ts'
 import { createPanelComponentExample, panelComponentCategory, panelComponentTitle } from '../../panel/src/component-examples.ts'
+import { PanelSamplePreview } from '../../panel/src/sample-preview.tsx'
 import { DslPanel } from '../../panel/src/client/panels/dsl-panel.tsx'
 import type { StudioComponentLibrary, StudioComponentDirectoryProps } from '../../studio-ui/src/ComponentLibrary.tsx'
 import { PanelWorkspaceTreeGroup, PanelWorkspaceTreeItem } from '../../panel/src/panel-workspace.tsx'
@@ -14,6 +15,10 @@ function ComponentExample({ id, locale }: { id: string; locale: 'zh' | 'en' }): 
   const example = useMemo(() => Object.hasOwn(PANEL_COMPONENT_CATALOG, id) ? createPanelComponentExample(id as ComponentKind, locale) : undefined, [id, locale])
   if (!example) return <StudioEmptyState tone="info" title={locale === 'zh' ? '此组件暂未提供独立示例' : 'No standalone example for this component'}
     description={locale === 'zh' ? '可继续查看组件声明与用法。' : 'You can still read its declaration and usage.'} />
+  if (example.owners) return <ExampleBoundary key={id} exampleId={id} locale={locale}>
+    <PanelSamplePreview skill="component_example" panelYaml={example.panelYaml} sample={example.sample}
+      owners={example.owners} artifacts={example.artifacts} readOnly={false} locale={locale} />
+  </ExampleBoundary>
   const artifacts = example.artifacts
   // Documentation-only transcript; this adapter never consults a Host or project.
   const fixtureRun = 'component-example-static-transcript'

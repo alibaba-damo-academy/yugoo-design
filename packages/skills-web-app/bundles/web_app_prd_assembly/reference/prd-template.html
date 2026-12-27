@@ -74,7 +74,8 @@ policy: required
 sources: smart_questions, research, function_modules, role_access, integration_design, user, upload
 -->
 <h2 data-prd-section-id="users_scope_release" data-prd-sources="" data-prd-provenance-ids="">用户、场景与范围</h2>
-<!-- 先叙述用户在什么情境下遇到什么问题、如何使用产品并获得什么结果，再用表格归纳人群、范围、优先级与发布边界。 -->
+<!-- 叙述用户场景、问题和结果，说明本次范围和待定事项。若用户只要部分设计，后文的功能、流程、页面、白板和验收均限于该范围。原件混有其他内容时，在各自章节的 h2 用 data-prd-record-ids 列出所选原件记录的 ID，例如功能章用 data-prd-record-ids="F-001,F-003"。省略表示全量。 -->
+<!-- 仅当用户明确要求某章不附图时，在该章 h2 加 data-prd-visuals="none"。保留原件来源、所选记录 ID 和文字说明，将本章的 prd-visual 区域留空，跳过其中的 visual-item。 -->
 
 <!-- prd-section
 id: capability_architecture
@@ -128,11 +129,11 @@ policy: required
 sources: ai_agent_capabilities, page_design, function_modules, business_data, business_rules, role_access, design_style, user
 -->
 <h2 data-prd-section-id="pages_interactions" data-prd-sources="" data-prd-provenance-ids="">页面与交互</h2>
-<!-- 先解释整体信息架构与导航原则，并结合页面关系图说明主入口、任务路径和跨模块跳转。每个页面使用独立 <section data-prd-entity-ref="page_design/pages/example.html">，正文说明页面目标、进入条件、信息层级、关键操作、系统反馈、状态/异常和离开路径，随后紧邻放置该页面 visual-item；禁止先集中写完页面再集中放图。 -->
+<!-- 先解释整体信息架构与导航原则，并结合已有页面关系图说明主入口、任务路径和跨模块跳转。正文说明页面目标、进入条件、信息层级、关键操作、系统反馈、状态/异常和离开路径。已有原型的页面使用独立 <section data-prd-entity-ref="page_design/pages/example.html">，在对应说明后紧邻放置该页面 visual-item；无需为组装文档补做没有原型的页面。 -->
 <!-- prd-visual:page_map:start -->
 <!-- prd-visual:page_map:end -->
 <!-- prd-visual:all_page_prototypes:start -->
-<!-- 在每个页面说明后放置该页面的 prd-visual-item:<artifact_file>:start/end 引用对。 -->
+<!-- 在已有原型的页面说明后放置该页面的 prd-visual-item:<artifact_file>:start/end 引用对。 -->
 <!-- prd-visual:all_page_prototypes:end -->
 
 <!-- prd-section

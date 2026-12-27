@@ -1,7 +1,7 @@
 # Persisted preview review
 
-Read the exact file in `config.preview_page.html_file` — the panel renders it
-for the user. Judge the page itself (structure, tokens, states), not file
+Review the exact working-copy preview and its generated `tokens.css`. Once set,
+`config.preview_page.html_file` identifies that same file in the Panel. Judge the page itself (structure, tokens, states), not file
 existence. Use the Agent's available browser or visual inspection capability at
 desktop and mobile widths when present; `scripts/design-style.mjs` remains the
 portable deterministic source check.
@@ -21,8 +21,11 @@ Check:
    suitable bundled icons or adding matching SVGs rather than emoji; relevant
    focus/selected/error states are visible.
 
-If one real defect is visible, make one targeted native edit, resubmit the
-complete state so projections/hydration refresh, and render once more. Do not
+Exercise the focal control when available and check the visible outcome with
+the relevant sample content. If only a screenshot is available, report the
+visible state and leave unexercised actions explicit. Repair observed defects
+in their owning HTML or canonical Style setting, regenerate projections for
+changed settings and recheck the affected view and state. Do not
 regenerate an image that already failed or loop on an intentional placeholder.
 
 If visual inspection is unavailable, inspect the HTML source once for structure, token

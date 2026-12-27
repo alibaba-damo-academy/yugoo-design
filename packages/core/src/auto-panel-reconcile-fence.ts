@@ -1,13 +1,21 @@
-/** Prevent an older asynchronous workspace read from scheduling over a newer event. */
+export interface AutoPanelOwner {
+  readonly id: string
+  readonly signal: AbortSignal
+}
+
+/** Event order guards discovery. Only a binding change invalidates work already running. */
 export class AutoPanelReconcileFence {
   private readonly latest = new Map<string, number>()
-  private readonly agents = new Map<string, { sequence: number; selectionEpoch: number }>()
+  private readonly agents = new Map<string, { sequence: number; id: string; controller: AbortController }>()
 
-  event(agentId: string, sequence: number, selectionChanged: boolean): string {
+  event(agentId: string, sequence: number, kind: 'selection-changed' | 'workspace-restored' | 'design-changed'): AutoPanelOwner {
+    // Restoration and knowledge readiness can notify twice for one binding.
+    const selectionChanged = kind === 'selection-changed'
     const previous = this.agents.get(agentId)
-    const selectionEpoch = (previous?.selectionEpoch ?? 0) + (selectionChanged ? 1 : 0)
-    this.agents.set(agentId, { sequence, selectionEpoch })
-    return `${agentId}:${selectionEpoch}`
+    if (selectionChanged) previous?.controller.abort()
+    const owner = previous && !selectionChanged ? previous : { id: `${agentId}:${sequence}`, controller: new AbortController() }
+    this.agents.set(agentId, { ...owner, sequence })
+    return { id: owner.id, signal: owner.controller.signal }
   }
 
   currentAgent(agentId: string, sequence: number): boolean {
@@ -24,5 +32,9 @@ export class AutoPanelReconcileFence {
     return this.latest.get(projectId) === sequence
   }
 
-  dispose(): void { this.latest.clear(); this.agents.clear() }
+  dispose(): void {
+    for (const { controller } of this.agents.values()) controller.abort()
+    this.latest.clear()
+    this.agents.clear()
+  }
 }

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { setTimeout as delay } from 'node:timers/promises'
+import { DesignReviewPublicationQueue } from '../../core/lib/index.js'
 import { createManagedReviewScheduler } from '../src/managed-reviews.mjs'
 import { fixture } from './fixture.mjs'
 
@@ -10,7 +11,8 @@ async function until(check) {
 }
 
 test('managed scheduler does not derive or dispatch reviews without a writable Kit, including a debounce transition', async () => {
-  let writable=false, reads=0, claims=0
+  let writable=false, reads=0
+  const claims=[], queue=new DesignReviewPublicationQueue(), state={}
   const project={
     refreshAccess:async()=>({writable}),
     readWorkspace:async()=>{reads++;return {checkpoint:'a'.repeat(40)}},
@@ -18,13 +20,20 @@ test('managed scheduler does not derive or dispatch reviews without a writable K
     get kit(){assert.equal(writable,true);return {name:'web_app',version:'1.0'}},
   }
   const scheduler=createManagedReviewScheduler({project,debounceMs:20,
-    reviews:{claimManagedReview:async()=>{claims++;return null}},execute:async()=>assert.fail('must not execute')})
+    reviews:{
+      publicationQueue:async operation=>operation(queue,state),
+      claimManagedReview:async({profile})=>{claims.push(profile);return null},
+    },execute:async()=>assert.fail('must not execute')})
   try {
     await scheduler.notify(); assert.equal(reads,0)
     writable=true; await scheduler.notify(); writable=false
-    await delay(60); assert.equal(claims,0)
-    writable=true; await scheduler.notify()
-    await until(()=>claims===4)
+    await delay(60); assert.deepEqual(claims,[])
+    // As in the service, the admitted checkpoint survives temporary access loss.
+    writable=true; await scheduler.resumePending()
+    await until(()=>claims.length>=3)
+    await scheduler.notify()
+    await delay(60)
+    assert.deepEqual(claims,['grounding','reflection','alignment'])
   } finally {await scheduler.close()}
 })
 

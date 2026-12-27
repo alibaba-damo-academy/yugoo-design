@@ -1,0 +1,26 @@
+{
+  "package": "nanoid",
+  "version": "5.1.16",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/ai/nanoid.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/nanoid/5.1.16",
+  "tarball": "https://registry.npmjs.org/nanoid/-/nanoid-5.1.16.tgz",
+  "integrity": "sha512-kVrnsrJqMR8+oLJnGEmSWw9BivK5mt7H3FZatVRjrc5wGqFYuBxX1yG7+A7Gi5AefkX6t/oCkizcQgpu0cY1dQ==",
+  "archiveSha256": "d3fd9cbdc9e6c8f9617a92e6b06a308c56a62c744f748e393d10203866c1b3f8",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "07ac373149102d5a442db2aa0fef31c53ef5652e718fb96752000e6d99328dc4",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "LICENSE": {
+      "bytes": 1095,
+      "sha256": "4383cb2c3608397ce7a4159502614ed66890f8999c2a9c056dd3b1024d6721f0"
+    }
+  },
+  "scope": "original official npm package license texts and source identity; current emitted-module correspondence is verified independently from the normal build",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false
+}

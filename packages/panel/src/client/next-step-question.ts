@@ -1,13 +1,10 @@
-/** Exact machine contract for the optional post-Design next-step question. */
+/** Observe a Host question for continuation routing; its lifecycle belongs to the Host. */
 
 export const DESIGN_NEXT_STEP_QUESTION_ID = 'dsh-design-next-step'
 
 interface PendingQuestionLike {
   readonly kind?: unknown
   readonly questions?: unknown
-  readonly dismissal?: unknown
-  cancel?: () => Promise<void>
-  dismiss?: () => Promise<void>
 }
 
 /** A Session-scoped pending-interaction lookup supplied by the Host UI seam. */
@@ -44,29 +41,22 @@ export function createPendingDesignInteractionSource(face: UiSessionPendingFace)
   } }
 }
 
-/**
- * Cancel only the one machine-identified Design next-step recommendation.
- * Other native questions, multi-question requests, plan reviews, and absent
- * interactions are deliberately untouched. An optional lookup or cancellation
- * failure cannot block continuation after the panel save already committed.
- */
-export async function cancelPendingDesignNextStepQuestion(
+export interface DesignSaveQuestion {
+  readonly kind: 'question'
+}
+
+/** A question holds the current step. Saving neither answers nor dismisses it. */
+export function captureDesignSaveQuestion(
   source: PendingInteractionSource,
   sessionId: string,
-): Promise<boolean> {
+): DesignSaveQuestion | undefined {
   try {
     const candidate = source.getSnapshot().get(sessionId) as PendingQuestionLike | undefined
-    if (candidate?.kind !== 'question' || !Array.isArray(candidate.questions) || candidate.questions.length !== 1) return false
+    if (candidate?.kind !== 'question' || !Array.isArray(candidate.questions) || !candidate.questions.length) return
     const question = candidate.questions[0]
-    if (typeof question !== 'object' || question === null || (question as { id?: unknown }).id !== DESIGN_NEXT_STEP_QUESTION_ID) return false
-    const cancel = typeof candidate.cancel === 'function' ? candidate.cancel
-      : candidate.dismissal === 'cancel' && typeof candidate.dismiss === 'function' ? candidate.dismiss : undefined
-    // Current Host tool-call-keyed cards have dismissal='hide': dismissing one
-    // leaves the request live, so it must never be reported as cancellation.
-    if (cancel === undefined) return false
-    await cancel.call(candidate)
-    return true
+    if (typeof question !== 'object' || question === null) return
+    return { kind: 'question' }
   } catch {
-    return false
+    return undefined
   }
 }

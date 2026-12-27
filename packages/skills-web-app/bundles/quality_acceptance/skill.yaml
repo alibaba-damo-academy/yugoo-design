@@ -28,4 +28,4 @@ summary:
       title: 验收要求
       title_fields: [title]
       order: requirement_order
-      fields: [group, condition, pass_criteria, verification]
+      fields: [parent, group, condition, pass_criteria, verification]

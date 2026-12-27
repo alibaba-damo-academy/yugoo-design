@@ -13,6 +13,8 @@ const { register } = await import('tsx/esm/api'); register()
 // projector exported by Core's index. Check this source boundary explicitly.
 const { projectDesignGraph } = await import('../src/design-graph.ts')
 const { applyDesignEditToDraft, recordDeletionUpdates } = await import('../../panel/src/record-state.ts')
+const { registerDshProducerDesignTools } = await import('../src/dsh-producer-design-tools.ts')
+const { reconstructionContractPrompt } = await import('../src/reconstruction-prompt.ts')
 const exec = promisify(execFile)
 const fs = { readText: async path => { try { return await readFile(path, 'utf8') } catch (e) { if (e.code === 'ENOENT') return undefined; throw e } },
   readBytes: async path => { try { return await readFile(path) } catch (e) { if (e.code === 'ENOENT') return undefined; throw e } },
@@ -20,7 +22,13 @@ const fs = { readText: async path => { try { return await readFile(path, 'utf8')
   writeBytes: async (path, bytes) => { await mkdir(dirname(path), { recursive: true }); await writeFile(path, bytes) },
   ensureDir: path => mkdir(path, { recursive: true }), removeFile: unlink, listDir: readdir,
   isDirectory: async path => (await stat(path)).isDirectory(), realPath: realpath }
-const kit = await loadDesignKit(fs, new URL('../../skills-web-app/', import.meta.url).pathname, { sourceId: 'role-inheritance-test' })
+const packageRoot = new URL('../../skills-web-app/', import.meta.url).pathname
+const kit = await loadDesignKit(fs, { rootDir: packageRoot,
+  mindsetPath: join(packageRoot, 'kits/web_app/mindset.md'),
+  manifestPath: join(packageRoot, 'kits/web_app/kit.yaml'),
+  relationsPath: join(packageRoot, 'kits/web_app/relations.yaml'),
+  bundlesDir: join(packageRoot, 'bundles'),
+}, { sourceId: 'role-inheritance-test' })
 const skill = kit.skills.find(s => s.name === 'role_access'), panel = skill.metadata.panelManifest
 const example = JSON.parse(kit.resources['role_access/reference/example.json'])
 const flat = JSON.parse(kit.resources['role_access/reference/artifact-contract.md'].match(/```json\n([\s\S]*?)\n```/)[1])
@@ -28,11 +36,11 @@ const edge = (id, source, target) => ({ id, title: '继承权限', kind: 'inheri
 
 test('actual loader retains version 1.0 and schema 5, accepting old flat state, empty inheritance and multilevel chains', async () => {
   assert.equal(skill.version, '1.0')
-  assert.equal(skill.execution.handoff, 'must_edit')
+  assert.equal(skill.execution.handoff, 'none')
   assert.equal(example.schema_version, 5)
   for (const state of [flat, { ...flat, inheritances: {} }, example]) assert.deepEqual(await validateSkillDesign(skill, state), [])
   assert.match(skill.content, /reference\/artifact-contract.md/)
-  assert.match(kit.resources['role_access/reference/artifact-contract.md'], /\[the synthetic inheritance example\]\(example.json\)/)
+  assert.match(kit.resources['role_access/reference/artifact-contract.md'], /\[[^\]\n]+\]\(example.json\)/)
   assert.ok(kit.resources['role_access/reference/example.json'])
   const graph = panel.ui.children.find(node => node.component === 'relation_graph').graph
   assert.equal(panel.ui.workspace_view, 'switch')
@@ -105,4 +113,77 @@ test('canonical edit/delete and real Panel Save/reopen preserve original policy 
   assert.deepEqual(await validateSkillDesign(skill, after), [])
   await applyPanelEdit(reopened, { skill: 'role_access', state: after }, async () => {}, validatorFromSchemaYaml(skill.metadata.schemaYaml))
   assert.deepEqual(await store.read('role_access'), after)
+})
+
+test('both execution entries reach saveable same-role overlap examples; finite cases distinguish overlap from disjoint conditions', async () => {
+  const tools = new Map()
+  registerDshProducerDesignTools({ tools: { register: tool => tools.set(tool.name, tool) } }, {
+    read: async () => { throw new Error('resource example must not read a project') },
+    write: async () => { throw new Error('resource example must not write a project') },
+  }, { read: async path => kit.resources['role_access/' + path] }, 'none', {}, () => [])
+  let content = '', offset = 0
+  while (true) {
+    const page = await tools.get('read_skill_resource').execute({ path: 'reference/artifact-contract.md', offset, max_chars: 2000 }, { signal: new AbortController().signal })
+    content += page.content
+    if (page.complete) break
+    assert.ok(page.next_offset > offset)
+    offset = page.next_offset
+  }
+  assert.equal(content, kit.resources['role_access/reference/artifact-contract.md'])
+  assert.match(skill.content, /reference\/artifact-contract\.md#overlapping-allow-and-deny/)
+  assert.match(reconstructionContractPrompt(skill, kit.resources), /reference\/artifact-contract\.md/)
+  const states = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]))
+  const overlap = states.find(state => state.title === 'Synthetic overlapping decisions')
+  assert.ok(overlap)
+  const original = structuredClone(overlap)
+  for (const state of states) for (const scope of ['state', 'completion']) assert.deepEqual(await validateSkillDesign(skill, state, { scopes: [scope] }), [])
+  assert.deepEqual(overlap, original, 'semantic uncertainty is not a new save gate or a normalization request')
+
+  // Explicitly encode this synthetic example's supplied predicates for its
+  // finite review cases. This is not a natural-language permission evaluator.
+  const sameOperation = c => c.role === 'member' && c.operation === 'edit-task'
+  const allow = c => sameOperation(c) && c.owned && c.open
+  const broadDeny = c => sameOperation(c)
+  const clarifiedDeny = c => sameOperation(c) && (!c.owned || !c.open)
+  const cases = [
+    { role: 'member', operation: 'edit-task', owned: true, open: true, before: [true, true], after: [true, false] },
+    { role: 'member', operation: 'edit-task', owned: true, open: false, before: [false, true], after: [false, true] },
+    { role: 'member', operation: 'edit-task', owned: false, open: true, before: [false, true], after: [false, true] },
+    { role: 'other-role', operation: 'edit-task', owned: true, open: true, before: [false, false], after: [false, false] },
+    { role: 'member', operation: 'view-task', owned: true, open: true, before: [false, false], after: [false, false] },
+  ]
+  assert.equal(overlap.policies['edit-own-open'].effect, 'allow')
+  assert.equal(overlap.policies['edit-wide-deny'].effect, 'deny')
+  assert.equal(overlap.policies['edit-wide-deny'].applies_when, '')
+  for (const c of cases) {
+    assert.deepEqual([allow(c), broadDeny(c)], c.before)
+    assert.deepEqual([allow(c), clarifiedDeny(c)], c.after)
+  }
+  const reordered = { ...overlap, policy_order: [...overlap.policy_order].reverse() }
+  assert.deepEqual(await validateSkillDesign(skill, reordered), [])
+  assert.deepEqual(reordered.policies, original.policies, 'display order does not rewrite conflicting facts or manufacture priority')
+})
+
+test('real save/reopen retains unresolved local decisions; a synthetic authorized clarification edits only its intended condition', async t => {
+  const content = kit.resources['role_access/reference/artifact-contract.md']
+  const overlap = [...content.matchAll(/```json\n([\s\S]*?)\n```/g)].map(match => JSON.parse(match[1]))
+    .find(state => state.title === 'Synthetic overlapping decisions')
+  const root = await mkdtemp(join(tmpdir(), 'role-overlap-')); t.after(() => rm(root, { recursive: true, force: true }))
+  const spawn = async ({ argv, cwd, signal, env }) => { try { return { exitCode: 0, ...await exec(argv[0], argv.slice(1), { cwd, signal, env: { ...process.env, ...env } }) } } catch (e) { return { exitCode: e.code ?? 1, stdout: e.stdout ?? '', stderr: e.stderr ?? '' } } }
+  const git = new GitVersioning(spawn, root, 'design_files'); await git.ensureRepo()
+  const open = () => new DesignFilesStore(fs, new GitVersioning(spawn, root, 'design_files'), join(root, 'design_files'))
+  const validate = validatorFromSchemaYaml(skill.metadata.schemaYaml)
+  await applyPanelEdit(open(), { skill: 'role_access', state: overlap }, async () => {}, validate)
+  assert.deepEqual(await open().read('role_access'), overlap, 'save/reopen preserves both decisions and uncertainty without selecting a winner')
+  // The fixture explicitly assumes a later user/source clarification of the
+  // exception. It does not authorize an automatic repair of a real project.
+  const edited = { ...applyDesignEditToDraft(overlap, panel, { section: 'policies', record: 'edit-wide-deny', field: 'applies_when',
+    value: 'The task belongs to another member or is not open' }), summary: 'Synthetic user clarification: allow own open tasks; deny others or closed tasks.' }
+  assert.deepEqual(edited.roles, overlap.roles)
+  assert.deepEqual(edited.policies['edit-own-open'], overlap.policies['edit-own-open'])
+  assert.deepEqual(edited.policy_order, overlap.policy_order)
+  assert.deepEqual(edited.policies['edit-wide-deny'].requirements, overlap.policies['edit-wide-deny'].requirements)
+  for (const scope of ['state', 'completion']) assert.deepEqual(await validateSkillDesign(skill, edited, { scopes: [scope] }), [])
+  await applyPanelEdit(open(), { skill: 'role_access', state: edited, before: overlap }, async () => {}, validate)
+  assert.deepEqual(await open().read('role_access'), edited)
 })

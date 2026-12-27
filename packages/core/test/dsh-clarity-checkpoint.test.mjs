@@ -71,6 +71,40 @@ function fixture(kit = { name: 'decision_modeling', version: '1.0', mindset: 'On
   return { state, events, project, kit, controller, request, report, currentScope }
 }
 
+test('an edit to the omitted current decision during assessment invalidates only the in-flight result', async () => {
+  const f = fixture()
+  const request = 'Keep this project. ' + 'a'.repeat(6500) + 'No real payments.' + 'x'.repeat(6300)
+  f.events.push(human(request))
+  const correction = request.replace('No real payments.', 'Allow real payments.')
+  f.state.onStart = () => { f.events[f.events.length - 1] = human(correction) }
+  const result = await evaluateDesignClarityCheckpoint(f.request)
+  assert.equal(result.status, 'stale')
+  assert.equal(f.state.promotions, 0)
+  const [child] = f.state.requests
+  assert.match(child.prompt[0].text, /read_design_context/)
+  assert.doesNotMatch(child.prompt[0].text, /real payments/)
+  assert.deepEqual(JSON.parse(child.readEarlierContext()), [request])
+  delete f.state.onStart
+  assert.equal((await evaluateDesignClarityCheckpoint(f.request)).status, 'updated')
+  assert.deepEqual(JSON.parse(f.state.requests[1].readEarlierContext()), [correction])
+})
+
+test('assessment can retrieve omitted pre-creation evidence without replaying the whole brief', async () => {
+  const f = fixture()
+  const initial = 'x'.repeat(7000) + 'Keep the receipt.' + 'y'.repeat(6000)
+  f.events.splice(0, 1, { type: 'turn/start', data: { turn: 38 } }, human(initial), { type: 'turn/end' })
+  f.events.push(human('Continue the original task.'),
+    { type: 'tool/call', data: { name: 'design_command', callId: 'new', arguments: '{"action":"new"}' } },
+    { type: 'tool/result', data: { message: { toolCallId: 'new', source: { kind: 'tool', callId: 'new' },
+      content: [{ type: 'text', text: '{"kind":"success","sourceRevision":4}' }] } } })
+  const result = await evaluateDesignClarityCheckpoint(f.request)
+  assert.equal(result.status, 'updated')
+  const [child] = f.state.requests
+  assert.match(child.prompt[0].text, /read_design_context/)
+  assert.doesNotMatch(child.prompt[0].text, /Keep the receipt/)
+  assert.deepEqual(JSON.parse(child.readEarlierContext()), [initial])
+})
+
 // A real override composition allocates a new Kit/ontology object per resolution.
 function composedFixture() {
   const skill = { name: 'decision', version: '1.0', authority: 'fixture:decision', description: 'Describe the decision.',
@@ -137,6 +171,9 @@ test('evaluates the exact commit with real evaluation identity and promotes/read
   assert.equal(result.report.origin, 'evaluator'); assert.equal(result.report, f.state.authority.report)
   const prompt = f.state.requests[0].prompt.map(p => p.text).join('\n')
   assert.match(prompt, new RegExp(COMMIT)); assert.match(prompt, /local prototype/)
+  const context = JSON.parse(prompt.split('Recent user context: ')[1].split('\n')[0])
+  assert.equal(context.order, 'oldest-to-newest')
+  assert.ok(context.messages.some(value => typeof value === 'string' && value.includes('local prototype')))
   assert.match(prompt, /decision_modeling/); assert.match(prompt, /No shell/)
 })
 

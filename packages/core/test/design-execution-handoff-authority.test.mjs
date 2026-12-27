@@ -106,7 +106,7 @@ test('later save history does not cause repeated Git diff queries after the earl
   assert.deepEqual(calls, ['B'], 'latest HEAD validation does not require diffing all later saves')
 })
 
-test('real Git empty audit commits cannot release but an artifact-only edit can', async () => {
+test('real Git empty audit commits cannot release but an artifact-only edit can', async t => {
   const { mkdtemp, rm } = await import('node:fs/promises')
   const { tmpdir } = await import('node:os')
   const { join } = await import('node:path')
@@ -130,9 +130,11 @@ test('real Git empty audit commits cannot release but an artifact-only edit can'
     const store = new DesignFilesStore(nodeFs, git, root)
     const records = []
     const state = { title: 'Unchanged canonical state' }
-    const a = await store.write('sample', state, { origin: 'agent', settleEvent: event => {
+    const canonicalText = JSON.stringify(state) + '\r\n'
+    const a = await store.write('sample', state, { origin: 'agent', canonicalText, settleEvent: event => {
       records.push(change('agent', event.commit, pending)); return Promise.resolve()
     } })
+    const panelBase = await store.readPublishedSnapshot('sample')
     const save = (eventId, artifacts) => store.write('sample', state, { origin: 'panel', audit: { eventId, kind: 'panel-save' },
       ...(artifacts ? { artifacts } : {}), settleEvent: event => {
         records.push(change('panel', event.commit)); return Promise.resolve()
@@ -140,13 +142,32 @@ test('real Git empty audit commits cannot release but an artifact-only edit can'
     const b = await save('empty-save')
     assert.ok(b.commit && b.commit !== a.commit, 'empty saves still have their real audit commits')
     assert.equal(b.diff, '')
+    assert.equal(await store.readWorktreeText('sample/sample.json'), canonicalText)
     assert.deepEqual(await resolve(records, b.commit, commit => store.diffCommit(commit)), { invocationId: 'run-1', stateRevision: a.commit })
     const c = await save('artifact-save', { 'sample/details.md': 'Actual artifact edit' })
     assert.notEqual(c.diff, '')
+    assert.equal(await store.readTextAt(c.commit, 'sample/sample.json'), canonicalText)
     const d = await save('empty-retry')
     assert.equal(d.diff, '')
     assert.deepEqual(await resolve(records, d.commit, commit => store.diffCommit(commit)), {
       invocationId: 'run-1', stateRevision: a.commit, panelStateRevision: c.commit,
     })
+    const edited = { ...state, title: 'A real edit' }
+    const panel = { origin: 'panel', audit: { kind: 'panel-save', eventId: 'real-edit' }, settleEvent: async () => {} }
+    const e = await store.write('sample', edited, panel)
+    assert.notEqual(e.diff, '')
+    const reads = [t.mock.method(git, 'readTextAt'), t.mock.method(git, 'readBytesAt')]
+    assert.equal((await save('empty-save')).commit, b.commit, 'a retry uses its original version, even after a later edit')
+    assert.equal(reads.flatMap(fn => fn.mock.calls).filter(({ arguments: [rev, path] }) =>
+      rev === b.commit && path === 'sample/sample.json').length, 1, 'replay reads its canonical file once')
+    assert.equal(await store.head(), e.commit)
+    assert.deepEqual(await store.read('sample'), edited)
+    await assert.rejects(store.write('sample', state, panel), /different bytes/)
+    await assert.rejects(save('artifact-save', { 'sample/details.md': 'Changed on retry' }), /different bytes/)
+    const newerText = JSON.stringify(state, null, 4)
+    await store.write('sample', state, { origin: 'agent', canonicalText: newerText, settleEvent: async () => {} })
+    const fresh = await store.write('sample', state, { ...panel, panelBase, audit: { kind: 'panel-save', eventId: 'fresh' } })
+    assert.equal(fresh.diff, '', 'a stale snapshot cannot replace the latest spelling')
+    assert.equal(await store.readWorktreeText('sample/sample.json'), newerText)
   } finally { await rm(root, { recursive: true, force: true }) }
 })

@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Synthetic request workspace</title>
+<style>.return-note { display:flex; } [hidden] { display:none !important; }</style>
+</head>
+<body>
+<p id="selection-message" role="status">Select a request from the list.</p>
+<article id="selected-request" hidden>
+  <h1><span data-field="title"></span> · <span data-field="number"></span></h1>
+  <dl>
+    <dt>Request</dt><dd data-field="number"></dd>
+    <dt>Title</dt><dd data-field="title"></dd>
+    <dt>Requester</dt><dd data-field="requester"></dd>
+    <dt>Reviewer</dt><dd data-field="reviewer"></dd>
+    <dt>Total</dt><dd data-field="total"></dd>
+    <dt>State</dt><dd data-field="state"></dd>
+    <dt>Perspective</dt><dd id="perspective"></dd>
+  </dl>
+  <ul id="items"></ul>
+  <p id="return-note" class="return-note" hidden>More material requested.</p>
+  <button id="supplement" type="button" hidden>Supplement material</button>
+  <form id="editor" hidden novalidate>
+    <label>Material<textarea id="material" required></textarea></label>
+    <button type="submit">Save in preview</button>
+    <button id="cancel" type="button">Cancel</button>
+  </form>
+  <p id="result" role="status"></p>
+</article>
+<script type="application/json" id="example-records">
+[
+  {"id":"repair-41","title":"Projector repair","number":"SR-0041","requester":"Lin","reviewer":"Yu","total":92,"state":"needs-material","material":"Existing device photo","items":[{"name":"Cable","amount":72},{"name":"Adapter","amount":20}]},
+  {"id":"supply-72","title":"Paper stock","number":"SR-0072","requester":"Mina","reviewer":"Ivo","total":165,"state":"completed","material":"Delivery receipt","items":[{"name":"Paper","amount":165}]},
+  {"id":"part-85","title":"Replacement part","number":"SR-0085","requester":"Bo","reviewer":"Zoe","total":284,"state":"in-progress","material":"Part specification","items":[{"name":"Motor","amount":284}]}
+]
+</script>
+<script>
+const records = JSON.parse(document.getElementById('example-records').textContent);
+const contextBlock = document.getElementById('dsh-design-preview-context');
+const context = contextBlock ? JSON.parse(contextBlock.textContent) : {};
+const record = records.find(item => item.id === context.selection);
+const intent = context.intent ?? 'view';
+const element = id => document.getElementById(id);
+const show = (field, value) => document.querySelectorAll('[data-field="' + field + '"]').forEach(node => { node.textContent = String(value); });
+if (!record) {
+  element('selection-message').textContent = context.selection ? 'Selected request unavailable.' : 'Select a request from the list.';
+} else if (!['view', 'supplement'].includes(intent)) {
+  element('selection-message').textContent = 'This example does not implement that action.';
+} else {
+  const canSupplement = () => record.state === 'needs-material' && context.perspective === 'requester';
+  const paint = () => {
+    for (const field of ['title', 'number', 'requester', 'reviewer', 'total', 'state']) show(field, record[field]);
+    element('perspective').textContent = context.perspective ?? 'Not selected';
+    element('items').replaceChildren(...record.items.map(item => {
+      const row = document.createElement('li'); row.textContent = item.name + ': ' + item.amount; return row;
+    }));
+    element('return-note').hidden = record.state !== 'needs-material';
+    element('supplement').hidden = !canSupplement();
+  };
+  element('selection-message').hidden = true;
+  element('selected-request').hidden = false;
+  element('material').value = record.material;
+  paint();
+  element('editor').hidden = intent !== 'supplement' || !canSupplement();
+  element('supplement').onclick = () => { element('editor').hidden = false; element('material').focus(); };
+  element('cancel').onclick = () => { element('editor').hidden = true; };
+  element('editor').onsubmit = event => {
+    event.preventDefault();
+    if (!canSupplement()) return;
+    if (!element('material').value.trim()) { element('result').textContent = 'Describe the material; other request details are retained.'; return; }
+    record.material = element('material').value;
+    record.state = 'in-progress';
+    paint();
+    element('editor').hidden = true;
+    element('result').textContent = record.number + ': material saved in this preview. No external submission was made.';
+  };
+}
+</script>
+</body></html>

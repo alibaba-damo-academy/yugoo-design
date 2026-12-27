@@ -41,3 +41,14 @@ rules:
     check:
       for_each_in_order: { order: rule_order, map: rules }
       non_empty_string: outcome
+
+  - id: parent_reference
+    scope: [state, completion]
+    code: business_rules.invalid_parent
+    message: "Organization parent must reference an existing item."
+    check: { for_each_in_map: rules, member_of_map: { value: parent, map: rules, allow_empty: true } }
+  - id: parent_acyclic
+    scope: [state, completion]
+    code: business_rules.parent_cycle
+    message: "Organization parents must not form a cycle."
+    check: { acyclic_record_edges: { map: rules, source: id, target: parent } }

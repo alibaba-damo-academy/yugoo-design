@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { EventEmitter } from 'node:events'
 import { NativeGitExecutor } from '../src/git-native-executor.ts'
 import { nativeGitCancellation } from '../src/git-native-cancellation.ts'
+import { NativeGitError } from '../src/git-native-contract.ts'
 
 class Thread extends EventEmitter {
   messages = []; referenced = false; terminations = 0
@@ -120,10 +121,13 @@ test('shared cancellation is observed synchronously at the implementation fence'
 
 test('worker failures only surface the shared bounded error codes', async () => {
   const thread = new Thread(), executor = new NativeGitExecutor(() => thread)
-  for (const failure of ['private-native-diagnostic', 'native-unavailable']) {
+  for (const failure of ['private-native-diagnostic', 'native-unavailable', 'commit-not-found']) {
     const operation = executor.execute(request())
     const rejection = assert.rejects(operation, error => {
-      assert.equal(error.message, `design git native: ${failure === 'native-unavailable' ? failure : 'native-operation-failed'}`)
+      const code = failure === 'private-native-diagnostic' ? 'native-operation-failed' : failure
+      assert.ok(error instanceof NativeGitError)
+      assert.equal(error.code, code)
+      assert.equal(error.message, `design git native: ${code}`)
       return true
     })
     thread.emit('message', { type: 'result', id: thread.messages.at(-1).id, failure })

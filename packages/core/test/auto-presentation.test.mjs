@@ -54,3 +54,15 @@ test('auto rejects a renderer and stale declarative slots', async () => {
   await assert.rejects(load('presentation:\n  mode: auto\n  renderer: pilot-design/v2\n'), /cannot declare renderer/)
   await assert.rejects(load('presentation:\n  mode: auto\n', false), /does not declare declarative presentation/)
 })
+
+test('workspace entry role is validated and retained by the existing presentation loader', async () => {
+  for (const mode of ['declarative', 'auto', 'native', 'none']) {
+    for (const navigation of ['primary', 'secondary']) {
+      const kit = await load(`presentation:\n  mode: ${mode}\n  navigation: ${navigation}\n${mode === 'native' ? '  renderer: example/v1\n' : ''}`, mode !== 'declarative')
+      assert.equal(kit.skills[0].metadata.skillManifest.presentation.navigation, navigation)
+    }
+  }
+  for (const value of ['advanced', 'contextual', '', false, 12, [], {}, null]) {
+    await assert.rejects(load(stringify({ presentation: { mode: 'auto', navigation: value } })), /presentation.navigation must be "primary" or "secondary"/)
+  }
+})

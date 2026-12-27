@@ -1,3 +1,4 @@
+import { graphLayoutWorker } from '../../../scripts/graph-layout-worker.ts'
 import { defineConfig } from 'tsdown'
 import { dshClientStyles } from '../../../scripts/tsdown-client-styles.ts'
 import { canvasBrowserDependencies } from '../../../scripts/canvas-browser-dependencies.ts'
@@ -13,6 +14,7 @@ export default defineConfig({
   deps: { alwaysBundle: [/.*/], onlyBundle: false },
   define: { 'process.env.NODE_ENV': '"production"' },
   plugins: [
+    graphLayoutWorker(),
     ...(process.env.VISUAL_TEST_FLOW_PROBE === '1' ? [{ name: 'observe-navigation-flow', resolveId(source: string, importer: string | undefined) {
       return source === '@xyflow/react' && importer?.endsWith('/src/navigation-workspace.tsx')
         ? new URL('./navigation-flow-browser-probe.tsx', import.meta.url).pathname : null

@@ -1,3 +1,5 @@
+import { preferredNavigationEntries, preferredNavigationIds } from './navigation-order.ts'
+import { reorderNavigationSiblings, type NavigationReorderBinding } from './navigation-reorder.tsx'
 import type { DesignArtifactHistoryEntry } from './client/types.ts'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
@@ -9,6 +11,7 @@ import type { RenderOptions } from './interpreter.ts'
 import { PanelRecordHeader, PanelWorkspace, PanelWorkspaceTree, PanelWorkspaceTreeItem, PanelWorkspaceTreeRecord } from './panel-workspace.tsx'
 import { usePanelI18n } from './panel-i18n.tsx'
 import { secureDesignSrcDoc } from './client/srcdoc-security.ts'
+import { useStaticHtmlImages } from './client/panels/artifact-html-images.ts'
 import { ExecutionRollingLog } from './client/execution-rolling-log.tsx'
 import { ArtifactStatusIcon } from './artifact-status-icon.tsx'
 import { PanelContentState } from './panel-content-state.tsx'
@@ -129,11 +132,12 @@ function useArtifactContent(item: ArtifactItem | undefined, options: RenderOptio
   return result
 }
 
-function ArtifactPreview({ item, options, result }: { item: ArtifactItem; options?: RenderOptions; result: ReturnType<typeof useArtifactContent> }) {
+function ArtifactPreview({ item, options, result, refresh }: { item: ArtifactItem; options?: RenderOptions; result: ReturnType<typeof useArtifactContent>; refresh: number }) {
   const { t } = usePanelI18n()
   const visible = result.path === item.file ? result.content : undefined
   const hasContent = visible !== undefined && visible.trim() !== ''
   const html = visible !== undefined && (/\.html?$/iu.test(item.file ?? '') || /<!doctype html|<html[\s>]/iu.test(visible))
+  const imageHtml = useStaticHtmlImages(html ? item.file : undefined, html ? visible : undefined, options, refresh)
   const active = item.status === 'working' || item.status === 'queued'
   const unavailable = !!item.file && !options?.readArtifact
   const contentError = result.failed || unavailable
@@ -141,7 +145,7 @@ function ArtifactPreview({ item, options, result }: { item: ArtifactItem; option
   return <div className={`dsh-artifact-preview${html ? ' is-document' : ''}${hasContent ? '' : ' is-pending'}`} aria-busy={result.loading === true}>
     {result.failed && hasContent ? <PanelContentState state="error" message={t('documentUnavailable')} appearance="inline" /> : null}
     {hasContent ? progress : null}
-    {hasContent ? html ? <iframe title={item.title} sandbox="allow-same-origin" referrerPolicy="no-referrer" srcDoc={secureDesignSrcDoc(visible!, 'static-document')} />
+    {hasContent ? html ? <iframe title={item.title} sandbox="allow-same-origin" referrerPolicy="no-referrer" srcDoc={secureDesignSrcDoc(imageHtml ?? visible!, 'static-document')} />
       : <div className="dsh-artifact-markdown"><ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>{visible}</ReactMarkdown></div>
       : <div className="dsh-artifact-placeholder">{!active || contentError ? <PanelContentState state={result.failed ? 'error' : unavailable ? 'unavailable' : result.loading ? 'loading' : item.status === 'failed' ? 'error' : 'empty'}
         message={contentError ? t('documentUnavailable') : result.loading ? t('refreshing') : item.status === 'failed' ? t('documentFailed') : t('emptyDocument')} /> : null}{progress}</div>}
@@ -169,9 +173,12 @@ export function ArtifactWorkspace({ node, data, options, render }: {
       .finally(() => { if (live) setHistoryLoading(false) })
     return () => { live = false }
   }, [options?.readArtifactHistory, options?.skill, refresh])
-  const groups = useMemo(() => artifactGroups(data, config, options?.skill, options?.executionAttempts, options?.artifactFiles, options?.artifactActivities,
+  const canonicalGroups = useMemo(() => artifactGroups(data, config, options?.skill, options?.executionAttempts, options?.artifactFiles, options?.artifactActivities,
     history.reader === options?.readArtifactHistory && history.skill === options?.skill ? history.entries : []),
   [data, config, options?.skill, options?.readArtifactHistory, options?.executionAttempts, options?.artifactFiles, options?.artifactActivities, history])
+  const preferenceKey = (parentId?: string) => JSON.stringify([config.records_path, parentId ?? null])
+  const groups = preferredNavigationEntries(options, preferenceKey(), canonicalGroups.map(group => [group.id, group] as const))
+    .map(([, group]) => ({ ...group, children: preferredNavigationEntries(options, preferenceKey(group.id), group.children.map(child => [child.id, child] as const)).map(([, child]) => child) }))
   const current = config.current_path ? pathGet(data, config.current_path) : undefined
   const [selection, setSelection] = useState<{ parent: string; child?: string }>(() => ({ parent: groups.find(group => group.id === current)?.id ?? groups[0]?.id ?? '' }))
   const [details, setDetails] = useState(false)
@@ -190,6 +197,18 @@ export function ArtifactWorkspace({ node, data, options, render }: {
       : pathSet(parent, live.config.children.records_field, { ...(children as RecordValue), [childId]: update((children as RecordValue)[childId] as RecordValue) })
     live.options.onPanelUpdate({ [live.config.records_path]: { ...parents, [parentId]: nextParent } })
   }
+  const reorder = (id: string, siblings: readonly string[], parentId?: string): NavigationReorderBinding | undefined => {
+    const orderPath = parentId === undefined ? config.order_path : config.children.order_field
+    if (!orderPath || !options?.editable || !options.navigationOrder) return
+    return { id, siblings, scope: preferenceKey(parentId), onMove: (from, target, placement) => {
+      const live = latest.current
+      if (!live.options?.editable || !live.options.navigationOrder) return
+      const key = preferenceKey(parentId)
+      const next = reorderNavigationSiblings(preferredNavigationIds(live.options, key, siblings), siblings, from, target, placement)
+      if (next) live.options.navigationOrder.write(key, next)
+    } }
+  }
+
   const previousCurrent = useRef(current)
   const [collapsed, setCollapsed] = useState<Set<string>>(() => new Set())
   const published = useRef(new Map(groups.map(group => [group.id, group.file && options?.artifactFiles?.[group.file] ? group.file : undefined])))
@@ -231,18 +250,18 @@ export function ArtifactWorkspace({ node, data, options, render }: {
     <button type="button" disabled={content.loading || historyLoading || ((!item.file || !options?.readArtifact) && !options?.readArtifactHistory)} onClick={() => setRefresh(value => value + 1)}>{content.loading || historyLoading ? t('refreshing') : t('refresh')}</button>
   </div> : null
   const output = item ? (selected || group?.file || group?.children.length === 0 || busy && !group?.children.some(child => child.fileAvailable) ? <>
-          <ArtifactPreview key={`${group?.id}/${selected?.id ?? ''}`} item={item} options={options} result={content} />
+          <ArtifactPreview key={`${group?.id}/${selected?.id ?? ''}`} item={item} options={options} result={content} refresh={refresh} />
           {item.links.length ? <section className="dsh-artifact-sources"><h3>{t('sources')}</h3>{item.links.map((link, index) => httpUrl(link) ? <a key={index} href={link} target="_blank" rel="noopener noreferrer">{link}</a> : <p key={index}>{link}</p>)}</section> : null}
         </> : <><ExecutionTrace item={item} read={options?.readExecutionLog} />{group?.children.map(child => <article key={child.id} className="dsh-artifact-card">
           <button type="button" onClick={() => select({ parent: group.id, child: child.id })}><strong>{child.title}</strong><span>{status(child)}</span></button>
           <ul>{child.points.map((point, index) => <li key={index}>{point}</li>)}</ul>
         </article>)}</>) : null
   return <div className="dsh-artifact-workspace"><PanelWorkspace guidance={node.guidance} autoSaveId={`artifact:${node.id}`} sidebar={<PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={node.title ?? t('document')}>
-    {groups.map(parent => <PanelWorkspaceTreeRecord key={parent.id} ariaLabel={parent.title} label={parent.title}
+    {groups.map(parent => <PanelWorkspaceTreeRecord key={parent.id} reorder={reorder(parent.id, groups.map(value => value.id))} ariaLabel={parent.title} label={parent.title}
       trailing={<ArtifactStatusIcon status={parent.status} label={status(parent)} />}
       expanded={!collapsed.has(parent.id)} onToggle={() => setCollapsed(previous => { const next = new Set(previous); next.has(parent.id) ? next.delete(parent.id) : next.add(parent.id); return next })}
       selected={selection.parent === parent.id && !selection.child} onSelect={() => select({ parent: parent.id })}>
-      {parent.children.length ? parent.children.map(child => <PanelWorkspaceTreeItem key={child.id} ariaLabel={child.title} selected={selection.parent === parent.id && selection.child === child.id}
+      {parent.children.length ? parent.children.map(child => <PanelWorkspaceTreeItem key={child.id} reorder={reorder(child.id, parent.children.map(value => value.id), parent.id)} ariaLabel={child.title} selected={selection.parent === parent.id && selection.child === child.id}
         trailing={<ArtifactStatusIcon status={child.status} label={status(child)} />}
         onSelect={() => select({ parent: parent.id, child: child.id })}>{child.title}</PanelWorkspaceTreeItem>) : undefined}
     </PanelWorkspaceTreeRecord>)}

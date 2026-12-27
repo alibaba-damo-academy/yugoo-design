@@ -2,7 +2,7 @@
   "skill_name": "design_style",
   "epoch": 0,
   "config": {
-    "theme": "安静、清楚、可改写的原生设计工作区",
+    "theme": "让人看清方案、表达取舍并连续改写的设计工作区",
     "layout": {
       "mode": "sidebar",
       "content_width": "full",
@@ -14,7 +14,11 @@
       "surface": "#f7f7f7",
       "text": "#272727",
       "textSecondary": "#4c4c4c",
-      "border": "#dfdfdf"
+      "border": "#dfdfdf",
+      "secondary": "#4c4c4c",
+      "accent": "#7c5af6",
+      "primaryLight": "#eee9fb",
+      "primaryDark": "#7c5af6"
     },
     "typography": {
       "bodyFont": "var(--font-main, var(--ds-font-main, system-ui, sans-serif))",
@@ -23,7 +27,16 @@
       "lineHeight": "1.6",
       "headingWeight": "600",
       "supportingTextSize": "12px",
-      "compactBodySize": "13px"
+      "compactBodySize": "13px",
+      "fontSizeXs": "12px",
+      "fontSizeSm": "13px",
+      "fontSizeMd": "14px",
+      "fontSizeLg": "18px",
+      "fontSizeXl": "24px",
+      "fontSize2xl": "24px",
+      "lineHeightTight": "1.25",
+      "lineHeightRelaxed": "1.6",
+      "monoFont": "ui-monospace, monospace"
     },
     "hierarchy": {
       "page_title": "共享页面标题使用14px/20px及对应标题角色；记录标题、组标题和正文各由既有语义角色确定，不在Bundle重设字表。",
@@ -33,11 +46,12 @@
     },
     "components": {
       "borderRadius": "8px",
-      "buttonStyle": "复用共享Button的普通、轻量和图标操作变体，原反馈与焦点语义不变。",
+      "buttonStyle": "复用共享Button的普通、轻量和图标操作变体，原反馈与焦点语义不变。 页面预览工具栏的按钮及连接/尺寸选择使用12px、400字重，不继承14px、600字重的工作区标题；原控件热区和普通表单字号各有角色，不用一条标题栏全按钮规则覆盖。",
       "inputStyle": "常规单行36px、参数inspector32px；颜色与字体继承共享语义，不把普通输入框尺寸套到所有控件。 普通字段标题依次为名称、声明中的必填星号、有内容的帮助图标；标记与无障碍要求沿既有required/required_in及所属分区，真实保存校验由schema/validation负责。对象可编辑标题不重复加可见星号，编辑控件保留真实无障碍要求。同名字段与分组只呈现一次标记和帮助。",
       "cardStyle": "记录卡保留轻边界；具名内容组使用语义灰色表面，不逐字段堆卡片。",
       "iconAction": "普通可见glyph16×16px、点击目标32×32px；图形与热区分别定义。",
-      "scope": "这是语构设计系统自身工具界面；不改写用户设计产物的品牌与颜色。"
+      "scope": "这是语构设计系统自身工具界面；不改写用户设计产物的品牌与颜色。",
+      "shadowDepth": "none"
     },
     "component_patterns": {
       "workspace_navigation": {
@@ -62,7 +76,7 @@
         ]
       },
       "record_read_edit": {
-        "description": "图和详情表单读写同一记录；只读先让人理解，编辑入口就地明确，不重建一套数据。 帮助仅解释标签无法表达的具体格式、业务边界、选择后果或例子，不复述标签、不自动堆通用提示；动作必需的要求和错误在最近上下文直接可见。补充帮助复用PanelHelp，由悬停、键盘聚焦或点击打开，Esc关闭并保留焦点，正文可读可滚动并提供真实无障碍描述；无说明不显示空图标，不另用原生title制造普通字段提示。",
+        "description": "先让产品经理理解当前方案中的对象、条件和关系，再在原记录就地改写；图与详情始终读写同一事实。帮助解释有助判断的格式、选择后果或例子，不复述标签；动作必需的信息和错误直接可见。补充帮助沿共享PanelHelp的悬停、聚焦、点击与Esc行为，保留焦点、滚动和无障碍说明；没有内容不放空图标。对话简短说明本轮变化、具体使用情境及真正需要的动作，细节留在可修改的原面板。语言切换不翻译记录或产物。",
         "anatomy": [
           "标题与数量",
           "实际字段",
@@ -112,7 +126,7 @@
         ]
       },
       "feedback": {
-        "description": "同事件一个主要反馈位置。普通成功短反馈；可恢复错误在原对话或受影响区域；真正覆盖/丢弃选择才用现有模态。",
+        "description": "同事件一个主要反馈位置。普通浮动提示显示后5秒自动关闭并可手动关闭；错误没有自动关闭计时器，保留原操作的恢复行为。新的普通提示重新计时，旧计时器不能关闭新提示或错误。提示关闭不改变保存、通知或任务状态。字段问题在原字段，可恢复错误在原对话或受影响区域；真正覆盖/丢弃选择才用现有模态。",
         "states": [
           "加载",
           "空数据",
@@ -146,7 +160,7 @@
       }
     },
     "iconography": {
-      "library": "既有Lucide线性图标及共享语义映射；宿主身份图标沿其已确认资源。",
+      "library": "现有共享Lucide语义图标与Studio自有StudioGlyph/SVG；下列三个SVG逐项取自0.4.0候选的StudioWorkspace与BundleCard，不标作外部素材库资产。",
       "style": "outline",
       "view_box": "0 0 24 24",
       "stroke_width": "1.5",
@@ -186,6 +200,26 @@
       "name": "语构设计系统",
       "name_en": "Yugoo Design"
     },
-    "notes": "事后整理范围是已有工具界面规范，不是新风格提案，也不是产物页面的Design Style。colors/dark_mode记录visual-components.css的无Host覆盖基准；运行时实际Host语义token与已解析color-scheme优先，不能据这些值重新硬编码另一套palette。语义状态色只表达其角色，品牌色不替代成功、失败、只读或链接。通用图标16/32由用户反馈确认，Root57944bb2已修共享Button并报告实屏；本文件不宣称正式安装验收。身份图标、状态占位和专业画布不套普通glyph规则。来源：docs/panel-uiux-standard.md、packages/panel/README.md、packages/panel/src/visual-components.css及已确认国际化要求。本次没有运行插件或生成HTML预览、DESIGN.md、tokens.css，不声称完成一次design_style Bundle交付。待Root审阅后，新增或变更仍回同一现有字段/备注。"
+    "notes": "这些是语构自身工具界面的已确认表达基线，服务于理解方案、比较关系和准确改写，不覆盖用户设计产物的品牌与颜色。颜色值保留visual-components.css无Host覆盖时的基准；实际继承Host语义token与color-scheme，不能据此另造palette。普通16px图形/32px点击目标、预览工具栏12px/400、标题14px/600以及Studio专用标题角色各保留适用范围；身份图标、状态占位和专业画布不机械套用。来源docs/panel-uiux-standard.md、packages/panel/README.md、packages/panel/src/visual-components.css及已确认用户决定。浮动反馈按同一标准和packages/companion/src/client.tsx维护。此文件是结构化界面规范的当前来源，生成投影与预览用于阅读和核对，不取代真实Host界面验收。\n\n本次从相同规范数据生成DESIGN.md和tokens.css；预览仅演示共享规则阅读/改写，不替代各页面设计或实际运行界面。标题、表单及紧凑操作沿现有角色，普通记录卡不新增阴影。扩展色取已有主色/次文字及共享选中边界#eee9fb；图标原始来源为packages/studio-ui/src/BundleCard.tsx:StudioGlyph和StudioWorkspace.tsx:Studio工具栏（0.4.0候选1de39190）。未引入品牌图形；品牌继续使用文字。原有dark_mode及六项component_patterns保留。",
+    "icons": {
+      "studio_kits": {
+        "label": "设计套件",
+        "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><rect x=\"3\" y=\"4\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 9h18M9 9v11\"/></svg>"
+      },
+      "studio_bundles": {
+        "label": "技能包",
+        "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\" stroke-linejoin=\"round\"><path d=\"m12 3 9 5v9l-9 5-9-5V8zM3 8l9 5 9-5M12 13v9\"/></svg>"
+      },
+      "panel_components": {
+        "label": "面板组件库",
+        "svg": "<svg viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.5\"><rect x=\"3\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"3\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"3\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/><rect x=\"14\" y=\"14\" width=\"7\" height=\"7\" rx=\"1\"/></svg>"
+      }
+    },
+    "preview_page": {
+      "name": "workspace_read_edit",
+      "title": "规则阅读与改写的样式参照",
+      "html_file": "design_style/preview_workspace.html",
+      "rationale": "用现有BR-002展示共享工作区的14px正文、紧凑阅读层级、浅色边界和原位编辑；仅为设计样式参照，局部输入不保存项目、不向Host发送，不代表新的产品入口。"
+    }
   }
 }

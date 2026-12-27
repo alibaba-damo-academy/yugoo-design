@@ -125,10 +125,12 @@ the suite was removed. Do not uninstall or add a new market for each update.
 Use the yugoo Skill for authorized
 project work, or design-system-readiness for a read-only connection check. No new model process or host launcher is supplied.
 Main U/S/T uses design_main_context and report_design_clarity after saved output.
-Workers remain unavailable. Background GRA requires a real native background descriptor newer
-than this exact Companion connection and ready status; otherwise requests remain
-pending. A public background parameter or old session receipt is not capability
-proof. If background execution is unavailable or occupies the main conversation,
+Workers remain unavailable. Companion schedules automatic GRA when the bundled
+runtime is available. Check design_status for hostCapabilities.automaticReviews and reviewDispatchOwner.
+When Companion owns the review it also collects the result. Never launch a second reviewer.
+Only for explicit native dispatch with reviewDispatchOwner=main, verify ready status
+and a native background descriptor newer than this Companion connection.
+If background execution is unavailable or occupies the main conversation,
 offer turning off automatic GRA while retaining manual checks, or a user-confirmed
 one-time synchronous check here. Only the explicit manual executionMode=foreground
 path may do so, without pretending to prove background readiness. The installed
@@ -167,7 +169,7 @@ export async function packageWorkBuddyProbeMarketplace(target, options) {
     name: marketName,
     owner: { name: 'Yugoo Design contributors' },
     plugins: [{ name: probe.name, source,
-      description: 'Shared Design Panel with main U/S/T, serial native Producers, GRA gated by current-service native background readiness, and user-confirmed one-time foreground GRA. Workers remain unavailable.',
+      description: 'Shared Design Panel with main U/S/T and serial native Producers. Companion schedules automatic GRA when available. Foreground reviews require user confirmation. Workers remain unavailable.',
       version: probe.version }],
   }
   await writeFile(join(target, '.codebuddy-plugin/marketplace.json'), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })

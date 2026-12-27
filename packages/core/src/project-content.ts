@@ -2,7 +2,7 @@
 import { createHash } from 'node:crypto'
 import { composeDesignKitBundles, type DesignBundleContent, type DesignBundlePin } from './kit-loader.ts'
 import type { DesignProjectKitPin } from './design-project.ts'
-import { DesignBundleVersion, type DesignKit } from './types.ts'
+import { DesignBundleVersion, type DesignKit, type DesignSkill } from './types.ts'
 
 // File-backed Kit snapshots are replaced on a source revision change. Keep
 // their derived digest, not another copy of their often-large resource text.
@@ -29,6 +29,12 @@ export function projectKitContentHash(kit: DesignKit): string {
 /** Capture only a loader-owned snapshot after its source consistency check. */
 export function captureProjectKitContentHash(kit: DesignKit): void {
   snapshotHashes.set(kit, projectKitContentHash(kit))
+}
+
+/** Bundle definition identity; paths and loader provenance are installation details. */
+export function bundleDefinitionHash(skill: DesignSkill): string {
+  const { resourceRoot: _resourceRoot, sourceFs: _fs, sourceId: _sourceId, ...definition } = skill
+  return createHash('sha256').update(JSON.stringify(canonical(definition))).digest('hex')
 }
 
 export function sameProjectContentPin(left: DesignProjectKitPin | undefined, right: DesignProjectKitPin | undefined): boolean {

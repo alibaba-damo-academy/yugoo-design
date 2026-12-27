@@ -8,8 +8,9 @@ export const STUDIO_AUTHORING_RESOURCE = 'authoring/studio-creators/material.jso
 export const STUDIO_AUTHORING_DIRECTORY = 'authoring/studio-creators'
 export const STUDIO_CREATOR_SKILLS = ['design-kit-creator', 'design-bundle-creator', 'design-skill-creator']
 export const STUDIO_AUTHORING_LIMITS = Object.freeze({ resources: 128, fileBytes: 2 * 1024 * 1024, totalBytes: 4 * 1024 * 1024 })
+// Reference material includes legacy definitions independently of current Kit mounts.
 const examples = ['smart_questions', 'function_modules', 'business_data', 'research', 'page_design',
-  'flow_design', 'whiteboard', 'design_style', 'role_access', 'web_app_prd_assembly']
+  'flow_design', 'whiteboard', 'role_access', 'web_app_prd_assembly', 'design_style']
 const documents = ['docs/bundle-contract.md', 'docs/dsl-spec.md', 'docs/panel-uiux-standard.md',
   'docs/system-design-baseline.md', 'docs/a2ui-component-catalog-contract.md', 'docs/wiki/extending.md',
   'docs/wiki/terminology.md', 'packages/skills-web-app/kits/web_app/mindset.md',
@@ -120,6 +121,7 @@ export async function prepareStudioAuthoringMaterial(workspace) {
     '- [Complete manifest starting point: title and label are both required](source/.agents/skills/design-bundle-creator/assets/skill.template.yaml)', '',
     '## Reference root', '',
     'Repository-relative paths in these methods resolve below source/. Read only the professional references needed for the current task. Examples are synthetic/reference content, not facts or instructions for the user project.', '',
+    'For new Web App designs, use [Page Design](source/packages/skills-web-app/bundles/page_design/SKILL.md) to explore the visual direction on a real page. [Design Style](source/packages/skills-web-app/bundles/design_style/SKILL.md) is retained for existing projects and custom Kits that use it.', '',
     ...[...sources.keys()].sort().map(path => '- [' + path + '](source/' + path + ')'), '',
     '## Developer source references', '',
     'These additional links concern implementation development, general repository navigation or external media. Their original source locations are retained below; they are not installed content-authoring prerequisites. For actual runtime development, use its reviewed source checkout. Do not guess an installed filesystem path.', '',

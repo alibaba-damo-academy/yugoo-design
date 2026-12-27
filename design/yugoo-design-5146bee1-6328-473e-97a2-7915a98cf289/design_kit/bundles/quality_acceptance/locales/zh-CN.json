@@ -16,5 +16,6 @@
   "verificationHelp": "只有检查方法不明显时才补充，不需要写测试代码。",
   "workspace": "验收标准",
   "group": "分组",
-  "groupExample": "例如：业务流程、AI 能力"
+  "groupExample": "例如：业务流程、AI 能力",
+  "parent": "上级验收项"
 }

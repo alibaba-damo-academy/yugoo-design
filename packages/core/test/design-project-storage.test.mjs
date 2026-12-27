@@ -1,12 +1,31 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, mkdir, readFile, rm, writeFile, symlink } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rename, rm, writeFile, symlink } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
 import { tmpdir } from 'node:os'
 
 // This suite is built-plane: run the Core build before it.
 const { DesignProjectManager, DesignProjectRegistry, GitVersioning } = await import('../lib/index.js')
 const knowledge = { provider: 'test-embedded' }
+
+test('remembered selection only validates its own registered project and detects a reused path', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'design-project-selection-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const registry = new DesignProjectRegistry({ projectsRoot: join(root, 'projects'), stateRoot: join(root, 'state') })
+  const first = await registry.create('First', knowledge)
+  const other = await registry.create('Other', knowledge)
+  const parked = join(root, 'parked')
+  await rename(first.root, parked)
+  assert.deepEqual(await registry.findSelected(other.projectId), other)
+  assert.equal(await registry.findSelected(undefined), undefined, 'missing selection does not pick the first project')
+  await rename(other.root, first.root)
+  await assert.rejects(registry.findSelected(first.projectId), /identity changed|does not match registered id/)
+  await rename(first.root, other.root)
+  await rename(parked, first.root)
+  assert.deepEqual(await registry.findSelected(first.projectId), first)
+  await registry.forget(first.projectId)
+  assert.equal(await registry.findSelected(first.projectId), undefined)
+})
 
 test('project guidance is committed at creation and existing project reads preserve user files', async t => {
   const root = await mkdtemp(join(tmpdir(), 'design-project-readme-'))
@@ -19,6 +38,10 @@ test('project guidance is committed at creation and existing project reads prese
   assert.match(readme, /yugoo-design/u)
   assert.match(readme, /语构设计系统（Yugoo Design）/u)
   assert.match(readme, /先复用已有插件，不要重复安装/u)
+  assert.match(readme, /即使没有安装 Yugoo Design/u)
+  assert.match(readme, /不必先生成 PRD 或 Spec/u)
+  assert.match(readme, /项目 ID、已采用的 Git checkpoint、原文路径及记录 ID 或 JSON Pointer/u)
+  assert.match(readme, /设计或代码改动后.*复验受影响的行为/u)
   assert.ok(readme.includes('https://github.com/alibaba-damo-academy/yugoo-design#readme'))
   assert.ok(readme.includes('https://github.com/alibaba-damo-academy/yugoo-design/blob/main/packages/companion/HOSTS.md'))
   assert.doesNotMatch(readme, /公开获取入口尚未确认|本说明暂不提供|0\.1\.0-beta|npm install|npx /u)

@@ -91,7 +91,11 @@ test('Qwen internal notification descendants stay in background until an actual 
  assert.deepEqual(first.conversation.rows.map(r=>r.id),['human','answer'])
  assert.deepEqual(first.backgroundRows.map(r=>r.id),['hidden','call'])
  assert.equal(first.conversation.backgroundActivity,true)
- assert.doesNotMatch(JSON.stringify(first),/PRIVATE|An internal event/)
+ // Tool input belongs exclusively to the expandable background details.
+ assert.doesNotMatch(JSON.stringify(first.conversation),/PRIVATE|An internal event|Background processing/)
+ assert.equal(first.backgroundRows[1].toolDetails.input.prompt,'PRIVATE')
+ assert.doesNotMatch(JSON.stringify(first,(key,value)=>key==='toolDetails'?undefined:value),/PRIVATE/)
+ assert.doesNotMatch(JSON.stringify(first),/An internal event/)
  await appendFile(path,JSON.stringify(event('result','tool','user',[{type:'tool_result',tool_use_id:'call'}]))+'\n'+JSON.stringify(event('end','result','assistant','Done'))+'\n')
  assert.deepEqual(project(await observer.read()).backgroundRows.map(r=>r.id),['hidden','call','end'])
  await appendFile(path,JSON.stringify(event('next','end','user','GRA again',{origin:{kind:'human'}}))+'\n'+JSON.stringify(event('reply','next','assistant','Public reply'))+'\n')

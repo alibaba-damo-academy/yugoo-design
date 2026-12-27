@@ -258,6 +258,8 @@ See [Qoder persistent registration](README.md#claude-code-and-qoder-cli-persiste
 > request to start a project with Web App Kit. Do not create a project as part of
 > installation.
 
+For this candidate, use DSH 0.1.x from 0.1.7-alpha.1, 0.2.x, or 0.3.x from 0.3.0-rc.4. The Core manifest declares the Host range in `engines.dsh`. If activation fails, report the running Host version, the selected Yugoo version and the dependency named by DSH. For Yugoo 0.3.17 on DSH 0.2.0-rc.2, use a released package with the corrected optional executor declaration when available.
+
 The target is already DSH. No separate host identification, executable
 fingerprints, hand-written configuration or dependency-by-dependency registry
 audit is needed. npm/pnpm and DSH perform their normal integrity and compatibility
@@ -555,13 +557,40 @@ An opened provider's status uses the existing Core publication parser; I/O,
 recovery and indexing failures remain distinct from an unassessed design.
 Accepted maintenance is not a completed publication.
 
-Background GRA readiness is a normalized observation, not dispatch permission from the
-model's text. Attached, synchronous, missing, stale and mismatched native
+WorkBuddy and QwenWork report background readiness from their own native
+asynchronous receipts. Attached, synchronous, missing, stale and mismatched
 results remain unavailable with bounded diagnostic codes. Public status never
 copies raw parser exceptions or receipt bodies. Observing readiness cannot
 resume a scheduler: publication and explicit review/policy operations retain
 their existing execution boundary. Each actual background Reviewer still needs
 its own exact native launch and immutable request binding.
+
+On Codex Desktop the main Agent can dispatch eligible requests directly through
+native background delegation. The service does not require a readiness child,
+a sleep, a completed sibling or concurrent main-thread activity. Keep this
+separate from bridge admission for notifications, Bundle execution and the
+Host-specific asynchronous receipts required by WorkBuddy and QwenWork.
+
+Bind each request to its actual launch in the current conversation. Resolve
+that launch from the attached native records when available. If those records
+lack the launch, use the official paginated interface for the specific lookup
+on the same thread. A conflicting identity or ambiguous launch cannot be
+replaced by a guessed path. A missing history interface affects only operations
+that need it. Opening the Panel, reading status and dispatching a reviewer do
+not depend on the CLI proxy.
+
+The reviewer consumes the full request and its pinned evidence. Submission
+uses the stored binding and validates the exact request, typed result and
+revision without rescanning native history. A successful submission records
+the result for the pinned revision. A stale result cannot become current advice.
+An activity log, launch receipt or child message alone cannot publish a result.
+
+For original-source reuse, the optional `reviewId` on a `design_git_read` text
+read associates the actual page returned by the service with that review.
+Only matching project, checkpoint, blob and range evidence can contribute to
+reuse. Missing observations leave the ordinary source reader and submission
+available. See the [Desktop guide](hosts/codex-desktop/README.md#verification-boundaries)
+for the separate verification steps.
 
 The shared explicit foreground GRA implementation is a separate manual path, not a
 background readiness exception. When background execution is unavailable or a

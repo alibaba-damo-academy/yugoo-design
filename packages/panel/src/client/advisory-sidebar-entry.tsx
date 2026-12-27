@@ -9,6 +9,84 @@ import {
 } from './ported/design/AdvisoryReviewCard.tsx'
 import { useCurrentLanguage } from './ported/host.ts'
 
+function AdvisoryBulb(): ReactElement {
+  return (
+    <svg className='dsh-advisory-sidebar-icon' viewBox='0 0 20 20' aria-hidden='true'>
+      <path d='M7 13c0-2-3-3-3-6a6 6 0 0 1 12 0c0 3-3 4-3 6M7 14h6M8 17h4M9 19h2' />
+    </svg>
+  )
+}
+
+/** The same strip stays below the reading area, away from the decision buttons. */
+export function AdvisoryStrip({ title, onView, onClose, settings, expanded = false }: {
+  title: string
+  onView?: (focus: boolean) => void
+  onClose?: () => void
+  settings?: ReactNode
+  expanded?: boolean
+}): ReactElement {
+  const isZh = useCurrentLanguage() === 'zh_CN'
+  const hover = useRef<number | undefined>(undefined)
+  const cancel = (): void => window.clearTimeout(hover.current)
+  useEffect(() => cancel, [])
+  const content = <>
+    <AdvisoryBulb />
+    <span className='dsh-advisory-strip-label'>{title}</span>
+    <svg width='15' height='15' viewBox='0 0 16 16' fill='none' stroke='currentColor' strokeWidth='1.5' aria-hidden='true'>
+      <path d={expanded ? 'M3 6l5 5 5-5' : 'M3 10l5-5 5 5'} />
+    </svg>
+  </>
+  // The outgoing sheet is decoration. It has no live actions or tab stops.
+  if (!onView) return <div className='dsh-advisory-strip' aria-hidden='true'>{content}<span className='dsh-advisory-inbox-close'>×</span></div>
+  return (
+    <div className='dsh-advisory-strip'>
+      <button type='button' className='dsh-advisory-strip-view' aria-expanded={expanded} title={title}
+        onPointerEnter={event => {
+          cancel()
+          if (!expanded && event.pointerType === 'mouse') hover.current = window.setTimeout(() => onView(false), 260)
+        }}
+        onPointerLeave={cancel} onPointerCancel={cancel} onPointerDown={cancel}
+        onClick={() => onView(true)}>{content}</button>
+      {settings}
+      <button type='button' className='dsh-advisory-inbox-close' aria-label={isZh ? '关闭设计建议' : 'Close design advisories'}
+        title={isZh ? '关闭设计建议' : 'Close design advisories'} onClick={onClose}>×</button>
+    </div>
+  )
+}
+
+/** Only mounted for the collapsed inbox. The first loaded projection is its baseline. */
+export function AdvisoryArrivalNotice({ entries, loaded, onOpen }: {
+  entries: readonly AdvisoryReviewEntry[]
+  loaded: boolean
+  onOpen: (id: string, focus: boolean) => void
+}): ReactElement | null {
+  const observed = useRef<Set<string> | null>(null)
+  const [notice, setNotice] = useState<{ id: string; title: string; outgoing?: string } | null>(null)
+  const isZh = useCurrentLanguage() === 'zh_CN'
+  useEffect(() => {
+    if (!loaded) return
+    const pending = selectPendingAdvisories(entries, new Set())
+    const previous = observed.current
+    observed.current = new Set(pending.map(item => item.id))
+    if (previous === null) return
+    const fresh = pending.find(item => item.status === 'pending' && !previous.has(item.id))
+    if (fresh) {
+      const title = fresh.items.map(item => item.title).join(isZh ? '；' : '; ') || fresh.summary
+      setNotice(current => ({ id: fresh.id, title, outgoing: current?.title }))
+    } else if (notice && !pending.some(item => item.id === notice.id && item.status === 'pending')) {
+      setNotice(null)
+    }
+  }, [entries, loaded, isZh, notice])
+  if (!notice) return null
+  return (
+    <div className='dsh-advisory-inbox dsh-advisory-notice' key={notice.id} aria-live='polite' aria-atomic='true'
+      onKeyDown={event => { if (event.key === 'Escape') setNotice(null) }}>
+      {notice.outgoing && <AdvisoryStrip title={notice.outgoing} />}
+      <AdvisoryStrip title={notice.title} onView={focus => onOpen(notice.id, focus)} onClose={() => setNotice(null)} />
+    </div>
+  )
+}
+
 /** Count unique current pending human-review advisories. */
 export function pendingAdvisoryCount(entries: readonly AdvisoryReviewEntry[]): number {
   return selectPendingAdvisories(entries, new Set()).length
@@ -242,9 +320,7 @@ export function AdvisorySidebarEntry({
           else { focusOnOpen.current = true; if (!expanded) onToggle() }
         }}
       >
-        <svg className='dsh-advisory-sidebar-icon' viewBox='0 0 20 20' aria-hidden='true'>
-          <path d='M7 13c0-2-3-3-3-6a6 6 0 0 1 12 0c0 3-3 4-3 6M7 14h6M8 17h4M9 19h2' />
-        </svg>
+        <AdvisoryBulb />
         {(wide || location === 'composer') && <span className='dsh-advisory-sidebar-label'>{label}</span>}
         <span className='dsh-advisory-sidebar-activity' role='status' aria-live='polite' aria-atomic='true'>
           {statusLabel && <>

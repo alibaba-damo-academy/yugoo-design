@@ -15,10 +15,12 @@ export {
   type DesignAdvisoryActionClaimRequest,
   type DesignAdvisoryActionClaimResult,
 } from './design-service.ts'
-export { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, renderDesignSkillCatalog } from './design-core-prompt.ts'
+export { DESIGN_CORE_CLARITY_RUBRIC_PROMPT, DESIGN_CORE_PROGRESSION_PROMPT, DESIGN_INTERACTIVE_GUIDANCE, renderDesignSkillCatalog } from './design-core-prompt.ts'
 export { designFileToolDenial, type DesignFileToolPolicyInput } from './design-file-tool-policy.ts'
 export { operateExperience, type ExperienceRequest } from './experience-service.ts'
 export { GitVersioning, GitBlobSizeLimitError, collectGitStdout, type GitCommitReceipt, type GitHistoryEntry, type SpawnFn } from './git.ts'
+export { retireSupersededDesignRuntimeContexts, registerDshDesignRuntimeContextProjection } from './dsh-runtime-context-projection.ts'
+export { projectBundleExecutionOutcome, type DesignBundleExecutionOutcomeRead } from './bundle-execution-outcome.ts'
 export { readDesignGit, designGitReadArguments, DESIGN_GIT_READ_ACTIONS, DESIGN_GIT_READ_DESCRIPTION,
   type DesignGitReadArguments, type DesignGitReadPorts } from './design-git-read.ts'
 export {
@@ -43,6 +45,10 @@ export { compileSchema, parseSchemaYaml, validatorFromSchemaYaml, type SchemaSpe
 export { diagnoseKnowledgeDeclarations, type KnowledgeDeclarationDiagnostic } from './knowledge-declaration-diagnostics.ts'
 export { designProjectRecordsRoot, DESIGN_PROJECT_RECORDS_DIRECTORY, isDesignProjectAuxiliaryPath } from './design-project-record-paths.ts'
 export { commitDesignProjectRecords } from './design-project-records.ts'
+export { DesignRevisitJournal, DESIGN_REVISIT_JOURNAL, DESIGN_REVISIT_DESCRIPTION,
+  parseDesignRevisitAgreement, parseDesignRevisitChange, projectDesignRevisitAgreements,
+  type DesignRevisitAgreement, type DesignRevisitEntry,
+  type DesignRevisitChange, type DesignRevisitState } from './design-revisit.ts'
 export {
   DESIGN_KNOWLEDGE_RECORDS_PATH,
   DESIGN_KNOWLEDGE_RECORDS_MAX_BYTES,
@@ -142,8 +148,8 @@ export {
   type DesignMustEditHandoffDescriptor,
 } from './design-continuation.ts'
 export { parseValidationYaml, evaluateValidationRules, type ValidationDoc, type ValidationRule, type ValidationEnv } from './validation-rules.ts'
-export { applyPanelEdit, buildPanelSaveNote, parsePanelArtifacts, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, type PanelEdit, type PanelSaveResult } from './panel-save.ts'
-export { projectWorktreeDesign, type WorktreeProjection } from './panel-worktree.ts'
+export { PANEL_ARTIFACT_MAX_BYTES, applyPanelEdit, buildPanelSaveNote, parsePanelArtifacts, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, type PanelEdit, type PanelSaveResult } from './panel-save.ts'
+export { projectWorktreeDisplay, projectWorktreeDesign, type WorktreeProjection } from './panel-worktree.ts'
 export {
   DESIGN_PROJECT_FORMAT_VERSION,
   DesignKnowledgeProviderId,
@@ -239,10 +245,14 @@ export {
 } from './accepted-assertions.ts'
 export {
   impactAdvisoryKnowledge,
+  findAdvisoryRelatedSources,
+  advisoryChangedText,
+  renderAdvisoryRelatedSources,
   readAdvisoryDesignKnowledge,
   sameAdvisoryDesignKnowledge,
   traceAdvisoryKnowledge,
   type AdvisoryDesignKnowledge,
+  type AdvisoryRelatedSources,
   type AdvisoryKnowledgeReadPort,
   type AdvisoryKnowledgeSelection,
 } from './advisory-knowledge.ts'
@@ -356,6 +366,7 @@ export {
 export {
   DesignAdvisoryId,
   DesignAdvisoryProfileId,
+  DESIGN_REVIEW_SELECTION_DESCRIPTION,
   parseDesignAdvisory,
   renderDesignAdvisoryReminder,
   deliverDesignAdvisory,
@@ -474,6 +485,7 @@ export {
 } from './design-journal-storage.ts'
 export {
   DesignAdvisoryJournal,
+  projectAdvisoryActionRead,
   type ResolvedDesignAdvisoryAction,
   type DesignAdvisorySelectionRequest,
   type DesignAdvisoryActionClaim,
@@ -504,10 +516,12 @@ export {
   projectKitResource,
 } from './kit-loader.ts'
 export { DesignContentStore, contentNodeFs } from './content-store.ts'
-export { ensureProjectKit, loadProjectKit, DESIGN_PROJECT_KIT_DIRECTORY, type ProjectKitSource } from './project-kit-source.ts'
+export { ensureProjectKit, loadProjectKit, projectKitStatus, DESIGN_PROJECT_KIT_DIRECTORY, type ProjectKitSource, type ProjectKitStatus, type ProjectKitState, type BaselineOrigin } from './project-kit-source.ts'
 export { restoreDshProjectContent } from './dsh-project-content.ts'
-export { composeProjectKit, projectBundleOverrides, projectKitContentHash, sameProjectContentPin,
+export { composeProjectKit, projectBundleOverrides, projectKitContentHash, bundleDefinitionHash, sameProjectContentPin,
   compareContentVersions, latestInstalledKit, groupContentVersions } from './project-content.ts'
+export { contentCaptureRevision, localKitFreshness, type LocalContentIdentity, type LocalKitBaseline,
+  type LocalKitClosure, type LocalKitFreshness, type LocalKitState } from './local-kit-content.ts'
 export {
   parsePanelManifest,
   validatePanelManifest,
@@ -607,6 +621,7 @@ export {
 export {
   deriveCurrentDesignExecutionGate,
   deriveDesignExecutionGate,
+  latestRelevantChange,
   type DesignExecutionAuthorityRecord,
   type DesignExecutionDerivationInput,
   type DesignExecutionStatePin,
@@ -689,6 +704,7 @@ export {
   type DesignLocale,
 } from './design-locale.ts'
 export { reconstructionKnowledge } from './reconstruction-knowledge.ts'
+export { reconstructionContractPrompt, RECONSTRUCTION_SOURCE_BOUNDARY, RECONSTRUCTION_WORKER_METHOD } from './reconstruction-prompt.ts'
 export { DESIGN_ONTOLOGY_SCHEMA_VERSION, compileDesignOntologyContract, designOntologyCoverage, designOntologySchemaPointers,
   indexDesignOntologySchema, resolveDesignOntologyType,
   type CompiledDesignOntologyContract, type DesignOntologyTypeDefinition, type DesignOntologyPropertyShape,
@@ -724,3 +740,12 @@ export { renderAdvisoryReviewMemory } from './advisory-review-memory.ts'
 export { workspacePollResult, type WorkspacePollResult } from './workspace-poll.ts'
 export type { DesignReviewMode, DesignReviewPolicy } from './design-review-policy.ts'
 export { designReviewDepth, renderDesignReviewDepth, renderDesignReviewStartingPoints, type DesignReviewDepth, type DesignReviewTarget } from './design-review-depth.ts'
+
+export { openRegularFile, digestRegularFile, fingerprintRegularFile, readRegularFileBounded } from './worktree-file-digest.ts'
+export { mediaInspectionRequest, MEDIA_REVIEW_GUIDANCE } from './media-review-evidence.ts'
+export type { MediaInspectionRequest, MediaFrameSelector } from './media-review-evidence.ts'
+export { projectCommittedDesignEvidence } from './design-evidence-fingerprint.ts'
+
+export * from './advisory-evidence-reuse.ts'
+export { readProjectAdvisoryEvidence, selectAdvisoryEvidenceForReview } from './advisory-evidence-journals.ts'
+export { computeAdvisoryReviewFeedback, type AdvisoryReviewFeedback } from './advisory-review-feedback.ts'

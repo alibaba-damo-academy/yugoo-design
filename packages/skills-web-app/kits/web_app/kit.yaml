@@ -8,7 +8,7 @@ mounts:
   # Clarify users, goals, scenarios and product scope through questions and answers.
   - bindingKey: smart_questions
     name: smart_questions
-    version: "1.0"
+    version: "1.1"
 
   # 调研：查证市场、竞品与领域背景，整理来源及其对设计的启示。
   # Research markets, competitors and domain context, with sources and design implications.
@@ -32,13 +32,7 @@ mounts:
   # Map human and system responsibilities, steps, branches and handoffs with BPMN.
   - bindingKey: flow_design
     name: flow_design
-    version: "1.1"
-
-  # 视觉风格：定义配色、字体和组件语言，并用代表性界面展示视觉方向。
-  # Define colors, typography and component language, illustrated by a representative UI preview.
-  - bindingKey: design_style
-    name: design_style
-    version: "1.0"
+    version: "1.2"
 
   # 业务数据：定义产品需要记住的业务对象、信息字段、状态及对象关系。
   # Define persistent business objects, their information fields, states and relationships.
@@ -76,8 +70,8 @@ mounts:
     name: quality_acceptance
     version: "1.0"
 
-  # 页面设计：组织页面地图与导航关系，并生成已确认页面的可交互 HTML 原型。
-  # Organize the page map and navigation, then generate interactive HTML prototypes for confirmed pages.
+  # 页面设计：先用页面地图和真实样页探索结构与风格，确认后复用样页补齐其余页面。
+  # Explore structure and visual style on a real sample, then reuse it to complete the remaining pages.
   - bindingKey: page_design
     name: page_design
     version: "1.0"
@@ -86,7 +80,7 @@ mounts:
   # Assemble existing designs and user materials into a PRD that can guide implementation.
   - bindingKey: web_app_prd_assembly
     name: web_app_prd_assembly
-    version: "1.0"
+    version: "1.1"
 
   # 自由白板：通过文字、图形与连线，与用户共同探索和表达一个主题。
   # Explore and explain a topic with the user using text, shapes and connectors.

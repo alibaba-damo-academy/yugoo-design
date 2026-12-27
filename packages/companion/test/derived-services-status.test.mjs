@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { derivedServicesStatus } from '../src/derived-services-status.mjs'
+import { advisoryRuntime, derivedServicesStatus } from '../src/derived-services-status.mjs'
 
 const projectId = 'project-a', checkpoint = 'commit-a'
 const input = { projectId, assessedCheckpoint: checkpoint, kitContentHash: 'kit', scopeDigest: 'scope' }
@@ -79,4 +79,47 @@ test('KAG accepted/running/failed and last-good publication stay independent of 
       latestComplete: { checkpoint: 'old', revision: 'rev:0', warningCount: 0 } } })
     assert.deepEqual(derivedServicesStatus(f).kag, f.knowledge)
   }
+})
+
+test('the advisory bulb counts current GRA activity independently of scores and results', () => {
+  const view = (reviews, mode = 'auto', available = true) => advisoryRuntime({
+    reviews, reviewPolicy: { mode }, hostCapabilities: { backgroundReviews: available },
+  })
+  const waiting = { profile: 'alignment', reviewId: 'a', status: 'prepared', nativeRun: null,
+    executionMode: 'native', superseded: false, revisionChanged: false, scopeChanged: false }
+  const running = { ...waiting, profile: 'grounding', reviewId: 'g', status: 'running',
+    nativeRun: { runId: 'child' }, nativeStatus: 'running' }
+  const failed = { ...waiting, profile: 'reflection', reviewId: 'r', status: 'failed' }
+  assert.deepEqual(view([waiting, running, failed]), {
+    available: true, phase: 'running', profiles: ['alignment', 'grounding', 'reflection'],
+    profileStatus: [{ profile: 'alignment', phase: 'scheduled' }, { profile: 'grounding', phase: 'running' },
+      { profile: 'reflection', phase: 'failed' }],
+  })
+  assert.equal(view([waiting, failed]).phase, 'scheduled')
+  assert.equal(view([waiting, failed], 'off').phase, 'failed')
+  assert.equal(view([running], 'off').phase, 'running')
+  assert.equal(view([{ ...waiting, executionMode: 'managed', status: 'running' }]).phase, 'running')
+  assert.equal(view([waiting], 'auto', false), undefined)
+  for (const [status, nativeStatus] of [['interrupted', 'interrupted'], ['unsubmitted', 'completed']]) {
+    const stopped = { ...running, status, nativeStatus }
+    assert.equal(view([stopped])?.phase, 'failed', status)
+    assert.equal(view([{ ...stopped, superseded: true }]), undefined)
+    assert.equal(view([{ ...stopped, status: 'completed' }]), undefined)
+  }
+  for (const status of ['interrupted', 'unknown']) {
+    const stopped = { ...waiting, executionMode: 'managed', status }
+    assert.equal(view([stopped])?.phase, 'failed', status)
+    assert.deepEqual(view([running, stopped]).profileStatus, [
+      { profile: 'grounding', phase: 'running' }, { profile: 'alignment', phase: 'failed' },
+    ])
+    for (const change of [{ superseded: true }, { revisionChanged: true }, { scopeChanged: true }, { status: 'completed' }]) {
+      assert.equal(view([{ ...stopped, ...change }]), undefined)
+    }
+  }
+  for (const change of [
+    { status: 'due' }, { status: 'completed' }, { profile: 'clarity' }, { executionMode: 'foreground' },
+    { superseded: true }, { revisionChanged: true }, { scopeChanged: true }, { revisionChanged: null },
+    { status: 'running' }, { status: 'running', nativeRun: running.nativeRun, nativeStatus: 'unknown' },
+    { status: 'interrupted' }, { status: 'unknown' }, { status: 'unsubmitted' }, { status: 'unavailable' },
+  ]) assert.equal(view([{ ...waiting, ...change }]), undefined, JSON.stringify(change))
 })

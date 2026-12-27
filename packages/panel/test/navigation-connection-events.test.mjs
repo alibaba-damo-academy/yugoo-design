@@ -4,6 +4,7 @@ import { JSDOM } from 'jsdom'
 
 test('real connection handle clicks enforce current policy and permission', async () => {
   const dom = new JSDOM('<div id="root"></div>', { url: 'http://localhost' })
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   const keys = ['window', 'document', 'HTMLElement', 'Element', 'getComputedStyle', 'ResizeObserver',
     'requestAnimationFrame', 'cancelAnimationFrame', 'IS_REACT_ACT_ENVIRONMENT', 'React']
   const previous = new Map(keys.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]))
@@ -36,21 +37,20 @@ test('real connection handle clicks enforce current policy and permission', asyn
     options: { editable, onPanelUpdate: updates => { writes++; data = applyPanelUpdatesToDraft(data, updates); show() } },
     render: () => React.createElement('div'),
   }))
-  const click = async (id, type, port = 'right') => {
-    pointed = document.querySelector(`[data-id="node:${id}"] .react-flow__handle.${type}[data-handlepos="${port}"]`)
+  const click = async (id, port = 'right') => {
+    pointed = document.querySelector(`[data-id="node:${id}"] .react-flow__handle.source[data-handlepos="${port}"]`)
     assert.ok(pointed)
     await act(async () => pointed.dispatchEvent(new dom.window.MouseEvent('click', { bubbles: true })))
   }
   try {
     await act(async () => show())
-    await click('a', 'source'); await click('a', 'target')
-    await click('a', 'source', 'top'); await click('b', 'target', 'bottom')
-    await click('a', 'source', 'right'); await click('a', 'source', 'left')
-    await click('a', 'source', 'top'); await click('b', 'source', 'bottom')
+    await click('a'); await click('a', 'bottom')
+    await click('a', 'top'); await click('b', 'bottom')
+    await click('a', 'right'); await click('a', 'left')
+    await click('a', 'top'); await click('b', 'bottom')
     assert.equal(writes, 0, 'self and duplicate endpoints rejected even on different ports')
-    // Each visible port is a source handle layered above its target handle.
-    // A normal center hit therefore reaches source at both ends.
-    await click('b', 'source'); await click('a', 'source')
+    // Loose mode uses a single visible handle per side in both directions.
+    await click('b'); await click('a')
     assert.equal(writes, 1, 'reverse relation is permitted through the visible port centers')
     assert.equal(Object.keys(data.links).length, 2)
     assert.equal(Object.values(data.links).find(edge => edge.from === 'b' && edge.to === 'a').name, 'Beta to Alpha',
@@ -62,22 +62,22 @@ test('real connection handle clicks enforce current policy and permission', asyn
     const { new_label, ...unlabeledEdges } = binding.edges
     binding.edges = unlabeledEdges
     await act(async () => show())
-    await click('a', 'source'); await click('b', 'target')
-    await click('a', 'source'); await click('a', 'target')
+    await click('a'); await click('b')
+    await click('a'); await click('a', 'bottom')
     assert.equal(writes, 3, 'generic declarations can permit both patterns')
     assert.ok(Object.values(data.links).filter(edge => edge.from === 'a').some(edge => !Object.hasOwn(edge, 'name')),
       'omitted label declaration does not synthesize a canonical name')
-    await click('b', 'source')
+    await click('b')
     editable = false
     await act(async () => show())
-    await click('b', 'target')
+    await click('b')
     assert.equal(writes, 3, 'readonly transition during connection blocks completion')
     editable = true
     await act(async () => show())
-    await click('b', 'source')
+    await click('b')
     data = { ...data, items: { a: data.items.a } }
     await act(async () => show())
-    await click('a', 'target')
+    await click('a')
     assert.equal(writes, 3, 'removed source cannot finish a pending connection')
   } finally {
     await act(async () => root.unmount()); dom.window.close()

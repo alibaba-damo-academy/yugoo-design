@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 const { register } = await import('tsx/esm/api'); register()
 const { designEvidenceSignatures } = await import('../src/design-knowledge-evidence.ts')
 const { materializeDesignFilesKnowledge } = await import('../src/design-knowledge-projection.ts')
+const { NativeGitError } = await import('../src/git-native-contract.ts')
 
 test('source evidence preserves types, empty structures, exact pointers and byte identity', async () => {
   const before = { bool: true, number: 0, shape: {}, nullable: null, empty: null, stable: { a: 1, b: 2 }, array: [1, 2], 'a/b': { '~key': false } }
@@ -32,6 +33,27 @@ test('source evidence preserves types, empty structures, exact pointers and byte
   await assert.rejects(failed('c1', 'a.json', ''), /temporary IO/)
   const missingBlob = designEvidenceSignatures({ listPathsAt: async () => ['a.json'], readTextAt: async () => undefined })
   await assert.rejects(missingBlob('c1', 'a.json', ''), /blob unreadable/)
+  const failedListing = designEvidenceSignatures({ listPathsAt: async () => { throw new Error('temporary listing IO failure') } })
+  await assert.rejects(failedListing('c1', 'a.json', ''), /temporary listing IO/)
+  const controller = new AbortController()
+  const cancelled = designEvidenceSignatures({ listPathsAt: async () => {
+    controller.abort(new Error('Cancelled evidence read'))
+    throw new NativeGitError('commit-not-found')
+  } }, controller.signal)
+  await assert.rejects(cancelled('c1', 'a.json', ''), /Cancelled evidence read/)
+  const missingCommit = { listPathsAt: async () => { throw new NativeGitError('commit-not-found') } }
+  const historical = designEvidenceSignatures(missingCommit, undefined, 'current')
+  assert.equal(await historical('old', 'a.json', ''), undefined)
+  assert.equal(await historical('old', 'b.json', ''), undefined)
+  await assert.rejects(historical('current', 'a.json', ''), /commit-not-found/)
+  await assert.rejects(designEvidenceSignatures(missingCommit)('old', 'a.json', ''), /commit-not-found/)
+  const missingCommitBlob = designEvidenceSignatures({ listPathsAt: async () => ['a.json'],
+    readTextAt: async () => { throw new Error('design git native: commit-not-found') } }, undefined, 'current')
+  await assert.rejects(missingCommitBlob('old', 'a.json', ''), /commit-not-found/)
+  const sameMessage = designEvidenceSignatures({ listPathsAt: async () => { throw new Error('design git native: commit-not-found') } }, undefined, 'current')
+  await assert.rejects(sameMessage('old', 'a.json', ''), /commit-not-found/)
+  const invalidRequest = designEvidenceSignatures({ listPathsAt: async () => { throw new NativeGitError('invalid-request') } }, undefined, 'current')
+  await assert.rejects(invalidRequest('old', 'a.json', ''), /invalid-request/)
 })
 
 function memoryService() {
@@ -58,7 +80,10 @@ test('projection retires lossy-value changes but preserves exact unchanged evide
     let checkpoint = 'c1', fail = false
     const texts = { c1: value(oldValue), c2: value(newValue) }
     const service = memoryService()
-    const store = { head: async () => checkpoint, listPathsAt: async revision => Object.hasOwn(texts, revision) ? [file] : [], readTextAt: async revision => {
+    const store = { head: async () => checkpoint, listPathsAt: async revision => {
+      if (!Object.hasOwn(texts, revision)) throw new NativeGitError('commit-not-found')
+      return [file]
+    }, readTextAt: async revision => {
       if (fail && revision === 'c1') throw new Error('temporary history IO failure')
       return texts[revision]
     } }
@@ -74,6 +99,9 @@ test('projection retires lossy-value changes but preserves exact unchanged evide
       ['unresolved', '/entries/a/missing', 'c1'], ['missing-history', '/entries/a/name', 'unknown']]) {
       service.relations.set(id, { id, from: from.id, to: to.id, properties: {}, provenance: { producer: 'grounding', checkpoint: 'c1', evidence: [{ source: file, locator, revision }] } })
     }
+    const accepted = { id: 'human:accepted', entityType: 'decision', lifecycle: 'accepted', properties: {},
+      provenance: { producer: 'human-decision', checkpoint: 'c1', evidence: [] } }
+    service.entities.set(accepted.id, accepted)
     checkpoint = 'c2'; fail = true
     const writes = service.writes
     await assert.rejects(run(), /temporary history IO/)
@@ -83,6 +111,8 @@ test('projection retires lossy-value changes but preserves exact unchanged evide
     const result = await run()
     assert.deepEqual([...service.relations.keys()].filter(id => !id.startsWith('contains:')), ['stable'])
     assert.ok(result.warnings.some(w => w.includes('evidence unavailable')))
+    assert.deepEqual(service.entities.get(accepted.id), accepted, 'accepted human records remain intact')
+    assert.ok(service.entities.has(from.id) && service.entities.has(to.id), 'current file-owned endpoints survive')
   }
 })
 

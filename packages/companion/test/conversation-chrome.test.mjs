@@ -14,7 +14,7 @@ test('conversation source reuses the shared project header without changing conn
 test('shared header supplies host-independent geometry and feedback uses native toast rather than a layout row', async () => {
   const styles = await readFile(new URL('../../panel/src/client/styles.ts', import.meta.url), 'utf8')
   const source = await readFile(new URL('../src/client.tsx', import.meta.url), 'utf8')
-  assert.match(styles, /min-height:var\(--dsh-host-primary-header-height,76px\)/)
+  assert.match(styles, /\.dsh-design-project-header\{[^}]*\sheight:var\(--dsh-host-primary-header-height,76px\);flex:0 0 auto;/)
   assert.match(styles, /padding:4px var\(--ds-space-4,16px\)/)
   assert.match(source, /\.companion-conversation>header\{gap:8px;justify-content:space-between\}/)
   assert.match(source, /\.companion-conversation-heading\{display:flex;flex-direction:column;align-items:flex-start/)
@@ -27,7 +27,7 @@ test('shared header supplies host-independent geometry and feedback uses native 
   assert.match(source, /className=\{`dsh-design-toast companion-feedback/)
   assert.doesNotMatch(source.match(/\.companion-feedback\{([^}]*)\}/)?.[1] ?? '', /border-top|flex-shrink|background|font-size/)
   assert.match(source, /aria-label=\{chrome\('dismissNotice'\)\}/)
-  assert.match(source, /setNotificationError\(''\); onNotice\(''\)/)
+  assert.match(source, /dismissNotification\(\); onNotice\(''\)/)
 })
 
 test('conversation chrome does not override nested shared advisory cards', async () => {
@@ -47,6 +47,6 @@ test('panel-only reuses one lightbulb-anchored inbox instead of a full-workspace
   assert.match(source, /beforeComposer=\{conversationVisible && advisoryInbox\}/)
   assert.doesNotMatch(source, /companion-design-advisories/)
   assert.match(source, /aria-label=\{chrome\('collapseDesignSuggestions'\)\} onClick=\{closeAdvisories\}/)
-  assert.match(source, /onDeferred=\{closeAdvisories\}/)
+  assert.match(source, /onBatchComplete=\{closeAdvisories\}/)
   assert.match(source, /if \(designOnly\) shellRoot\.current\?\.querySelector<HTMLButtonElement>\('\.companion-sidebar \.dsh-advisory-sidebar-trigger'\)\?\.focus\(\{ preventScroll: true \}\)/)
 })

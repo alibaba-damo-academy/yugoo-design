@@ -19,6 +19,7 @@ import { DesignJournalStorage, type DesignJournalMutator, type DesignJournalMuta
 import type { DesignAdvisoryId } from './design-advisory.ts'
 import type { DesignAdvisoryActionState, DesignAdvisoryExecutionState, DesignJournalAdvisoryActionEntry, DesignJournalAdvisoryEntry, DesignJournalExecutionHandoffConsumption } from './design-journal.ts'
 import type { DesignExecutionInvocationId } from './design-execution-runtime.ts'
+import type { AdvisoryEvidenceBatch } from './advisory-evidence-reuse.ts'
 
 /** Maps a trusted adapter-provided workspace scope to one journal root. */
 export type DesignJournalRootResolver = (scope: string) => string
@@ -112,6 +113,16 @@ export class DesignJournalRegistry {
     return this.entryOf(scope).advisories.publish(conversation, advisory)
   }
 
+  /** Publish against the originating binding and retain the exact journal revision. */
+  async publishReview(scope: string, conversation: string, advisory: unknown, current?: () => boolean): Promise<DesignJournalRead> {
+    return this.entryOf(scope).advisories.publishReview(conversation, advisory, current)
+  }
+
+  /** Publish all independent suggestions from one analysis in one journal fact. */
+  async publishAnalysis(scope: string, conversation: string, review: unknown, current?: () => boolean): Promise<DesignJournalRead> {
+    return this.entryOf(scope).advisories.publishAnalysis(conversation, review, current)
+  }
+
   /**
    * Atomically record one human disposition for a conversation advisory.
    * @param scope - trusted adapter-provided workspace key.
@@ -143,8 +154,21 @@ export class DesignJournalRegistry {
     scope: string,
     conversation: string,
     completion: unknown,
+    current?: () => boolean,
   ): Promise<{ readonly recorded: boolean; readonly entry: import('./design-journal.ts').DesignJournalAdvisoryReviewCompletionEntry | undefined }> {
-    return this.entryOf(scope).advisories.recordReviewCompletion(conversation, completion)
+    return this.entryOf(scope).advisories.recordReviewCompletion(conversation, completion, current)
+  }
+
+  /** Record observed original-source ranges in the existing scoped journal. */
+  async recordEvidence(scope: string, conversation: string, evidence: unknown, current?: () => boolean): Promise<{
+    readonly recorded: boolean; readonly batch: AdvisoryEvidenceBatch
+  }> {
+    return this.entryOf(scope).advisories.recordEvidence(conversation, evidence, current)
+  }
+
+  /** Read observed ranges without changing completion or review scheduling. */
+  async readEvidence(scope: string, conversation: string): Promise<readonly AdvisoryEvidenceBatch[]> {
+    return this.entryOf(scope).advisories.readEvidence(conversation)
   }
 
   /** Advance one durable advisory acceptance/execution receipt. */

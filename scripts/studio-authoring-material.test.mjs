@@ -158,6 +158,9 @@ test('mature packaged rules compile in Core and positive/negative states preserv
   }
   const data = root('business_data'), doc = parseValidationYaml(prepared.material.resources[data + 'validation.yaml'].content)
   const state = JSON.parse(prepared.material.resources[data + 'reference/preview.json'].content)
-  state.relations['references-paper'].target = 'missing-object'
+  const relation = Object.values(state.relations).find(item => Object.hasOwn(state.objects, item.target))
+  assert.ok(relation, 'The preview must provide a relation with an existing target')
+  assert.ok(!Object.hasOwn(state.objects, 'missing-object'))
+  relation.target = 'missing-object'
   assert.ok((await evaluateValidationRules(doc, { skill: doc.skill, state }, 'state')).some(issue => issue.code === 'business_data.relation_target'))
 })

@@ -733,9 +733,11 @@ export async function nativePluginDirectory({npmRoot,host}) {
     'scripts/design.mjs','skills/yugoo/SKILL.md','skills/yugoo/native-execution.md',
     `scripts/${prefix}-context.mjs`,`scripts/${prefix}-notification.mjs`,
     `scripts/${prefix}-hook-transport.mjs`,`scripts/${prefix}-connection.mjs`,
-    'scripts/native-hook-transport.mjs',
+    'scripts/native-process.mjs','scripts/native-hook-transport.mjs',
   ]
-  if(host==='qoder')required.push('commands/yugoo.md')
+  const mcpEntry=host==='qoder'?'native/mcp.mjs':'scripts/design.mjs'
+  if(host==='qoder')required.push('commands/yugoo.md',mcpEntry,'native/session.mjs',
+    'native/qoder-session-client.mjs','scripts/qoder-desktop-notification.mjs')
   if((await optional(join(pluginRoot,'scripts/native-hook-transport.mjs')))?.includes('./windows-private-storage.mjs'))
     required.push('scripts/windows-private-storage.mjs','scripts/windows-native-platform.mjs')
   for(const file of required)assert.notEqual(await optional(join(pluginRoot,file)),null,`Missing native plugin asset: ${file}`)
@@ -744,11 +746,12 @@ export async function nativePluginDirectory({npmRoot,host}) {
   const variable=prefix==='claude'?'CLAUDE_PLUGIN_ROOT':'QODER_PLUGIN_ROOT'
   const mcp=JSON.parse(await optional(join(pluginRoot,'.mcp.json')))
   assert.deepEqual(mcp.mcpServers?.['design-system'],{
-    command:'node',args:[`\${${variable}}/scripts/design.mjs`,'mcp'],
+    command:'node',args:[`\${${variable}}/${mcpEntry}`,'mcp'],
   },'Unexpected native MCP entry')
   const hooks=JSON.parse(await optional(join(pluginRoot,'hooks/hooks.json'))).hooks
   for(const event of ['SessionStart','CwdChanged','SubagentStart','FileChanged']) {
     assert.ok(Array.isArray(hooks?.[event])&&hooks[event].length,`Missing native hook: ${event}`)
+    if(host==='qoder' && event==='FileChanged')assert.ok(hooks[event].some(group=>group.matcher==='.design-system-qoder-notify'),'Missing Qoder notification Hook')
     for(const group of hooks[event]) {
       assert.ok(Array.isArray(group.hooks)&&group.hooks.length,`Empty native hook: ${event}`)
       const script=`\${${variable}}/scripts/${prefix}-${event==='FileChanged'?'notification':'context'}.mjs`
@@ -756,7 +759,10 @@ export async function nativePluginDirectory({npmRoot,host}) {
         if(prefix==='claude') {
           assert.equal(hook.command,'node','Unexpected native hook command')
           assert.deepEqual(hook.args,[script],'Unexpected native hook entry')
-        } else assert.equal(hook.command,`node "${script}"`,'Unexpected native hook entry')
+        } else {
+          assert.equal(hook.type,'command','Unexpected Qoder Hook template')
+          assert.equal(hook.command,`node "${script}"`,'Unexpected native hook entry')
+        }
       }
     }
   }

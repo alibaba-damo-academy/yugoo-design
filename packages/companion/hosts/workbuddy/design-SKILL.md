@@ -1,9 +1,12 @@
 ---
 name: yugoo
-description: Open and use Yugoo Design in this WorkBuddy conversation with a browser Companion panel.
+description: Open and use Yugoo Design in this WorkBuddy conversation with a browser Companion panel, and develop from a saved Design Project.
 ---
 
 Use this Skill for an authorized Design task in the current WorkBuddy conversation.
+For development from a saved Design Project, follow the shared
+[development handoff](native-execution.md#development-handoff-and-existing-specs)
+using the selected project and the authorized coding workspace.
 The user starts WorkBuddy normally; never create a host launcher or another model client.
 For main U/S/T, conditional background review and confirmed synchronous review, read the installed
 [native execution reference](native-execution.md). The WorkBuddy placement limits
@@ -85,12 +88,11 @@ below still apply: foreground Producers remain serial and Workers are unsupporte
    Reuse an already successful result for that request;
    never retry an uncertain startup or delivery automatically. This recovery
    request does not authorize a Bundle, file rewrite or replay of an old message.
-4. Call `design_list_bundles` with this exact connection. Read its `mindsetMethod`
-   to select from the returned Bundle IDs, then call `design_prepare_bundle` with
-   that exact ID as `skill`. A Kit name or panel component name is not a Bundle ID;
-   never guess names or conclude that all Bundles require a Producer from an
-   unknown-name error. The catalog declares execution policy, not verified host
-   capabilities; preparation still checks the requested placement.
+4. Follow [the shared design-action guidance](native-execution.md#choose-the-current-design-action)
+   and use the selected project's current `designContext` or `design_list_bundles`
+   result for Bundle selection. Call `design_prepare_bundle` with the chosen
+   exact ID as `skill`. The catalog declares execution policy; preparation checks
+   the requested placement.
    Give the selected executor the complete returned Bundle `method`/output
    contract and one copy of its `executionContract`, with exact resource and
    Design Files paths. If the method already contains that execution contract,
@@ -171,8 +173,7 @@ below still apply: foreground Producers remain serial and Workers are unsupporte
      CLI bridge only when the MCP route is unavailable or a confirmed transport
      rejection prevents that call from reaching the service; inspect uncertain
      acceptance first. This grants no new connection, file or executor authority.
-   Workers/nested delegation remain unavailable. Background GRA requires the
-   current-service readiness proof described below; it does not enable Workers.
+   Workers/nested delegation remain unavailable. Service-managed GRA is independent of Producer and Worker capability.
    Execute the Producer serially; never change a subagent Bundle to main mode or substitute
    another model/CLI. Failed binding or absent native Agent/resume support is a
    real error, not permission to bypass the guard.
@@ -199,12 +200,18 @@ honestly. Successful saves already admit indexing. Use `design_knowledge_context
 and `design_query_knowledge` only when useful, retaining exact project/checkpoint/
 revision pins and checking source facts; indexing never blocks save acknowledgement.
 
-For GRA, immediately read `design_status.hostCapabilities` before any real review.
+Only Companion schedules automatic GRA. Do not send it through the MCP App
+or launch reviewers from a save, status or assessment receipt. For an explicit
+review request, read `design_status.hostCapabilities` before dispatch.
 Ordinary `design_status` is a compact summary. Only when a missing fact requires
 the complete state or native protocol, use `design_status` with the same
 `connection` and `details: true`; `design_read_review_policy` reads policy, not
 the Host protocol. The normal summary retains current readiness diagnostics and
 available bootstrap parameters, so do not request full details merely to repeat them.
+When `reviewDispatchOwner` is `companion`, Companion runs the review with the
+WorkBuddy runtime and collects its result. Never launch a second reviewer or
+switch accounts after a failure. The Agent receipt instructions below apply
+only to explicit main-Agent dispatch.
 Only `backgroundReviewReadiness: ready` and `backgroundReviews: true` permit
 background dispatch. WorkBuddy 5.8.3's public `Agent(run_in_background=true)` can fall back
 to synchronous execution when native background capability is disabled. Do not
@@ -250,8 +257,8 @@ background selector. Do not invent a force-detached flag, switch to a named
 teammate to bypass gates, or claim permanent Host non-support from one attached
 result. The source-backed conditional route is distinct from verified use.
 
-When ready, honor the project GRA policy (`off` forbids automatic review) and reuse
-the exact `dispatch:true` prepared IDs. Follow the installed native execution
+For a user-requested background check, use `design_recheck_reviews` and reuse
+the exact `dispatch:true` prepared IDs when ready. Follow the installed native execution
 reference: launch independent read-only native background reviewers, bind actual
 structured task IDs with `design_bind_reviews`, and let each child read its own
 `design_read_review` prompt/schema and submit through `design_submit_review`.

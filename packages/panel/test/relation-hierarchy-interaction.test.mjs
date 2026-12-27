@@ -5,9 +5,10 @@ import { register } from 'tsx/esm/api'
 register()
 
 test('opt-in child creation uses one canonical transaction, with cancellation and stale-parent guards', async () => {
-  const dom = new JSDOM('<div id="root"></div>', { url: 'https://panel.test/', pretendToBeVisual: true })
+  const dom = new JSDOM('<!doctype html><div id="root"></div>', { url: 'https://panel.test/', pretendToBeVisual: true })
   for (const key of ['window', 'document', 'HTMLElement', 'Element', 'Node', 'MutationObserver']) globalThis[key] = dom.window[key]
   globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  dom.window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} })
   // JSDOM verifies the lifecycle; Chromium owns modal focus trapping.
   dom.window.HTMLDialogElement.prototype.showModal = function () { this.open = true }
   dom.window.HTMLDialogElement.prototype.close = function () { this.open = false }
@@ -37,7 +38,7 @@ test('opt-in child creation uses one canonical transaction, with cancellation an
   ] } }
   let data = { things: { parent: { id: 'parent', name: 'Parent', note: 'Keep' }, sibling: { id: 'sibling', name: 'Sibling' }, repair: null }, links: { repair: ['keep for repair'] }, order: ['parent', 'sibling', 'repair'] }
   const before = structuredClone(data), writes = []
-  const show = editable => act(async () => root.render(renderManifest(manifest, data, { locale: 'en-US', editable,
+  const show = (editable, allowed = true) => act(async () => root.render(renderManifest({ ...manifest, sections: manifest.sections.map(section => section.id === 'things' ? { ...section, add_mode: allowed ? 'default' : 'none' } : section) }, data, { locale: 'en-US', editable,
     onPanelUpdate: updates => { writes.push(updates); data = applyPanelUpdatesToDraft(data, updates) } })))
   const add = () => document.querySelector('.dsh-record-hierarchy-create')
   const dialog = () => document.querySelector('dialog')
@@ -50,7 +51,41 @@ test('opt-in child creation uses one canonical transaction, with cancellation an
   try {
     await show(false); assert.equal(add(), null)
     await show(true); assert.ok(add())
-    assert.ok(document.querySelector('[aria-label="Add subtype: Parent"]'), 'an empty parent subtree exposes creation of its first child')
+    const nav = () => document.querySelector('nav')
+    const parentRow = () => nav().querySelector('button[aria-label="Parent"]')
+    assert.equal(nav().querySelector('[aria-label="Add subtype: Parent"]'), null, 'empty branches have no tail add')
+    assert.equal(parentRow().closest('.dsh-panel-workspace-tree-record').querySelector('.dsh-panel-workspace-tree-record-toggle'), null, 'creation capability does not make a fake branch')
+    const selectedBefore = document.querySelector('[aria-current="page"]')?.textContent
+    await act(async () => parentRow().dispatchEvent(new dom.window.MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    assert.equal(document.querySelector('[aria-current="page"]')?.textContent, selectedBefore, 'right click preserves selection')
+    assert.equal(writes.length, 0)
+    await act(async () => document.querySelector('[role="menuitem"]').click())
+    assert.equal(dialog().getAttribute('aria-label'), 'Create subtype')
+    assert.equal(document.activeElement, dialog().querySelector('input'))
+    await act(async () => button('Cancel').click())
+    assert.equal(writes.length, 0)
+    assert.ok(document.activeElement === parentRow(), 'cancel from a context action restores the persistent row')
+    await act(async () => parentRow().dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true, cancelable: true })))
+    await act(async () => document.querySelector('[role="menuitem"]').click())
+    await name('Specialist from menu')
+    await act(async () => dialog().querySelector('form').dispatchEvent(new dom.window.Event('submit', { bubbles: true, cancelable: true })))
+    assert.equal(writes.length, 1)
+    await show(true)
+    const firstChild = Object.keys(data.things).find(id => !Object.hasOwn(before.things, id))
+    assert.equal(Object.values(data.links).find(edge => edge?.from === firstChild)?.to, 'parent', 'context creation preserves the declared inheritance edge')
+    assert.equal(nav().querySelectorAll('[aria-label="Add subtype: Parent"]').length, 1)
+    assert.equal(nav().querySelector(`[aria-label="Add subtype: Specialist from menu"]`), null, 'new leaf still has no tail add')
+    await act(async () => nav().querySelector('[aria-label="Collapse Parent"]').click())
+    assert.equal(nav().querySelector('[aria-label="Add subtype: Parent"]'), null, 'tail belongs to the expanded real child collection')
+    await act(async () => parentRow().click())
+    assert.ok(nav().querySelector('[aria-label="Add subtype: Parent"]'))
+    await show(true, false)
+    assert.equal(nav().querySelector('[aria-haspopup="menu"]'), null, 'disabled creation hides the context action')
+    assert.equal(nav().querySelector('[aria-label="Add subtype: Parent"]'), null, 'disabled creation hides the tail action')
+    await show(false)
+    assert.equal(nav().querySelector('[aria-haspopup="menu"]'), null, 'readonly keeps navigation without creation')
+    data = structuredClone(before); writes.length = 0; await show(true)
+
     const opener = add(); opener.focus()
     await act(async () => opener.click())
     assert.equal(dialog().getAttribute('aria-label'), 'Create subtype')

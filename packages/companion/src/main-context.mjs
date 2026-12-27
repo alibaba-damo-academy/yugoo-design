@@ -13,7 +13,6 @@ export function createCompanionMainContext({ project, reviews, knowledge }) {
     for (const path of ['design_records/clarity.json', journalPath]) await core.resolveConfinedFilePath(projectRoot, path)
   }
   async function capture() {
-    await project.requireWritable()
     const workspace = await project.readWorkspace()
     if (project.project.metadata.id !== projectId || !workspace.checkpoint) throw new Error('Main assessment requires this selected project and a committed checkpoint.')
     const kit = project.kit
@@ -37,15 +36,21 @@ export function createCompanionMainContext({ project, reviews, knowledge }) {
     await guardRecords()
     const clarity = await assessmentState(captured, await core.readCommittedDesignClarityAuthority(projectRoot, projectId))
     const status = includeKnowledge && knowledge ? await knowledge.status().catch(() => ({ state: 'unavailable' })) : undefined
+    const interactive = includeKnowledge && captured.kit.runMode === 'interactive'
     return { project: projectId, checkpoint: captured.input.assessedCheckpoint, input: captured.input, clarity,
       ...(status ? { knowledge: status } : {}),
-      method: [core.DESIGN_CORE_CLARITY_RUBRIC_PROMPT, core.renderDesignClarityKitContext(captured.kit, { contracts: 'resources' }),
+      ...(interactive ? { interactionGuidance: core.DESIGN_INTERACTIVE_GUIDANCE } : {}),
+      method: [
+        ...(interactive ? [
+          'When the current task is complete and the next decision is open, include your preferred next step and why it matters in the optional nextAction of the same report_design_clarity call. Omit it if the user already chose the next action, the current work is deferred or awaiting input, or you have no useful recommendation. Use nextGap for gaps only.',
+          'After assessment, follow the returned interactionGuidance. For a choice, use a Host native question when available, otherwise ask briefly in chat. You may offer the same recommendation alongside alternatives.',
+        ] : []),
+        core.DESIGN_CORE_CLARITY_RUBRIC_PROMPT, core.renderDesignClarityKitContext(captured.kit, { contracts: 'resources' }),
         `Current design_clarity_input: ${JSON.stringify(captured.input)}`,
         clarity.needsReassessment
           ? 'Assess the saved Design evidence against the agreed scope in your conversation and report evidence-based U/S/T with report_design_clarity. Re-read design_main_context if the project, Kit or Design evidence changes. Reporting is an ordinary tool operation; missing or failed assessment does not block authorized Design work.'
           : 'Reuse this assessment when its reasoning still fits the agreed scope. New intent or corrected reasoning can justify another report on the same Design checkpoint. U/S/T guides evidence gaps, not mandatory stages; keep explicit user work first.',
         'KAG supports discovery. Verify source facts and preserve project/checkpoint/revision pins. Pending, stale or unavailable indexing never gates ordinary work.',
-        'G/R/A is independent background advice. Use only actual native execution capability; never wait for reviews or manufacture a background handle.',
       ].filter(Boolean).join('\n\n') }
   }
   return {
@@ -54,13 +59,13 @@ export function createCompanionMainContext({ project, reviews, knowledge }) {
     async notification(saved) {
       const newer = saved?.commit && !await project.store.sameDesignEvidenceAt(saved.commit, await project.store.head())
       return [newer ? 'Newer Design evidence exists.' : 'The saved files are durable.',
-        'Read design_main_context for the current saved evidence, assessment and report input.',
+        'Read design_main_context if the current saved-evidence assessment or its report input is missing. Reuse a current assessment for the same evidence and intent.',
         core.DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE,
         'Assessment, KAG and GRA do not block independently authorized Design work.',
       ].join(' ')
     },
-    async report({ input, ...value }) {
-      const assessment = core.parseDesignClarityInput(value)
+    async report({ input, nextAction, ...value }) {
+      const assessment = { ...core.parseDesignClarityInput(value), ...(nextAction === undefined ? {} : { nextAction }) }
       if (!input || Object.keys(input).some(key => !['projectId', 'assessedCheckpoint', 'kitContentHash'].includes(key))) throw new Error('Expected the project, Git checkpoint and Kit input from design_main_context.')
       if (typeof project.mutateAssessment !== 'function') throw new Error('Main assessment mutation lane is unavailable.')
       return reviews.mutateAssessment(() => project.mutateAssessment(async () => {

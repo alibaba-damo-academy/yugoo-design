@@ -3,7 +3,7 @@ import { constants } from 'node:fs'
 import { link, mkdir, open, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { homedir } from 'node:os'
-import { dirname, join, isAbsolute, resolve } from 'node:path'
+import { basename, dirname, join, isAbsolute } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 
 const windowsStorage = process.platform === 'win32' ? import('./windows-private-storage.mjs') : undefined
@@ -66,7 +66,7 @@ export function deferNativeConnection({ host, threadId, open: openConnection }) 
   }
 }
 
-export function createNativeHookTransport({ host, label, noticeFile, inspectProcess, nativeHookProcess, registrationEvents = ['SessionStart'], requireTranscript = false, resumeEvents = [] }) {
+export function createNativeHookTransport({ host, label, noticeFile, inspectProcess, nativeHookProcess, desktopConnection, registrationEvents = ['SessionStart'], requireTranscript = false, resumeEvents = [] }) {
   const prefixes = { qoder: 'qoder', 'claude-code': 'claude', qwenwork: 'qwenwork' }
   const prefix = prefixes[host]
   if (!prefix || noticeFile !== `.design-system-${prefix}-notify`) throw new Error('Unsupported native Hook adapter.')
@@ -112,71 +112,93 @@ export function createNativeHookTransport({ host, label, noticeFile, inspectProc
       return current
     })
     const initial = await resolveSession(options)
+    // Select once from the process bound by SessionStart. A missing desktop
+    // grant must never redirect this session's message to an async Hook.
+    if (initial.desktop && desktopConnection) return desktopConnection({
+      sessionId: options.sessionId, directory: dirname(location.directory), initial,
+      resolveSession: () => resolveSession(options),
+    })
     const instance = JSON.stringify([initial.pid, initial.procStart])
     await privateDirectory(location.directory)
     async function send(text, probe = false) {
-      const current = await resolveSession(options)
-      if (JSON.stringify([current.pid, current.procStart]) !== instance) throw new Error(`${label} process changed; reopen the Panel to bind the current instance.`)
-      if (typeof text !== 'string' || Buffer.byteLength(text) > 196608) throw new Error('Notification must be text below 192 KiB.')
-      const id = randomUUID(), base = join(location.directory, id)
-      let expires
-      if (!probe && resumeEvents.length && (await readdir(location.directory)).filter(name => name.endsWith('.queued')).length >= 64) throw Error('Pending notification limit reached; resume the original conversation before sending more.')
+      let published = false
       try {
-        // The shared cwd file carries no message or authority; each Hook reads only
-        // its native session's private inbox. Concurrent changes may coalesce.
-        // A pre-existing unrelated file must never be truncated.
-        let trigger
-        const temporaryTrigger = `${location.trigger}.${id}`
-        // Trigger contains no payload and is outside the private inbox; do not
-        // change the user's cwd ACL. Its own ACL must still be private.
-        await writeFile(temporaryTrigger, `${marker}${id}`, { mode: 0o600, flag: 'wx' })
+        const current = await resolveSession(options)
+        if (JSON.stringify([current.pid, current.procStart]) !== instance) throw new Error(`${label} process changed; reopen the Panel to bind the current instance.`)
+        if (typeof text !== 'string' || Buffer.byteLength(text) > 196608) throw new Error('Notification must be text below 192 KiB.')
+        const id = randomUUID(), base = join(location.directory, id)
+        let expires
+        if (!probe && resumeEvents.length && (await readdir(location.directory)).filter(name => name.endsWith('.queued')).length >= 64) throw Error('Pending notification limit reached; resume the original conversation before sending more.')
         try {
-          if (windowsStorage) await (await windowsStorage).assertWindowsPrivate(temporaryTrigger)
-          await link(temporaryTrigger, location.trigger)
-        }
-        catch (error) { if (error.code !== 'EEXIST') throw error }
-        finally { await rm(temporaryTrigger, { force: true }) }
-        trigger = await open(location.trigger, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK)
-        try {
-          const stat = await trigger.stat()
-          if (!stat.isFile() || stat.size > 256) {
-            throw new Error('Notification trigger conflicts with an existing file.')
+          // The shared cwd file carries no message or authority; each Hook reads only
+          // its native session's private inbox. Concurrent changes may coalesce.
+          // A pre-existing unrelated file must never be truncated.
+          let trigger
+          const temporaryTrigger = `${location.trigger}.${id}`
+          // Trigger contains no payload and is outside the private inbox; do not
+          // change the user's cwd ACL. Its own ACL must still be private.
+          await writeFile(temporaryTrigger, `${marker}${id}`, { mode: 0o600, flag: 'wx' })
+          try {
+            if (windowsStorage) await (await windowsStorage).assertWindowsPrivate(temporaryTrigger)
+            await link(temporaryTrigger, location.trigger)
           }
-          try { await assertPrivate(location.trigger, stat) }
-          catch { throw new Error('Notification trigger conflicts with an existing file.') }
-          if (!(await trigger.readFile('utf8')).startsWith(marker)) throw new Error('Notification trigger conflicts with an existing file.')
-          // Preparing/validating the wake-up file is not delivery wait time.
-          // Publish the inbox only after that work so its lifetime is available
-          // to the native receiver, then signal exactly once.
-          expires = Date.now() + (options.timeoutMs ?? 10000)
-          const message = { id, sessionId: options.sessionId, cwd: location.cwd, instance, text, probe, expires, created: Date.now() }
-          await privateWrite(`${base}.tmp`, JSON.stringify(message), { mode: 0o600, flag: 'wx' })
-          await rename(`${base}.tmp`, `${base}.pending`)
-          await trigger.write(`${marker}${id}`, 0, 'utf8')
-        } finally { await trigger.close() }
-        while (Date.now() < expires) {
+          catch (error) { if (error.code !== 'EEXIST') throw error }
+          finally { await rm(temporaryTrigger, { force: true }) }
+          trigger = await open(location.trigger, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK)
           try {
-            const receipt = await privateJson(`${base}.receipt`)
-            if (receipt.id === id) return { accepted: receipt.accepted === true, status: receipt.accepted === true ? 'hook_received' : 'unavailable' }
-          } catch (error) { if (error.code !== 'ENOENT') throw error }
-          await delay(50)
+            const stat = await trigger.stat()
+            if (!stat.isFile() || stat.size > 256) {
+              throw new Error('Notification trigger conflicts with an existing file.')
+            }
+            try { await assertPrivate(location.trigger, stat) }
+            catch { throw new Error('Notification trigger conflicts with an existing file.') }
+            if (!(await trigger.readFile('utf8')).startsWith(marker)) throw new Error('Notification trigger conflicts with an existing file.')
+            // Preparing/validating the wake-up file is not delivery wait time.
+            // Publish the inbox only after that work so its lifetime is available
+            // to the native receiver, then signal exactly once.
+            expires = Date.now() + (options.timeoutMs ?? 10000)
+            const message = { id, sessionId: options.sessionId, cwd: location.cwd, instance, text, probe, expires, created: Date.now() }
+            await privateWrite(`${base}.tmp`, JSON.stringify(message), { mode: 0o600, flag: 'wx' })
+            await rename(`${base}.tmp`, `${base}.pending`)
+            // A coalesced native Hook can claim this message as soon as it exists.
+            published = true
+            await trigger.write(`${marker}${id}`, 0, 'utf8')
+          } finally { await trigger.close() }
+          while (Date.now() < expires) {
+            try {
+              const receipt = await privateJson(`${base}.receipt`)
+              if (receipt.id === id) {
+                if (receipt.accepted === true) return { accepted: true, status: 'hook_received' }
+                if (receipt.accepted === false) return { accepted: false, status: 'unavailable', notSubmitted: true }
+                return { accepted: false, status: 'unknown' }
+              }
+            } catch (error) { if (error.code !== 'ENOENT') throw error }
+            await delay(50)
+          }
+          if (!probe && resumeEvents.length) {
+            // Only an unclaimed message is safe to retain. The same atomic rename
+            // races the receiver claim; never enqueue a message it already claimed.
+            try {
+              await rename(`${base}.pending`, `${base}.queued`)
+              return { accepted: true, status: 'queued_for_resume' }
+            } catch (error) { if (error.code !== 'ENOENT') throw error }
+          }
+          return { accepted: false, status: 'unknown' }
+        } finally {
+          // Never resend. A timeout does not prove the native model missed it.
+          await Promise.all(['tmp', 'pending', 'receipt'].map(ext => rm(`${base}.${ext}`, { force: true })))
         }
-        if (!probe && resumeEvents.length) {
-          // Only an unclaimed message is safe to retain. The same atomic rename
-          // races the receiver claim; never enqueue a message it already claimed.
-          try {
-            await rename(`${base}.pending`, `${base}.queued`)
-            return { accepted: true, status: 'queued_for_resume' }
-          } catch (error) { if (error.code !== 'ENOENT') throw error }
-        }
-        return { accepted: false, status: 'unknown' }
-      } finally {
-        // Never resend. A timeout does not prove the native model missed it.
-        await Promise.all(['tmp', 'pending', 'receipt'].map(ext => rm(`${base}.${ext}`, { force: true })))
+      } catch (error) {
+        if (!published) throw Object.assign(error instanceof Error ? error : new Error(String(error)), { notSubmitted: true })
+        throw error
       }
     }
-    const ready = await send('', true)
-    if (!ready.accepted) throw new Error(`${label} notification Hook did not respond. Load the updated plugin in this exact session and reopen the Panel.`)
+    // A deferred sender can use the first real message as its own delivery check.
+    // Keep explicit readiness checks separate from user instructions.
+    if (options.probeOnOpen !== false) {
+      const ready = await send('', true)
+      if (!ready.accepted) throw new Error(`${label} notification Hook did not respond. Load the updated plugin in this exact session and reopen the Panel.`)
+    }
     return { host, threadId: options.sessionId, send: text => send(text), async probe() {
       const receipt = await send('', true)
       return { status: receipt.accepted ? 'available' : receipt.status === 'unknown' ? 'unknown' : 'unavailable' }
@@ -190,12 +212,17 @@ export function createNativeHookTransport({ host, label, noticeFile, inspectProc
     let binding
     try { binding = await privateJson(join(location.directory, 'binding.json')) } catch (error) { if (error.code === 'ENOENT') return ''; throw error }
     location.cwd = binding.cwd
-    location.trigger = join(binding.cwd, noticeFile)
     if (requireTranscript && (!event.transcript_path || await realpath(event.transcript_path) !== binding.transcriptPath)) return ''
-    // Native Windows watchers normalize separators to '/', while join uses '\\'.
-    // Require an absolute path and compare its native lexical representation.
-    if (resuming && (!event.cwd || await realpath(event.cwd) !== binding.cwd)) return ''
-    if (!resuming && (typeof event.file_path !== 'string' || !isAbsolute(event.file_path) || resolve(event.file_path) !== resolve(location.trigger) || event.event === 'unlink')) return ''
+    if (resuming) {
+      if (!event.cwd || await realpath(event.cwd) !== binding.cwd) return ''
+    } else {
+      const path = event.file_path
+      if (event.event === 'unlink' || typeof path !== 'string' || !isAbsolute(path) || basename(path) !== noticeFile) return ''
+      // The watcher may report an alias such as /var for /private/var. Match
+      // the registered directory without following a symlink at the marker.
+      const parent = await realpath(dirname(path)).catch(() => undefined)
+      if (!parent || parent !== binding.cwd) return ''
+    }
     let entries
     try { entries = await readdir(location.directory) } catch (error) { if (error.code === 'ENOENT') return ''; throw error }
     if (resuming && !entries.some(name => name.endsWith('.queued'))) return ''

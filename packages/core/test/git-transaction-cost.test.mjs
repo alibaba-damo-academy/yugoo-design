@@ -43,7 +43,7 @@ async function fixture(t, files = { 'design.txt': 'base\n' }) {
     await after?.(request, result)
     return result
   }
-  return { root, command, head, calls, git: new GitVersioning(spawn, root), intercept(callback) { after = callback } }
+  return { root, command, head, calls, git: new GitVersioning(spawn, root, undefined, false, 'cli'), intercept(callback) { after = callback } }
 }
 
 test('a changed one-file transaction reads its immutable baseline tree once', async t => {
@@ -127,17 +127,27 @@ test('HEAD advancing after temporary-index maintenance still defers without repl
   await assert.rejects(readFile(join(f.root, '.git/index.lock')), { code: 'ENOENT' })
 })
 
-test('file-to-directory replacement retains the published non-regular-entry maintenance guard', async t => {
+for (const intercepted of [false, true]) test(`file-to-directory maintenance checks the published tree (unexpected entry: ${intercepted})`, async t => {
   const f = await fixture(t)
   const indexBefore = await readFile(join(f.root, '.git/index'))
+  if (intercepted) f.intercept(async (request, result) => {
+    if (request.argv[1] === 'ls-tree' && request.argv[2] !== f.head) {
+      result.stdout = result.stdout.replace(/^040000 tree /, '120000 blob ')
+    }
+  })
   const result = await f.git.commitExactReceipt('replace parent', new Map([
     ['design.txt', undefined], ['design.txt/child.txt', 'child\n'],
   ]), f.head)
   assert.ok(result.commit)
-  assert.equal(result.indexMaintenance?.state, 'deferred')
-  assert.match(result.indexMaintenance.message, /invalid published tree entry/)
+  if (intercepted) {
+    assert.equal(result.indexMaintenance?.state, 'deferred')
+    assert.match(result.indexMaintenance.message, /expected a directory/)
+    assert.deepEqual(await readFile(join(f.root, '.git/index')), indexBefore)
+  } else {
+    assert.equal(result.indexMaintenance, undefined)
+    assert.equal((await f.command('diff', '--cached', '--name-only')).stdout, '')
+  }
   assert.equal((await f.command('show', `${result.commit}:design.txt/child.txt`)).stdout, 'child\n')
-  assert.deepEqual(await readFile(join(f.root, '.git/index')), indexBefore)
   const probes = f.calls.filter(c => c.argv[1] === 'ls-tree')
   assert.equal(probes.length, 3, 'only the structural path requires a post-publication lookup')
   assert.equal(probes.at(-1).argv[2], result.commit)
@@ -150,7 +160,8 @@ test('conflicting regular parent and child entries fail before HEAD CAS', async 
   const indexBefore = await readFile(join(f.root, '.git/index'))
   await assert.rejects(f.git.commitExactReceipt('conflict', new Map([
     ['design.txt', 'parent\n'], ['design.txt/child.txt', 'child\n'],
-  ]), f.head), /update-index/)
+  ]), f.head), /conflicting regular parent/)
+  assert.equal(f.calls.some(c => c.argv[1] === 'update-index'), false)
   assert.equal(f.calls.some(c => c.argv[1] === 'update-ref'), false)
   assert.equal((await f.command('rev-parse', 'HEAD')).stdout.trim(), f.head)
   assert.deepEqual(await readFile(join(f.root, '.git/index')), indexBefore)

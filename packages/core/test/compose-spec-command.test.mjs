@@ -10,8 +10,10 @@ test('compose_spec pins published design and prepares existing-convention compos
   const ctx = {
     conversation: { current: async () => ({ projectId: 'p1' }) },
     projects: {
-      open: async id => { calls.push(['open', id]); return { name: 'Example', root: '/design/example', kit: { name: 'web_app', version: '1' } } },
-      snapshot: async id => { calls.push(['snapshot', id]); return { checkpoint: 'published-123', bundleStates: {} } },
+      status: async id => { calls.push(['status', id]); return { projectId: id, name: 'Example', root: '/design/example',
+        kit: { name: 'web_app', version: '1', contentHash: 'fixture-hash', bundles: { flow_design: '1.3' } },
+        lastCheckpoint: 'published-123', gitClean: false } },
+      snapshot: async () => assert.fail('Spec preparation does not need to read all Bundle state'),
     },
   }
   const parsed = parseDesignCommand('compose_spec Activity browsing')
@@ -19,10 +21,15 @@ test('compose_spec pins published design and prepares existing-convention compos
   const result = await runDesignProjectCommand(parsed, ctx)
   assert.equal(result.kind, 'success')
   assert.match(result.text, /尚未生成或写入 Spec/)
-  for (const value of ['/design/example', 'published-123', 'web_app@1', 'Activity browsing', 'Spec Kit', 'OpenSpec', 'Kiro', 'artifacts']) assert.ok(result.conversationPrompt.includes(value), value)
+  for (const value of ['p1', '/design/example', 'published-123', 'web_app@1', 'Activity browsing', 'Spec Kit', 'OpenSpec', 'Kiro', 'artifacts']) assert.ok(result.conversationPrompt.includes(value), value)
   assert.match(result.conversationPrompt, /保持 Design Files.*只读/)
-  assert.match(result.conversationPrompt, /仅在用户另有实现授权/)
-  assert.deepEqual(calls, [['open', 'p1'], ['snapshot', 'p1']])
+  assert.match(result.conversationPrompt, /本轮已明确要求实现.*继续同一授权范围内的开发/)
+  assert.match(result.conversationPrompt, /只有组装请求时，完成 Spec 后结束/)
+  assert.match(result.conversationPrompt, /应出现和不应出现的可观察结果/)
+  assert.match(result.conversationPrompt, /工作树存在未提交改动/)
+  assert.match(result.conversationPrompt, /Kit content hash: fixture-hash/)
+  assert.match(result.conversationPrompt, /Bundle pins: \{"flow_design":"1\.3"\}/)
+  assert.deepEqual(calls, [['status', 'p1']])
   assert.equal(result.sourceRevision, undefined)
 })
 
@@ -33,10 +40,16 @@ test('compose_spec requires a selected project and allows an omitted brief', asy
   assert.equal(result.kind, 'error')
   assert.match(result.text, /先使用/)
   assert.deepEqual(parseDesignCommand('compose_spec'), { verb: 'compose_spec' })
+  const unpublished = await runDesignProjectCommand(parseDesignCommand('compose_spec'), {
+    conversation: { current: async () => ({ projectId: 'p1' }) },
+    projects: { status: async () => ({ projectId: 'p1', name: 'Unpublished', root: '/design/unpublished', gitClean: false }) },
+  })
+  assert.equal(unpublished.kind, 'error')
+  assert.match(unpublished.text, /没有可供引用的已发布 checkpoint/)
 })
 
 test('canonical public documentation exposes composition without promising an automatic export or coding authority', async () => {
-  for (const name of ['README.md', 'README.en.md']) {
+  for (const name of ['README.md', 'README.zh-CN.md']) {
     const readme = await readFile(new URL(`../../../${name}`, import.meta.url), 'utf8')
     assert.match(readme, /docs\/design-development-handoff\.md/)
   }

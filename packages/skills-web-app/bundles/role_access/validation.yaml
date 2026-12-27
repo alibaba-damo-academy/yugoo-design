@@ -49,21 +49,21 @@ rules:
     check: { single_parent_record_edges: { map: inheritances, source: source, target: target } }
 
   - id: empty_roles
-    scope: [state]
+    scope: [completion]
     code: role_access.empty_roles
     message: "At least one role is required."
     repair_hint: "Add the smallest grounded set of distinct permission roles."
     check: { non_empty_map: roles }
 
   - id: empty_policies
-    scope: [state]
+    scope: [completion]
     code: role_access.empty_policies
     message: "At least one permission decision is required."
     repair_hint: "Add the material allow or explicit deny decisions owned by the roles."
     check: { non_empty_map: policies }
 
   - id: role_assignment_rule
-    scope: [state, completion]
+    scope: [completion]
     code: role_access.incomplete_role
     message: "role {key}: `assignment_rule` is empty"
     repair_hint: "Explain who receives this role and when."
@@ -98,7 +98,7 @@ rules:
     check: { order_refs_map: { order: role_order, map: roles } }
 
   - id: role_order_empty
-    scope: [state, completion]
+    scope: [completion]
     code: role_access.invalid_role_order
     message: "role_order is empty"
     repair_hint: "Keep each live role ID exactly once in role_order."
@@ -126,7 +126,7 @@ rules:
     check: { order_refs_map: { order: policy_order, map: policies } }
 
   - id: policy_order_empty
-    scope: [state, completion]
+    scope: [completion]
     code: role_access.invalid_policy_order
     message: "policy_order is empty"
     repair_hint: "Keep each live policy ID exactly once in policy_order."

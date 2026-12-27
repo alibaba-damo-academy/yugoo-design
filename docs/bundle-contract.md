@@ -8,6 +8,36 @@ This document defines the zero-code declarative Bundle profile. The common Bundl
 
 The governing ownership rule is: **Bundle-specific instructions, schemas, validation declarations, and presentation references belong to the Bundle; generic Core, Panel, and Studio code do not enumerate Bundle names.** Adding a declarative Bundle means adding content, while compiled native behavior remains in a separately installed trusted provider and is bound to the Bundle through stable contribution ids.
 
+## Bundle portability
+
+Move the **distributed Bundle** with its runtime identity into a different Kit
+on a compatible runtime. Its own method, schema, validation, summary, locales,
+assets, commands and presentation policy must still agree. The original Kit,
+source checkout, developer dependencies and adjacent private files are not
+runtime inputs. A project keeps its own definitions when a library copy changes.
+
+- Declare domain meaning in the Bundle. For a live graph this includes direction,
+  grouping, endpoint meaning, annotation visibility and which positions are facts.
+  The shared renderer measures, routes, avoids collisions, handles gestures and
+  fits the viewport. It cannot infer a business rule from a field name, a sample
+  shape, the presence of annotations or a Kit identity.
+- Ship a specialist algorithm with its entry, transitive dependencies and assets
+  when the Bundle must produce a reproducible artifact such as BPMN DI. Shared
+  build sources are fine. Exercise the shipped entry outside the source tree
+  via the existing script contract. Keep executable code out of Panel YAML.
+- Identify required providers and project artifacts at their use site. Keep
+  hard references strict. Mark a choice source optional only when another
+  supported authoring path remains. Preserve saved references when unavailable.
+  Missing evidence limits the operation that needs it. Never invent a resource,
+  duplicate a record or silently substitute data from another project.
+
+For a changed dependency or shared capability, export and reimport the Bundle,
+mount the result in a minimal second Kit and exercise the affected operation.
+Include the declared required owners, verify the failure without them and repeat
+with optional sources absent and present. Check a second consumer with different
+semantics, plus editing and reopening the same facts. Record archive, load,
+script execution and UI results separately.
+
 ## Fixed slots of a declarative Bundle
 
 Each required file answers exactly one question. Conditional presentation,
@@ -48,7 +78,7 @@ initialization, user answers or generated Design Files. Keep Studio sample JSON
 within 256 KiB; include no secrets or dependency on a real project. The current
 Studio sample preview receives only the selected Bundle's state and cannot load
 other Bundles' records or real project artifact files. An explicit bounded
-`reference/preview-artifacts.json` may register synthetic HTML/SVG resources from
+`reference/preview-artifacts.json` may register synthetic HTML/SVG/CSS resources from
 the same captured Bundle definition, as described below; it never grants project
 access. Record those limits and verify dependent
 views through the existing isolated project/Panel path; do not claim that a JSON
@@ -98,6 +128,33 @@ every neighboring Bundle is required. This is an authoring convention, not a new
 mandatory loader slot, schema/DSL field or automatic coordinator. Current-Bundle
 write scope remains unchanged; the caller invokes target owners only under the
 existing authorization, settlement, validation/publication and human-handoff rules.
+
+### Workspace entry placement
+
+`skill.yaml.presentation.navigation` optionally declares `primary` (the default)
+or `secondary` for a Panel's workspace entry. Core validates this value in the
+existing presentation declaration. It is available with `declarative`, `native`
+or `auto`; `mode: none` still has no Panel entry, so a valid role has no effect.
+Do not duplicate this role in `panel.yaml`, a locale file or a Host setting.
+
+Primary entries retain the ordinary tab strip and new-Panel focus behavior.
+Secondary entries remain discoverable in the shared **All panels** menu even
+without overflow. Selecting one opens the same owner Panel and temporarily
+shows its active tab; switching away returns it to the menu. A newly loaded
+secondary owner does not displace an existing selection merely because it was
+loaded. An explicit existing activity target can still select that new owner;
+this role introduces no global activity gate. With only secondary
+owners or a removed selection, an available loaded owner remains reachable by
+the normal fallback. Menu and reference navigation keep the existing input
+flush and selection path.
+
+This is a presentation projection, not data lifecycle or authorization. All
+loaded owners, references, complete drafts, pending edits, dirty/unread state,
+Save/Cancel and conflict checks remain in the same store. Neither a read-only
+record nor a missing artifact implies `secondary`. Existing definitions without
+this explicit choice retain their behavior. See the
+[shared navigation guidance](panel-uiux-standard.md#集合真实父项与按需入口) and
+[DSL usage](dsl-spec.md#workspace-entry-placement).
 
 ### Choose a visual expression before binding fields
 
@@ -376,7 +433,7 @@ The U/S/T clarity gauge is runtime state owned by `dsh-design-core`, not a Bundl
 Isolated Studio demonstrations may provide `reference/preview.json` and the
 optional bounded `reference/preview-artifacts.json` mapping described in the
 [Studio README](../packages/studio/README.md#edit-current-content).
-Mapped HTML/SVG resources are fixed synthetic source bytes, read through the
+Mapped HTML/SVG/CSS resources are fixed synthetic source bytes, read through the
 same readonly Panel sandbox without accessing a project. This does not add a
 required Bundle slot or replace real artifact existence/publication checks.
 
@@ -410,14 +467,15 @@ the picker falls back to the method description. Do not author both sources.
 
 The loader compiles `execution` once into a frozen hand-off policy that is also part of the Bundle version. `user_continue` requires `resume_action`; every other hand-off rejects it. `execution.mode` changes only the executor's location (main conversation or isolated Producer), not project permissions, Worker capabilities, artifact logging, validation or publication. The selected executor decides whether optional native delegation helps with the current work.
 
-On DSH, an exact claimed human resume label/alias is resolved against the current
-published gate before model assembly. It enters the same controller and installs
-the current execution's scoped capabilities before the next model request.
-Background notices and messages that change scope do not resume automatically;
-ambiguous labels never select a Bundle by guessing. A plugin-owned resume uses
-its own invocation identity and the originating human turn, not a fabricated
-native tool call. The controller outcome is exposed through a logged prompt
-section. Ordinary host writes and generic subagents are not recovery paths.
+On DSH, an exact claimed human resume label or alias is resolved against the
+current published gate before model assembly. The existing prompt section directs
+the main Agent to invoke `run_design_skill`, which revalidates that gate and
+enters its scoped execution. The confirmed operation remains available across a
+normal Host turn boundary until the first tool attempt, cancellation, a newer
+human instruction or a change to its project or published design evidence.
+Background notices carry no continuation authority of their own. Ambiguous
+labels never select a Bundle by guessing. The ordinary native tool exposes the
+actual outcome using the original invocation identity.
 
 Forward-design behavior is described by the Bundle's Skill Body, resources,
 and optional ordinary scripts. Reconstruction selects a source-extraction task
@@ -427,6 +485,14 @@ delegation envelope, tracks native attempts, and serializes publications against
 the latest Producer WorkingCopy; it never interprets Bundle task fields. The Host
 resolves resources and scripts from the exact Kit and Bundle version selected by
 the parent invocation and never consults a child's active Kit.
+
+Serial authorship and optional Workers are defaults when the user leaves that
+choice open. An explicit Worker request follows the requested delegation before
+serial artifact focus. A file-scoped revision preserves other files and existing
+content; necessary alignment beyond that scope is reported to the main Agent.
+Unavailable delegation and failed Workers use the existing recovery contract
+within that requested scope, rather than silently replacing the user's choice.
+These are execution instructions, not another runtime permission gate.
 
 The registry merges the runtime skill name, `title`, `label`, and optional picker
 `description` automatically, so adding a Bundle never edits a central table.
@@ -488,12 +554,21 @@ operation metadata. Each Bundle documents the source paths it consumes and
 interprets those bytes in its own script. Core does not infer a domain graph,
 hardcode another Bundle's paths, or require new Kit configuration fields.
 
-In DSH, an already-structured file input includes Host-owned
-`script_io: { input_file, output_file }`, with the validated project-relative
+In DSH, an already-structured file input includes Host-owned `input_files`
+and `script_io: { input_file, output_file }`, with the validated project-relative
 paths and `output_file: null` when no output was requested. The Host overrides
-any caller-supplied `script_io`. This describes the current operation, not a
+any caller-supplied `input_context.input_files` and `script_io`. The file table
+contains only the additional files actually read by this invocation: UTF-8
+files use string values, binary files use `{encoding:"base64",content:"..."}`
+from the exact file bytes, and the map is empty when none were supplied. This describes the current operation, not a
 permission token. Raw file input without structured context and `input_json`
 retain their existing bytes. Producer and file Worker tools share this behavior.
+An `input_file` alone, or with empty `input_context` and `input_files`, therefore
+keeps raw stdin. A script requiring a JSON context line followed by a raw body
+must document a complete invocation with its real selectors and authoritative
+additional file paths. Missing transport context is an actionable invocation
+error, not evidence that HTML or another raw artifact is invalid. Do not invent
+selectors or source contents to manufacture the envelope.
 Use `output_file` only for artifact stdout; validation and diagnostic JSON remain
 tool results and must not overwrite an artifact.
 
@@ -639,6 +714,8 @@ check:
 
 This leaf check forbids the listed own properties for matching records, even
 when their values are empty or null. It does not invent or delete values.
+
+Use `fields_absent: [field_name]` to apply the same own-property check unconditionally.
 
 ## Optional versioned source locations
 

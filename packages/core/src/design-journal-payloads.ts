@@ -92,6 +92,9 @@ export function parseDesignChange(value: unknown): DesignChangedPayload {
       throw new Error('design: design/changed execution requires agent origin, invocationId, stateStatus, and handoff')
     }
   }
+  if (data.historicalPanel !== undefined && (data.historicalPanel !== true || data.origin !== 'panel' || !data.commit)) {
+    throw new Error('design: historical Panel recovery requires a committed Panel change')
+  }
   return {
     kit: data.kit,
     version: DesignKitVersion(data.version),
@@ -99,6 +102,7 @@ export function parseDesignChange(value: unknown): DesignChangedPayload {
     state: data.state,
     origin: data.origin,
     ...(data.commit === undefined ? {} : { commit: data.commit }),
+    ...(data.historicalPanel === true ? { historicalPanel: true as const } : {}),
     ...(data.execution === undefined ? {} : { execution: data.execution as NonNullable<DesignChangedPayload['execution']> }),
     ...(data.panelYaml === undefined ? {} : { panelYaml: data.panelYaml }),
     ...(data.skillManifest === undefined ? {} : { skillManifest: data.skillManifest as Record<string, unknown> }),

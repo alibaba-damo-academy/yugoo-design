@@ -44,9 +44,10 @@ review_support: [alignment]
 summary:
   collections:
     - source: rounds
+      order: round_order
       title: 轮次介绍
       title_fields: [title]
-      fields: [description]
+      fields: [description, parent]
     - source: questions
       title: 问题与回答
       title_fields: [prompt]

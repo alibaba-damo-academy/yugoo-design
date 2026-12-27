@@ -151,6 +151,52 @@ test('header metadata hides whole overflowing rows and restores them when space 
   }
 })
 
+test('host height and the intrinsic group sizes determine the project header layout', async () => {
+  const root = mount()
+  let observer
+  globalThis.ResizeObserver = class {
+    constructor(callback) { observer = callback }
+    observe() {}
+    disconnect() {}
+  }
+  try {
+    await act(async () => root.render(React.createElement('div', { className: 'dsh-design-dock' },
+      React.createElement('div', { className: 'dsh-design-project-header', style: { padding: '4px' } },
+        React.createElement(DesignDockMeta, { clarity: view(undefined, assessment), projectName: 'Project' })))))
+    const meta = document.querySelector('[data-testid="design-dock-meta"]')
+    const scores = meta.querySelector('.dsh-clarity-dock')
+    const identity = meta.querySelector('.dsh-design-project-identity')
+    Object.assign(meta.style, { rowGap: '8px', columnGap: '12px' })
+    let height = 60, width = 500, nameWidth = 180, projectHeight = 24
+    Object.defineProperty(meta.parentElement, 'clientHeight', { get: () => height })
+    Object.defineProperty(meta, 'clientWidth', { get: () => width })
+    Object.defineProperties(identity, { offsetHeight: { get: () => projectHeight }, scrollWidth: { get: () => nameWidth } })
+    Object.defineProperties(scores, { offsetHeight: { value: 20 }, scrollWidth: { value: 400 } })
+    const check = async (inline, visible) => {
+      await act(async () => observer())
+      assert.equal(meta.hasAttribute('data-inline'), inline)
+      assert.equal(meta.firstElementChild, inline ? identity : scores)
+      assert.deepEqual([...meta.children].filter(row => !row.hasAttribute('data-overflow')), visible)
+    }
+    await check(false, [scores, identity])
+    height = 59
+    await check(true, [identity])
+    width = 592
+    await check(true, [identity, scores])
+    nameWidth = 640
+    await check(true, [scores])
+    width = 399
+    await check(true, [])
+    width = 650
+    projectHeight = 20
+    await check(false, [scores, identity])
+    assert.deepEqual([...scores.querySelectorAll('[role="progressbar"]')].map(node => node.getAttribute('aria-valuenow')), ['80', '60', '40'])
+  } finally {
+    await act(async () => root.unmount())
+    delete globalThis.ResizeObserver
+  }
+})
+
 test('activity details are keyboard accessible, escaped, viewport bounded and dismissible without a job action', async () => {
   const root = mount(), detail = '<script>diagnostic</script>' + ' Long detail.'.repeat(300)
   try {
@@ -222,4 +268,17 @@ test('existing absent, unassessed and rejected render branches remain distinct; 
     assert.match(CLARITY_DOCK_CSS, /\.dsh-clarity-dock\[data-single-line=true\]\{flex-wrap:wrap\}/, 'the readout can still wrap at narrow widths outside the fixed project header')
     assert.match(CLARITY_DOCK_CSS, /\.dsh-clarity-dock-dim\s*\{[^}]*min-width: max-content;[^}]*grid-template-columns: auto 64px;/, 'the three abbreviated labels retain equal readable tracks')
   } finally { await act(async () => root.unmount()) }
+})
+
+
+test('presentation-only edits and local verification changes cross the workspace emission boundary', () => {
+  const snapshot = { projectId: 'project', projectName: 'Demo', projectPath: '/isolated/project', checkpoint: 'c',
+    worktreeRevision: null, displayRevision: 'display:a', artifactVersions: { 'media/a.mp4': 'metadata:a' },
+    evidenceVerification: 'pending', access: { mode: 'unconfigured', writable: false }, executionRevision: 0,
+    journalRevision: 3, design: {}, continuations: [], mustEditHandoffs: [], clarity: view() }
+  assert.equal(equalWorkspaceEmission(snapshot, structuredClone(snapshot)), true)
+  for (const change of [{ displayRevision: 'display:b' }, { artifactVersions: { 'media/a.mp4': 'metadata:b' } },
+    { evidenceVerification: 'unavailable' }, { evidenceVerificationError: 'Read failed' }, { resourceErrors: { 'broken/broken.json': 'Invalid JSON' } }]) {
+    assert.equal(equalWorkspaceEmission(snapshot, { ...snapshot, ...change }), false)
+  }
 })

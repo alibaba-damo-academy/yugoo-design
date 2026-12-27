@@ -1,41 +1,40 @@
 /** Explicit in-memory DSH Fs-port fixture plus real Core/S2; not an installed Host. */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, realpath, rm } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadDesignBundle, loadDesignKit } from 'dsh-design-core'
+import { ensureProjectKit, loadDesignBundle, loadDesignKit, projectKitResource } from 'dsh-design-core'
 import { createStudioInstances, createStudioDraftPorts } from 'dsh-design-studio/node'
 import { createDshStudioInstanceAdapters, registerDshStudioCurrentKitSource } from '../src/authoring-sources.ts'
 import { openInstalledSourceFiles } from '../src/kit-files.ts'
 
 const B = '/installed/exact-bundle', K = '/installed/old-kit', BAD = '/installed/unrelated-broken'
 
-test('new-project source port uses current library objects and releases its Host registration', async () => {
+test('new-project source port uses installed defaults and saved local overrides without materializing an editor', async () => {
   const original = { name: 'library_kit', version: '1.0' }, current = { ...original, mindset: 'Current saved method' }
-  let records = [], port, stopped = 0, edits = 0
+  let records = [], port, stopped = 0
   const loads = []
   const stop = registerDshStudioCurrentKitSource({
     listKits: () => [original],
     registerCurrentKitSource(value) { port = value; return () => { stopped++ } },
   }, {
-    list: async input => { assert.deepEqual(input, { kind: 'kit', includeReadiness: false }); return records },
-    editCurrent: async request => {
-      assert.deepEqual(request, { kind: 'kit', kit: original }); edits++
-      const record = { id: 'current-library-object', revision: 2, kit: original, current: true }
-      records = [record]; return record
+    list: async names => { assert.deepEqual(names, [original.name]); return records },
+    load: async (identity, installed) => {
+      loads.push({ identity, installed })
+      return records.some(record => record.kit.name === identity) ? current : installed
     },
-    loadKit: async request => { loads.push(request); return current },
   })
   assert.equal(await port.load('missing'), undefined)
+  assert.equal(await port.load('library_kit'), original)
+  assert.deepEqual(await port.list(), [])
+  records = [{ id: 'current-library-object', revision: 2, kit: original, current: true }]
   assert.equal(await port.load('library_kit'), current)
-  assert.equal(await port.load('library_kit'), current)
-  assert.equal(edits, 1, 'subsequent project copies read the same current library identity')
-  assert.deepEqual(loads, [{ id: 'current-library-object', expectedRevision: 2 }, { id: 'current-library-object', expectedRevision: 2 }])
-  assert.deepEqual(await port.list(), [original])
+  assert.deepEqual(loads, [{ identity: 'missing', installed: undefined }, { identity: 'library_kit', installed: original }, { identity: 'library_kit', installed: original }])
+  assert.deepEqual(await port.list(), [{ ...original, titles: [] }])
   records[0].title = { zh: 'P3 客户反馈工作台', en: 'P3 Feedback Kit' }
   records[0].description = 'Preserve confirmed feedback.'
-  assert.deepEqual(await port.list(), [{ ...original, description: 'P3 客户反馈工作台 · P3 Feedback Kit · Preserve confirmed feedback.' }])
+  assert.deepEqual(await port.list(), [{ ...original, titles: ['P3 客户反馈工作台', 'P3 Feedback Kit'], description: 'P3 客户反馈工作台 · P3 Feedback Kit · Preserve confirmed feedback.' }])
   assert.equal(current.mindset, 'Current saved method', 'display title projection does not rewrite saved source')
   stop(); assert.equal(stopped, 1)
 })
@@ -106,6 +105,49 @@ async function fixture({ bad = false } = {}) {
 const bytesAt = (capture, path) => Buffer.from(capture.files.find(entry => entry.path === path).base64, 'base64')
 async function state(t) { const root = await realpath(await mkdtemp(join(tmpdir(), 'ygd-dsh-sources-'))); t.after(() => rm(root, { recursive: true, force: true })); return root }
 
+test('installed Kit upgrade is used by a new project with an untouched Studio copy, preserving the old project and editor', async t => {
+  const f = await fixture(), stateRoot = await state(t)
+  const instances = await createStudioInstances({ stateRoot, ...f.adapters })
+  const editor = await instances.editCurrent({ kind: 'kit', kit: kitPin })
+  // Reproduce the record format of the installed 1.2 Studio: initial revision,
+  // retained sources and no baseline metadata, as observed in the Mac upgrade.
+  const editorPath = join(stateRoot, 'studio-instance-drafts', `${editor.id}.json`)
+  const legacy = JSON.parse(await readFile(editorPath, 'utf8'))
+  assert.equal(legacy.revision, 0)
+  delete legacy.baseline
+  await writeFile(editorPath, JSON.stringify(legacy))
+  const loader = { ...f.kit.sourceFs, readResource: async path => f.fs.files.has(path) ? projectKitResource(path, f.fs.files.get(path)) : undefined }
+  const readInstalled = async () => {
+    const bundle = await loadDesignBundle(loader, { rootDir: B, sourceId }, pin)
+    return loadDesignKit(loader, K, { sourceId: 'package:kit-source', resolveBundle: async () => bundle })
+  }
+  let installed = await readInstalled(), port
+  registerDshStudioCurrentKitSource({
+    listKits: () => [installed], registerCurrentKitSource(value) { port = value; return () => {} },
+  }, instances.projectKitSource)
+  const oldProject = join(stateRoot, 'old-project'), newProject = join(stateRoot, 'new-project')
+  await mkdir(oldProject); await mkdir(newProject)
+  const loadSource = () => port.load(kitPin.name)
+  assert.equal((await ensureProjectKit(oldProject, { loadSource })).kit.version, '1.0')
+
+  const newMindset = kitFiles['mindset.md'].replace('version: "1.0"', 'version: "1.1"') + '\nCurrent installed guidance.\n'
+  const newMethod = bundleFiles['SKILL.md'] + '\nCurrent installed method.\n'
+  f.fs.files.set(K + '/mindset.md', Buffer.from(newMindset))
+  f.fs.files.set(B + '/SKILL.md', Buffer.from(newMethod))
+  installed = await readInstalled()
+  assert.deepEqual(await port.list(), [], 'installed identity remains the discoverable default')
+  assert.equal(await loadSource(), installed, 'normal selection returns the actual currently registered Kit')
+  assert.equal((await ensureProjectKit(newProject, { loadSource })).kit.version, '1.1')
+  const projectMethod = root => readFile(join(root, 'design_kit', 'bundles', pin.name, 'SKILL.md'), 'utf8')
+  assert.equal(await projectMethod(newProject), newMethod)
+  assert.equal(await projectMethod(oldProject), bundleFiles['SKILL.md'])
+  assert.equal((await ensureProjectKit(oldProject, { loadSource })).kit.version, '1.0')
+  const retained = await instances.read(editor.id)
+  assert.equal(retained.revision, editor.revision)
+  assert.equal(retained.baseSnapshot, editor.baseSnapshot)
+  assert.deepEqual(JSON.parse(await readFile(editorPath, 'utf8')), legacy, 'project selection never mutates the old editor record')
+})
+
 test('installed management preview reuses exact captures and Core samples without creating or saving library content', async () => {
   const { Context } = await import('@deepseek-ai/cordis')
   const { DshStudioManagementService } = await import('../src/service.ts')
@@ -129,9 +171,21 @@ test('installed management preview reuses exact captures and Core samples withou
     assert.equal(standalone.preview.kit, undefined)
     assert.deepEqual(standalone.preview.sample, { summary: 'Installed sample' })
     assert.equal(standalone.preview.artifacts['alpha/artifacts/example.html'], '<p>Confined sample document</p>')
+    const beforeMount = f.fs.calls.length
     const mounted = await service.previewInstalled({ kit: kitPin, bundle: pin, revision: 4 })
     assert.deepEqual(mounted.diagnostics, [])
     assert.deepEqual(mounted.preview.kit, kitPin)
+    assert.equal(mounted.panelSource, standalone.panelSource)
+    assert.deepEqual(mounted.preview.artifacts, standalone.preview.artifacts)
+    const reads = f.fs.calls.slice(beforeMount).filter(([operation]) => operation === 'readBytes').map(([, path]) => path)
+    assert.deepEqual(reads.sort(), [...f.fs.files.keys()].sort(), 'capture each installed Kit and Bundle file once per preview')
+    const sample = f.fs.files.get(B + '/reference/preview.json')
+    put('reference/preview.json', JSON.stringify({ summary: 'Edited sample' }))
+    const refreshed = await service.previewInstalled({ kit: kitPin, bundle: pin, revision: 4 })
+    assert.equal(refreshed.preview.sample.summary, 'Edited sample', 'a repeated request reads current files')
+    put('reference/preview.json', sample)
+    const outside = await service.previewInstalled({ kit: kitPin, bundle: { ...pin, name: 'bad' }, revision: 4 })
+    assert.equal(outside.diagnostics[0].code, 'preview.bundle_pin')
     assert.equal((await service.previewInstalled({ bundle: pin, revision: 5, sampleSource: '{' })).diagnostics[0].code, 'preview.sample_json')
     assert.equal((await service.previewInstalled({ bundle: pin, revision: 6, sampleSource: '{"summary":123}' })).diagnostics[0].code, 'preview.sample_schema')
     const missing = await service.previewInstalled({ bundle: { ...pin, version: '9.0' }, revision: 7 })

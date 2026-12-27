@@ -15,8 +15,16 @@ const chromeZh = {
   nativeConnection: '原生连接', connecting: '连接中',
   nativeConnectionDescription: '权限审批和原生问题仍在 {host} 中处理。此处不修改模型、权限或账号设置。',
   nativeAgent: "原生 Agent",
+  messageDelivery: '消息投递', deliverySubmission: '投递：', deliveryConsumption: '消费：',
+  deliveryQueued: '已入队', deliveryResumeQueued: '已保留，等待原会话恢复',
+  deliveryHookReceived: '宿主已接收', deliveryHostAccepted: '宿主已接收',
+  deliverySubmitted: '接口已接收，结果待确认', deliveryNotSubmitted: '尚未提交',
+  deliveryUnavailable: '宿主不可连接', deliveryDenied: '宿主已拒绝', deliveryExpired: '审批已过期',
+  deliveryHeld: '等待宿主审批', deliveryUnknown: '提交结果未确认',
+  deliveryWaiting: '等待 Agent 接收', deliveryUnconfirmed: 'Agent 接收尚未确认',
   conversationTitle: "{host} 对话",
   workRunning: "运行中",
+  conversationThinking: "思考中…",
   workBackground: "正在处理后台评审",
   workWaiting: "等待你回答",
   workCompleted: "本轮已结束",
@@ -94,6 +102,7 @@ const chromeZh = {
   notificationDenied: "原生会话拒绝了通知；已保存文件不受影响。请检查原生接收策略。",
   notificationExpired: "原生通知审批已过期；已保存文件不受影响。",
   notificationUnavailable: "原生会话当前不可连接；已保存文件不受影响。",
+  savedNotSent: "设计已保存，通知未发到原对话。", retryNotification: "重试通知",
   notificationUnknown: "通知送达未确认。请先核对原生会话，不能认为未收到，也不要盲目重发。",
   studioManualFallback: "仍可手工编辑、保存或导入导出；这些操作需要本地服务保持在线。",
   studioProposalNotSelected: "尚未选择具体的修改建议。",
@@ -159,7 +168,6 @@ const chromeZh = {
   conversationSyncRetrying: "会话同步已断开，正在重试；以下保留上次收到的记录。",
   settingsSaveFailed: "设置未能保存，输入已保留，请重试。",
   designSuggestionsEmpty: "暂无待处理的设计建议。",
-  adviceNotificationUnconfirmed: "建议已接受，但通知未确认。",
   studioLinkIncomplete: "修改建议链接不完整，请从原对话重新打开。",
 } as const
 const chromeEn: Record<keyof typeof chromeZh, string> = {
@@ -176,8 +184,16 @@ const chromeEn: Record<keyof typeof chromeZh, string> = {
   nativeConnection: 'Native Connection', connecting: 'Connecting',
   nativeConnectionDescription: 'Handle permission approvals and questions in {host}. Model and account settings stay in your host.',
   nativeAgent: "Native Agent",
+  messageDelivery: 'Message delivery', deliverySubmission: 'Delivery: ', deliveryConsumption: 'Consumption: ',
+  deliveryQueued: 'Queued', deliveryResumeQueued: 'Saved, awaiting conversation resume',
+  deliveryHookReceived: 'Host received', deliveryHostAccepted: 'Host received',
+  deliverySubmitted: 'API received; outcome unconfirmed', deliveryNotSubmitted: 'Not submitted',
+  deliveryUnavailable: 'Host unavailable', deliveryDenied: 'Host denied', deliveryExpired: 'Approval expired',
+  deliveryHeld: 'Awaiting host approval', deliveryUnknown: 'Submission unconfirmed',
+  deliveryWaiting: 'Awaiting Agent reception', deliveryUnconfirmed: 'Agent reception unconfirmed',
   conversationTitle: "{host} Conversation",
   workRunning: "Running",
+  conversationThinking: "Thinking…",
   workBackground: "Background reviews running",
   workWaiting: "Waiting for your answer",
   workCompleted: "Turn complete",
@@ -255,6 +271,7 @@ const chromeEn: Record<keyof typeof chromeZh, string> = {
   notificationDenied: "The original conversation rejected the notification. Check its notification policy. Your saved files are unchanged.",
   notificationExpired: "Notification approval expired. Your saved files are unchanged.",
   notificationUnavailable: "The original conversation is unavailable. Your saved files are unchanged.",
+  savedNotSent: "Design saved. The original conversation was not notified.", retryNotification: "Retry notification",
   notificationUnknown: "Delivery is unconfirmed. Check the original conversation before sending again.",
   studioManualFallback: "You can still edit, save, import and export while the local service is online.",
   studioProposalNotSelected: "No proposed changes are selected. Open the changes again.",
@@ -320,7 +337,6 @@ const chromeEn: Record<keyof typeof chromeZh, string> = {
   conversationSyncRetrying: "Conversation sync disconnected and is retrying. Showing the last received messages.",
   settingsSaveFailed: "Settings could not be saved. Your input is kept; try saving again.",
   designSuggestionsEmpty: "No design suggestions need attention.",
-  adviceNotificationUnconfirmed: "The suggestion was accepted, but notification delivery is unconfirmed.",
   studioLinkIncomplete: "This link to proposed changes is incomplete. Open it again from the original conversation.",
 }
 export type CompanionChromeKey = keyof typeof chromeZh
@@ -369,6 +385,25 @@ export function createCompanionLocale(storage?: Pick<Storage, 'getItem' | 'setIt
   }
 }
 
+/** Studio inherits the saved language. Appearance and settings feedback belong to the main panel. */
+export function loadCompanionPreferences(
+  locale: ReturnType<typeof createCompanionLocale>,
+  settings: Promise<{ language?: CompanionLanguage; appearance?: 'system' | 'light' | 'dark' }>,
+  panel?: { setLanguage(value: CompanionLanguage): void; setError(message: string): void },
+) {
+  const before = locale.getSnapshot()
+  let disposed = false
+  void settings.then(value => {
+    // A delayed initial read must never override a choice made in this window.
+    if (disposed || locale.getSnapshot() !== before) return
+    if (value.language) {
+      locale.setPreference(value.language, false)
+      panel?.setLanguage(value.language)
+    }
+    if (panel && value.appearance) locale.setAppearance(value.appearance)
+  }).catch(error => { if (!disposed) panel?.setError(String(error)) })
+  return () => { disposed = true }
+}
 
 export function resolveCompanionAppearance(preference: 'system' | 'light' | 'dark', systemDark: boolean): 'light' | 'dark' {
   return preference === 'system' ? systemDark ? 'dark' : 'light' : preference

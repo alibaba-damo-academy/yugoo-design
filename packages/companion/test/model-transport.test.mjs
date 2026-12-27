@@ -12,9 +12,48 @@ import { fixture } from './fixture.mjs'
 import { createDesignMcp } from '../src/mcp.mjs'
 import { callCompanion } from '../src/connection-file.mjs'
 import { DESIGN_WORKER_EVIDENCE_GUIDANCE } from '../../core/lib/index.js'
+import { modelResponse } from '../src/model-response.mjs'
 
 const execute = promisify(execFile)
 const bytes = value => Buffer.byteLength(JSON.stringify(value))
+
+test('main assessment follow-up is projected only for accepted completed Design changes', () => {
+  const changed = { accepted: true, settlement: { commit: 'a'.repeat(40), diff: 'changed facts', state: {} } }
+  const projected = modelResponse('finishMainBundle', { ...changed, knowledge: { state: 'running' } })
+  assert.match(projected.mainAssessmentGuidance, /mainContext.*reportMainClarity.*reuse a current assessment/i)
+  assert.deepEqual(Object.keys(projected), ['accepted', 'settlement', 'mainAssessmentGuidance', 'mainHandoffGuidance', 'knowledge'])
+  assert.match(projected.mainHandoffGuidance, /next move is open.*Host native question/)
+  assert.equal(modelResponse('finishMainBundle', changed, { params: { scope: 'state', outcome: 'pause' } }).mainAssessmentGuidance, undefined)
+  for (const outcome of ['failed', 'cancelled', 'no-progress']) {
+    assert.equal(modelResponse('finishMainBundle', changed, { params: { outcome } }).mainAssessmentGuidance, undefined)
+  }
+  assert.equal(modelResponse('finishNativeRun', changed).mainAssessmentGuidance, projected.mainAssessmentGuidance, 'Producer settlement returns the same main-Agent assessment guidance')
+  assert.equal(modelResponse('finishNativeRun', { accepted: true, receipt: { path: 'worker-artifact.html' } }).mainHandoffGuidance, undefined, 'a Worker has no Bundle settlement')
+  assert.equal(modelResponse('finishMainBundle', { ...changed, accepted: false }).mainAssessmentGuidance, undefined)
+  assert.equal(modelResponse('finishMainBundle', { ...changed, settlement: { ...changed.settlement, diff: '' } }).mainAssessmentGuidance, undefined)
+  assert.equal(modelResponse('finishMainBundle', changed, { details: true }), changed)
+  const pending = { ...changed, settlement: { ...changed.settlement, publication: { stateStatus: 'pending', handoff: 'user_continue' } } }
+  const paused = modelResponse('finishNativeRun', pending, { params: { scope: 'state', outcome: 'pause' } })
+  assert.equal(paused.mainAssessmentGuidance, undefined)
+  assert.match(paused.mainHandoffGuidance, /declared Panel edit or continuation.*existing action/)
+  assert.equal(paused.settlement.publication.handoff, 'user_continue')
+})
+
+test('Bundle receipts never instruct the main Agent to dispatch automatic reviews', () => {
+  const row = { reviewId: 'existing-review', profile: 'alignment', status: 'prepared', revisionChanged: false,
+    superseded: false, dispatchSource: 'automatic-publication', nativeRun: null, dispatchOwner: 'main' }
+  const changed = { accepted: true, settlement: { commit: 'a'.repeat(40), diff: 'changed facts', state: {} }, reviews: [row,
+    { ...row, reviewId: 'bound', nativeRun: { runId: 'child' } }, { ...row, reviewId: 'stale', revisionChanged: true },
+    { ...row, reviewId: 'superseded', superseded: true }, { ...row, reviewId: 'managed', dispatchOwner: 'companion' },
+    { ...row, reviewId: 'manual', dispatchSource: undefined }, { ...row, reviewId: 'running', status: 'running' }] }
+  const result = modelResponse('finishNativeRun', changed)
+  assert.equal(result.preparedReviews, undefined)
+  assert.equal(result.preparedReviewGuidance, undefined)
+  assert.equal(modelResponse('finishNativeRun', { ...changed, reviewDispatchOwner: 'unavailable' }).preparedReviews, undefined)
+  assert.equal(modelResponse('finishNativeRun', { ...changed, reviewDispatchOwner: 'main',
+    hostCapabilities: { backgroundReviews: true, automaticReviews: false } }).preparedReviews, undefined)
+  assert.equal(modelResponse('finishNativeRun', changed, { params: { scope: 'state', outcome: 'pause' } }).preparedReviews, undefined)
+})
 
 test('real service and model transports reduce repeated payload while preserving exact state and settlement', async t => {
   const f = await fixture({ smartQuestionsMode: 'main', withTranscript: true,
@@ -54,10 +93,12 @@ test('real service and model transports reduce repeated payload while preserving
     assert.equal(status.checkpoint, rawStatus.checkpoint)
     assert.deepEqual(status.services.ust.assessment, rawStatus.services.ust.assessment)
     assert.deepEqual(status.reviews, rawStatus.reviews)
+    assert.ok(!status.reviews.some(row => row.profile === 'clarity'))
     assert.equal(status.clarity.assessment, undefined)
     assert.equal(status.services.gra.reviews, undefined)
     assert.equal(status.hostCapabilities.backgroundReviewProtocol.proof, undefined)
     const details = await tool('design_status', { details: true })
+    assert.ok(!details.services.gra.reviews.some(row => row.profile === 'clarity'))
     assert.deepEqual(details.hostCapabilities.backgroundReviewProtocol, rawStatus.hostCapabilities.backgroundReviewProtocol)
     assert.ok(bytes(status) < bytes(legacyStatus))
 
@@ -73,6 +114,7 @@ test('real service and model transports reduce repeated payload while preserving
     assert.equal(finish.accepted, true)
     assert.equal(finish.settlement.commit, rawFinish.settlement.commit)
     assert.equal(finish.settlement.state, undefined)
+    assert.equal(finish.mainAssessmentGuidance, undefined, 'an unanswered pause does not request assessment')
     assert.equal(await f.server.project.store.head(), head, 'same finish reads its receipt without republishing')
     assert.ok(bytes(finish) < bytes(rawFinish))
     const refused = await client.callTool({ name: 'design_finish_main_bundle', arguments: {
@@ -91,6 +133,18 @@ test('real service and model transports reduce repeated payload while preserving
     assert.deepEqual(full.design.smart_questions.state, state)
     assert.deepEqual(compact.services.ust.assessment, full.services.ust.assessment)
     assert.ok(full.hostCapabilities.backgroundReviewProtocol.proof)
+
+    const answered = { questions: Object.fromEntries(Object.entries(state.questions).map(([id, question]) => [id, { ...question, answer: 'Confirmed fact' }])) }
+    const completion = await tool('design_begin_main_bundle', { skill: 'smart_questions' })
+    await writeFile(join(f.options.projectRoot, 'design_files/smart_questions/smart_questions.json'), JSON.stringify(answered))
+    const completed = { invocationId: completion.invocationId, scope: 'completion', outcome: 'complete' }
+    const completedViaMcp = await tool('design_finish_main_bundle', completed)
+    assert.equal(completedViaMcp.accepted, true)
+    assert.match(completedViaMcp.mainAssessmentGuidance, /mainContext.*reportMainClarity/)
+    await writeFile(path, JSON.stringify({ method: 'finishMainBundle', params: completed }))
+    const completedViaCli = JSON.parse((await execute(process.execPath, argv, { timeout: 30_000 })).stdout)
+    assert.equal(completedViaCli.settlement.commit, completedViaMcp.settlement.commit)
+    assert.equal(completedViaCli.mainAssessmentGuidance, completedViaMcp.mainAssessmentGuidance)
     assert.equal(f.messages.length, 0, 'reads, reporting and settlement launch no model, review or user continuation')
     t.diagnostic(JSON.stringify({ bytes: {
       prepare: { legacyShape: bytes(legacyPrepare), compact: bytes(prepare) },

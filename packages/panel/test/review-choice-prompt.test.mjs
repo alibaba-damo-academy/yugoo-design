@@ -11,7 +11,7 @@ test('Grounding acceptance retains exact report identity and server facts despit
   const advice = (runId, detail, correction) => profile.project({ schemaVersion: 1, runId, resultId: 'grounding',
     userContextSummary, pins: [{ source: 'design-revision', revision: '38' }], facetRefs: ['page_design', 'design_style'] },
   { schemaVersion: 1, inconsistencies: [{ id: 'GND-004', facets: ['page_design', 'design_style'], summary: detail,
-    authoritativeReference: 'design_files/page_design/pages/detail.html', correction, affectedFacets: ['page_design', 'design_style'] }] })
+    authoritativeReference: 'design_files/page_design/pages/detail.html', correction, affectedFacets: ['page_design', 'design_style'] }] }).advisories[0]
   const previous = advice('previous', 'The layout uses a sidebar.', 'Change layout to standalone.')
   const current = advice('current', 'The HTML href ../tokens.css points to a missing file.', 'Use ../../design_style/tokens.css.')
   assert.equal(previous.items[0].id, current.items[0].id)

@@ -413,7 +413,11 @@ button.ygd-studio-select>span:last-child{display:flex;flex:none;align-items:cent
 /* Authoring composition: conversation stays mounted while the adjacent content changes. */
 .ygd-studio-authoring-layout{display:grid;grid-template-columns:minmax(280px,360px) minmax(0,1fr);min-height:0;border-top:1px solid var(--ds-border)}
 .ygd-studio-conversation{display:flex;flex-direction:column;min-width:0;min-height:0;background:var(--ds-surface);border-right:1px solid var(--ds-border)}
+.ygd-studio-authoring-layout:has(>.ygd-studio-conversation[hidden]){grid-template:minmax(0,1fr)/minmax(0,1fr)}
 .ygd-studio-conversation-header{padding:16px;border-bottom:1px solid var(--ds-border)}
+.ygd-studio-conversation-toggle{display:inline-flex;align-items:center;gap:6px;white-space:nowrap;color:var(--ds-text-secondary)}
+.ygd-studio-conversation-toggle[aria-expanded="true"]{background:var(--ds-primary-light);color:var(--ds-primary-dark)}
+.ygd-studio-conversation-toggle:focus-visible{outline:2px solid var(--ds-primary);outline-offset:2px}
 .ygd-studio-conversation-header h2{font:500 15px/24px var(--ds-heading-font)}
 .ygd-studio-conversation-header p,.ygd-studio-conversation-note{color:var(--ds-text-secondary);font-size:12px;line-height:1.6}
 .ygd-studio-conversation-log{flex:1;min-height:0;overflow:auto;overscroll-behavior:contain;padding:20px 16px;scrollbar-gutter:stable}
@@ -425,7 +429,6 @@ button.ygd-studio-select>span:last-child{display:flex;flex:none;align-items:cent
 .ygd-studio-conversation-message>p{white-space:pre-wrap}
 .ygd-studio-conversation-actions{display:flex;flex-wrap:wrap;gap:8px}
 .ygd-studio-conversation-composer{display:flex;flex-direction:column;gap:8px;flex:none;max-height:60%;overflow:auto;padding:12px 16px;border-top:1px solid var(--ds-border)}
-.ygd-studio-conversation-composer .ygd-studio-field{gap:8px;font-size:12px}
 .ygd-studio-conversation-composer textarea{min-height:88px;max-height:200px;resize:vertical;font:13px/1.7 var(--ds-body-font)}
 .ygd-studio-conversation-send{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px}
 .ygd-studio-authoring-content{container:studio-authoring-content / inline-size;display:flex;min-width:0;min-height:0;overflow:hidden}

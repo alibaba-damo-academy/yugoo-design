@@ -209,3 +209,21 @@ test('explicit metadata pointers are exact, support escaped keys and root, and k
   ambiguous.i18n.messages['en-US']['knowledge.label:/properties/items/value/properties/detail'] = 'Details'
   assert.equal(resolve(ambiguous)({ ...node, schemaPointer: '/properties/items/value/properties/detail', label: '详情' }), '详情')
 })
+
+ test('business record captions prefer their actual source title; root containers identify the Bundle/file, not a descendant', async()=>{
+  const manifest={version:1,panel_kind:'evidence_workbook',sections:[{id:'clips',title:'Clips',item_name:'Clip'}],fields:[{key:'title',label:'Title',control:'text',applies_to:['clips']}],ui:{component:'record_workspace',id:'records',sources:['clips'],children:[{component:'record_inspector',id:'details'}]}}
+  const resolve=graphNodeLabels({custom:{panelYaml:JSON.stringify(manifest)}},'en-US',{custom:'Recorded material'})
+  const container={id:'root',record:true,recordId:'root',owner:'custom',file:'custom/custom.json',pointer:'',contentKind:'container',label:'First legacy record',sourceLabel:'First legacy record',context:'saved source bytes'}
+  const unit={...container,id:'clip',record:false,recordId:'root',parentId:'root',pointer:'/clips/zh~1v9',schemaPointer:'/properties/clips/value',contentKind:'unit',label:'Clip · zh/v9',sourceLabel:'中文v9 · 修正规则与打勾'}
+  const before=structuredClone({container,unit,manifest})
+  assert.equal(resolve(unit),unit.sourceLabel);assert.equal(resolve(container),'Recorded material · custom.json')
+  assert.equal(resolve({...unit,schemaPointer:'/properties/unknown/value'}),unit.label,'no record binding means no title inference')
+  const {sourceRecordLabel}=await import('../../core/src/design-graph-content.ts')
+  assert.equal(sourceRecordLabel({value:{description:'An earlier prose field',title:'20s'},pointer:'/clips/a',key:'a',array:false}),'20s')
+  const React=await import('react');globalThis.React=React
+  const {renderToStaticMarkup}=await import('react-dom/server');const {GraphInspector}=await import('../src/client/graph-inspector.tsx')
+  const html=renderToStaticMarkup(React.createElement(GraphInspector,{graph:{nodes:[container,unit],edges:[]},node:unit,nodeLabel:resolve,relations:[],sourceLabels:{custom:'Recorded material'},onClose(){},onNode(){},onEdge(){},onNeighborhood(){},onExpandEndpoints(){}}))
+  assert.match(html,/中文v9 · 修正规则与打勾/);assert.match(html,/Recorded material · custom.json/);assert.doesNotMatch(html,/First legacy record/)
+  assert.equal(html.split(unit.sourceLabel).length-1,1,'do not repeat the same title as Original summary')
+  assert.deepEqual({container,unit,manifest},before)
+ })

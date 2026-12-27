@@ -79,20 +79,28 @@ export function createCompanionContentLibrary({ fs, kitRoot, stateRoot, trustedC
       }
       return [...new Set(names)].sort()
     },
-    /** Current library identities; old retained definitions only seed old projects. */
+    /** Discovery and first selection use Studio's shared saved-source policy. */
     async availableKits() {
       const base = await this.loadInstalled()
       const entries = new Map([[base.name, base]])
-      for (const record of await (await this.studio()).listInstances({ kind: 'kit' })) {
-        if (record.kit) entries.set(record.kit.name, { ...record.kit, description: record.description })
+      const { projectKitSource } = await this.studio()
+      for (const record of await projectKitSource.list([base.name])) {
+        entries.set(record.kit.name, { ...record.kit, description: record.description })
       }
       return [...entries.values()]
     },
     /** New selection only; existing projects read their own current source tree. */
     async latestInstalled(name) {
-      const selectedName = name ?? (await this.loadInstalled()).name
-      const pin = (await this.availableKits()).find(kit => kit.name === selectedName)
-      return pin ? this.loadCurrentKit(pin) : undefined
+      const installed = await this.loadInstalled()
+      return name === undefined || installed.name === name ? installed : undefined
+    },
+    /** Load the selected closure without creating an editor or changing existing projects. */
+    async selectKit(pin) {
+      const installed = await this.loadInstalled()
+      const { projectKitSource } = await this.studio()
+      const kit = await projectKitSource.load(pin.name, installed.name === pin.name ? installed : undefined)
+      if (!kit || String(kit.version) !== pin.version) throw new Error(`Kit ${pin.name}@${pin.version} is no longer available. Select a current Kit.`)
+      return kit
     },
     async resolveProject(pin) {
       if (pin) {

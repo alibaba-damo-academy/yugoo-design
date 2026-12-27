@@ -5,7 +5,7 @@ import { scrubbedParentEnv } from '@deepseek-ai/dsh-subprocess'
 import type { SubprocessHandle, SubprocessRuntime, SubprocessSpawnSpec } from '@deepseek-ai/dsh-subprocess'
 import { gitBackendSetting } from './git.ts'
 import type { NativeGitRequest, SpawnFn } from './git.ts'
-import type { NativeGitResult } from './git-native-contract.ts'
+import { NativeGitError, type NativeGitResult } from './git-native-contract.ts'
 import { gitMessage, gitWorkerTiming, isNativeGitFailure, nativeGitOperation, readGitFrames, writeGitFrame } from './dsh-git-protocol.ts'
 import type { GitWorkerTiming } from './dsh-git-protocol.ts'
 import { DshLibraryGitScope } from './dsh-library-git-scope.ts'
@@ -350,7 +350,7 @@ export class DshGitScope {
         if (message.type !== 'native-result') throw new Error('design git: unexpected native worker result')
         if (message.failure !== undefined) {
           if (!isNativeGitFailure(message.failure)) throw new Error('design git: invalid native worker failure')
-          throw new Error(`design git native: ${message.failure}`)
+          throw new NativeGitError(message.failure)
         }
         const operation = pending.request.operation
         const blob = operation.kind === 'blob'

@@ -12,21 +12,31 @@ const coreRoot = new URL(`../../core/${process.env.DESIGN_CORE_TEST_BUILD ?? 'li
 const core = await import(new URL('index.js', coreRoot))
 const source = (await readFile(new URL('../src/project.mjs', import.meta.url), 'utf8'))
   .replaceAll('../../core/lib/', coreRoot.href)
-  .replaceAll('./auto-panel-tickets.mjs', new URL('../src/auto-panel-tickets.mjs', import.meta.url).href)
-const { openCompanionProject } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+  .replace(/from '(\.\/[^']+)'/g, (_match, relative) => `from '${new URL(relative, new URL('../src/project.mjs', import.meta.url)).href}'`)
+const { companionFs, openCompanionProject } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`)
+const kitRoot = fileURLToPath(new URL('../../skills-web-app/', import.meta.url))
+const location = await core.resolveDesignKitPackage(companionFs, kitRoot)
+assert.ok(location?.manifestPath && location.bundlesDir)
+const sourceId = 'companion:explicit-kit'
+const kit = await core.loadDesignKit(companionFs, location, { sourceId,
+  resolveBundle: core.createDirectoryBundleResolver(companionFs, [{ rootDir: location.bundlesDir, sourceId }]) })
+assert.equal(kit.name, 'web_app')
+const research = kit.skills.find(skill => skill.name === 'research')
+assert.ok(research?.version, 'the package must mount a versioned research Bundle')
+const bundleVersion = String(research.version)
 
 for (const host of ['codex', 'claude-code', 'qoder']) test(`${host}: live files do not replace publication authority`, { timeout: 15000 }, async () => {
   const root = await mkdtemp(join(tmpdir(), 'companion-refresh-'))
   try {
     const registry = new core.DesignProjectRegistry({ projectsRoot: join(root, 'projects'), stateRoot: join(root, 'registry') })
     const created = await registry.create('fixture', { provider: 'ladybug-wasm' })
-    await registry.setKitPin(created.projectId, { name: 'web_app', version: '1.1' })
+    await registry.setKitPin(created.projectId, { name: kit.name, version: String(kit.version) })
     const project = await openCompanionProject({ projectRoot: created.root,
-      kitRoot: fileURLToPath(new URL('../../skills-web-app/', import.meta.url)), stateRoot: join(root, 'runtime'),
+      kitRoot, stateRoot: join(root, 'runtime'),
       connection: { host, threadId: '11111111-1111-4111-8111-111111111111' } })
     const state = { rounds: [{ id: 'R-001', title: 'Published' }] }
     const commit = await project.store.write('research', state, { origin: 'agent', settleEvent: async () => {}, publication: {
-      skill: 'research', bundleVersion: '1.0', invocationId: 'pending-1', stateStatus: 'pending', handoff: 'user_continue',
+      skill: 'research', bundleVersion, invocationId: 'pending-1', stateStatus: 'pending', handoff: 'user_continue',
     } })
     const read = () => project.readWorkspace({ displayOnly: true })
     const originalGateRead = project.store.readLatestPublishedExecutionForSkillAt.bind(project.store)
@@ -68,7 +78,7 @@ for (const host of ['codex', 'claude-code', 'qoder']) test(`${host}: live files 
     if (host === 'codex') {
       const publish = (title, invocationId) => project.store.write('research', { title }, {
         origin: 'agent', settleEvent: async () => {}, publication: {
-          skill: 'research', bundleVersion: '1.0', invocationId, stateStatus: 'pending', handoff: 'user_continue',
+          skill: 'research', bundleVersion, invocationId, stateStatus: 'pending', handoff: 'user_continue',
         },
       })
       const a = await publish('A', 'run-A')
@@ -118,7 +128,7 @@ for (const host of ['codex', 'claude-code', 'qoder']) test(`${host}: live files 
       // A valid state but failed execution metadata read is also fatal only
       // to authority consumers, not the explicitly read-only file preview.
       const fresh = await openCompanionProject({ projectRoot: created.root,
-        kitRoot: fileURLToPath(new URL('../../skills-web-app/', import.meta.url)), stateRoot: join(root, 'runtime-2'),
+        kitRoot, stateRoot: join(root, 'runtime-2'),
         connection: { host, threadId: '22222222-2222-4222-8222-222222222222' } })
       fresh.store.readLatestPublishedExecutionForSkillAt = async () => { throw new Error('execution authority read failed') }
       await assert.rejects(fresh.readWorkspace(), /execution authority read failed/)

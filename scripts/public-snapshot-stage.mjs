@@ -35,6 +35,24 @@ const equal = (a, b) => a?.sha256 === b?.sha256 && a?.mode === b?.mode
 const SOURCE_CONFIG_INPUTS = ['release/public-source-baseline.json', 'release/public-source-test-selection.json']
 const sourceConfigPath = path => ['package.json', 'pnpm-workspace.yaml'].includes(path)
   || /^packages\/[a-z0-9-]+\/package\.json$/u.test(path)
+const documentPath = path => /^(?:[^/]+\.md|docs\/.+\.(?:md|png|jpe?g|webp|svg))$/u.test(path)
+
+// The original revision still owns untouched files. Explicit document updates
+// record their fixed source individually; a later full export replaces this map.
+function validateDocumentSources(manifest) {
+  if (manifest.documentSources === undefined) return
+  if (!manifest.documentSources || typeof manifest.documentSources !== 'object'
+    || Array.isArray(manifest.documentSources)) throw new Error('Invalid document source provenance')
+  for (const [path, source] of Object.entries(manifest.documentSources)) {
+    safePath(path)
+    if (!documentPath(path) || manifest.files[path]?.mode !== '100644'
+      || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(source?.revision)
+      || !/^[a-f0-9]{64}$/u.test(source.policySha256)
+      || !/^[a-f0-9]{40}(?:[a-f0-9]{24})?$/u.test(source.sourceOid)) {
+      throw new Error('Invalid document source provenance')
+    }
+  }
+}
 
 // Like document provenance, this checks stage consistency, not Git authenticity.
 function validateSourceConfigProvenance(manifest) {
@@ -143,9 +161,19 @@ export function planPublicSync({ previous = {}, current, next }) {
 }
 
 /** A new exclusive staging directory only; success marker is written last. */
-export async function stagePublicSnapshot({ source, revision, policy, destination, publicDocuments = false, publicSourceConfig = false }) {
+export async function stagePublicSnapshot({ source, revision, policy, destination, publicDocuments = false, publicSourceConfig = false,
+  documentBaseline, documentPaths }) {
   if (typeof publicDocuments !== 'boolean') throw new Error('Explicit public document selection must be boolean')
   if (typeof publicSourceConfig !== 'boolean') throw new Error('Explicit public source config selection must be boolean')
+  const scoped = documentBaseline !== undefined || documentPaths !== undefined
+  if (scoped && (typeof documentBaseline !== 'string' || !Array.isArray(documentPaths) || !documentPaths.length
+    || new Set(documentPaths).size !== documentPaths.length)) {
+    throw new Error('Document updates require a baseline and explicit paths')
+  }
+  if (scoped) for (const path of documentPaths) {
+    safePath(path)
+    if (!documentPath(path)) throw new Error('Document update path must be documentation or a documentation image')
+  }
   const inspection = inspectPublicSnapshot({ source, revision, policy, publicSourceConfig })
   if (!inspection.automatedChecksPassed) throw new Error('Public source review is incomplete; staging refused')
   let selected = inspection.entries.filter(entry => entry.action === 'include')
@@ -265,7 +293,22 @@ export async function stagePublicSnapshot({ source, revision, policy, destinatio
         sourceSHA256: input(file.destination).sha256, outputSHA256: file.outputSHA256 })) }
     selected = selected.filter(entry => !Object.hasOwn(outputs, entry.path))
   }
-  const projectedFiles = [...(documents?.files ?? []), ...sourceFiles]
+  let projectedFiles = [...(documents?.files ?? []), ...sourceFiles]
+  let baseline
+  if (scoped) {
+    baseline = await scanDirectory(documentBaseline, { preserveGit: true })
+    if (!baseline.manifest || (baseline.manifest.transforms?.length ?? 0) !== 0
+      || Object.entries(baseline.manifest.files).some(([path, identity]) => !equal(baseline.files[path], identity))) {
+      throw new Error('Document baseline must match its canonical managed export')
+    }
+    for (const path of documentPaths) {
+      if (!selected.some(entry => entry.path === path && entry.mode === '100644')) {
+        throw new Error('Document update must be a reviewed regular fixed-source file')
+      }
+    }
+    selected = selected.filter(entry => documentPaths.includes(entry.path))
+    projectedFiles = []
+  }
   if (projectedFiles.some(file => Buffer.byteLength(file.text) > EXPORT_FILE_BYTE_LIMIT)
     || selected.reduce((sum, entry) => sum + entry.bytes, 0)
       + projectedFiles.reduce((sum, file) => sum + Buffer.byteLength(file.text), 0) > EXPORT_TOTAL_BYTE_LIMIT) throw new Error('Projected source files exceed export bound')
@@ -275,11 +318,23 @@ export async function stagePublicSnapshot({ source, revision, policy, destinatio
   validateFiles(Object.fromEntries([...selected.map(entry => [entry.path, { sha256: '0'.repeat(64), mode: entry.mode }]),
     ...projectedFiles.map(file => [file.destination, { sha256: '0'.repeat(64), mode: '100644' }])]))
   const target = resolve(destination)
+  if (scoped) for (const [a, b] of [[resolve(documentBaseline), target], [target, resolve(documentBaseline)]]) {
+    const delta = relative(a, b)
+    if (!delta || (!isAbsolute(delta) && delta !== '..' && !delta.startsWith(`..${sep}`))) throw new Error('Stage and document baseline must not overlap')
+  }
   if (await realpath(dirname(target)) !== dirname(target)) throw new Error('Staging parent must be canonical')
   const delta = relative(await realpath(source), target)
   if (!delta || (!isAbsolute(delta) && delta !== '..' && !delta.startsWith(`..${sep}`))) throw new Error('Staging must be outside source')
   await mkdir(target) // Never replaces an existing staging output.
   const files = {}
+  if (scoped) for (const [path, identity] of Object.entries(baseline.manifest.files)) {
+    if (documentPaths.includes(path)) continue
+    const { bytes, mode } = await readRegular(join(documentBaseline, path), EXPORT_FILE_BYTE_LIMIT)
+    if (!equal({ sha256: digest(bytes), mode }, identity)) throw new Error('Document baseline changed while staging')
+    await mkdir(dirname(join(target, path)), { recursive: true })
+    await writeFile(join(target, path), bytes, { flag: 'wx', mode: mode === '100755' ? 0o755 : 0o644 })
+    Object.defineProperty(files, path, { enumerable: true, value: identity })
+  }
   for (const entry of selected) {
     const bytes = readBlob(entry)
     await mkdir(dirname(join(target, entry.path)), { recursive: true })
@@ -297,10 +352,25 @@ export async function stagePublicSnapshot({ source, revision, policy, destinatio
     Object.defineProperty(files, file.destination, { enumerable: true, value: { sha256: digest(bytes), mode: '100644' } })
   }
   validateFiles(files)
-  const manifest = { schemaVersion: 1, revision, policySha256: inspection.policySha256, files,
+  const manifest = scoped ? { ...baseline.manifest, files, documentSources: {
+    ...baseline.manifest.documentSources,
+    ...Object.fromEntries(selected.map(entry => [entry.path, { revision, policySha256: inspection.policySha256, sourceOid: entry.oid }])),
+  } } : { schemaVersion: 1, revision, policySha256: inspection.policySha256, files,
     kind: 'fixed-source-export-stage', releaseApproved: false, transforms,
     ...(sourceConfig === undefined ? {} : { sourceConfig }) }
   validateSourceConfigProvenance(manifest)
+  validateDocumentSources(manifest)
+  if (scoped) {
+    const markdown = documentPaths.filter(path => path.endsWith('.md'))
+    const readTarget = path => readFile(join(target, path), 'utf8')
+    // The checker is synchronous: load Markdown targets once, from the merged
+    // stage, so a new README cannot rely on a newer unselected guide or anchor.
+    const texts = Object.fromEntries(await Promise.all(Object.keys(files).filter(path => path.endsWith('.md'))
+      .map(async path => [path, await readTarget(path)])))
+    const checked = validateCanonicalDocumentLinks({ documents: Object.fromEntries(markdown.map(path => [path, texts[path]])),
+      includedPaths: Object.keys(files), readTarget: path => texts[path] })
+    if (!checked.localFileLinksClosed) throw new Error('Updated document links are not closed in the retained export')
+  }
   await writeFile(join(target, EXPORT_MANIFEST), JSON.stringify(manifest, null, 2) + '\n', { flag: 'wx' })
   return { target, manifest, targetCheckoutUpdated: false }
 }
@@ -346,6 +416,7 @@ async function scanDirectory(root, { allowMissing = false, preserveGit = false }
         validateFiles(manifest.files)
         validateDocumentProvenance(manifest)
         validateSourceConfigProvenance(manifest)
+        validateDocumentSources(manifest)
         continue
       }
       safePath(path)

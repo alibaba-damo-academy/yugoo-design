@@ -175,10 +175,13 @@ export class DesignJournalStorage {
       const record = Object.freeze({
         schemaVersion: DESIGN_JOURNAL_SCHEMA_VERSION,
         revision: current.revision + 1,
-        ...(fact.type === 'design/advisory-published' ? { publishedAt: Date.now() } : {}),
+        ...(['design/advisory-published', 'design/advisory-review-published'].includes(fact.type) ? { publishedAt: Date.now() } : {}),
         ...fact,
       }) as DesignJournalRecord
-      const line = `${JSON.stringify(record)}\n`
+      const serialized = record.type === 'design/advisory-review-published' ? { ...record, data: { ...record.data,
+        advisories: record.data.advisories.map(({ profile: _profile, resultRef: _resultRef, inputs: _inputs, ...child }) => child),
+      } } : record
+      const line = `${JSON.stringify(serialized)}\n`
       const bytes = Buffer.byteLength(line, 'utf8')
       if (bytes > this.maxRecordBytes) {
         throw new Error(`design journal storage: record exceeds ${this.maxRecordBytes} bytes`)

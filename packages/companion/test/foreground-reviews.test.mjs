@@ -2,7 +2,7 @@
 // Does not claim an installed package or real native Agent execution.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFile } from 'node:fs/promises'
+import { readFile, rename, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
@@ -41,12 +41,18 @@ for (const host of ['codex', 'qwenwork', 'workbuddy']) test(`${host}: explicit m
     assert.equal(batch.executionMode, 'foreground')
     for (const ref of batch.requests) {
       const request = await call('readReview', { reviewId: ref.reviewId })
+      const compact=await call('readReview',{reviewId:ref.reviewId,view:'status'})
+      assert.equal(compact.executionMode,'foreground')
+      assert.equal(compact.manualRequestId,request.manualRequestId)
+      assert.deepEqual(compact.pins,request.input.pins)
+      assert.equal(compact.nativeRun,null);assert.equal(compact.prompt,undefined);assert.equal(compact.schema,undefined)
+      assert.equal(compact.revisionChanged,false)
       assert.equal(request.host, host)
       assert.equal(request.threadId, threadId)
       assert.equal(request.nativeRun, undefined)
       assert.equal(request.revisionChanged, false)
       assert.match(request.prompt, /omitting nativeRun/)
-      assert.match(request.prompt, /Read only Design Files committed at/)
+      assert.match(request.prompt, /read only Design Files committed at/)
       assert.doesNotMatch(request.prompt, /Run as a native background reviewer|Read the supplied immutable Design Files snapshot/)
       if (ref.profile === 'grounding') {
         const pins = { project: f.server.project.project.metadata.id, checkpoint: request.revision.checkpoint }
@@ -122,6 +128,45 @@ test('foreground stale evidence is retained, not promoted, and a stable request 
     assert.deepEqual((await call('readReview', { reviewId })).historicalResult, grounding)
     assert.deepEqual(await call('listAdvisories'), [])
     await assert.rejects(call('recheckReviews', params), /cannot change target/)
+  } finally { await f.close() }
+})
+
+test('a saved review and its pinned evidence remain readable during Kit recovery', async () => {
+  const f = await fixture(), call = callFor(f)
+  try {
+    await call('updateReviewPolicy', { policy: off })
+    await save(f)
+    const { reviewId } = (await call('recheckReviews', { requestId: 'recovery-read', executionMode: 'foreground', profiles: ['alignment'] })).requests[0]
+    assert.equal((await call('submitReview', { reviewId, result: empty.alignment })).status, 'completed')
+    const before = await call('readReview', { reviewId })
+    const sourcePath = join(f.server.project.project.root, 'design_kit', 'source.json')
+    const source = await readFile(sourcePath)
+    await writeFile(sourcePath, '{')
+    const full = await call('readReview', { reviewId })
+    const compact = await call('readReview', { reviewId, view: 'status' })
+    assert.equal(full.status, 'completed')
+    assert.equal(full.revisionChanged, null)
+    assert.equal(compact.revisionChanged, null)
+    assert.deepEqual(full.input, before.input)
+    assert.deepEqual(compact.pins, before.input.pins)
+    const page = await call('readGit', { action: 'read', project: f.server.project.project.metadata.id,
+      checkpoint: before.revision.checkpoint, path: 'design_files/smart_questions/smart_questions.json' })
+    assert.deepEqual(JSON.parse(page.text), { questions: {} })
+    await writeFile(sourcePath, source)
+    assert.equal((await call('readReview', { reviewId })).revisionChanged, false)
+    // A neighbouring or enclosing repository cannot become the project's Git
+    // authority simply because the original Git directory is unavailable.
+    const git = join(f.options.projectRoot, '.git'), parentGit = join(f.root, '.git')
+    await rename(git, parentGit)
+    try {
+      const path = 'smart_questions/smart_questions.json'
+      assert.equal((await call('readArtifact', { path })).found, true)
+      await assert.rejects(call('readArtifact', { path, revision: before.revision.checkpoint }), /git|repository/i)
+      await assert.rejects(call('readBinaryArtifact', { path: 'smart_questions/preview.png', revision: before.revision.checkpoint }), /git|repository/i)
+      await assert.rejects(call('updateReviewPolicy', { policy: { ...off, mode: 'auto' } }), /git|repository/i)
+      assert.deepEqual(await call('readReviewPolicy'), off)
+    } finally { await rename(parentGit, git) }
+    assert.equal((await call('readArtifact', { path: 'smart_questions/smart_questions.json', revision: before.revision.checkpoint })).found, true)
   } finally { await f.close() }
 })
 
@@ -241,4 +286,31 @@ test('WorkBuddy foreground advice never silently runs an isolated Bundle in main
     assert.equal((await call('listAdvisories')).find(entry => entry.advisory.id === submitted.advisoryId).status, 'pending')
     assert.equal(f.messages.length, 0)
   } finally { await f.close() }
+})
+
+test('a superseded publication cannot settle accepted advice as completed or waiting', async t => {
+  const f = await fixture({ withTranscript: true, smartQuestionsMode: 'main' })
+  t.after(() => f.close())
+  const call = callFor(f)
+  await call('updateReviewPolicy', { policy: off })
+  await save(f)
+  const { reviewId } = (await call('recheckReviews', { requestId: 'superseded-main', executionMode: 'foreground', profiles: ['grounding'] })).requests[0]
+  const { advisoryId } = await call('submitReview', { reviewId, result: grounding })
+  const { actionReceipts: [{ receiptId }] } = await call('decideAdvisory', { advisoryId, decision: 'accepted' })
+  const skill = 'smart_questions'
+  const { invocationId } = await call('beginMainBundle', { skill })
+  await call('claimReviewAction', { invocationId, receiptId })
+  const { project } = f.server
+  const { store } = project
+  const write = store.write.bind(store)
+  t.mock.method(store, 'write').mock.mockImplementationOnce((name, state, options) =>
+    write(name, state, { ...options, settleEvent: async () => { throw new Error('Journal unavailable') } }))
+  const input = { invocationId, scope: 'state', outcome: 'pause' }
+  assert.equal((await call('finishMainBundle', input)).recovery.stage, 'journal')
+  await project.settleBundle({ skill, scope: 'state', invocationId: 'newer' })
+  assert.equal((await call('finishMainBundle', input)).recovery.state, 'superseded')
+  assert.equal((await call('settleReviewAction', { invocationId, receiptId })).state, 'failed')
+  const fresh = await call('beginMainBundle', { skill })
+  assert.notEqual(fresh.invocationId, invocationId)
+  assert.equal((await call('claimReviewAction', { invocationId: fresh.invocationId, receiptId })).claimed, true)
 })

@@ -1,3 +1,4 @@
+import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'tsdown'
 import { readOfficialDshJsonInput } from '../../scripts/official-dsh-json-input.mjs'
 import { companionPackagedKnowledge, PACKAGED_KNOWLEDGE_IMPORT, PACKAGED_CLI_LIFECYCLE_IMPORT } from '../../scripts/companion-packaged-knowledge.mjs'
@@ -17,9 +18,9 @@ export default defineConfig({
   outputOptions: { entryFileNames: chunk => chunk.name === 'git-native-worker' ? '[name].js' : '[name].mjs' },
   deps: { alwaysBundle: [/.*/], onlyBundle: false },
   alias: {
-    'dsh-design-core': new URL('./src/core-entry.ts', import.meta.url).pathname,
-    '../../core/lib/index.js': new URL('./src/core-entry.ts', import.meta.url).pathname,
-    '../../core/lib/kit-loader.js': new URL('./src/core-entry.ts', import.meta.url).pathname,
+    'dsh-design-core': fileURLToPath(new URL('./src/core-entry.ts', import.meta.url)),
+    '../../core/lib/index.js': fileURLToPath(new URL('./src/core-entry.ts', import.meta.url)),
+    '../../core/lib/kit-loader.js': fileURLToPath(new URL('./src/core-entry.ts', import.meta.url)),
   },
   plugins: [companionPackagedKnowledge(), {
     name: 'companion-system-trash',

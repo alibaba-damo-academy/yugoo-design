@@ -15,7 +15,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { CanvasFontOwnerProvider, releaseCanvasFontOwner } from '../use-canvas-ui-font.mjs'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type CSSProperties, type ReactElement } from 'react'
-import { createPortal } from 'react-dom'
+import { AdvisoryComposerMount, revealAdvisoryComposerInbox } from './advisory-composer-mount.tsx'
 import { DOCK_CSS } from './styles.ts'
 import { observeHostDockGeometry, readHostDockGeometry, type HostDockGeometry } from './host-dock-geometry.ts'
 import './owned-styles.ts'
@@ -33,17 +33,16 @@ import { NativePanelRegistry } from './native-panel-registry.ts'
 import type { BinaryArtifactRead } from './panels/shared.ts'
 import {
   AdvisoryReviewCard,
-  selectPendingAdvisories,
   type AdvisoryAcceptanceAuthority,
   type AdvisoryReviewEntry,
 } from './ported/design/AdvisoryReviewCard.tsx'
-import { AdvisorySidebarEntry, hasVisibleAdvisorySidebarEntry, observeAdvisorySidebarVisibility, pendingAdvisoryCount } from './advisory-sidebar-entry.tsx'
+import { AdvisoryArrivalNotice, AdvisoryStrip, AdvisorySidebarEntry, hasVisibleAdvisorySidebarEntry, observeAdvisorySidebarVisibility, pendingAdvisoryCount } from './advisory-sidebar-entry.tsx'
 import { DesignProjectSidebarEntry } from './design-project-sidebar-entry.tsx'
 import { executeDesignCommand, type DesignCommandRemote } from './design-command.ts'
 import { currentLanguage, bindDesignHostLocale, bindDesignHostTheme, useDesignHostPreferences, useCurrentLanguage, type DesignHostLocale } from './ported/host.ts'
 import { ExecutionRollingLog } from './execution-rolling-log.tsx'
 import { requestLivePoll, subscribeLivePoll } from './live-poll.ts'
-import { cancelPendingDesignNextStepQuestion, createPendingDesignInteractionSource, type UiSessionPendingFace } from './next-step-question.ts'
+import { captureDesignSaveQuestion, createPendingDesignInteractionSource, type UiSessionPendingFace } from './next-step-question.ts'
 import { submitDesignPanelPrompt, type PanelPromptSession } from './panel-prompt-submission.ts'
 // Tailwind build output and font-free icon compatibility CSS, surfaced for <style> injection
 // (scoped to .dsh-design-root; the host shell's styles stay untouched).
@@ -71,6 +70,7 @@ import {
   createPanelSessionAdapter,
   panelComposerFocus,
   createPanelProjectFolderActions,
+  type PanelDesktopFilesRemote,
   type PanelProjectFolderRemote,
   type PanelSessions,
   type PanelSessionInfo,
@@ -79,20 +79,12 @@ import {
 /** The registry service starts immediately; the Panel shell waits on its host services below. */
 export const inject: readonly string[] = []
 
-let advisoryClientRevision = 0
-const advisoryClientListeners = new Set<() => void>()
-
-function bumpAdvisoryClientRevision(): void {
-  advisoryClientRevision += 1
-  for (const listener of advisoryClientListeners) listener()
-}
-
-const advisoryClientChanges = {
-  subscribe: (listener: () => void) => {
-    advisoryClientListeners.add(listener)
-    return () => { advisoryClientListeners.delete(listener) }
-  },
-  getSnapshot: (): number => advisoryClientRevision,
+function bumpAdvisoryClientRevision(sessionId: string): void {
+  const channel = workspaceChannels.get(sessionId)
+  if (!channel) return
+  delete channel.advisoryRead
+  channel.advisory = { ...channel.advisory, revision: channel.advisory.revision + 1 }
+  for (const listener of channel.listeners) listener()
 }
 
 /** The layout frame element (the grid parent of the shell overlay layer). */
@@ -167,6 +159,8 @@ let runtime: (DesignRuntime & {
 interface WorkspaceChannel {
   readonly sessionId: string
   readonly listeners: Set<() => void>
+  advisory: { readonly revision: number; readonly entries?: readonly DesignAdvisoryProjectionEntry[] }
+  advisoryRead?: { readonly revision: string }
   snapshot: DesignPanelWorkspaceRead | undefined
   transportSnapshot?: DesignPanelWorkspaceRead
   failure: string | undefined
@@ -197,6 +191,10 @@ function emitWorkspace(channel: WorkspaceChannel, snapshot: DesignPanelWorkspace
   channel.transportSnapshot = snapshot
   if (!recovered && channel.snapshot !== undefined && equalWorkspaceEmission(channel.snapshot, snapshot)) return
   channel.failure = undefined
+  // A later binding can reuse the same project ID and journal revision.
+  const changed = channel.snapshot?.projectId !== snapshot.projectId || channel.snapshot?.projectPath !== snapshot.projectPath
+  if (changed || channel.snapshot?.journalRevision !== snapshot.journalRevision) delete channel.advisoryRead
+  if (changed) channel.advisory = { revision: channel.advisory.revision + 1 }
   channel.snapshot = projectWorkspace(snapshot)
   for (const listener of channel.listeners) listener()
 }
@@ -250,6 +248,7 @@ function workspaceChannel(sessionId: string): WorkspaceChannel {
     failure: undefined,
     unsubscribePoll: undefined,
     generation: 0,
+    advisory: { revision: 0 },
     running: false,
     refreshAfterRun: false,
   }
@@ -260,9 +259,11 @@ function workspaceChannel(sessionId: string): WorkspaceChannel {
 function workspaceSource(sessionId: string | undefined): {
   subscribe(listener: () => void): () => void
   getSnapshot(): DesignPanelWorkspaceRead | undefined
+  getAdvisory(): WorkspaceChannel['advisory'] | undefined
+  getFailure(): string | undefined
 } {
   if (sessionId === undefined) {
-    return { subscribe: () => () => {}, getSnapshot: () => undefined }
+    return { subscribe: () => () => {}, getSnapshot: () => undefined, getAdvisory: () => undefined, getFailure: () => undefined }
   }
   const channel = workspaceChannel(sessionId)
   return {
@@ -278,6 +279,7 @@ function workspaceSource(sessionId: string | undefined): {
         channel.listeners.delete(listener)
         if (channel.listeners.size !== 0) return
         channel.generation += 1
+        delete channel.advisoryRead
         channel.unsubscribePoll?.()
         channel.unsubscribePoll = undefined
         channel.refreshAfterRun = false
@@ -285,6 +287,8 @@ function workspaceSource(sessionId: string | undefined): {
       }
     },
     getSnapshot: () => channel.snapshot,
+    getAdvisory: () => channel.advisory,
+    getFailure: () => channel.failure,
   }
 }
 
@@ -294,39 +298,10 @@ function usePanelWorkspace(sessionId: string | undefined, enabled = true): Desig
   return useSyncExternalStore(subscribe, source.getSnapshot)
 }
 
-function workspaceFailureSource(sessionId: string | undefined): {
-  subscribe(listener: () => void): () => void
-  getSnapshot(): string | undefined
-} {
-  if (sessionId === undefined) return { subscribe: () => () => {}, getSnapshot: () => undefined }
-  const channel = workspaceChannel(sessionId)
-  return {
-    subscribe(listener): () => void {
-      const start = channel.listeners.size === 0
-      if (workspaceChannels.get(sessionId) !== channel) workspaceChannels.set(sessionId, channel)
-      channel.listeners.add(listener)
-      if (start) {
-        channel.generation += 1
-        channel.unsubscribePoll = subscribeLivePoll(() => pollWorkspace(channel))
-      }
-      return () => {
-        channel.listeners.delete(listener)
-        if (channel.listeners.size !== 0) return
-        channel.generation += 1
-        channel.unsubscribePoll?.()
-        channel.unsubscribePoll = undefined
-        channel.refreshAfterRun = false
-        if (workspaceChannels.get(sessionId) === channel) workspaceChannels.delete(sessionId)
-      }
-    },
-    getSnapshot: () => channel.failure,
-  }
-}
-
 function usePanelWorkspaceFailure(sessionId: string | undefined, enabled = true): string | undefined {
-  const source = useMemo(() => workspaceFailureSource(sessionId), [sessionId])
+  const source = useMemo(() => workspaceSource(sessionId), [sessionId])
   const subscribe = useCallback((listener: () => void) => enabled ? source.subscribe(listener) : () => {}, [source, enabled])
-  return useSyncExternalStore(subscribe, source.getSnapshot)
+  return useSyncExternalStore(subscribe, source.getFailure)
 }
 
 function designSkillName(block: ToolCallViewProps['block']): string {
@@ -562,7 +537,7 @@ function mountPanelShell(ctx: Context): void {
         pollWorkspace(id: string, knownRevision: string | null): Promise<RemoteResult<WorkspacePollResult<DesignPanelWorkspaceRead>>>
         retainAutoPanel(id: string, request: { projectId: string; skill: string; sourceRevision: string; definitionRevision: string }): Promise<RemoteResult<{ retained: true }>>
         readReviewPolicy(id: string): Promise<RemoteResult<import('../../../core/src/design-review-policy.ts').DesignReviewPolicy>>
-        updateReviewPolicy(id: string, policy: import('../../../core/src/design-review-policy.ts').DesignReviewPolicy): Promise<RemoteResult<import('../../../core/src/design-review-policy.ts').DesignReviewPolicy>>
+        updateReviewPolicy(id: string, policy: Partial<import('../../../core/src/design-review-policy.ts').DesignReviewPolicy>): Promise<RemoteResult<import('../../../core/src/design-review-policy.ts').DesignReviewPolicy>>
         requestManualReview(id: string, requestId: string): Promise<RemoteResult<import('../../../core/src/design-knowledge-status.ts').DesignOrchestrationResult>>
         savePanel(
           id: string,
@@ -576,6 +551,7 @@ function mountPanelShell(ctx: Context): void {
         retryKnowledge(id: string): Promise<RemoteResult<{ accepted: boolean }>>
         queryKnowledge(id: string, args: import('../../../core/src/design-knowledge-query.ts').KnowledgeReadArguments): Promise<RemoteResult<import('../../../core/src/design-knowledge-query.ts').KnowledgeReadResult>>
         readArtifact(id: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios'): Promise<RemoteResult<{ found: boolean; content: string }>>
+        readBundleExecutionOutcome(id: string, skill: string): Promise<RemoteResult<import('dsh-design-core').DesignBundleExecutionOutcomeRead>>
         readArtifactHistory(id: string, skill: string): Promise<RemoteResult<readonly import('./types.ts').DesignArtifactHistoryEntry[]>>
         readExecutionLog(id: string, executionRef: string, afterSeq?: number): Promise<RemoteResult<DesignExecutionLogRead>>
         readBinaryArtifact(id: string, relPath: string, stateRevision: string, scope?: 'design-files' | 'scenarios'): Promise<RemoteResult<BinaryArtifactRead>>
@@ -601,7 +577,9 @@ function mountPanelShell(ctx: Context): void {
   const pendingInteractions = createPendingDesignInteractionSource(face.uiSession)
   const mountedRuntime: NonNullable<typeof runtime> = {
     composerFocus: id => panelComposerFocus(face.sessions, ctx, id),
-    ...createPanelProjectFolderActions(face.remote.session),
+    // Optional Remote namespaces may mount after the shell. Cordis property
+    // access requires injection, which would make desktopFiles mandatory on old Hosts.
+    ...createPanelProjectFolderActions(face.remote.session, () => ctx.get('remote.desktopFiles') as PanelDesktopFilesRemote | undefined),
     nativePanels,
     readReviewPolicy: async id => unwrap('designPanel/readReviewPolicy', await face.remote.designPanel.readReviewPolicy(id)),
     updateReviewPolicy: async (id, policy) => unwrap('designPanel/updateReviewPolicy', await face.remote.designPanel.updateReviewPolicy(id, policy)),
@@ -627,6 +605,7 @@ function mountPanelShell(ctx: Context): void {
     retryKnowledge: async sessionId => unwrap('designPanel/retryKnowledge', await face.remote.designPanel.retryKnowledge(sessionId)),
     queryKnowledge: async (sessionId, args) => unwrap('designPanel/queryKnowledge', await face.remote.designPanel.queryKnowledge(sessionId, args)),
     readArtifact: async (sessionId, relPath, stateRevision, scope) => unwrap('designPanel/readArtifact', await face.remote.designPanel.readArtifact(sessionId, relPath, stateRevision, scope)),
+    readBundleExecutionOutcome: async (id, skill) => unwrap('designPanel/readBundleExecutionOutcome', await face.remote.designPanel.readBundleExecutionOutcome(id, skill)),
     readArtifactHistory: async (sessionId, skill) => unwrap('designPanel/readArtifactHistory', await face.remote.designPanel.readArtifactHistory(sessionId, skill)),
     readExecutionLog: async (sessionId, executionRef, afterSeq) => unwrap(
       'designPanel/readExecutionLog',
@@ -643,17 +622,16 @@ function mountPanelShell(ctx: Context): void {
         'designPanel/decideAdvisory',
         await face.remote.designPanel.decideAdvisory(sessionId, { advisoryId, decision }),
       )
-      bumpAdvisoryClientRevision()
+      bumpAdvisoryClientRevision(sessionId)
       return entry
     },
     listAdvisories: async (sessionId) => unwrap(
       'designPanel/listAdvisories',
       await face.remote.designPanel.listAdvisories(sessionId),
     ),
-    cancelPendingNextStepQuestion: async sessionId => timedRequest(sessionId, 'cancel-next-step', () =>
-      cancelPendingDesignNextStepQuestion(pendingInteractions, sessionId)),
+    captureSaveQuestion: async sessionId => captureDesignSaveQuestion(pendingInteractions, sessionId),
     sendCommand: async (sessionId, line) => executeDesignCommand(face.remote.commands, sessionId, line),
-    sendPrompt: async (sessionId, text, requestId, saved) => {
+    sendPrompt: async (sessionId, text, requestId, saved, question) => {
       const binding = face.sessions.binding(sessionId)
       if (binding === undefined) throw new Error(`design panel: no session binding for "${sessionId}"`)
       const session = binding.session as unknown as PanelPromptSession<RemoteResult<{ accepted: true }>>
@@ -673,7 +651,7 @@ function mountPanelShell(ctx: Context): void {
                 : 'Design saved and message sent; save receipts could not be registered.', 'error')
               try { ctx.logger.warn(`design panel assessment admission: ${(error instanceof Error ? error.message : String(error)).slice(0, 1000)}`) } catch { /* Diagnostics cannot undo admission. */ }
             }).finally(() => { refreshPanelWorkspace(sessionId) })
-        } : undefined)))
+        } : undefined, question)))
     },
   }
   runtime = mountedRuntime
@@ -849,16 +827,6 @@ function useAdvisoryInboxExpanded(sessionId: string | undefined): boolean {
   return advisoryInboxVisibility.isExpanded(sessionId)
 }
 
-/** Reveal the single Design-advisory review UI mounted above the composer. */
-function revealAdvisoryComposerInbox(): void {
-  window.requestAnimationFrame(() => {
-    const inbox = document.querySelector<HTMLElement>('#dsh-advisory-composer-inbox')
-    if (inbox === null) return
-    inbox.scrollIntoView({ block: 'nearest' })
-    inbox.focus({ preventScroll: true })
-  })
-}
-
 /**
  * Native continuation bar above the composer: presents the Runtime's current
  * user-continue choice (Continue / Later / Adjust). Continue sends the exact
@@ -961,39 +929,41 @@ function DesignToggle(): ReactElement | null {
 function useAdvisoryEntries(info: ProvideInfo): {
   readonly entries: readonly DesignAdvisoryProjectionEntry[]
   readonly loaded: boolean
-  readonly refresh: () => Promise<void>
 } {
+  const sessionId = info.sessionId
   const inboxRevision = useObservable(info.projections?.faceOf('designAdvisoryInbox') ?? ABSENT) as number | undefined
-  const workspace = usePanelWorkspace(info.sessionId)
-  const clientRevision = useSyncExternalStore(advisoryClientChanges.subscribe, advisoryClientChanges.getSnapshot)
-  const scope = JSON.stringify([info.sessionId ?? null, workspace?.projectId ?? null])
-  const [snapshot, setSnapshot] = useState<{
-    readonly scope: string
-    readonly entries: readonly DesignAdvisoryProjectionEntry[]
-  }>()
-  const request = useRef(0)
-  const refresh = useCallback(async (): Promise<void> => {
-    const sessionId = info.sessionId
-    const projectId = workspace?.projectId
-    const current = ++request.current
-    if (sessionId === undefined || projectId === undefined || projectId === null || runtime === undefined) {
-      setSnapshot(undefined)
-      return
-    }
-    const next = await runtime.listAdvisories(sessionId)
-    if (current === request.current) setSnapshot({ scope, entries: next })
-  }, [info.sessionId, scope, workspace?.projectId])
+  const source = useMemo(() => workspaceSource(sessionId), [sessionId])
+  const workspace = useSyncExternalStore(source.subscribe, source.getSnapshot)
+  const advisory = useSyncExternalStore(source.subscribe, source.getAdvisory)
+  const projectId = workspace?.projectId
+  const revision = JSON.stringify([workspace?.journalRevision, inboxRevision, advisory?.revision])
   useEffect(() => {
-    void refresh().catch(() => {
-      if (info.sessionId === undefined) setSnapshot(undefined)
-    })
-    return () => { request.current += 1 }
-  }, [clientRevision, inboxRevision, refresh, info.sessionId, workspace?.projectId, workspace?.journalRevision])
-  const loaded = snapshot?.scope === scope
-  return { entries: loaded ? snapshot.entries : [], loaded, refresh }
+    if (sessionId !== undefined && projectId != null && runtime !== undefined) {
+      void readAdvisoryEntries(runtime, sessionId, revision)
+    }
+  }, [sessionId, projectId, revision])
+  return { entries: advisory?.entries ?? [], loaded: advisory?.entries !== undefined }
 }
 
-/** Narrow the Design projection to the fields accepted by the shared review card. */
+/** All views of one workspace receive the same successful read, including recovery after a failure. */
+async function readAdvisoryEntries(host: DesignRuntime, sessionId: string, revision: string): Promise<void> {
+  const channel = workspaceChannels.get(sessionId)
+  if (!channel || channel.advisoryRead?.revision === revision) return
+  const read = { revision }
+  channel.advisoryRead = read
+  let entries: readonly DesignAdvisoryProjectionEntry[]
+  try {
+    entries = await host.listAdvisories(sessionId)
+  } catch {
+    if (channel.advisoryRead === read) delete channel.advisoryRead
+    return // Keep the last successful projection until a later read succeeds.
+  }
+  if (channel.advisoryRead !== read) return
+  delete channel.advisoryRead
+  channel.advisory = { ...channel.advisory, entries }
+  for (const listener of channel.listeners) listener()
+}
+
 function advisoryReviewEntries(projected: readonly DesignAdvisoryProjectionEntry[]): readonly AdvisoryReviewEntry[] {
   return projected.flatMap((entry) => {
     // A stale input pin means the advice must be revalidated before action; it
@@ -1092,7 +1062,10 @@ function AdvisorySidebarHost({ wide, composer = false }: { readonly wide: boolea
       expanded={expanded}
       onToggle={() => {
         const next = advisoryInboxVisibility.toggle(sessionId)
-        if (next) void advisories.refresh().catch(() => {})
+        if (next && sessionId !== undefined) {
+          bumpAdvisoryClientRevision(sessionId)
+          revealAdvisoryComposerInbox(sessionId)
+        }
       }}
     />
   )
@@ -1244,61 +1217,27 @@ function AdvisoryComposerInbox(): ReactElement | null {
   const workspace = usePanelWorkspace(info.sessionId)
   const { entries: projected, loaded } = useAdvisoryEntries(info)
   const entries = advisoryReviewEntries(projected)
-  const pending = pendingAdvisoryCount(entries)
   const sessionId = info.sessionId
   const expanded = useAdvisoryInboxExpanded(sessionId)
-  const advisoryScope = `${sessionId ?? 'none'}:${workspace?.projectId ?? 'none'}`
-  const actionableIds = entries
-    .filter(entry => entry.status === 'pending' || entry.status === 'deferred')
-    .map(entry => entry.advisory.id)
-  const actionableIdKey = actionableIds.join('\0')
-  const observedAdvisories = useRef<{ readonly scope: string; readonly ids: ReadonlySet<string>; readonly initialized: boolean }>({
-    scope: advisoryScope,
-    ids: new Set(),
-    initialized: false,
-  })
-  const previousExpanded = useRef(expanded)
-  useEffect(() => {
-    const previous = observedAdvisories.current
-    if (!loaded) return
-    if (!previous.initialized || previous.scope !== advisoryScope) {
-      // The first successful snapshot contains existing advice, not arrivals.
-      observedAdvisories.current = { scope: advisoryScope, ids: new Set(actionableIds), initialized: true }
-      return
-    }
-    const hasNewPending = entries.some(entry => entry.status === 'pending' && !previous.ids.has(entry.advisory.id))
-    observedAdvisories.current = { scope: advisoryScope, ids: new Set(actionableIds), initialized: true }
-    // "Later" collapses the current card. A genuinely new advisory is new
-    // information and should surface again without requiring the user to
-    // notice only the sidebar badge.
-    if (hasNewPending && !expanded) {
-      const fresh = selectPendingAdvisories(entries, new Set()).find(item => !previous.ids.has(item.id) && item.status === 'pending')
-      advisoryInboxVisibility.setExpanded(sessionId, true, fresh?.id)
-    }
-  }, [actionableIdKey, advisoryScope, entries, expanded, loaded, sessionId])
-  useEffect(() => {
-    const newlyExpanded = expanded && !previousExpanded.current
-    previousExpanded.current = expanded
-    if (newlyExpanded) revealAdvisoryComposerInbox()
-  }, [expanded, pending])
-  if (runtime === undefined || sessionId === undefined || workspace?.projectId === undefined || workspace.projectId === null || !expanded) return null
+  const advisoryScope = JSON.stringify([sessionId, workspace?.projectId, workspace?.projectPath])
+  if (runtime === undefined || sessionId === undefined || workspace?.projectId == null) return null
+  if (!expanded) {
+    return <AdvisoryComposerMount key={advisoryScope} sessionId={sessionId}><AdvisoryArrivalNotice entries={entries} loaded={loaded} onOpen={(id, focus) => {
+      advisoryInboxVisibility.setExpanded(sessionId, true, id)
+      if (focus) revealAdvisoryComposerInbox(sessionId)
+    }} /></AdvisoryComposerMount>
+  }
+  const close = (): void => advisoryInboxVisibility.setExpanded(sessionId, false)
   return (
+    <AdvisoryComposerMount key={advisoryScope} sessionId={sessionId}>
     <section
       id='dsh-advisory-composer-inbox'
-      className='dsh-advisory-inbox'
+      className='dsh-advisory-inbox dsh-advisory-reading'
       aria-label={isZh ? '设计建议收件箱' : 'Design advisory inbox'}
-      key={`${sessionId}:${workspace.projectId}`}
+      key={advisoryScope}
       tabIndex={-1}
+      onKeyDown={event => { if (event.key === 'Escape' && !event.defaultPrevented && !event.currentTarget.querySelector('dialog[open]')) close() }}
     >
-      <div className='dsh-advisory-inbox-heading'>
-        <div className='dsh-advisory-inbox-title'>
-          <span>{isZh ? '设计建议' : 'Design Advisories'}</span>
-          {runtime.readReviewPolicy && runtime.updateReviewPolicy && <ReviewPolicyControl key={`${sessionId}:${workspace.projectId}`} sessionId={sessionId} runtime={runtime} />}
-        </div>
-        <div className='dsh-advisory-inbox-actions'>
-          <button type='button' className='dsh-advisory-inbox-close' aria-label={isZh ? '关闭设计建议' : 'Close design advisories'} title={isZh ? '关闭设计建议' : 'Close design advisories'} onClick={() => advisoryInboxVisibility.setExpanded(sessionId, false)}>×</button>
-        </div>
-      </div>
       <AdvisoryReviewCard
         readingScope={advisoryScope}
         preferredAdvisoryId={advisoryOpeningTargetBySession.get(sessionId)}
@@ -1322,8 +1261,12 @@ function AdvisoryComposerInbox(): ReactElement | null {
           }
         }}
         onDismiss={async (advisory, decision) => { await runtime?.decideAdvisory(sessionId, advisory.id, decision) }}
-        onDeferred={() => { advisoryInboxVisibility.setExpanded(sessionId, false) }}
+        onBatchComplete={close}
       />
+      <AdvisoryStrip expanded title={isZh ? '设计建议' : 'Design Advisories'} onView={close} onClose={close}
+        settings={runtime.readReviewPolicy && runtime.updateReviewPolicy &&
+          <ReviewPolicyControl key={advisoryScope} sessionId={sessionId} runtime={runtime} />} />
     </section>
+    </AdvisoryComposerMount>
   )
 }

@@ -5,6 +5,11 @@
  */
 import type { PromptAssemblyLike, SystemPromptLike } from './dsh-contracts.ts'
 
+/** Escape only the Host's interpolation opener, including for late assembly updates. */
+export function literalContextText(text: string, variable: string): string {
+  return text.replaceAll('{{', `{{${variable}}}`)
+}
+
 /** Re-evaluate live text at assembly and Host request refresh. Transport literal
  * opening braces through a constant variable: the Host replaces each once and
  * never rescans the value. The model receives the exact original evidence.
@@ -18,7 +23,7 @@ export function registerLiteralDesignContext(
 ): () => void {
   const removeVariable = systemPrompt.variable(variable, () => '{{')
   const removeContext = systemPrompt.context({ name, order,
-    text: context => render(context).replaceAll('{{', `{{${variable}}}`) })
+    text: context => literalContextText(render(context), variable) })
   return () => { removeContext(); removeVariable() }
 }
 

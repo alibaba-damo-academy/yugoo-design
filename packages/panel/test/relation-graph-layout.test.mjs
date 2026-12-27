@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import ELK from 'elkjs/lib/elk.bundled.js'
 import { register } from 'tsx/esm/api'
 register()
-const { relationLayoutInput, layoutRelationGraph, relationRoute, relationGraphFitViewport, relationFallbackCurve, relationNodeId, relationEdgeId, RELATION_SIDES, RELATION_GRAPH_AUTO_FIT } = await import('../src/relation-graph-layout.ts')
+const { routeFixedGraph, supportsFixedRoute, facingPorts, relationBounds, relationLayoutInput, layoutRelationGraph, relationRoute, relationGraphFitViewport, relationFallbackCurve, relationNodeId, relationEdgeId, RELATION_SIDES, RELATION_GRAPH_AUTO_FIT } = await import('../src/relation-graph-layout.ts')
 const { readFile } = await import('node:fs/promises')
 
 test('automatic framing caps sparse canvas at natural size, shrinks large graphs and preserves manual zoom', async () => {
@@ -49,7 +49,10 @@ test('four-side ports match routed geometry and keep side selection out of canon
   }
   const down = relationFallbackCurve({ x: 0, y: 0 }, { x: 0, y: 200 }, 'bottom', 'top')
   assert.match(down.path, /^M 0 0 C 0 70, 0 130, 0 200$/)
-  assert.ok(down.sourceAnnotation.y > 0 && down.targetAnnotation.y < 200)
+  assert.deepEqual(down.label, { x: 0, y: 100 })
+  const origin = { x: 0, y: 0, width: 120, height: 48 }
+  assert.deepEqual(facingPorts(origin, { ...origin, y: 200 }), { sourceSide: 'bottom', targetSide: 'top' })
+  assert.deepEqual(facingPorts(origin, { ...origin, x: -300 }), { sourceSide: 'left', targetSide: 'right' })
   const up = relationFallbackCurve({ x: 0, y: 200 }, { x: 0, y: 0 }, 'top', 'bottom')
   assert.match(up.path, /^M 0 200 C 0 130, 0 70, 0 0$/)
   assert.notDeepEqual(relationFallbackCurve({ x: 0, y: 0 }, { x: 0, y: 200 }, 'bottom', 'top', 30).label, down.label)
@@ -68,7 +71,7 @@ test('all shared ReactFlow workspaces reuse ports, count chrome and automatic fi
   }
   assert.match(await source('visual-components.tsx'), /sourceHandle: ports\.sourceSide, targetHandle: ports\.targetSide/)
   assert.match(await source('visual-components.tsx'), /if \(id\) setEdgePorts/)
-  assert.match(await source('visual-components.tsx'), /const labels: RelationLayoutLink\['labels'\] = edgeCopy\(link\)\.label/,
+  assert.match(await source('visual-components.tsx'), /const labels: RelationLayoutLink\['labels'\] = copy\.label/,
     'hidden endpoint-only labels must not reserve an empty ELK text box')
   assert.match(await source('record-board.tsx'), /nodesDraggable=\{false\} nodesConnectable=\{false\} elementsSelectable=\{false\}/)
   assert.match(await source('record-board.tsx'), /<PanelCanvasHandles isConnectable=\{false\}/)
@@ -124,4 +127,83 @@ for (const [name, links] of [
     assert.ok(route.points.length >= 2)
     assert.deepEqual(Object.keys(route.labels).sort(), ['main','source','target'])
   }
+})
+
+test('folded relations avoid crossings and shared segments and preserve measured labels', async () => {
+  for (const [width, height, labelWidth, ratio] of [[110, 48, 112, 1.5], [180, 64, 180, 2]]) {
+    const nodes = Array.from({ length: 7 }, (_, i) => ({ id: 'obj:' + i, width, height }))
+    const links = [[0,1], [0,2], [1,2], [2,3], [3,4], [4,5], [6,3], [6,4]].map(([s, t], i) => ({
+      id: String(i), source: nodes[s].id, target: nodes[t].id, labels: [label('main', 'CENTER', labelWidth, 30)],
+    }))
+    const before = structuredClone({ nodes, links })
+    const result = await layoutRelationGraph(new ELK(), nodes, links, ratio)
+    assert.deepEqual({ nodes, links }, before)
+    const boxes = [...result.children, ...result.edges.flatMap(edge => edge.labels)]
+    const bounds = relationBounds(result)
+    const fit = relationGraphFitViewport(bounds, 480, 340)
+    for (const box of boxes) {
+      assert.ok(box.x * fit.zoom + fit.x >= 0 && (box.x + box.width) * fit.zoom + fit.x <= 480)
+      assert.ok(box.y * fit.zoom + fit.y >= 0 && (box.y + box.height) * fit.zoom + fit.y <= 340)
+      assert.ok(boxes.every(other => box === other || !overlaps(box, other)))
+    }
+    const tracks = []
+    for (const edge of result.edges) {
+      const { points, sourceSide, targetSide } = relationRoute(edge)
+      const original = links.find(l => relationEdgeId(l.id) === edge.id)
+      for (const [id, side, point] of [[original.source, sourceSide, points[0]], [original.target, targetSide, points.at(-1)]]) {
+        const node = result.children.find(n => n.id === relationNodeId(id))
+        const port = node.ports.find(p => p.id.endsWith(':' + side))
+        assert.deepEqual(point, { x: node.x + port.x, y: node.y + port.y })
+      }
+      const segments = points.slice(1).map(({x, y}, i) => {
+        const start = points[i]
+        assert.ok(start.x === x || start.y === y, 'orthogonal routing')
+        return { left: Math.min(x, start.x), top: Math.min(y, start.y), right: Math.max(x, start.x), bottom: Math.max(y, start.y) }
+      })
+      for (const seg of segments) {
+        assert.ok(tracks.every(t => t.left > seg.right || t.right < seg.left || t.top > seg.bottom || t.bottom < seg.top),
+          'no intersections or shared stems in either direction')
+        for (const box of boxes) if (!edge.labels.includes(box)) {
+          assert.ok(box.x >= seg.right || box.x + box.width <= seg.left || box.y >= seg.bottom || box.y + box.height <= seg.top)
+        }
+      }
+      tracks.push(...segments)
+    }
+  }
+})
+
+test('a wrap cannot replace an explicit connection or collapse a reciprocal relation', async () => {
+  const nodes = ['a','b','c'].map(id => ({id, width: 128, height: 48}))
+  const links = [['a','b'], ['b','c'], ['c','a'], ['a','c']].map(([source,target], i) => ({
+    id: String(i), source, target, labels: [label('main','CENTER',90,30)],
+  }))
+  const result = await layoutRelationGraph(new ELK(), nodes, links)
+  const routes = result.edges.map(relationRoute)
+  assert.ok(routes.every(r => r?.labels.main))
+  assert.notDeepEqual(routes[2].points, routes[3].points.slice().reverse())
+  const pinned = await layoutRelationGraph(new ELK(), nodes, [{ ...links[0], sourceSide: 'top', targetSide: 'bottom' }, links[1]])
+  const route = relationRoute(pinned.edges.find(e => e.id === relationEdgeId('0')))
+  assert.equal(route.sourceSide, 'top')
+  assert.equal(route.targetSide, 'bottom')
+})
+
+test('moving a third box across a label reroutes the link without moving any records', () => {
+  const box = (x, y) => ({ x, y, width: 124, height: 50 })
+  const boxes = new Map([['a', box(0, 100)], ['b', box(500, 100)], ['c', box(250, 270)]])
+  const link = { id: 'r', source: 'a', target: 'b', labels: [label('main', 'CENTER', 86, 28)] }
+  const first = routeFixedGraph(boxes, [link]).routes.get('r')
+  const moved = box(first.labels.main.x - 62, first.labels.main.y - 25)
+  boxes.set('c', moved)
+  const before = structuredClone(boxes)
+  const next = routeFixedGraph(boxes, [link]).routes.get('r')
+  assert.deepEqual(boxes, before)
+  assert.ok(Math.abs(next.labels.main.y - first.labels.main.y) >= 25 + 14)
+  for (const [i, end] of next.points.entries()) {
+    if (!i) continue
+    const start = next.points[i - 1]
+    assert.ok(Math.max(start.x, end.x) <= moved.x || Math.min(start.x, end.x) >= moved.x + moved.width
+      || Math.max(start.y, end.y) <= moved.y || Math.min(start.y, end.y) >= moved.y + moved.height)
+  }
+  assert.equal(supportsFixedRoute({ ...link, target: 'a' }), false)
+  assert.equal(supportsFixedRoute({ ...link, labels: [label('source', 'TAIL', 42, 18)] }), false)
 })

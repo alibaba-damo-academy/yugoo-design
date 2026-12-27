@@ -6,7 +6,9 @@ import { useCurrentLanguage } from './ported/host.ts'
 
 export function CurrentProjectSidebarEntry(props: {
   wide: boolean
-  clarity: unknown
+  clarity?: unknown
+  canOpenProjectFolder?: () => Promise<boolean>
+  openProjectFolder?: (path: string) => Promise<void>
   projectName?: string | null
   projectPath?: string | null
   /** Additional read-only project facts; never a second project store. */
@@ -94,7 +96,8 @@ export function CurrentProjectSidebarEntry(props: {
       className='dsh-current-project-info' data-testid='current-project-info' style={position}
       onMouseEnter={cancelClose} onMouseLeave={deferClose} onFocus={cancelClose} onBlur={deferClose}>
       <header><strong>{label}</strong><button type='button' aria-label={zh ? '关闭当前项目信息' : 'Close current project information'} onClick={() => close(true)}>×</button></header>
-      <DesignDockMeta clarity={props.clarity} projectName={props.projectName} projectPath={props.projectPath} />
+      <DesignDockMeta clarity={props.clarity} projectName={props.projectName} projectPath={props.projectPath}
+        canOpenProjectFolder={props.canOpenProjectFolder} openProjectFolder={props.openProjectFolder} />
       {props.children}
     </div>, document.body)}
   </>

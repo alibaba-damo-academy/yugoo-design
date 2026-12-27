@@ -15,7 +15,7 @@ import { subscribeLivePoll } from './live-poll.js'
 /** Read-only system exploration. Search, selection and scope are independent. */
 export function GraphPanel({ read, readStatus, retry, footer, ownerLabels, panelDefinitions, exploration = false }: { ownerLabels?: Record<string, string>; panelDefinitions?: Readonly<Record<string, { panelYaml?: string }>>; exploration?: boolean; read: () => Promise<{ content: string }>; readStatus?: () => Promise<DesignKnowledgeStatusSnapshot | undefined>; retry?: () => Promise<unknown>; footer: ReactNode }) {
   const { locale, t } = usePanelI18n()
-  const nodeLabel = useMemo(() => graphNodeLabels(panelDefinitions, locale), [panelDefinitions, locale])
+  const nodeLabel = useMemo(() => graphNodeLabels(panelDefinitions, locale, ownerLabels), [panelDefinitions, locale, ownerLabels])
   const [relationSelection, setRelationSelection] = useState<GraphEdge>()
   const [retrying, setRetrying] = useState(false)
   const [refreshing, setRefreshing] = useState(false)

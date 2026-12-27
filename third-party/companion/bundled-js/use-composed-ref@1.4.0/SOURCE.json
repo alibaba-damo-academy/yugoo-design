@@ -1,0 +1,36 @@
+{
+  "package": "use-composed-ref",
+  "version": "1.4.0",
+  "declaredLicense": "MIT",
+  "repository": {
+    "url": "git+https://github.com/Andarist/use-composed-ref.git",
+    "type": "git"
+  },
+  "registryMetadata": "https://registry.npmjs.org/use-composed-ref/1.4.0",
+  "tarball": "https://registry.npmjs.org/use-composed-ref/-/use-composed-ref-1.4.0.tgz",
+  "integrity": "sha512-djviaxuOOh7wkj0paeO1Q/4wMZ8Zrnag5H6yBvzN7AKKe8beOaED9SF5/ByLqsku8NP4zQqsvM2u3ew/tJK8/w==",
+  "archiveSha256": "e96570f537b0911cfcfdacb026d5680df679edd4747602d027ad451412501cae",
+  "archiveIntegrityVerified": true,
+  "fixedLockIntegrityMatches": true,
+  "packageManifestSha256": "f1bb61c939b089aa90f631b513f14c7d2eaff3093395634365243127f2ba8547",
+  "matchesObservedInstalledPackage": true,
+  "originalFiles": {
+    "UPSTREAM-PACKAGE.json": {
+      "sourceArchiveMember": "package/package.json",
+      "bytes": 1915,
+      "sha256": "f1bb61c939b089aa90f631b513f14c7d2eaff3093395634365243127f2ba8547"
+    }
+  },
+  "declaredUpstreamCommit": "ea2c9d969f2f90a349f4c99338b806423824cea2",
+  "upstreamTreeUrl": "https://api.github.com/repos/Andarist/use-composed-ref/git/trees/ea2c9d969f2f90a349f4c99338b806423824cea2?recursive=1",
+  "upstreamTreeSha256": "bdc55119b5273b7574e12c5f305f490c100b5bc340c74bf2e41371f9fa2d6b0c",
+  "standaloneLicenseInArchive": false,
+  "standaloneLicenseInDeclaredUpstreamTree": false,
+  "originalLicenseTextLocated": false,
+  "scope": "integrity-verified package metadata and declared MIT attribution; exact standalone copyright/license text remains unavailable",
+  "completeBundledInventoryVerified": false,
+  "releaseLicenseAcceptance": false,
+  "upstreamTreeRecursive": true,
+  "upstreamTreeTruncated": false,
+  "upstreamTreeEntries": 15
+}

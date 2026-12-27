@@ -22,6 +22,7 @@ test('large resource indexes remain completely discoverable through bounded pinn
   assert.ok(Buffer.byteLength(JSON.stringify(evidence.manifest)) <= 131072)
   assert.equal(evidence.manifest.discovery.complete, false)
   assert.equal(evidence.manifest.discovery.bundles, 33)
+  assert.deepEqual(evidence.manifest.facetRefs, ['bundle_0'], 'owner bindings stay complete when Bundle resource discovery is paged')
   const revision = evidence.manifest.discovery.manifestRevision
   const readAll = (kind, bundle) => {
     let offset = 0; const all = []

@@ -16,7 +16,7 @@ export function StudioRuntimePreview({ preview, adoptSample, readOnly = false, t
       <span>{english ? 'Synthetic sample files only · no project access or host actions' : '仅试填样例与随包示例文件 · 不读取真实项目，不触发宿主操作'}</span>
       {action}
     </div>}
-    <PanelSamplePreview skill={preview.bundle.name} panelYaml={preview.panelYaml} sample={preview.sample} artifacts={preview.artifacts} value={sample}
+    <PanelSamplePreview skill={preview.runtimeName} panelYaml={preview.panelYaml} sample={preview.sample} artifacts={preview.artifacts} value={sample}
       onChange={setSample} readOnly={readOnly} locale={english ? 'en' : 'zh'} />
   </>
 }

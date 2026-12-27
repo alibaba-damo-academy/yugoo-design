@@ -4,7 +4,8 @@ Resolve the installed plugin root from this skill's path. Use the same selected
 Design Project, shared Core save path and conversation. Keep the native cwd
 separate from the Design Project directory.
 
-Read the exact current `CODEX_THREAD_ID` and native cwd from the executing host.
+Launch project commands and the Panel directly in this conversation's native cwd.
+Both use the executor's `CODEX_THREAD_ID` automatically. Omit `--thread`.
 The current host supplies `CODEX_APP_TOOLS_PIPE_PATH`; do not print it, discover
 other sockets or choose a recent conversation. Use the user's existing ordinary
 Node >=22.19.0 for Companion. Select the current desktop application's own bundled
@@ -18,12 +19,13 @@ Start the shared service through the current host's long-running command tool:
 ```sh
 node /absolute/installed-plugin/scripts/design.mjs serve \
   --host codex --codex-desktop --browser-access local \
-  --project /absolute/selected-project --thread EXACT_CURRENT_UUID \
+  --project /absolute/selected-project \
   --host-cwd /absolute/native-cwd
 ```
 
 Desktop mode requires explicit local browser access. Do not select token browser
-access, a CLI remote or managed background reviews. For isolated development,
+access or a CLI remote. Companion selects the bundled background runtime
+automatically. For isolated development,
 add a dedicated `--state-root` and `--disable-embedding`; ordinary design should
 retain its existing Knowledge configuration. An exact verified transcript may
 be passed explicitly; otherwise the service resolves it by the exact thread.
@@ -46,24 +48,19 @@ authenticated connection and a fresh admission generation; no new connection
 secret, generic host proxy or target-thread selection is exposed to the browser.
 Do not read, print or paste the private connection contents.
 
-When the current desktop Host exposes its actual native `collaboration.spawn_agent`
-tool, add `--codex-desktop-native-bundles` to the same `serve` invocation. This
-selects the attached native Bundle adapter, not another model or user setting.
-It requires the exact main transcript and native cwd. If this native facility
-is absent, omit the option and report unsupported isolated placement; never
-replace a required Producer with main execution. Existing services are not
-silently upgraded by a changed Skill or a source build.
+With a verified main transcript and native cwd, ordinary desktop startup
+enables native Bundle binding. Check `design_status` for `native-attached`
+and the current Host for `collaboration.spawn_agent`. If the transcript was
+missing or incomplete, reopen with the exact transcript once available.
+If the Host cannot launch a required child, report that limitation. Never
+substitute main execution for a required Producer.
 
 For an admitted native Bundle, follow [native execution](native-execution.md).
-Give the actual fresh child the exact Bundle ID and connection path; it must
-first call `design_prepare_bundle` itself and consume the complete pinned method.
-It then notifies its native parent without polling. The parent registers that
-same actual launch with the declared role/target. Registration checks the exact
-service, Bundle and Kit version from the child's successful native read; a task
-name, old child or parent-supplied echo cannot replace this evidence. After
-registration, the child reads `design_status` to consume its own registered
-execution target before editing. If it yielded for registration, resume that
-same child once; do not spawn a duplicate.
+Give the child the exact Bundle ID and connection path. The parent registers
+the actual launch with its declared role and target. Before editing, the child
+reads the pinned method with `design_prepare_bundle` and its own registered
+target with `design_status`. If it yielded for registration, resume that same
+child. Registration does not require a separate method-read handshake.
 
 A nested Worker must use its real registered Producer parent; a direct main
 Worker also carries the exact main Bundle invocation. Read the shared Worker
@@ -83,27 +80,24 @@ never apply it again or manufacture another save. If a claimed delivery loses
 its receipt, keep it unknown and do not resend automatically. A saved file stays
 durable even if the bridge is unavailable.
 
-Use `design_status` with the exact returned connection path to check capabilities.
-The default desktop route supports main execution and explicitly chosen foreground
-checks. The explicit native-bundles route additionally admits exact native
-Producer/Worker bindings; actual execution and publication must still be observed.
-Studio trials remain unavailable.
-GRA may use cooperative native background reviewers only after the current
-connection's backgroundReviewProtocol and readiness prove an actual native child
-and independent main work. Follow its bounded bootstrap only when offered; a
-returned task name, tool availability or accepted spawn is insufficient. Bind
-each prepared review to its own fresh native child with the unchanged review
-prompt. Never reuse the readiness probe as a Reviewer. A Bundle requiring an isolated
-Producer must not silently run in main. Keep existing review policy unchanged
-unless the user chooses a permitted alternative; never substitute a synchronous
-review automatically.
+Main execution and explicitly chosen foreground checks remain available
+without native Bundle binding. Studio trials remain unavailable.
 
-Desktop multi-agent v2 can keep the native assignment text opaque. The fresh
-Reviewer must first read its exact request through `design_read_review`; a
-successful native tool receipt for this service and review ID proves consumption.
-Let it read while unbound. If it yields before binding, bind that same child once
-the read is recorded, then resume it to read the binding and submit its own result.
-Do not repeatedly bind before evidence exists or replace it with a child echo.
+For GRA, use the [background dispatch instructions](native-execution.md#background-dispatch)
+with the current project policy and the Host's actual background capability.
+Companion handles automatic GRA after Bundle completion or Save and continue.
+If `reviewDispatchOwner` is `companion`, continue without launching or binding
+reviewers. Only for an explicit recheck owned by `main`, launch one native
+child per eligible request. Pass its exact review ID and
+connection path. If the child lacks its own launch ID, forward the real receipt
+to that child once and continue the user's work. The reviewer reads the full
+request, uses the binding for that launch and submits its own result.
+
+Desktop needs no readiness task, timed wait or prior history of concurrent
+work. Background review is independent of notifications and Bundle binding.
+If background work is unavailable or would occupy this
+conversation, preserve the policy and pending requests and follow the shared
+user choice. Never run a synchronous review automatically.
 
 To close, stop only the two processes owned by this opening. After a normal
 user-controlled app restart, return to the same conversation, verify the loaded

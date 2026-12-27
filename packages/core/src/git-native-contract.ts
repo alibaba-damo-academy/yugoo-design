@@ -28,7 +28,7 @@ export type NativeGitOperation =
   | { readonly kind: 'message'; readonly commit: string }
   | { readonly kind: 'latest-marker'; readonly from: string; readonly marker: string }
   | { readonly kind: 'history'; readonly limit: number; readonly pathPrefix?: string; readonly path?: string;
-      readonly from?: string; readonly offset?: number }
+      readonly from?: string; readonly offset?: number; readonly messageMarker?: string }
   | { readonly kind: 'diff-commit'; readonly commit: string; readonly pathPrefix?: string }
   | { readonly kind: 'diff-between'; readonly from: string; readonly to: string; readonly pathPrefix?: string; readonly path?: string }
   | { readonly kind: 'diff-since'; readonly baseline?: string; readonly pathPrefix?: string }

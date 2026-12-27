@@ -1,0 +1,36 @@
+{
+  "boards": {
+    "WB-001": {
+      "id": "WB-001",
+      "title": "四项能力共同支持四项目的",
+      "artifact_file": "whiteboard/boards/WB-001.json"
+    },
+    "WB-002": {
+      "id": "WB-002",
+      "title": "Mindset怎样统筹Kit与Bundle",
+      "artifact_file": "whiteboard/boards/WB-002.json"
+    },
+    "WB-003": {
+      "id": "WB-003",
+      "title": "报销规则中的缺口驱动循环",
+      "artifact_file": "whiteboard/boards/WB-003.json"
+    },
+    "WB-004": {
+      "id": "WB-004",
+      "title": "产品方案与专业方法的修改边界",
+      "artifact_file": "whiteboard/boards/WB-004.json"
+    },
+    "WB-005": {
+      "id": "WB-005",
+      "title": "Host、Companion与共享工作空间",
+      "artifact_file": "whiteboard/boards/WB-005.json"
+    }
+  },
+  "board_order": [
+    "WB-001",
+    "WB-002",
+    "WB-003",
+    "WB-004",
+    "WB-005"
+  ]
+}

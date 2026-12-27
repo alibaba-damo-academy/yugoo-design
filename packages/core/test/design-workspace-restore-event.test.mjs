@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { mkdtemp, mkdir, readFile, writeFile, rename, rm } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, writeFile, rename, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -75,8 +75,80 @@ async function activationFixture(t, { missing = false, runtime = true, acquireEr
   service.projectKits.clear() // A cold process has not resolved this project's definitions.
   const activate = () => ctx.agents.register(agent)
   const prompt = async () => (await ctx.systemPrompt.assemble({ agent })).sections.find(section => section.name === 'design:mindset')?.text
-  return { service, ctx, agent, selected, counts, activate, prompt, project, file, saved }
+  return { root, service, ctx, agent, selected, counts, activate, prompt, project, file, saved }
 }
+
+test('migration uses the source project files before same-version installed and selected copies', async t => {
+  const f = await activationFixture(t)
+  const installed = await loadDesignKit(contentNodeFs, join(f.root, 'selected'), { sourceId: 'trusted:activation-selected' })
+  const registration = f.service.registerKitSource(installed)
+  t.after(() => registration.dispose())
+  await f.activate()
+  const source = join(f.root, 'legacy')
+  await mkdir(source)
+  for (const entry of ['design_kit', 'design_files', 'project.json']) {
+    await cp(join(f.selected.root, entry), join(source, entry), { recursive: true })
+  }
+  const method = 'design_kit/kit/mindset.md'
+  const original = await readFile(join(source, method), 'utf8')
+  const first = original + '\nSource draft one.\n', second = original + '\nSelected draft two.\n'
+  await writeFile(join(f.selected.root, method), second)
+  const migrate = () => f.service.executeProjectCommand(f.agent, `migrate ${source}`, new AbortController().signal)
+  await rm(join(source, method))
+  await symlink(join(f.selected.root, method), join(source, method))
+  const blocked = await migrate()
+  assert.equal(blocked.kind, 'error', blocked.text)
+  assert.match(blocked.text, /symlink/)
+  assert.equal((await f.service.currentSelection(f.agent)).projectId, f.selected.projectId)
+  await rm(join(source, method))
+  await writeFile(join(source, method), first)
+  const result = await migrate()
+  assert.equal(result.kind, 'success', result.text)
+  const target = await f.service.projects.require((await f.service.currentSelection(f.agent)).projectId)
+  assert.equal(await readFile(join(target.root, method), 'utf8'), first)
+  assert.match(await f.prompt(), /Source draft one/)
+  assert.equal(await readFile(join(source, method), 'utf8'), first)
+  assert.equal(await readFile(join(f.selected.root, method), 'utf8'), second)
+})
+
+test('migration uses the current project copy before a sole installed Kit and honors a resolvable source pin', async t => {
+  const f = await activationFixture(t)
+  const catalog = await writeContentCatalog(join(f.root, 'installed'), { name: 'installed', bundles: [{ name: 'beta' }] })
+  const installed = await loadDesignKit(contentNodeFs, catalog.root, { sourceId: 'trusted:installed' })
+  const registration = f.service.registerKitSource(installed)
+  t.after(() => registration.dispose())
+  await f.activate()
+  const legacy = join(f.root, 'legacy')
+  for (const name of ['alpha', 'beta']) {
+    const dir = join(legacy, 'design_files', name)
+    await mkdir(dir, { recursive: true })
+    await writeFile(join(dir, `${name}.json`), f.saved)
+  }
+  const migrate = async () => {
+    const result = await f.service.executeProjectCommand(f.agent, `migrate ${legacy}`, new AbortController().signal)
+    assert.equal(result.kind, 'success', result.text)
+    return f.service.projects.require((await f.service.currentSelection(f.agent)).projectId)
+  }
+  const method = 'design_kit/kit/mindset.md'
+  const local = join(f.selected.root, method)
+  const savedMethod = (await readFile(local, 'utf8')) + '\nEdited after activation.\n'
+  await writeFile(local, savedMethod)
+  const target = await migrate()
+  assert.deepEqual(target.kit, f.selected.kit)
+  assert.equal(await readFile(join(target.designFilesRoot, 'alpha/alpha.json'), 'utf8'), f.saved)
+  await assert.rejects(readFile(join(target.designFilesRoot, 'beta/beta.json')), { code: 'ENOENT' })
+  assert.equal(await readFile(join(legacy, 'design_files/alpha/alpha.json'), 'utf8'), f.saved)
+  await writeFile(local, savedMethod + 'Later change.\n')
+  assert.equal(await readFile(join(target.root, method), 'utf8'), savedMethod)
+  assert.match(await f.prompt(), /Edited after activation/)
+  const metadata = JSON.parse(await readFile(join(f.selected.root, 'project.json'), 'utf8'))
+  metadata.kit = { name: installed.name, version: installed.version }
+  await writeFile(join(legacy, 'project.json'), JSON.stringify(metadata))
+  const pinned = await migrate()
+  assert.deepEqual(pinned.kit, metadata.kit)
+  assert.equal(await readFile(join(pinned.designFilesRoot, 'beta/beta.json'), 'utf8'), f.saved)
+  await assert.rejects(readFile(join(pinned.designFilesRoot, 'alpha/alpha.json')), { code: 'ENOENT' })
+})
 
 async function assertStableKnowledgeRules(f) {
   const assembled = await f.ctx.systemPrompt.assemble({ agent: f.agent })
@@ -84,10 +156,22 @@ async function assertStableKnowledgeRules(f) {
   assert.match(rules, /auto combines.*publication-triggered/)
   assert.match(rules, /continuous uses the online periodic scheduler even when Design Files are unchanged/)
   assert.match(rules, /off forbids.*not explicit human rechecks or Clarity/)
-  assert.match(rules, /respect recorded suggestion dispositions/)
+  assert.match(rules, /Reuse scheduled\/running reviews.*exact phase.*design_knowledge_status/)
+  assert.match(rules, /respect recorded suggestion dispositions/i)
   assert.match(rules, /publication handles exact duplicate findings/)
   assert.match(rules, /never invoke this manual path on your own initiative/)
 }
+
+test('child sessions omit main Knowledge scheduling instructions without changing the parent', async t => {
+  const f = await activationFixture(t)
+  await f.activate()
+  await assertStableKnowledgeRules(f)
+  const child = { ...f.agent, id: 'child', session: { id: 'child', header: { origin: 'subagent' } } }
+  const assembled = await f.ctx.systemPrompt.assemble({ agent: child })
+  assert.ok(!assembled.sections.some(section => section.name === 'design:knowledge-orchestration' && section.text))
+  assert.equal(assembled.variables.design_knowledge_status ?? '', '')
+  await assertStableKnowledgeRules(f)
+})
 
 test('native activation with a missing Kit preserves the session, Panel recovery and the original lease for switching and closing', async t => {
   const f = await activationFixture(t, { missing: true })
@@ -109,7 +193,8 @@ test('native activation with a missing Kit preserves the session, Panel recovery
   assert.equal(workspace.design.alpha.state.summary, JSON.parse(f.saved).summary)
   await assert.rejects(f.service.projectForAgent(f.agent, signal), /original Kit source unavailable/)
   const { nodeFs } = await import('../src/service-tools.ts')
-  await assert.rejects(f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs, signal), /restore the full exact pinned Kit/)
+  await assert.rejects(f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs, signal),
+    e => e.code === 'ENOENT' && e.path === join(f.selected.root, 'design_kit/source.json'))
   assert.equal(await readFile(f.file, 'utf8'), f.saved)
   const healthy = await f.project('healthy')
   const opened = await f.service.executeProjectCommand(f.agent, `open ${healthy.projectId}`, signal)
@@ -121,6 +206,36 @@ test('native activation with a missing Kit preserves the session, Panel recovery
   assert.deepEqual(f.counts.release, [f.selected.projectId, healthy.projectId])
   assert.equal(await f.service.currentSelection(f.agent), undefined)
   await assertStableKnowledgeRules(f)
+})
+
+test('design file access reports the unreadable Kit file and recovers on the next request', async t => {
+  const f = await activationFixture(t)
+  const { nodeFs } = await import('../src/service-tools.ts')
+  const { syncBuiltinESMExports } = await import('node:module')
+  const fs = (await import('node:fs/promises')).default
+  const dir = join(f.selected.root, 'design_kit/bundles/alpha/scripts/runtime')
+  const path = join(dir, 'serverRegistry.js')
+  await mkdir(dir, { recursive: true })
+  await writeFile(path, 'export {}')
+  await f.activate()
+  const openFiles = () => f.service.designFilesForProject(f.agent, f.selected.projectId, nodeFs)
+  const previous = await openFiles()
+  const read = fs.readFile
+  const denied = Object.assign(new Error('operation not permitted'), { code: 'EPERM', path })
+  const mock = t.mock.method(fs, 'readFile', (file, ...args) =>
+    file === path ? Promise.reject(denied) : read(file, ...args))
+  syncBuiltinESMExports()
+  try {
+    await assert.rejects(f.service.projectForAgent(f.agent), e => e === denied)
+    await assert.rejects(openFiles(), e => e === denied)
+  } finally {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  }
+  assert.ok(await (await openFiles()).head())
+  await assert.rejects(previous.head(), /previous content version/)
+  assert.equal((await f.service.currentSelection(f.agent)).projectId, f.selected.projectId)
+  assert.equal(await readFile(f.file, 'utf8'), f.saved)
 })
 
 for (const runtime of [true, false]) test(`healthy native activation prepares the current project Kit before prompt assembly (knowledge runtime: ${runtime})`, async t => {
@@ -183,7 +298,7 @@ test('restoring an already-selected project emits a process-local event for deri
   service.selectedAgentRefs = new WeakMap()
   service.workspaceChangeListeners = new Set([event => events.push(event)])
 
-  const workspace = await service.restoreWorkspace(agent)
+  const {workspace} = await service.restoreWorkspace(agent)
   assert.equal(workspace.project, project)
   assert.deepEqual(events, [{ kind: 'workspace-restored', agent }])
   assert.equal(service.activeWorkspaces.get(agent), workspace)
@@ -193,6 +308,44 @@ function deferred() {
   let resolve
   const promise = new Promise(done => { resolve = done })
   return { promise, resolve }
+}
+
+for (const kind of ['switch', 'close', 'reopen', 'refresh']) {
+  test(`cold history cannot install a superseded project snapshot after ${kind}`, async t => {
+    const {service, agent, selected, project} = await activationFixture(t)
+    const next = kind === 'switch' ? await project('other') : selected
+    const snapshot = service.projects.snapshot.bind(service.projects)
+    const entered = deferred(), release = deferred()
+    const events = []
+    service.workspaceChangeListeners.add(event => events.push(event.kind))
+    let pause = true
+    service.projects.snapshot = async (...args) => {
+      const saved = await snapshot(...args)
+      if (pause) {
+        pause = false
+        entered.resolve()
+        await release.promise
+      }
+      return saved
+    }
+    const restoring = service.refreshAdvisoryProjection(agent)
+    await entered.promise
+    const port = service.conversationPort(agent)
+    try {
+      if (kind === 'close') await port.close(selected.projectId)
+      else if (kind === 'refresh') service.invalidateProjectContent(selected.projectId)
+      else await port.select(next, await snapshot(next.projectId))
+      events.length = 0
+    } finally { release.resolve() }
+    await assert.rejects(restoring, /changed while restoring/)
+    const saved = await service.bindings.read(service.bindingKey(agent))
+    assert.equal(saved.projectId, kind === 'close' ? null : next.projectId)
+    if (kind === 'close' || kind === 'refresh') assert.equal(service.selectionForAgent(agent), undefined)
+    else assert.deepEqual(service.selectionForAgent(agent), {projectId:next.projectId, revision:saved.revision})
+    assert.deepEqual(events, [], 'the old selection must not wake reviews or publish stale feedback')
+    // An ordinary fresh read is still available after the superseded operation.
+    assert.equal((await service.currentSelection(agent))?.projectId, saved.projectId ?? undefined)
+  })
 }
 
 function existingAgentFixture({ bindingGate, acquireGate, acquireError, selected = true } = {}) {
@@ -247,6 +400,13 @@ function existingAgentFixture({ bindingGate, acquireGate, acquireError, selected
 
 test('runtime replacement restores the same live Agent and durable publication without indexing or a model turn', async () => {
   const f = existingAgentFixture()
+  const snapshot = f.service.projects.snapshot
+  const snapshots = []
+  f.service.projects.snapshot = async (...args) => {
+    const saved = await snapshot(...args)
+    snapshots.push(saved)
+    return saved
+  }
   let dispose = f.service.registerDesignKnowledgeRuntime(f.runtime)
   const pending = f.service.knowledgeRestorations.get(f.agent)
   assert.equal(f.service.restoreAgentKnowledge(f.agent), pending, 'creation and registration share one restore')
@@ -260,6 +420,7 @@ test('runtime replacement restores the same live Agent and durable publication w
   dispose = f.service.registerDesignKnowledgeRuntime(f.runtime)
   await f.service.knowledgeRestorations.get(f.agent)
   assert.equal(f.counts.acquire, 2, 'same existing Agent reacquires without agent/created')
+  assert.equal(snapshots.length, 2, 'one authoritative project snapshot per restoration, including the provider lease')
   assert.equal((await f.service.knowledgeStatusSnapshot(f.agent)).latestComplete.revision, 'rev:4')
   assert.equal(f.binding.revision, 4)
   assert.equal(f.publication.checkpoint, 'published')

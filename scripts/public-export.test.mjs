@@ -25,6 +25,11 @@ test('CLI stages fixed source and inspects a missing target without creating it'
   assert.equal(staged.status, 0, staged.stderr)
   assert.equal(JSON.parse(staged.stdout).targetCheckoutUpdated, false)
   assert.equal(await readFile(join(stage, 'README.md'), 'utf8'), 'Public fixture\n')
+  const scoped = await runPublicExport(['stage', '--source', source, '--revision', revision,
+    '--policy', policy, '--destination', join(root, 'scoped'), '--document-baseline', stage,
+    '--document-paths', JSON.stringify(['README.md'])])
+  assert.equal(scoped.manifest.documentSources['README.md'].revision, revision)
+  assert.equal(scoped.manifest.revision, revision)
   const inspected = spawnSync(process.execPath, [cli, 'inspect', '--target', target, '--stage', stage], { encoding: 'utf8', cwd: root })
   assert.equal(inspected.status, 0, inspected.stderr)
   assert.equal(JSON.parse(inspected.stdout).targetExists, false)

@@ -266,12 +266,15 @@ export function parsePinnedDesignRelation(value: unknown, relationType: string):
 }
 
 /** Render the only vocabulary guidance Agents receive, from the compiled registry. */
-export function renderDesignRelationVocabulary(vocabulary?: CompiledDesignRelationVocabulary): string {
+export function renderDesignRelationVocabulary(vocabulary?: CompiledDesignRelationVocabulary,
+  usage: 'propose' | 'interpret' = 'propose'): string {
   const describe = (definition: DesignRelationDefinition) => `${definition.type} (${definition.description.en}; ${definition.direction}`
     + `${definition.domain ? `; domain ${definition.domain.join('|')}` : ''}${definition.range ? `; range ${definition.range.join('|')}` : ''}`
     + `${definition.reasoning?.impact ? '; impact-enabled' : ''}${definition.reasoning?.causal ? '; causal' : ''})`
   const active = vocabulary
   const extensionText = active !== undefined && active.relations.length
     ? ` Kit ${active.kit}@${active.kitVersion} extensions: ${active.relations.map(describe).join('; ')}.` : ''
-  return `Choose relationType by cited evidence, not producer or visual distance. Agent-selectable Core vocabulary: ${AGENT_CORE_DESIGN_RELATIONS.map(describe).join('; ')}.${extensionText} Prefer a Kit extension when it precisely matches, otherwise an agent-selectable Core type. The structural contains relation is maintained only by file projection and must not be inferred by a reviewer. If neither selectable vocabulary matches, emit a bounded raw type such as unknown:related-context and explain it in summary; Core retains that raw type for exact filtering but classifies its meaning and direction as unknown, so it cannot support causal or dependency inference.`
+  const types = `Agent-selectable Core vocabulary: ${AGENT_CORE_DESIGN_RELATIONS.map(describe).join('; ')}.${extensionText}`
+  if (usage === 'interpret') return `${types} The structural contains relation belongs to file projection. Unknown types have no established direction or causal or dependency meaning. Interpret relationships by cited evidence, not producer or visual distance.`
+  return `Choose relationType by cited evidence, not producer or visual distance. ${types} Prefer a Kit extension when it precisely matches, otherwise an agent-selectable Core type. The structural contains relation is maintained only by file projection and must not be inferred by a reviewer. If neither selectable vocabulary matches, emit a bounded raw type such as unknown:related-context and explain it in summary; Core retains that raw type for exact filtering but classifies its meaning and direction as unknown, so it cannot support causal or dependency inference.`
 }

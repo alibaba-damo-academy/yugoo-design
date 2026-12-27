@@ -19,9 +19,7 @@ Start from that HTML template and replace its title placeholders and chapter
 guidance comments with product content. Keep its document stylesheet byte-for-byte,
 use no additional `<style>` blocks or inline `style` attributes, and do not add
 presentation classes. The fixed shell deliberately renders a plain white,
-black-text, print-friendly document. The only authored semantic classes are the
-template's note/warning markers, the purple `ai-provenance` rail, and optional
-`prd-verbatim-source`; visual projection classes are written only by `prd.mjs`.
+black-text, print-friendly document. Use the template's existing semantic classes, including its document structure, note/warning markers, `prd-function` and related function sections, the purple `ai-provenance` rail, and optional `prd-verbatim-source`. Visual projection classes are written only by `prd.mjs`.
 
 `detail_level: concise` and `detail_level: detailed` share that structure.
 Concise compresses explanations and repeated rows; detailed expands all
@@ -31,7 +29,32 @@ the corresponding owner evidence exists, or the user explicitly requests it.
 When such a chapter is inapplicable and has no owner visuals, omit its visual
 regions along with the chapter; do not add an empty chapter or invent a source
 annotation to satisfy a region check. Every included chapter keeps its declared
-ordered region pairs, and available owner visuals still require their projection.
+ordered region pairs. Project available owner visuals by default.
+
+## Requested scope
+
+Use the same scope for the text, figures and verification steps. State any
+user-requested boundary in “用户、场景与范围” and keep relevant open questions
+explicit. For a mixed source, put the selected canonical record keys on the
+corresponding H2, e.g. `data-prd-record-ids="F-001,F-003"` on
+`capability_architecture`. Use `functions` there, `processes` on
+`journeys_processes`, `pages` on `pages_interactions`, `boards` on
+`design_explanations` and `requirements` on `quality_acceptance`.
+Each list applies only to its own chapter. Omission keeps full coverage.
+Preserve the scope on edits unless the user changes it. Concise wording or
+a missing artifact cannot justify excluding a record.
+
+Supply each used owner index unchanged and include the artifacts required
+for its selected figures. Leave wholly unrelated sources out. “Every” and
+“all” below apply within the requested scope. Keep the existing region names.
+
+Only when the user explicitly asks to omit figures, add `data-prd-visuals="none"`
+to each affected chapter H2. For example, to describe one process without
+its diagram, keep `data-prd-sources="flow_design"` and `data-prd-record-ids="P-001"`
+on `journeys_processes` and supply the original flow index. Keep the explanation
+outside the empty `all_bpmn` region. Omit its visual-item pairs and any files
+needed only for rendering. Preserve this choice on revisions. A short document,
+a narrow scope or a missing file alone never warrants omitting figures.
 
 ## Visual evidence
 
@@ -85,18 +108,21 @@ regions and writes the transformed bytes back to the same canonical HTML path:
 - each Whiteboard uses its exact `whiteboard/whiteboard.json` index and referenced
   native scene. Native Excalidraw rasterizes the scene with its prepared offline
   fonts into an embedded PNG, preserving the drawing's aspect ratio; the Producer
-  never recreates its shapes or takes a screenshot of the Panel. Supply image
-  bytes already present in the source scene as exact data URLs. The current
-  text-file script input cannot hydrate separate binary attachments: a path-only
-  image reference is an operation-specific evidence gap, never permission to
-  omit the image, rewrite the source scene, or invent replacement content;
+  never recreates its shapes or takes a screenshot of the Panel. Include each
+  active image's exact attachment path from the scene's `files` records in
+  `input_files`. The Host supplies its bytes, which the script hydrates into
+  the temporary renderer input. Attachment paths and bytes are part of the
+  figure's source binding; the original scene remains unchanged. A missing or
+  mismatched attachment is a specific input problem to repair;
 - each completed Page prototype and Design Style preview is rendered temporarily
   from its exact source HTML at 1440px desktop width. Start at 900px height,
   measure the document, then resize the capture viewport to that content height
   before the full-page screenshot. Fixed sidebars and viewport-height elements
   therefore use the capture height rather than the initial 900px. Existing
   collapsed content and independently scrolling regions retain their authored state.
-  Its landed `design_style/tokens.css` dependency is injected before rendering.
+  Its owner's landed token projection is injected before rendering:
+  `page_design/tokens.css` for unified Page designs; `design_style/tokens.css`
+  for retained legacy Style previews and legacy Page definitions without `config`.
   For a Page reached by a bound canonical connection with `preview_context`,
   use the first such incoming connection in `connection_order` (then remaining
   saved order). Inject its existing selection through the shared reserved
@@ -120,8 +146,8 @@ Every rendered figure carries its exact project-relative
 explicitly supplied through `input_files`; the Host reads their exact bytes so
 the model never copies or reconstructs file content. It never falls back to a
 summary, prompt, model-redrawn image, guessed BPMN layout, browser screenshot,
-or Provider runtime. Leave a region empty only when the corresponding owner
-state or referenced artifact does not exist. If canonical owner state references
+or Provider runtime. Leave a region empty when the user excludes that chapter's
+figures or there is no corresponding visual. If a requested figure references
 an artifact that is missing, malformed, or cannot be faithfully projected, the
 script fails and the Producer reports or repairs the evidence gap before
 publication. Git history binds the PRD publication to the source-file versions
@@ -149,7 +175,7 @@ existing canonical source before changing grounded prose, sources or provenance.
 A migration-only request preserves existing facts and source annotations;
 stylesheet/input repairs do not authorize new product assumptions.
 
-When `quality_acceptance` supplies a nonempty requirement `verification`, retain
+When an in-scope `quality_acceptance` requirement has a nonempty `verification`, retain
 its concrete procedure wording in the acceptance chapter near that criterion.
 Existing prose, a list or quotation can carry it; no extra uniform table is
 required. Preserve negative cases, repetitions and recovery checks. The script
@@ -185,13 +211,39 @@ The corresponding HTML uses
 that content, with the same ID in the chapter and traceability section.
 A direct unchanged quotation may use `prd-verbatim-source` and its exact
 `data-prd-source-ref`. Validation checks those claims against supplied files.
+For a chapter that would otherwise require its authority Bundle, a permitted
+and listed `smart_questions` source can support the text of a complete
+free-text answer. Quote the answer in its own top-level paragraph using
+`<p class="prd-verbatim-source" data-prd-source-ref="smart_questions/smart_questions.json">…</p>`.
+Use escaped plain text and supply the canonical file. Keep qualifiers and distinguish
+reconstruction from a user response. A prompt, option or recommendation
+cannot stand in for the answer. Check other claims separately against the
+cited chapter authority or the temporary completion ledger.
 
 One Producer owns the complete document. Start from the shell, then make bounded
-edits per chapter or per function/process/page. Resume existing content rather
+edits sized to the available evidence and chapter density. Resume existing content rather
 than writing the whole PRD in one tool call. Preserve the template anchors until
 their content is complete; no parallel chapter files or concurrent authors of
-the same HTML. Read bounded prose regions, not the embedded images/SVG, and
-use file-mode scripts for transforms and final checks.
+the same HTML. Use file-mode text review for existing prose with embedded
+visuals, and file-mode scripts for transforms and final checks. Consult the
+[section editing guide](section-editing.md) when grouping chapters, resuming an
+interrupted edit or tracing the scope of a revision.
+
+## Review existing PRD text
+
+Use `run_skill_script` with `path: "prd.mjs"`, `args: ["review-text"]`,
+`input_file: "web_app_prd_assembly/prd.html"` and
+`input_context: {"offset": 1, "limit": 100}` (choose the relevant line range).
+Omit `output_file`. The review preserves original 1-based line numbers, exact
+prose, section and visual markers, source bindings and captions while omitting
+generated image payloads and inline SVG contents. Native Hosts can invoke the
+same action with the range as a JSON context line followed by the original HTML
+through stdin. No state or source inventory is needed for this read.
+
+Use the excerpt to find the smallest exact text fragment to edit in the original
+document. Leave unchanged figures in place. The numbered excerpt and omission
+markers are for reading only; never copy them back to the HTML. Use the actual
+owner artifact to inspect a visual’s content when needed.
 
 ## File-mode finalization
 
@@ -201,23 +253,35 @@ and empty-state labels (`en`/`en-*` use English; existing Chinese/default output
 is retained otherwise). It does not translate source business text or follow
 the Host UI language. Materialization and validation use the same document language.
 
-Once the prose and provenance are complete, finalize the already-written HTML;
-do not rewrite it for finalization. Call `run_skill_script` with
+For a new document or a changed visual projection, finalize the already-written
+HTML once the prose and provenance are complete. Call `run_skill_script` with
 `path: "prd.mjs"`, `args: ["finalize-html-file"]`, and both `input_file` and
 `output_file` equal to `web_app_prd_assembly/prd.html`. This existing file-mode
 operation materializes the visuals and validates the resulting document before
 returning HTML. The Host writes `output_file` only on exit 0; a dependency,
 browser, source or document failure therefore leaves the existing file intact.
 
-Pass bounded `input_files`: the actual canonical owner JSON and every referenced
-BPMN, completed Page, Design Style preview, Whiteboard scene and required
-`design_style/tokens.css`. Include the corresponding indexes:
+Pass the actual canonical owner JSON in `input_files`. For illustrated chapters include every referenced
+BPMN, completed Page, legacy Design Style preview, Whiteboard scene with its
+active image attachments, and their
+required token projection (`page_design/tokens.css` or legacy
+`design_style/tokens.css`). Include the corresponding indexes that exist:
 `flow_design/flow_design.json`, `page_design/page_design.json`,
 `design_style/design_style.json` and `whiteboard/whiteboard.json`.
+Unified Page designs need no separate Style index or duplicate sample image;
+their real sample is one of the Page prototypes.
 Artifacts alone do not establish their active source records. Inspect the saved
 owners before omitting an index; an omitted input does not prove that the
 project has no such designs. If an artifact is supplied without its index, add
 the missing owner JSON rather than deleting its visual directive.
+
+Native Hosts running the Bundle script directly use the same JSON context line
+and HTML stdin. Read the selected exact paths from Design Files with native
+file operations. Supply text files as UTF-8 strings and binary attachments as
+`{ "encoding": "base64", "content": "..." }` in `input_files`, where `content`
+comes directly from `readFileSync(path, 'base64')`. The ordinary `run_skill_script`
+entry builds this table from the paths itself. Keep the existing source count
+and total byte bounds, counting binary attachment bytes before encoding.
 The same rule applies to nonvisual sources used by the prose, such as
 `smart_questions/smart_questions.json`, `research/research.json`,
 `business_data/business_data.json`, `business_rules/business_rules.json` and
@@ -257,12 +321,17 @@ write its diagnostic JSON over `prd.html`. The Host-supplied `script_io` context
 identifies an actual output destination; the validator rejects one before writing.
 Neither a successful
 materialization alone nor ordinary `design_validate` replaces the complete HTML
-check. For a presentation-only revision of an already finalized PRD, preserve
-the accepted embedded figure bytes and their exact source/projection bindings.
-Replace only the document stylesheet from the current Bundle template and run
-`validate-html-file` with the complete state and source inputs before normal
-publication. Changed sources or projections require finalization again; do not
-relabel a changed image as an unchanged accepted projection.
+check.
+
+After successful finalization, a prose-only edit can use `validate-html-file`
+on the whole edited document with the complete current state and sources. This
+also applies to a correction before publication in the same invocation. Preserve
+the embedded bytes, visual directives, source and projection bindings, and all
+inputs that produced those figures. A presentation-only update of the document
+stylesheet from the current template uses this same read-only check. For a
+changed visual input, binding, directive or projection, or a missing required
+figure, call `finalize-html-file` to regenerate and validate the projections.
+
 On a diagnostic, preserve landed prose and sources, repair the relevant
 input, and retry only with meaningful progress. Never label missing renderer
 capability as "no source visuals" or remove directives to obtain a passing check.
@@ -270,8 +339,10 @@ If the problem cannot be resolved in this invocation, report an incomplete PRD
 with the exact diagnostic; do not set a new accepted reference or publish it as
 complete. Existing accepted publications remain available at their Git checkpoint.
 
-After exit 0, set the accepted `html_file`, then run normal `design_validate` and
-`design_publish({action:"complete"})`. Schema validity and a nonempty file alone
+After exit 0, set the accepted `html_file`, then call
+`design_publish({action:"complete"})` directly. It validates the integrated
+state before saving. On `invalid`, repair the same WorkingCopy, rerun the
+applicable document checks and retry. Schema validity and a nonempty file alone
 do not prove visual assembly succeeded. These duties use the existing save and
 publication boundary, not another receipt, workflow state or user approval.
 

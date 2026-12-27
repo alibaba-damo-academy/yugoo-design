@@ -22,7 +22,13 @@ export interface EmbeddingConfig {
   provider?: 'local' | 'remote' | 'disabled'; model?: string; revision?: string; cacheDir?: string; localOnly?: boolean
   endpoint?: string; apiKey?: string; prefix?: string; threshold?: number
 }
-export interface SemanticCache { readSemanticCache(key: string): Promise<string | undefined>; writeSemanticCache(key: string, value: string): Promise<void> }
+const EMBEDDING_BATCH_SIZE = 4
+export interface SemanticCache {
+  readSemanticCache(key: string): Promise<string | undefined>
+  writeSemanticCache(key: string, value: string): Promise<void>
+  readSemanticCacheBatch?(keys: readonly string[]): Promise<ReadonlyMap<string, string>>
+  writeSemanticCacheBatch?(entries: ReadonlyMap<string, string>): Promise<void>
+}
 interface Job { key: string; status: SemanticStatus; edges: DesignGraphEdge[]; abort: AbortController; memory: MemorySemanticCache; idle?: ReturnType<typeof setTimeout>; settled?: Promise<void>; waiters?: number }
 /** Disposable, project-local cache. Never stores Knowledge/GRA facts. */
 export class MemorySemanticCache implements SemanticCache {
@@ -74,6 +80,9 @@ export class DesignSemanticIndex {
     this.identity = semanticDigest(JSON.stringify({ provider: this.config.provider, model: this.config.model, revision: this.config.revision, endpoint: this.config.endpoint, prefix: this.config.prefix, text: SEMANTIC_TEXT_VERSION, pooling: 'mean-token-windows-v1', dtype: 'q8', engine: 'transformers-3.8.1' }))
   }
   read(project: string, graph: DesignGraph, cache?: SemanticCache): { edges: DesignGraphEdge[]; status: SemanticStatus } {
+    return this.readJob(project, graph, cache, false)
+  }
+  private readJob(project: string, graph: DesignGraph, cache: SemanticCache | undefined, retryFailed: boolean): { edges: DesignGraphEdge[]; status: SemanticStatus } {
     // The caller may strip internal fields or reuse its response object after read.
     // Own the queued evidence, including its revision, before yielding.
     const units = (graph.semanticUnits ?? []).map(unit => ({ ...unit, fieldPointers: unit.fieldPointers?.slice() }))
@@ -81,7 +90,9 @@ export class DesignSemanticIndex {
     const key = semanticDigest(graph.checkpoint + (graph.generation ?? '') + this.publicationIdentity + (cache ? 'persistent' : 'memory') + JSON.stringify(units.map(u => [u.id, u.nodeId, u.file, u.pointer, u.fieldPointers, u.digest])))
     if (this.closed || this.config.provider === 'disabled') return { edges: [], status: { state: 'disabled', completed: 0, total: units.length, model: this.config.model } }
     let job = this.jobs.get(project)
-    if (job?.key !== key) {
+    // Only a newly admitted publication can replace a failed job for the same inputs.
+    // Keep partial vector hits and share both in-flight work and complete results.
+    if (job?.key !== key || (retryFailed && job.status.state === 'error')) {
       if (this.jobs.size >= 8 && !job) return { edges: [], status: { state: 'error', completed: 0, total: units.length, model: this.config.model, message: '语义索引同时最多处理8个项目。' } }
       job?.abort.abort()
       clearTimeout(job?.idle)
@@ -111,9 +122,9 @@ export class DesignSemanticIndex {
   }
   /** Await the existing inference job for background persistence; no polling and
    * no project write lock held during model execution. Partial edges never escape. */
-  async compute(project: string, graph: DesignGraph, cache?: SemanticCache, signal?: AbortSignal) {
+  async compute(project: string, graph: DesignGraph, cache?: SemanticCache, signal?: AbortSignal, { retryFailed = false } = {}) {
     signal?.throwIfAborted()
-    const status = this.read(project, graph, cache)
+    const status = this.readJob(project, graph, cache, retryFailed)
     const job = this.jobs.get(project)
     if (!job || status.status.state === 'disabled' || status.status.state === 'error') throw new Error(status.status.message ?? 'Semantic indexing unavailable')
     clearTimeout(job.idle)
@@ -150,17 +161,29 @@ export class DesignSemanticIndex {
   private async build(graph: Pick<DesignGraph, 'checkpoint' | 'semanticUnits'>, cache: SemanticCache | undefined, job: Job) {
     const units = graph.semanticUnits ?? [], vectors: number[][] = [], missing: number[] = []
     const signal = job.abort.signal
-    for (let i = 0; i < units.length; i++) {
+    const keys = units.map(unit => semanticDigest(this.identity + unit.digest))
+    // Keep cache work bounded by the same batch as inference. Rows can arrive
+    // out of order or be absent, so join by digest, never by result position.
+    for (let start = 0; start < keys.length; start += EMBEDDING_BATCH_SIZE) {
       signal.throwIfAborted()
-      const key = semanticDigest(this.identity + units[i].digest)
-      let value: string | undefined
-      if (cache && job.status.cache === 'persistent') {
-        try { value = await cache.readSemanticCache(key) }
+      const batch = keys.slice(start, start + EMBEDDING_BATCH_SIZE)
+      let hits: ReadonlyMap<string, string> | undefined
+      if (cache?.readSemanticCacheBatch && job.status.cache === 'persistent') {
+        try { hits = await cache.readSemanticCacheBatch(batch) }
         catch { job.status.cache = 'memory' }
       }
-      value ??= await job.memory.readSemanticCache(key)
-      if (value) { try { vectors[i] = normalizeVector(JSON.parse(value)); job.status.completed++; continue } catch { /* invalid derived cache is regenerated */ } }
-      missing.push(i)
+      for (const [offset, key] of batch.entries()) {
+        signal.throwIfAborted()
+        const i = start + offset
+        let value = hits?.get(key)
+        if (!hits && cache && job.status.cache === 'persistent') {
+          try { value = await cache.readSemanticCache(key) }
+          catch { job.status.cache = 'memory' }
+        }
+        value ??= await job.memory.readSemanticCache(key)
+        if (value) { try { vectors[i] = normalizeVector(JSON.parse(value)); job.status.completed++; continue } catch { /* regenerate */ } }
+        missing.push(i)
+      }
     }
     let worker: ChildProcess | undefined
     const kill = () => { worker?.kill('SIGTERM') }
@@ -180,23 +203,31 @@ export class DesignSemanticIndex {
         }
         worker = fork(existsSync(built) ? built : new URL('./embedding-worker.mjs', import.meta.url), [], options)
       }
-      for (let start = 0; start < missing.length; start += 4) {
+      for (let start = 0; start < missing.length; start += EMBEDDING_BATCH_SIZE) {
         signal.throwIfAborted()
-        const indices = missing.slice(start, start + 4), texts = indices.map(i => units[i].text)
+        const indices = missing.slice(start, start + EMBEDDING_BATCH_SIZE), texts = indices.map(i => units[i].text)
         const values = worker ? await this.localBatch(worker, texts, job) : await this.remoteBatch(texts, signal)
         if (!Array.isArray(values) || values.length !== texts.length) throw new Error('Embedding batch count mismatch')
+        const entries = new Map<string, string>()
         for (let offset = 0; offset < indices.length; offset++) {
           signal.throwIfAborted()
           const i = indices[offset], vector = normalizeVector(values[offset])
           vectors[i] = vector
-          const key = semanticDigest(this.identity + units[i].digest), value = JSON.stringify(vector)
-          await job.memory.writeSemanticCache(key, value)
-          if (cache && job.status.cache === 'persistent') {
-            try { await cache.writeSemanticCache(key, value) }
-            catch { job.status.cache = 'memory' }
-          }
-          job.status.completed++
+          const value = JSON.stringify(vector)
+          await job.memory.writeSemanticCache(keys[i], value)
+          entries.set(keys[i], value)
         }
+        if (cache && job.status.cache === 'persistent') {
+          signal.throwIfAborted()
+          try {
+            if (cache.writeSemanticCacheBatch) await cache.writeSemanticCacheBatch(entries)
+            else for (const [key, value] of entries) {
+              signal.throwIfAborted()
+              await cache.writeSemanticCache(key, value)
+            }
+          } catch { signal.throwIfAborted(); job.status.cache = 'memory' }
+        }
+        job.status.completed += indices.length
       }
       signal.throwIfAborted()
       job.edges = semanticEdges(units, vectors, `${this.config.model}@${this.config.revision}/${this.identity.slice(0, 12)}`, graph.checkpoint, this.config.threshold)

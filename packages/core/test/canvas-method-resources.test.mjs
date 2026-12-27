@@ -23,6 +23,7 @@ const canvasComponents = new Set(['reference_graph', 'relation_graph', 'navigati
   'diagram_workspace', 'canvas_workspace', 'record_board'])
 function hasCanvas(value) {
   if (!value || typeof value !== 'object') return false
+  if (value.component === 'record_board' && value.board?.overview === false) return false
   return canvasComponents.has(value.component) || Object.values(value).some(hasCanvas)
 }
 function localLinks(markdown, from) {

@@ -35,6 +35,7 @@ for (const host of ['codex', 'claude-code', 'qoder', 'qwenwork', 'workbuddy']) {
     assert.match(c.instructions, /caller must not repair a subagent Bundle in main/)
     assert.match(c.instructions, /do not bypass approval, use content-upgrade tools/)
     assert.match(c.instructions, /Do not reapply user Panel saves/)
+    assert.match(c.instructions, /separate test target.*Never navigate the live Panel.*Workers/)
     if (host === 'workbuddy' && mode === 'subagent') {
       assert.match(c.instructions, /after the Producer returns, main calls design_finish_run/)
       assert.match(c.instructions, /Main does not edit the Producer files/)

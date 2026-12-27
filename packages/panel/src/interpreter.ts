@@ -1,3 +1,7 @@
+import { PanelHierarchyDeleteConfirmation } from './panel-workspace.tsx'
+import { createNavigationOrderPreferences, preferredNavigationIds, type NavigationOrderPreferences } from './navigation-order.ts'
+import { RelatedRecordWorkspace } from './related-record-workspace.tsx'
+import { ArtifactGallery } from './artifact-gallery.tsx'
 import { StringList } from './string-list.tsx'
 import { PanelTextarea } from './panel-textarea.tsx'
 /**
@@ -6,7 +10,7 @@ import { PanelTextarea } from './panel-textarea.tsx'
  * the edit handlers that round-trip changes back to Design Files. Kept free of
  * dsh client plumbing so it is independently renderable and testable (SSR).
  */
-import { Children, Fragment, cloneElement, createElement, useId, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
+import { Children, Fragment, cloneElement, createElement, useId, useMemo, useState, type KeyboardEvent, type ReactElement, type ReactNode } from 'react'
 import { ArrowDown, ArrowUp, Trash2 } from 'lucide-react'
 import type { ComponentKind, ComponentNode, EditorField, FieldOption, FormField, FormRow, FormGroup, FormTabs, PanelManifest, RowColumn } from './dsl.ts'
 import { useRecordSelection, RecordWorkspace, RecordInspector, RecordPreview, RecordRelatedEditor, RelationGraph, ReferenceGraph, RecordMatrix, RecordArtifact, WorkspaceTextBlock } from './visual-components.tsx'
@@ -15,6 +19,7 @@ import { MathDocument } from './math-document.tsx'
 import { CustomChoice } from './custom-choice.tsx'
 import { NavigationWorkspace } from './navigation-workspace.tsx'
 import { CompactRecordDetails } from './compact-record-details.tsx'
+import { RecordMedia } from './record-media.tsx'
 import { RecordMap, isCompactRecordMap } from './record-map.tsx'
 import { recordMapItemManifest } from './record-map-state.ts'
 import { BoardCard, RecordBoard } from './record-board.tsx'
@@ -35,7 +40,8 @@ import { PanelSelect } from './panel-select.tsx'
 import { PanelLocaleContext, panelText } from './panel-i18n.tsx'
 import { localizePanelManifest } from './dsl.ts'
 import { WORKSPACE_COMPONENT_KINDS, declarativePanelOwnsWorkspace } from './dsl.ts'
-import { StandardQuestionList, StandardQuestionWorkspace, type StandardQuestionItem, type StandardQuestionWorkspaceProps } from './question-list.tsx'
+import { StandardQuestionList, StandardQuestionWorkspace, inferredQuestionGroups, type StandardQuestionItem, type StandardQuestionWorkspaceProps } from './question-list.tsx'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { PanelWorkspace, PanelContentGroup, PanelDetailDisclosure, PanelDisclosureIcon, PanelEditableTitle, PanelRecordHeader, PanelRecordId, PanelWorkspaceGuidance, PanelHelp, PanelRequiredMark, PanelFieldCaption, PanelCollectionActions } from './panel-workspace.tsx'
 import {
   DECLARATIVE_PANEL_ARTIFACTS_KEY,
@@ -48,7 +54,7 @@ import type { BinaryArtifactRead } from './client/panels/shared.ts'
 
 import {
   collectionFieldCount, pathGet, pathSet, sectionBindingOf, recordIdentityOf, recordsAtPath, freshRecordId, orderedRecordIds,
-  fieldIsVisible, fieldDisplayLabel, applyRecordFieldEdit, fieldValuesOf, recordDeletionUpdates, fieldsForSection, recordLabel,
+  organizationParentField, organizationDeletionPlan, fieldIsVisible, fieldDisplayLabel, applyRecordFieldEdit, fieldValuesOf, recordDeletionUpdates, fieldsForSection, recordLabel,
   type DesignData, type DesignEdit,
 } from './record-state.ts'
 export {
@@ -59,10 +65,21 @@ export {
 
 /** Rendering options: editable mode reports field changes through onEdit. */
 export interface RenderOptions {
-  /** Interpreter-owned unprojected draft for atomic bound collection edits.
+  /** Host project identity for local display preferences; never design data. */
+  navigationOrderScope?: string
+  navigationOrder?: NavigationOrderPreferences
+  /** Trusted Host view memory survives Panel/graph unmount; never a DSL field. */
+  recordSelections?: import('./client/panels/shared.ts').RecordSelectionMemory
+  relatedOwners?: import('./related-record-state.ts').RelatedOwnerPort
+  beforeNavigate?: (navigate: () => void) => void
+  /** Interpreter-owned canonical draft within the current editing scope.
    * Display aliases can filter malformed records; never use them as write input.
+   * A nested editing scope may filter this map; canonicalDataIsScoped marks
+   * that it cannot establish complete-collection presentation facts.
    */
   canonicalData?: DesignData
+  /** Internal projection provenance, never a DSL option or write grant. */
+  canonicalDataIsScoped?: boolean
   /** Explicit user requests only; unavailable to generated/artifact content. */
   sendPrompt?: (text: string) => void | Promise<void>
   running?: boolean
@@ -106,6 +123,7 @@ export interface RenderOptions {
   onAppendAttachments?: (section: string, record: string, additions: readonly { ref: StandardQuestionAttachment; pending: PendingDeclarativeArtifact }[]) => void
   /** Owning Bundle id, used only to create Bundle-relative attachment paths. */
   skill?: string
+  resolveMediaArtifact?: import('./client/panels/shared.ts').SkillPanelProps['resolveMediaArtifact']
   readBinaryArtifact?: (path: string) => Promise<BinaryArtifactRead>
   pendingArtifacts?: readonly PendingDeclarativeArtifact[]
 }
@@ -167,10 +185,14 @@ function renderSingleChoice(
   sectionId: string,
   recordId: string,
   options?: RenderOptions,
+  manifest?: PanelManifest,
 ): ReactElement {
   const value = record[field.key]
   const text = value === undefined || value === null ? '' : String(value)
-  const resolved = resolveFieldOptions(field, record, data, options)
+  const allOptions = resolveFieldOptions(field, record, data, options)
+  const organization = manifest && organizationParentField(manifest, sectionId) === field.key
+    ? organizationDeletionPlan(manifest, options?.canonicalData ?? data, sectionId, recordId) : undefined
+  const resolved = organization ? allOptions.filter(option => option.value !== recordId && !organization.descendants.has(option.value)) : allOptions
   if (options?.editable !== true) {
     const label = resolved.find((option) => option.value === text)?.label
     return createElement('span', { className: 'dsh-design-field-value' }, label ?? (field.options_from_sections && text ? referenceWarning(field, text, data, options) : text))
@@ -555,6 +577,7 @@ function renderField(
   data: DesignData,
   options?: RenderOptions,
   presentation?: { collectionGrouped?: boolean; collectionHelpInHeading?: boolean; readingSurface?: boolean },
+  manifest?: PanelManifest,
 ): ReactElement {
   const value = record[field.key]
   const text = value === undefined || value === null ? '' : String(value)
@@ -593,7 +616,7 @@ function renderField(
   } else if (field.control === 'source_list') {
     control = renderSourceList(field, record, sectionId, recordId, options)
   } else if (SINGLE_CHOICE_CONTROLS.has(field.control)) {
-    control = renderSingleChoice(field, record, data, sectionId, recordId, options)
+    control = renderSingleChoice(field, record, data, sectionId, recordId, options, manifest)
   } else if (MULTI_CHOICE_CONTROLS.has(field.control)) {
     control = renderMultiChoice(field, record, data, sectionId, recordId, options)
   } else if (field.control === 'radio') {
@@ -640,7 +663,7 @@ function renderField(
       ? createElement('input', {
         type: 'number',
         className: 'dsh-design-field-input',
-        defaultValue: text,
+        value: text,
         onChange: (event: { target: { value: string } }) => {
           const parsed = Number(event.target.value)
           const next = event.target.value.trim() !== '' && Number.isFinite(parsed) ? parsed : undefined
@@ -743,6 +766,26 @@ function removeBoundRecord(manifest: PanelManifest, data: DesignData, source: st
   options.onPanelUpdate(plan.updates)
 }
 
+/** The existing three-choice dialog applies only to organization parents;
+ * unrelated business ownership keeps its original deletion operation. */
+function BoundRecordDelete(props: { manifest: PanelManifest; data: DesignData; source: string; id: string; options?: RenderOptions;
+  className?: string; title?: string; ariaLabel: string }): ReactElement {
+  const [confirming, setConfirming] = useState(false)
+  const plan = organizationDeletionPlan(props.manifest, props.data, props.source, props.id)
+  return createElement(Fragment, null, createElement('button', {
+    type: 'button', className: props.className, title: props.title, 'aria-label': props.ariaLabel,
+    'data-testid': `record-remove-${props.id}`,
+    onClick: () => plan?.descendants.size ? setConfirming(true) : removeBoundRecord(props.manifest, props.data, props.source, props.id, props.options),
+  }, createElement(Trash2, {size: 16, 'aria-hidden': true})), confirming && plan?.descendants.size ? createElement(PanelHierarchyDeleteConfirmation, {
+    item: recordLabel(fieldValuesOf(recordsAtPath(props.data, sectionBindingOf(props.manifest, props.source).recordsPath)[props.id] ?? {}, sectionBindingOf(props.manifest, props.source).fieldsPath), props.id),
+    descendants: plan.descendants.size, onCancel: () => setConfirming(false),
+    onDelete: includeChildren => {
+      if (props.options?.editable && props.options.onPanelUpdate) props.options.onPanelUpdate(recordDeletionUpdates(props.manifest, props.data, props.source, props.id, includeChildren).updates)
+      setConfirming(false)
+    },
+  }) : null)
+}
+
 /** Row actions and disclosure are shared by every declarative record table. */
 function RecordTableRow(props: {
   id: string; label: string; cells: ReactElement[]; detail?: ReactElement;
@@ -783,6 +826,9 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
     : undefined)
   const fields = fieldsForSection(manifest.fields, sectionId).filter(field => !omittedFields.includes(field.key))
   const sectionMeta = manifest.sections.find((section) => section.id === sectionId)
+  const parentFields = sectionMeta?.navigation === 'contextual' ? fieldsForSection(manifest.fields, sectionId).filter(field => field.control === 'record_select' && field.options_from_section && field.options_from_section !== sectionId) : []
+  const siblingIds = (id: string): readonly string[] => parentFields.length === 1
+    ? ids.filter(key => String(fieldValuesOf(records[key]!, binding.fieldsPath)[parentFields[0]!.key] ?? '') === String(fieldValuesOf(records[id]!, binding.fieldsPath)[parentFields[0]!.key] ?? '')) : ids
   const lifecycle = options?.editable === true && options?.onPanelUpdate !== undefined && sectionMeta?.add_mode !== 'none'
   const itemName = sectionMeta?.item_name ?? sectionMeta?.title ?? sectionId
   const pathMode = options?.onPanelUpdate !== undefined
@@ -815,12 +861,11 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
   }
   const removeRecord = (id: string): void => removeBoundRecord(manifest, data, sectionId, id, options)
   const moveRecord = (id: string, delta: number): void => {
-    const index = ids.indexOf(id)
-    const target = index + delta
-    if (index < 0 || target < 0 || target >= ids.length) return
+    const siblings = siblingIds(id), neighbor = siblings[siblings.indexOf(id) + delta]
+    const index = ids.indexOf(id), target = neighbor === undefined ? -1 : ids.indexOf(neighbor)
+    if (index < 0 || target < 0) return
     const next = ids.slice()
-    next.splice(index, 1)
-    next.splice(target, 0, id)
+    ;[next[index], next[target]] = [next[target]!, next[index]!]
     emitRecords(records, next)
   }
   const fieldOptions = (recordId: string, record: Record<string, unknown>, values: Record<string, unknown>): RenderOptions | undefined => {
@@ -858,7 +903,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
             const controls = column.fields.map(key => {
               const field = fields.find(field => field.key === key)
               if (!field || !fieldIsVisible(field, values)) return null
-              const control = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { readingSurface: false })
+              const control = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { readingSurface: false }, manifest)
               // Keep each editor's accessible name; the shared table heading
               // replaces only its repeated visible caption, not help or requiredness.
               return cloneElement(control, { key, className: `dsh-design-field is-label-visually_hidden${field.required ? ' has-inline-required' : ''}` },
@@ -934,7 +979,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
           if (item.field === titleField?.key && header && 'field' in header.title && header.title.editable === true) return null
           const field = fields.find(entry => entry.key === item.field)
           if (!field || !fieldIsVisible(field, values)) return null
-          const element = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { collectionGrouped, collectionHelpInHeading, readingSurface: item.label !== 'visually_hidden' })
+          const element = renderField(field, values, sectionId, id, data, fieldOptions(id, record, values), { collectionGrouped, collectionHelpInHeading, readingSurface: item.label !== 'visually_hidden' }, manifest)
           const inlineRequired = field.required && item.label === 'visually_hidden' && !headingOwnsRequirement
           return cloneElement(element as ReactElement<Record<string, unknown>>, { key: item.field,
             className: `${(element.props as { className: string }).className}${item.label ? ` is-label-${item.label}` : ''}${item.width ? ` is-width-${item.width}` : ''}${inlineRequired ? ' has-inline-required' : ''}`,
@@ -1048,7 +1093,7 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
                     'data-testid': `record-up-${id}`,
                     title: panelText('moveUp', options?.locale),
                     'aria-label': `${panelText('moveUp', options?.locale)} ${actionLabel(record, id)}`,
-                    disabled: ids.indexOf(id) === 0,
+                    disabled: siblingIds(id).indexOf(id) === 0,
                     onClick: () => { moveRecord(id, -1) },
                   }, createElement(ArrowUp, { size: 16, 'aria-hidden': true })),
                   createElement('button', {
@@ -1057,19 +1102,15 @@ function renderRecordForm(node: ComponentNode, manifest: PanelManifest, data: De
                     'data-testid': `record-down-${id}`,
                     title: panelText('moveDown', options?.locale),
                     'aria-label': `${panelText('moveDown', options?.locale)} ${actionLabel(record, id)}`,
-                    disabled: ids.indexOf(id) === ids.length - 1,
+                    disabled: siblingIds(id).indexOf(id) === siblingIds(id).length - 1,
                     onClick: () => { moveRecord(id, 1) },
                   }, createElement(ArrowDown, { size: 16, 'aria-hidden': true })),
                 ]
                 : null,
-              createElement('button', {
-                key: 'remove',
-                type: 'button',
-                'data-testid': `record-remove-${id}`,
-                title: panelText('remove', options?.locale, { item: itemName }),
-                'aria-label': panelText('remove', options?.locale, { item: actionLabel(record, id) }),
-                onClick: () => { removeRecord(id) },
-              }, createElement(Trash2, { size: 16, 'aria-hidden': true })),
+              createElement(BoundRecordDelete, { key: 'remove', manifest, data, source: sectionId, id, options,
+                title: panelText('remove', options?.locale, {item: itemName}),
+                ariaLabel: panelText('remove', options?.locale, {item: actionLabel(record, id)}),
+              }),
             )
             : null,
         )
@@ -1246,12 +1287,9 @@ function standardQuestionComponent(
       else options.onEdit?.(edit)
     } : undefined,
     onDetailChange: (id: string, detail: string) => {
-      options?.onEdit?.({ section: sectionId, record: id, field: 'detail', value: detail })
-    },
-    onDetailChanges: (changes: readonly { id: string; detail: string }[]) => {
-      const edits: DesignEdit[] = changes.map(change => ({ section: sectionId, record: change.id, field: 'detail', value: change.detail }))
-      if (options?.onTransaction) options.onTransaction(edits, {})
-      else edits.forEach(edit => options?.onEdit?.(edit))
+      const edit: DesignEdit = { section: sectionId, record: id, field: 'detail', value: detail }
+      if (options?.onEdit) options.onEdit(edit)
+      else options?.onTransaction?.([edit], {})
     },
     onAttachmentsChange: options?.allowAttachments === false ? undefined : replaceAttachments,
     onUploadFiles: options?.allowAttachments === false || options?.skill === undefined ? undefined : async (id: string, files: readonly File[]) => {
@@ -1283,14 +1321,46 @@ function renderQuestionList(node: ComponentNode, _manifest: PanelManifest, data:
   )
 }
 
-function questionWorkspaceProps(node: ComponentNode, sectionId: string, options?: RenderOptions, data?: DesignData): Partial<StandardQuestionWorkspaceProps> {
+function questionWorkspaceProps(node: ComponentNode, sectionId: string, manifest: PanelManifest, options?: RenderOptions, data?: DesignData): Partial<StandardQuestionWorkspaceProps> {
   const roundsSource = typeof node.rounds_source === 'string' ? node.rounds_source : undefined
+  const storage = roundsSource ? sectionBindingOf(manifest, roundsSource) : undefined
+  const rawRecords = storage ? pathGet(data ?? {}, storage.recordsPath) : undefined
+  const completeRecords = rawRecords && typeof rawRecords === 'object' && !Array.isArray(rawRecords) ? rawRecords : {}
+  const records = storage ? recordsAtPath(data ?? {}, storage.recordsPath) : {}
+  const rawOrder = storage?.orderPath ? pathGet(data ?? {}, storage.orderPath) : undefined
+  const order = Array.isArray(rawOrder) ? rawOrder.filter((value): value is string => typeof value === 'string') : undefined
+  const parentField = node.navigation_hierarchy?.field
+  const parents = parentField ? Object.fromEntries(Object.entries(records).flatMap(([key, value]) =>
+    typeof value[parentField] === 'string' ? [[key, value[parentField] as string]] : [])) : undefined
+  const titleField = roundsSource ? fieldsForSection(manifest.fields, roundsSource).find(field => field.key === 'title') : undefined
+  const questionKeys = () => inferredQuestionGroups(Object.entries(data?.[sectionId] ?? {}).map(([id, value]) => standardQuestionFromRecord(id, value)),
+    node.question_policy?.first_round_ids).map(group => group.roundKey!)
   return {
     title: node.title ?? panelText('questions', options?.locale),
     sidebarIcon: node.sidebar_icon,
     description: node.guidance,
-    rounds: roundsSource === undefined ? undefined : Object.fromEntries(Object.entries(data?.[roundsSource] ?? {}).flatMap(([id, value]) =>
+    rounds: roundsSource === undefined ? undefined : Object.fromEntries(Object.entries(records).flatMap(([id, value]) =>
       value && typeof value.title === 'string' && typeof value.description === 'string' ? [[id, { title: value.title, description: value.description }]] : [])),
+    roundOrder: roundsSource ? preferredNavigationIds(options, roundsSource, order ?? questionKeys()) : order,
+    roundParents: parents,
+    roundTitleLabel: titleField?.label,
+    roundTitleRequired: titleField?.required,
+    isRoundTitleEditable: titleField ? id => fieldIsVisible(titleField, records[id] ?? {}) : undefined,
+    onRoundTitleChange: roundsSource && storage && titleField && !titleField.readonly && !titleField.hidden
+      && options?.editable && options.onPanelUpdate ? (id, title) => {
+        if (!questionKeys().includes(id) || !fieldIsVisible(titleField, records[id] ?? {})) return
+        // Seed only this explicitly edited legacy introduction; never rewrite
+        // questions, sibling metadata or fields unknown to this presentation.
+        const previous = records[id] ?? {}
+        options.onPanelUpdate?.({ [storage.recordsPath]: { ...completeRecords,
+          [id]: applyRecordFieldEdit(manifest, roundsSource, { description: '', ...previous }, 'title', title) } })
+      } : undefined,
+    onRoundMove: storage?.orderPath && manifest.sections.find(section => section.id === roundsSource)?.form?.reorder !== false
+      && options?.editable && options.navigationOrder ? (id, target, placement) => {
+      const keys = preferredNavigationIds(options, roundsSource!, questionKeys())
+      const siblings = keys.filter(key => (parents?.[key] || undefined) === (parents?.[id] || undefined))
+      sectionNavigationReorder(() => ({ manifest, data: data ?? {}, options }), roundsSource!, id, siblings)?.onMove(id, target, placement)
+    } : undefined,
     cardGroups: node.card_groups?.map(group => ({ id: group.id, title: group.title, questionIds: group.question_ids,
       presentation: group.presentation ? { alwaysExpanded: group.presentation.always_expanded, showDetail: group.presentation.show_detail, showAttachments: group.presentation.show_attachments } : undefined })),
     firstRoundIds: node.question_policy?.first_round_ids,
@@ -1303,14 +1373,14 @@ function questionWorkspaceProps(node: ComponentNode, sectionId: string, options?
   }
 }
 
-function renderQuestionWorkspace(node: ComponentNode, _manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+function renderQuestionWorkspace(node: ComponentNode, manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
   const sectionId = node.source ?? ''
   const records = data[sectionId] ?? {}
   const questions = Object.entries(records).map(([id, question]) => standardQuestionFromRecord(id, question))
   return createElement(
     'div',
     { className: 'dsh-design-question-workspace', 'data-section': sectionId },
-    standardQuestionComponent(StandardQuestionWorkspace, sectionId, questions, options, questionWorkspaceProps(node, sectionId, options, data)),
+    standardQuestionComponent(StandardQuestionWorkspace, sectionId, questions, options, questionWorkspaceProps(node, sectionId, manifest, options, data)),
   )
 }
 
@@ -1532,7 +1602,7 @@ function renderLifecycleCanvas(node: ComponentNode, _manifest: PanelManifest, da
   )
 }
 
-function renderQuestionRounds(node: ComponentNode, _manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+function renderQuestionRounds(node: ComponentNode, manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
   const sectionId = node.source ?? ''
   const records = data[sectionId] ?? {}
   return createElement(
@@ -1543,7 +1613,7 @@ function renderQuestionRounds(node: ComponentNode, _manifest: PanelManifest, dat
       sectionId,
       Object.entries(records).map(([id, question]) => standardQuestionFromRecord(id, question)),
       options,
-      questionWorkspaceProps({ ...node, title: node.title ?? '问题轮次' }, sectionId, options, data),
+      questionWorkspaceProps({ ...node, title: node.title ?? '问题轮次' }, sectionId, manifest, options, data),
     ),
   )
 }
@@ -2082,35 +2152,6 @@ function keyed(element: ReactElement, key: string): ReactElement {
   return cloneElement(element, { key })
 }
 
-function ArtifactGallery({ paths, options }: { paths: readonly string[]; options?: RenderOptions }): ReactElement {
-  const [preview, setPreview] = useState<{ path: string; text?: string; dataUrl?: string; error?: string;
-    errorKey?: 'galleryArtifactMissing' | 'galleryArtifactUnreadable' }>()
-  const open = async (path: string): Promise<void> => {
-    if (!options?.artifactFiles?.[path]) return
-    try {
-      if (/\.(?:png|jpe?g|webp|pdf)$/iu.test(path) && options.readBinaryArtifact) {
-        const result = await options.readBinaryArtifact(path)
-        setPreview(result.found ? { path, dataUrl: `data:${result.mediaType};base64,${result.base64}` }
-          : { path, errorKey: 'galleryArtifactMissing' })
-      } else {
-        const result = await options.readArtifact?.(path)
-        setPreview(result?.found ? { path, text: result.content } : { path, errorKey: 'galleryArtifactUnreadable' })
-      }
-    } catch (error) { setPreview({ path, error: error instanceof Error ? error.message : String(error) }) }
-  }
-  return createElement('section', { className: 'dsh-design-artifact-gallery' },
-    createElement('div', { className: 'dsh-design-artifact-list' }, paths.map(path => createElement('button', {
-      key: path, type: 'button', onClick: () => { void open(path) }, disabled: options?.artifactFiles?.[path] === undefined,
-    }, path.split('/').pop() ?? path))),
-    preview === undefined ? null : createElement('div', { className: 'dsh-design-artifact-preview' },
-      createElement('strong', null, preview.path),
-      preview.errorKey ? createElement('p', null, panelText(preview.errorKey, options?.locale))
-        : preview.error ? createElement('p', null, preview.error)
-        : preview.dataUrl ? (/\.pdf$/iu.test(preview.path)
-          ? createElement('iframe', { src: preview.dataUrl, title: preview.path })
-          : createElement('img', { src: preview.dataUrl, alt: preview.path }))
-          : createElement('pre', null, preview.text ?? '')))
-}
 
 function renderSchemaField(node: ComponentNode, data: DesignData, options?: RenderOptions): ReactElement {
   const path = node.path ?? ''
@@ -2227,7 +2268,9 @@ function renderReadingCards(node: ComponentNode, sources: readonly string[], ids
 export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComponentRenderer>> = Object.freeze({
   navigation_workspace: (node, manifest, data, options) => createElement(NavigationWorkspace, { node, manifest, data, options,
     specificationTitle: node.children?.length === 1 ? node.children[0].title : panelText('sharedSpecification', options?.locale),
-    children: (node.children ?? []).map(child => createElement('section', { key: child.id, className: 'dsh-navigation-spec-section' },
+    specificationOwnsWorkspace: node.children?.length === 1 && declarativePanelOwnsWorkspace({ ...manifest, ui: node.children[0] }),
+    children: (node.children ?? []).map(child => node.children?.length === 1 && declarativePanelOwnsWorkspace({ ...manifest, ui: child })
+      ? keyed(renderNode(child, manifest, data, options), child.id) : createElement('section', { key: child.id, className: 'dsh-navigation-spec-section' },
       (node.children?.length ?? 0) > 1 ? createElement('h3', null, child.title ?? child.id) : null,
       renderNode(child.component === 'structured_data' ? { ...child, title: undefined } : child, manifest, data, options))),
     render: (section, id, editOptions, displayData) => renderRecordForm({ component: 'record_form', id: `${node.id}-${section}`, source: section }, manifest, (displayData ?? data) as DesignData, editOptions, id) }),
@@ -2267,7 +2310,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
   canvas_workspace: (node, manifest, data, options) => createElement(CanvasWorkspace, { node, manifest, data, options }),
   preview_workspace: (node, manifest, data, options) => createElement(PreviewWorkspace, { node, data, options,
     children: (node.children ?? []).map(child => createElement(PanelContentGroup, {
-      key: child.id, className: 'dsh-preview-control-group',
+      key: child.id, className: 'dsh-preview-control-group', surface: node.live_preview?.adjustments === 'inline' ? 'plain' : 'group',
       title: createElement(Fragment, null, child.title ?? child.id, child.description
         ? createElement(PanelHelp, { label: child.title ?? child.id, children: child.description }) : null),
     }, createElement('div', { className: 'dsh-design-form-group-content' },
@@ -2279,7 +2322,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     renderBodyField: (id, field, values, change, editable) => renderField(field, values, node.source!, id, data, {
       ...options, editable, compactFields: true,
       onEdit: edit => change(edit.value), onRecordPatch: patch => change(patch[field.key]),
-    }),
+    }, undefined, manifest),
     renderActions: (id, siblings) => {
       const section = manifest.sections.find(section => section.id === node.source)
       if (!options?.editable || !options.onPanelUpdate || section?.add_mode === 'none') return null
@@ -2304,10 +2347,9 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
           title: panelText(delta < 0 ? 'moveUp' : 'moveDown', options.locale),
           disabled: !siblings.includes(id) || siblings[siblings.indexOf(id) + delta] === undefined, onClick: () => move(delta),
         }, createElement(delta < 0 ? ArrowUp : ArrowDown, { size: 16, 'aria-hidden': true }))) : null,
-        createElement('button', { type: 'button', 'data-testid': `record-remove-${id}`,
-          'aria-label': panelText('remove', options.locale, { item: label }), title: panelText('remove', options.locale, { item: label }),
-          onClick: () => removeBoundRecord(manifest, data, node.source!, id, options),
-        }, createElement(Trash2, { size: 16, 'aria-hidden': true })))
+        createElement(BoundRecordDelete, {manifest, data, source: node.source!, id, options,
+          ariaLabel: panelText('remove', options.locale, {item: label}), title: panelText('remove', options.locale, {item: label}),
+        }))
     },
     renderDetails: node.board?.detail_sources ? (id, overrides) => {
       const detailOptions = overrides ?? options
@@ -2315,6 +2357,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
       const scope = boardDetailScope(manifest, data, node.board!.detail_sources, id)
       const scopedOptions = { ...detailOptions,
         canonicalData: scope.data as DesignData,
+        canonicalDataIsScoped: true,
         onRecordPatch: undefined,
         onEdit: writable && detailOptions?.onEdit ? (edit: DesignEdit) => {
           if (!scope.allowsEdit(edit.section, edit.record, edit.field)) throw Error('Out-of-scope board detail edit')
@@ -2364,7 +2407,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
   grouped_records: renderGroupedRecords,
   nested_collection: (node, _manifest, data, options) => renderNestedCollection(node, data, options),
   record_workspace: (node, manifest, data, options) => createElement(RecordWorkspace, { node, manifest, data, options, key: node.id,
-    renderHeader: selected => renderRecordForm({ component: 'record_form', id: `${node.id}-header`, source: selected.section }, manifest, data, options, selected.record, false, [], undefined, undefined, 'header'),
+    renderHeader: (selected, accessory) => renderRecordForm({ component: 'record_form', id: `${node.id}-header`, source: selected.section }, manifest, data, options, selected.record, false, [], undefined, accessory, 'header'),
     children: (node.children ?? []).map(child => keyed(renderNode(child, manifest, data, options), child.id)) }),
   record_inspector: (node, manifest, data, options) => createElement(RecordInspector, { node, manifest, data, options,
     render: (selected, headerAccessory, headerOutside) => {
@@ -2392,6 +2435,8 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     })
   } }),
   record_preview: (node, manifest, data, options) => createElement(RecordPreview, { node, manifest, data, options }),
+  related_record_workspace: (node, manifest, data, options) => createElement(RelatedRecordWorkspace, { node, manifest, data, options,
+    render: (target, draft, id, targetOptions) => renderRecordForm({ component: 'record_form', id: `${node.id}-target`, source: node.related!.section_id }, target, draft, targetOptions, id) }),
   record_related_editor: (node, manifest, data, options) => createElement(RecordRelatedEditor, { node, manifest, data, options,
     render: (ids, readonly = false) => {
       const editOptions = readonly ? { ...options, editable: false, onEdit: undefined, onPanelUpdate: undefined, onTransaction: undefined } : options
@@ -2416,6 +2461,7 @@ export const PANEL_COMPONENT_RENDERERS: Readonly<Record<ComponentKind, PanelComp
     return field ? renderField(field, record, selection.section, selection.record, data, options) : createElement('p', null, panelText('matrixSelectRecord', options?.locale))
   } }),
   record_matrix: (node, manifest, data, options) => createElement(RecordMatrix, { node, manifest, data, options }),
+  record_media: (node, manifest, data, options) => createElement(RecordMedia, {node,manifest,data,options}),
   record_artifact: (node, manifest, data, options) => createElement(RecordArtifact, { node, manifest, data, options }),
   question_list: renderQuestionList,
   question_workspace: renderQuestionWorkspace,
@@ -2473,6 +2519,14 @@ function logicalSectionData(manifest: PanelManifest, data: DesignData): DesignDa
  * @returns the panel element tree.
  */
 export function renderManifest(manifest: PanelManifest, data: DesignData, options?: RenderOptions): ReactElement {
+  return createElement(ManifestView, { manifest, data, options })
+}
+
+function ManifestView({ manifest, data, options }: { manifest: PanelManifest; data: DesignData; options?: RenderOptions }): ReactElement {
+  const [, refresh] = useState(0)
+  const scope = options?.navigationOrderScope ? JSON.stringify([options.navigationOrderScope, options.skill ?? manifest.panel_kind]) : undefined
+  const navigationOrder = useMemo(() => createNavigationOrderPreferences(scope, () => refresh(value => value + 1)), [scope])
+  options = { ...options, navigationOrder: options?.navigationOrder ?? navigationOrder }
   manifest = localizePanelManifest(manifest, options?.locale)
   const logical = logicalSectionData(manifest, data)
   return createElement(PanelLocaleContext.Provider, { value: options?.locale ?? 'zh-CN' }, createElement(

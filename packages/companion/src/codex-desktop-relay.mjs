@@ -16,15 +16,20 @@ export function createCodexDesktopRelay(threadId, { now = Date.now, leaseMs = 20
     const item = pending
     pending = undefined
     clearTimeout(item.timer)
+    // Capture lease expiry before a late heartbeat updates seen.
+    item.release?.(live())
     failure ? item.reject(failure) : item.resolve(value)
   }
-  const heartbeat = () => {
+  const heartbeat = onAvailable => {
     // Sleep can delay both the poll and delivery timer. Expired work must be
     // settled before this same owner's heartbeat makes new submissions live.
-    if (pending && (!live() || now() >= pending.deadline)) settle(pending.claimed
+    const expired = !live()
+    if (pending && (expired || now() >= pending.deadline)) settle(pending.claimed
       ? unknownDeliveryError({ clientUserMessageId: pending.id, transportCategory: 'timeout' })
       : error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE'))
     seen = now()
+    // An admitted bridge resumes after sleep without repeating ready.
+    if (expired) onAvailable?.()
   }
   const stop = () => {
     owner = undefined
@@ -32,21 +37,31 @@ export function createCodexDesktopRelay(threadId, { now = Date.now, leaseMs = 20
     if (pending) settle(pending.claimed ? unknownDeliveryError({ clientUserMessageId: pending.id, transportCategory: 'disconnected' }) : error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE'))
     wake()
   }
+  const send = async (text, review) => {
+    if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 128 * 1024) throw error('CODEX_DESKTOP_MESSAGE_INVALID')
+    if (!live()) throw error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')
+    if (pending) {
+      // One foreground call and one automatic review can overlap. Share the
+      // current admission, never a receipt or a delivery attempt.
+      if (pending.review === review || pending.release) throw error('CODEX_DESKTOP_BRIDGE_BUSY')
+      const bound = generation
+      const available = await new Promise(resolve => { pending.release = resolve })
+      if (!available || !live() || generation !== bound) throw error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')
+      if (pending) throw error('CODEX_DESKTOP_BRIDGE_BUSY')
+    }
+    return new Promise((resolve, reject) => {
+      const id = randomUUID()
+      pending = { id, text, review, resolve, reject, claimed: false, generation, deadline: now() + deliveryMs,
+        timer: setTimeout(() => settle(pending?.claimed ? unknownDeliveryError({ clientUserMessageId: id, transportCategory: 'timeout' }) : error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')), deliveryMs) }
+      wake()
+    })
+  }
   return {
     host: 'codex', inputMode: 'desktop', threadId,
     async probe() { return { status: live() ? 'available' : 'unavailable', capability: 'desktop-message-submission' } },
-    async send(text) {
-      if (typeof text !== 'string' || !text.trim() || Buffer.byteLength(text) > 128 * 1024) throw error('CODEX_DESKTOP_MESSAGE_INVALID')
-      if (!live()) throw error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')
-      if (pending) throw error('CODEX_DESKTOP_BRIDGE_BUSY')
-      return new Promise((resolve, reject) => {
-        const id = randomUUID()
-        pending = { id, text, resolve, reject, claimed: false, generation, deadline: now() + deliveryMs,
-          timer: setTimeout(() => settle(pending?.claimed ? unknownDeliveryError({ clientUserMessageId: id, transportCategory: 'timeout' }) : error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')), deliveryMs) }
-        wake()
-      })
-    },
-    async desktopBridge(params) {
+    send: text => send(text, false),
+    sendEvent: text => send(text, true),
+    async desktopBridge(params, onAvailable) {
       if (closed || !params || typeof params !== 'object') throw error('CODEX_DESKTOP_BRIDGE_CLOSED')
       const { operation, instance } = params
       requireThreadId(instance)
@@ -58,6 +73,7 @@ export function createCodexDesktopRelay(threadId, { now = Date.now, leaseMs = 20
         // claimed delivery remains unknown and is never replayed.
         if (owner) stop()
         owner = instance; generation = randomUUID(); seen = now()
+        onAvailable?.()
         return { ready: true, threadId, generation }
       }
       const admitted = () => !closed && !!owner && instance === owner && params.generation === generation
@@ -67,7 +83,7 @@ export function createCodexDesktopRelay(threadId, { now = Date.now, leaseMs = 20
       if (!admitted()) throw error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')
       if (operation === 'next') {
         if (waiter) throw error('CODEX_DESKTOP_BRIDGE_ALREADY_WAITING')
-        heartbeat()
+        heartbeat(onAvailable)
         if (!pending || pending.claimed) await new Promise(resolve => {
           const timer = setTimeout(() => { waiter = undefined; resolve() }, waitMs)
           waiter = () => { clearTimeout(timer); resolve() }
@@ -75,7 +91,7 @@ export function createCodexDesktopRelay(threadId, { now = Date.now, leaseMs = 20
         // A stop can wake this request before a new owner (even the same
         // instance UUID) binds. Never let that old request cross admissions.
         if (!admitted()) throw error('CODEX_DESKTOP_BRIDGE_UNAVAILABLE')
-        heartbeat()
+        heartbeat(onAvailable)
         if (!pending || pending.claimed) return { message: null }
         pending.claimed = true
         return { message: { id: pending.id, text: pending.text } }

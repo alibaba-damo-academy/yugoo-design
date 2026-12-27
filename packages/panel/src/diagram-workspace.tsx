@@ -1,3 +1,5 @@
+import { preferredNavigationIds, preferredNavigationEntries } from './navigation-order.ts'
+import { sectionNavigationReorder } from './navigation-reorder.tsx'
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 'react'
 import { sidebarIcon } from './sidebar-icon.tsx'
 import type { ComponentNode, PanelManifest } from './dsl.ts'
@@ -22,7 +24,7 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
   const binding = sectionBindingOf(manifest, section), raw = recordsAtPath(data, binding.recordsPath)
   const order = binding.orderPath ? pathGet(data, binding.orderPath) : undefined
   const ids = [...new Set([...(Array.isArray(order) ? order.filter((id): id is string => typeof id === 'string' && Object.hasOwn(raw, id)) : []), ...(config.order_only ? [] : Object.keys(raw))])]
-  const [choice, select] = useState<string>(), [details, showDetails] = useState(false), [editing, setEditing] = useState(false)
+  const [choice, select] = useState<string>(() => ids[0]), [details, showDetails] = useState(false), [editing, setEditing] = useState(false)
   const [looseChoice, selectLoose] = useState<{ source: string; id: string; sections: readonly string[] }>()
   const [nodeChoice, selectNode] = useState<string>(), [inspectorOpen, setInspectorOpen] = useState(true)
   const [expandedProcesses, setExpandedProcesses] = useState<Record<string, boolean>>({}), [unassignedOpen, setUnassignedOpen] = useState(true)
@@ -39,7 +41,7 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
   const labelBinding = sectionBindingOf(manifest, config.label_source ?? section)
   const labelFor = (id: string) => String(fieldValuesOf(raw[id] ?? {}, labelBinding.fieldsPath)[config.label_field] || id)
   const nodes = selected && inspector ? diagramContextRecords(manifest, data, inspector.nodes, selected) : []
-  const unassigned = inspector ? [inspector.nodes, ...(inspector.related ?? [])].flatMap(group => diagramRecords(manifest, data, group.source)
+  const unassigned = inspector ? [inspector.nodes, ...(inspector.related ?? [])].flatMap(group => preferredNavigationEntries(options, group.source, diagramRecords(manifest, data, group.source).map(item => [item.id, item] as const)).map(([, item]) => item)
     .filter(item => !ids.includes(String(diagramRecordProcess(manifest, data, group, item.values, inspector.nodes) ?? '')))
     .map(item => ({ ...item, group }))) : []
   const looseRecord = unassigned.find(item => item.id === looseChoice?.id && item.group.source === looseChoice.source)
@@ -108,7 +110,7 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
   const active = execution.status === 'working' || execution.status === 'queued'
   const readError = loaded?.key === fileKey ? loaded.error : undefined
   const unavailable = !!file && !options?.readArtifact || !!canonical && !safe(canonical) && !file
-  const progress = selected ? <ExecutionTrace item={{ id: selected, title: String(value?.[config.label_field] ?? selected), ...execution, file, points: [], links: [] }} read={options?.readExecutionLog} /> : null
+  const progress = selected && execution.activeRole === 'worker' ? <ExecutionTrace item={{ id: selected, title: String(value?.[config.label_field] ?? selected), ...execution, file, points: [], links: [] }} read={options?.readExecutionLog} /> : null
   const navigable = async (action: () => void | Promise<void>) => {
     if (switching) return
     setSwitching(true)
@@ -185,23 +187,23 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
     </details>
   })
   return <PanelWorkspace guidance={node.guidance} autoSaveId={`diagram:${manifest.panel_kind}:${node.id}`} sidebar={<PanelWorkspaceTree icon={sidebarIcon(node.sidebar_icon)} title={node.title ?? t('diagram')}>
-    {ids.map(id => {
+    {preferredNavigationIds(options, section, ids).map(id => {
       const record = fieldValuesOf(raw[id]!, binding.fieldsPath)
       const reference = record[config.file_field]
       const projected = projectArtifactFile(id, options?.executionAttempts ?? [], config.artifact_kind, options?.artifactFiles ?? {}, undefined, options?.artifactActivities)
       const artifact = safe(reference) ? reference : safe(projected) ? projected : undefined
       const status = projectArtifactExecution(id, options?.executionAttempts, config.artifact_kind,
         !!artifact && options?.artifactFiles?.[artifact] !== undefined, 'pending', artifact, options?.artifactActivities).status
-      const processNodes = inspector ? diagramContextRecords(manifest, data, inspector.nodes, id) : []
+      const processNodes = inspector ? preferredNavigationEntries(options, inspector.nodes.source, diagramContextRecords(manifest, data, inspector.nodes, id).map(item => [item.id, item] as const)).map(([, item]) => item) : []
       const addStep = inspector ? addControl(inspector.nodes.sections, inspector.nodes, id) : null
-      return <PanelWorkspaceTreeRecord key={id} label={labelFor(id)} reserveToggle={!!inspector}
+      return <PanelWorkspaceTreeRecord key={id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), section, id, ids)} label={labelFor(id)} reserveToggle={!!inspector}
         expanded={expandedProcesses[id] ?? id === selected}
         onToggle={() => setExpandedProcesses(current => ({ ...current, [id]: !(current[id] ?? id === selected) }))}
         selected={id === selected && !selectedNode && !looseRecord}
         trailing={<ArtifactStatusIcon status={status} label={t(`artifact_${status}`)} />}
         onSelect={() => { void navigable(() => { if (documentMode && details && processNodes.length) openDocument(id); else { select(id); selectNode(undefined); selectLoose(undefined); setUnmappedElement(false); setInspectorOpen(true); showDetails(false); setEditing(false) } }) }}>
         {inspector && (processNodes.length || addStep) ? <>
-        {processNodes.map(item => <PanelWorkspaceTreeItem key={item.id} selected={id === selected && item.id === selectedNode?.id}
+        {processNodes.map(item => <PanelWorkspaceTreeItem key={item.id} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), inspector!.nodes.source, item.id, processNodes.map(value => value.id))} selected={id === selected && item.id === selectedNode?.id}
           onSelect={() => { void navigable(() => { if (documentMode) openDocument(id, item.id); else { select(id); selectNode(item.id); selectLoose(undefined); setUnmappedElement(false); setInspectorOpen(true); setEditing(false) } }) }}>
           {nodeLabel(item, id)}
         </PanelWorkspaceTreeItem>)}
@@ -210,7 +212,7 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
     })}
     {inspector ? addControl(inspector.process_sections) : null}
     {unassigned.length ? <PanelWorkspaceTreeGroup label={`${t('diagramUnassigned')} (${unassigned.length})`} expanded={unassignedOpen} onToggle={() => setUnassignedOpen(value => !value)}>
-      {unassigned.map(item => <PanelWorkspaceTreeItem key={`${item.group.source}:${item.id}`} selected={looseRecord === item}
+      {unassigned.map(item => <PanelWorkspaceTreeItem key={`${item.group.source}:${item.id}`} reorder={sectionNavigationReorder(() => ({ manifest, data, options }), item.group.source, item.id, unassigned.filter(value => value.group.source === item.group.source).map(value => value.id))} selected={looseRecord === item}
         onSelect={() => { void navigable(() => { selectLoose({ source: item.group.source, id: item.id, sections: item.group.sections }); selectNode(undefined); setInspectorOpen(true); if (documentMode) showDetails(true) }) }}>
         {String(item.record.title || item.id)}
       </PanelWorkspaceTreeItem>)}
@@ -268,9 +270,9 @@ export function DiagramWorkspace({ node, manifest, data, options, render }: { no
             if (latest.current.selected !== selected || latest.current.file !== file) throw Error('The selected diagram changed.')
             options?.onStageArtifact?.({ path: file, content, binding: { recordsPath: binding.recordsPath, record: selected, fieldsPath: binding.fieldsPath, field: config.file_field } })
           }} />
-          : <div className="dsh-artifact-placeholder">{!active || readError || unavailable ? <PanelContentState kind="canvas"
-            state={readError ? 'error' : file && options?.readArtifact ? 'loading' : selected ? 'unavailable' : 'empty'}
-            message={readError || (file && options?.readArtifact ? t('diagramLoading') : t('diagramUnavailable'))}>
+          : <div className="dsh-artifact-placeholder">{!progress || readError || unavailable ? <PanelContentState kind="canvas"
+            state={readError ? 'error' : !unavailable && (active || file && options?.readArtifact) ? 'loading' : selected ? 'unavailable' : 'empty'}
+            message={readError || (unavailable ? t('diagramUnavailable') : active ? t('documentWorking') : file && options?.readArtifact ? t('diagramLoading') : t('diagramUnavailable'))}>
             {file && readError ? <button type="button" onClick={() => setRetry(value => value + 1)}>{t('retry')}</button> : null}
             </PanelContentState> : null}
             {progress}

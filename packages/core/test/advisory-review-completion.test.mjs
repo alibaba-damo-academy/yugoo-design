@@ -80,6 +80,34 @@ test('manual completion identity is durable and cannot be reused for a different
   } finally { await rm(root, { recursive: true, force: true }) }
 })
 
+test('repaired receipts follow original publication order across restart, independent of repair order', async () => {
+  const { officialAdvisoryAttemptIds, OFFICIAL_GROUNDING_PROFILE: profile } = await import('../src/official-advisory-profiles.ts')
+  const root = await mkdtemp(join(tmpdir(), 'recover-reviews-'))
+  try {
+    for (const order of [['first','last'],['last','first']]) {
+      const conversation=order.join('-')
+      const storage = new DesignJournalStorage(root)
+      const journal = new DesignAdvisoryJournal(storage)
+      for (const fact of [kitSelected(1),changed(2,'c1')]) await storage.append(conversation,{type:fact.type,data:fact.data})
+      for (const id of ['first','last']) {
+        const { advisoryId, resultId } = officialAdvisoryAttemptIds(profile,2,id)
+        await journal.publishReview(conversation,{
+          schemaVersion:1,id:advisoryId,profile,resultRef:resultId,kind:'reminder',attention:'next-boundary',
+          inputs:[{source:'design-revision',revision:'2'},{source:'design-commit',revision:'c1'}],
+          summary:id,items:[{id,title:id,detail:id,references:['facts']}],blocksConversation:false,authorizesDesignWrite:false,
+        })
+      }
+      for(const attemptId of order) {
+        const result=await journal.recordReviewCompletion(conversation,completion({profile,attemptId,itemCount:1}))
+        assert.equal(result.recorded,true)
+      }
+      const recovered=await new DesignJournalStorage(root).read(conversation)
+      assert.equal(recovered.snapshot.reviewCompletions[0].attemptId,'last')
+      assert.equal(recovered.records.filter(r=>r.type==='design/advisory-review-completed').length,2)
+    }
+  } finally { await rm(root, {recursive:true,force:true}) }
+})
+
 test('fold keeps the latest completion per profile and never lets a late older pass supersede', () => {
   const snapshot = foldDesignJournal([
     kitSelected(1),

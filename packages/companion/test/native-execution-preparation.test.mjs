@@ -16,9 +16,10 @@ test('empty WorkBuddy project prepares complete mapping, repairs canonical state
     assert.ok(prepared.method.startsWith(prepared.executionContract.instructions))
     assert.ok(prepared.method.endsWith(original), 'full domain method is preserved verbatim')
     assert.equal(prepared.executionContract.host, 'workbuddy')
+    assert.equal(prepared.method.match(/Never navigate the live Panel/g)?.length, 1)
     assert.equal(prepared.executionContract.finishTool, 'design_finish_run')
     assert.deepEqual(prepared.executionContract.validation.argv, ['/installed runtime/scripts/design.mjs', 'validate',
-      '--project', f.options.projectRoot, '--kit', f.options.kitRoot, '--state-root', f.options.stateRoot,
+      '--project', f.options.projectRoot, '--kit', join(f.options.projectRoot, 'design_kit', 'kit'), '--state-root', f.options.stateRoot,
       '--skill', 'function_modules', '--scope', 'completion'])
     const main = await call('prepareBundle', { skill: 'research' })
     assert.equal(main.execution.mode, 'subagent')
@@ -52,6 +53,7 @@ test('main placement gets its own publication identity and cannot be silently re
   try {
     const prepared = await callCompanion(f.server.connectionPath, { method: 'prepareBundle', params: { skill: 'smart_questions' } })
     assert.equal(prepared.execution.mode, 'main')
+    assert.equal(prepared.method.match(/Never navigate the live Panel/g)?.length, 1)
     assert.equal(prepared.executionContract.finishTool, 'design_finish_main_bundle')
     assert.match(prepared.method, /invocationId returned by design_begin_main_bundle/)
     assert.match(prepared.method, /does not replace domain reasoning, schema, validation, ownership, permissions or handoff/)

@@ -49,8 +49,12 @@ test('Qoder native target and scoped MCP operations use the same background part
   const out=partitionReviewConversation(observation,[{reviewId:'review',runId:'r'}],{connectionPath:'/exact'})
   assert.deepEqual(out.backgroundRows.map(r=>r.id),['call','bind-call'])
   assert.equal(out.conversation.rows.length,0)
-  assert.ok(!JSON.stringify(out).includes('private output'))
-  assert.ok(!JSON.stringify(out).includes('not projected'))
+  // Native tool arguments/results are user-approved expandable details; routing
+  // metadata remains private, and exact scope still determines the background.
+  assert.equal(out.backgroundRows[0].toolDetails.output, 'private output')
+  assert.equal(out.backgroundRows[1].toolDetails.input.secret, 'not projected')
+  assert.ok(!JSON.stringify(out).includes('reviewOperation'))
+  assert.ok(!JSON.stringify(out).includes('mainReportOperation'))
   const mixed=[
    {...base,type:'assistant',uuid:'tools',message:{content:[{type:'tool_use',id:'agent',name:'Agent',input:{}},{type:'tool_use',id:'bash',name:'Bash',input:{}}]}},
    {...base,type:'user',uuid:'results',parentUuid:'tools',toolUseResult:{agentId:'r'},message:{content:[{type:'tool_result',tool_use_id:'agent'},{type:'tool_result',tool_use_id:'bash'}]}},

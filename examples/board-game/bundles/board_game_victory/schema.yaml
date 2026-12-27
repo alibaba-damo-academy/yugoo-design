@@ -1,0 +1,18 @@
+type: object
+additional_properties: false
+required: [schema_version, rules, rule_order]
+properties:
+  skill_name: {type: enum, values: [board_game_victory], knowledge: {role: metadata}}
+  schema_version: {type: enum, values: [1], knowledge: {role: metadata}}
+  rule_order: {type: array, items: {type: string}, knowledge: {role: metadata}}
+  rules:
+    type: map
+    value:
+      type: object
+      additional_properties: false
+      required: [id, title]
+      properties:
+        id: {type: string}
+        title: {type: string}
+        settlement: {type: string}
+        tie_break: {type: string}

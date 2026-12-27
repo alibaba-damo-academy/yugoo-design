@@ -2,6 +2,8 @@
 import { parse } from "yaml"
 import type { DesignDriverId, DesignRuntimeDriver } from "./runtime-drivers.ts"
 import type { DesignBundleAuthorityId } from "./types.ts"
+import { savedRecordEvidence, type SavedRecordFocus, type SummaryRecord } from './design-record-evidence.ts'
+import { pointerKey } from './design-graph-content.ts'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
@@ -109,13 +111,13 @@ function validateRendererManifest(value: Record<string, unknown>, source: string
   return manifest as unknown as DeclarativeRendererManifest
 }
 
-function recordTitle(id: string, value: Record<string, unknown>, titleFields: readonly string[]): string {
+function recordTitle(value: Record<string, unknown>, titleFields: readonly string[], cells: ReadonlySet<string>): string {
   for (const key of titleFields) {
-    const candidate = valueAt(value, key)
-    const text = printable(candidate)
-    if (text !== '') return text
+    const text = printable(valueAt(value, key))
+    // Keep the named cell in its declared order when it already carries the title.
+    if (text !== '') return cells.has(key) ? '' : text
   }
-  return id
+  return ''
 }
 
 function valueAt(root: Record<string, unknown>, path: string): unknown {
@@ -148,6 +150,10 @@ function safeCell(value: string): string {
  * @returns compact model-facing summary lines.
  */
 export function renderDeclarativeState(state: Record<string, unknown>, skill: DesignStateSkill): string[] {
+  return renderSummary(state, skill)
+}
+
+function renderSummary(state: Record<string, unknown>, skill: DesignStateSkill, rows?: SummaryRecord[], focus?: SavedRecordFocus): string[] {
   const lines: string[] = []
   const manifest = skill.metadata?.rendererManifest as DeclarativeRendererManifest | undefined
   if (manifest === undefined) return lines
@@ -168,20 +174,41 @@ export function renderDeclarativeState(state: Record<string, unknown>, skill: De
     const orderValue = collection.order === undefined ? undefined : valueAt(state, collection.order)
     const requestedIds = Array.isArray(orderValue) ? orderValue.map(String) : []
     const orderedIds = [...new Set([...requestedIds.filter((id) => byId.has(id)), ...rawEntries.map(([id]) => id)])]
+    const fields = new Set(collection.fields)
+    const titleFields = collection.title_fields ?? ['title', 'name', 'label', 'summary']
     lines.push(`- ${collection.title}: ${rawEntries.length}`)
-    for (const id of orderedIds.slice(0, Math.min(collection.limit ?? 20, 100))) {
+    const ids = orderedIds.slice(0, Math.min(collection.limit ?? 20, 100))
+    const visible = ids.length
+    const prefix = '/' + collection.source.split('.').map(pointerKey).join('/') + '/'
+    // Only direct saved paths may supplement the bounded summary. Never
+    // displace another row or search the omitted rows for related text.
+    if (focus?.skill === skill.name && visible < orderedIds.length) {
+      for (const path of focus.paths) {
+        if (!path.startsWith(prefix)) continue
+        const id = path.slice(prefix.length).split('/')[0]!.replaceAll('~1', '/').replaceAll('~0', '~')
+        if (byId.has(id) && !ids.includes(id)) ids.push(id)
+      }
+    }
+    for (const [index, id] of ids.entries()) {
+      const inSummary = index < visible
       const record = byId.get(id)
       if (record === undefined) continue
-      const label = isRecord(record)
-        ? recordTitle(id, record, collection.title_fields ?? ['title', 'name', 'label', 'summary'])
-        : printable(record)
-      const cells = isRecord(record)
-        ? (collection.fields ?? []).flatMap((field) => {
-          const value = printable(valueAt(record, field))
-          return value === '' ? [] : [`${field}=${value}`]
-        })
-        : []
-      lines.push(`  - ${id}: ${label}${cells.length === 0 ? '' : ` | ${cells.join(' | ')}`}`)
+      const parts: string[] = []
+      const label = isRecord(record) ? recordTitle(record, titleFields, fields) : printable(record)
+      if (label) parts.push(label)
+      if (isRecord(record)) {
+        for (const field of fields) {
+          const cell = printable(valueAt(record, field))
+          if (cell !== '') parts.push(`${field}=${cell}`)
+        }
+      }
+      const summary = parts.join(' | ')
+      if (inSummary) lines.push(`  - ${id}${parts.length ? ': ' + summary : ''}`)
+      if (rows && isRecord(record)) {
+        const pointer = prefix + pointerKey(id)
+        rows.push({ skill: skill.name, pointer, record, fields: [...(collection.title_fields ?? []), ...(collection.fields ?? [])],
+          ...(inSummary ? {} : { omittedSummary: summary }) })
+      }
     }
   }
   return lines
@@ -237,7 +264,9 @@ export function assembleDesignState(
   skills: readonly DesignStateSkill[],
   states: readonly DesignStateInput[],
   resolveRuntime?: (skill: DesignStateSkill, id: DesignDriverId) => DesignRuntimeDriver,
+  focus?: SavedRecordFocus,
 ): string {
+  const rows: SummaryRecord[] | undefined = focus?.paths.length ? [] : undefined
   const bySkill = new Map(states.map((input) => [input.skill, input.state]))
   const sections: string[] = []
   for (const skill of skills) {
@@ -250,9 +279,11 @@ export function assembleDesignState(
     }
     const lines = driverId !== undefined
       ? [...(resolveRuntime as (skill: DesignStateSkill, id: DesignDriverId) => DesignRuntimeDriver)(skill, driverId).renderState(state, skill)]
-      : mode === 'declarative' ? renderDeclarativeState(state, skill) : renderGenericState(state)
+      : mode === 'declarative' ? renderSummary(state, skill, rows, focus) : renderGenericState(state)
     if (lines.length === 0) continue
     sections.push(`### ${skill.name}\n${lines.join('\n')}`)
   }
+  const originals = rows && focus && savedRecordEvidence(rows, focus)
+  if (originals) sections.push(originals)
   return sections.join('\n')
 }

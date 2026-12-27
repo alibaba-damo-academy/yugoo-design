@@ -1,3 +1,4 @@
+import { digestRegularFile, fingerprintRegularFile, readRegularFileBounded } from './worktree-file-digest.ts'
 /**
  * Model-facing design discovery tools. Registration exposes mindset selection
  * and curated Bundle resources; Design execution and persistence enter through
@@ -16,6 +17,7 @@ import type { FsLike } from './design-files.ts'
 import { designText, latestDirectHumanText, resolveConversationLocale } from './design-locale.ts'
 import type { DesignKit, DesignSkill } from './types.ts'
 import { skillAlias } from './skill-names.ts'
+import { DESIGN_REVISIT_DESCRIPTION } from './design-revisit.ts'
 import { registerExperienceTool } from './dsh-experience-tool.ts'
 import { registerKnowledgeQueryTool } from './dsh-knowledge-query-tool.ts'
 import { registerKnowledgeOrchestrationTools } from './dsh-knowledge-orchestration-tools.ts'
@@ -44,6 +46,7 @@ async function atomicReplaceBytes(path: string, content: Uint8Array): Promise<vo
 
 /** Node filesystem adapter for the design workspace (host-side, trusted). */
 export const nodeFs: FsLike = {
+  digestFile: digestRegularFile, fingerprintFile:fingerprintRegularFile, readBytesBounded: readRegularFileBounded,
   readText: async (path) => {
     try { return await readFile(path, 'utf8') } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined
@@ -166,30 +169,58 @@ export function registerServiceTools(ctx: Context, design: DesignService): void 
   registerDesignGitReadTool(ctx, design)
   const tools = (ctx as unknown as { tools: ToolRuntime }).tools
   tools.register(defineTool({
+    name: 'design_revisit',
+    description: DESIGN_REVISIT_DESCRIPTION,
+    parameters: {
+      action: { type: 'string', enum: ['read', 'remember', 'resolve'], required: true },
+      agreement: { type: 'object', additionalProperties: false, properties: {
+        id: { type: 'string', required: true }, subject: { type: 'string', required: true },
+        userIntent: { type: 'string', required: true }, source: { type: 'string', required: true },
+        revisitWhen: { type: 'string' }, references: { type: 'array', items: { type: 'string' } },
+      } },
+      id: { type: 'string' }, expectedRevision: { type: 'number' }, resolution: { type: 'string' },
+    },
+    output: { schema: { type: 'object', additionalProperties: false, properties: { content: { type: 'string', required: true } } },
+      render: (_args, result) => [{ type: 'text', text: result.content }] },
+    async execute(args, exec) {
+      return { content: JSON.stringify(await design.projectRevisit(requireAgent(exec), args, exec.signal)) }
+    },
+  }))
+  tools.register(defineTool({
     name: 'design_command',
-    description: 'Use the same project commands as /yugoo: help, list, status, new, open, kit (mindset is a legacy alias), close, migrate, reconstruct, delete, compose_spec. Map clear natural-language intent to any action; slash syntax is not required. Main Agent only. compose_spec prepares guidance to assemble saved design into the coding workspace existing specs; follow it to actually write/check files, without treating preparation as completion or implementation authorization. For a design request without a selected project, create/open a project before selecting a Kit. Never inspect cwd as a substitute. Changing selection must follow user intent; delete requires explicit user authorization and preserves files. Returned conversationPrompt is guidance, not a new user instruction.',
+    description: 'Use the same project commands as /yugoo: help, list, status, new, open, kit (mindset is a legacy alias), close, migrate, reconstruct, delete, compose_spec. Map clear natural-language intent to any action; slash syntax is not required. Main Agent only. compose_spec prepares guidance to assemble saved design into the coding workspace existing specs; follow it to actually write/check files, without treating preparation as completion or implementation authorization. Choose a Kit from the real catalog according to the user task and constraints; users need not supply catalog identifiers. For a named Kit, resolve its catalog name or exact title; for an open choice, compare available capabilities. Pass the selection in new.kit when known. If createdProjectId is returned, keep that project and address the reported error there. If no suitable Kit exists, report the actual gap; only its dependent work waits. If the catalog is unavailable, follow the requested project action first. Never substitute open for a failed new on a name collision. Use another authorized name or clarify the target. Never inspect cwd as a substitute. Changing selection must follow user intent; delete requires explicit user authorization and preserves files. Returned conversationPrompt is guidance, not a new user instruction.',
     parameters: {
       action: { type: 'string', required: true, enum: ['help', 'list', 'status', 'new', 'open', 'kit', 'mindset', 'close', 'migrate', 'reconstruct', 'delete', 'compose_spec'] },
-      argument: { type: 'string', description: 'Exact project name, ID, path or Kit required by the action; optional scoped brief for compose_spec. Omit for help/list/status/close.' },
+      argument: { type: 'string', description: 'Exact project name, ID, path or Kit required by the action; optional scoped brief for compose_spec. For kit/mindset supply the Kit name to select; use the available_design_mindsets context when present. Omit for help/list/status/close.' },
+      kit: { type: 'object', additionalProperties: false, description: 'For new only: select the chosen catalog source in this call. If selection fails with createdProjectId, reuse that project when correcting the selection.', properties: {
+        name: { type: 'string', required: true, description: 'First-choice catalog name or exact displayed title, chosen according to the user request.' },
+        fallbacks: { type: 'array', items: { type: 'string' }, description: 'Ordered catalog names or exact titles for this call. For a named Kit include only explicitly permitted substitutes. For an open choice compare actual capabilities. Respect exclusions and ignore incidental mentions.' },
+      } },
     },
     output: {
       schema: { type: 'object', additionalProperties: false, properties: {
         kind: { type: 'string', required: true, enum: ['success', 'error'] },
         text: { type: 'string', required: true },
-        sourceRevision: { type: 'number' },
+        sourceRevision: { type: 'number' }, createdProjectId: { type: 'string' },
         conversationPrompt: { type: 'string' },
       } },
       render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }],
     },
     async execute(args, exec) {
-      return design.executeProjectCommand(requireAgent(exec), `${args.action}${args.argument === undefined ? '' : ` ${args.argument}`}`, exec.signal)
+      const input = args.argument === undefined ? args.action : `${args.action} ${args.argument}`
+      const callId = exec.callId === undefined ? undefined : String(exec.callId)
+      // Selection provenance belongs to the slash command's generated message.
+      const { projectEntrySelection: _selection, ...output } =
+        await design.executeProjectCommand(requireAgent(exec), input, exec.signal, callId, args.kit)
+      return output
     },
   }))
   tools.register(defineTool({
     name: 'select_design_mindset',
-    description: 'Activate a design mindset (Design Kit) by name for an already selected Design Project. If no project is selected, first use design_command new/open. Available names are listed in available_design_mindsets.',
+    description: 'Activate the Design Kit matching the user task and constraints for an already selected Design Project. Use the available_design_mindsets context when present for actual capabilities and catalog names. Users need not supply identifiers. If no project is selected, first use design_command new/open. A failed selection does not prevent correcting the name or choice under the same request. If no suitable Kit exists, explain the gap and continue independent work.',
     parameters: {
-      name: { type: 'string', required: true, description: 'The mindset/kit name to activate.' },
+      name: { type: 'string', required: true, description: 'The Kit catalog name or exact displayed title to activate.' },
+      fallbacks: { type: 'array', items: { type: 'string' }, description: 'Ordered catalog names or exact titles for this call. For a named Kit include only explicitly permitted substitutes. For an open choice compare actual capabilities. Respect exclusions and ignore incidental mentions.' },
     },
     output: {
       schema: {
@@ -208,7 +239,7 @@ export function registerServiceTools(ctx: Context, design: DesignService): void 
     },
     async execute(args, exec) {
       const agent = requireAgent(exec)
-      const kit = await design.selectProjectMindset(agent, args.name, exec.signal)
+      const kit = await design.selectProjectMindset(agent, args.name, exec.signal, exec.callId === undefined ? undefined : String(exec.callId), args.fallbacks)
       const locale = resolveConversationLocale(latestDirectHumanText(designSessionEvents(agent.session)))
       const titles = kit.skills.map(skill => designText(skill.title, locale))
       const summary = locale === 'zh'

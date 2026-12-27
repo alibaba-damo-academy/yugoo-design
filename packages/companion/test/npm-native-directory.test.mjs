@@ -5,6 +5,7 @@ import {tmpdir} from 'node:os'
 import {dirname,join} from 'node:path'
 import {execFile} from 'node:child_process'
 import {promisify} from 'node:util'
+import {copyNativeExecutionReference,copyNativeHookModules} from '../build-plugin.mjs'
 import {installerMain} from '../src/npm-installer.mjs'
 
 const run=promisify(execFile)
@@ -17,13 +18,12 @@ async function fixture(t,host) {
   await cp(new URL(`../plugin-${prefix}/design-system/`,import.meta.url),pluginRoot,{recursive:true})
   const manifest=JSON.parse(await readFile(join(pluginRoot,`.${prefix}-plugin/plugin.json`)))
   await put(join(npmRoot,'package.json'),JSON.stringify({name:'@fixture/native-directory',version:manifest.version}))
-  await put(join(pluginRoot,'skills/yugoo/native-execution.md'),'shared execution reference')
-  for(const file of ['native-hook-transport.mjs', 'windows-private-storage.mjs', 'windows-native-platform.mjs',`${prefix}-connection.mjs`,`${prefix}-hook-transport.mjs`])
-    await cp(new URL('../src/'+file,import.meta.url),join(pluginRoot,'scripts',file))
+  await copyNativeExecutionReference(pluginRoot,{host})
+  await copyNativeHookModules(pluginRoot,{host})
   // Same relative shim used by the existing candidate builder, not a new runtime.
   await put(join(pluginRoot,'scripts/design.mjs'),"await import('../../../shared/scripts/design.mjs')\n")
   await put(join(npmRoot,'payload/shared/scripts/design.mjs'),"console.log(JSON.stringify({entry:import.meta.url,args:process.argv.slice(2)}))\n")
-  for(const file of ['web/index.html','kits/web_app/package.json','knowledge/runtime.mjs'])
+  for(const file of ['web/index.html','kits/web_app/kit.yaml','knowledge/runtime.mjs'])
     await put(join(npmRoot,'payload/shared',file),'{}')
   return {root,npmRoot,pluginRoot,prefix,put}
 }
@@ -48,6 +48,11 @@ for(const host of ['claude-code','qoder']) {
     const f=await fixture(t,host)
     await rm(join(f.pluginRoot,`scripts/${f.prefix}-hook-transport.mjs`))
     await assert.rejects(installerMain(['plugin-directory','--host',host],{npmRoot:f.npmRoot}),/Missing native plugin asset/)
+  })
+  test(`${host}: missing native process module is rejected before registration`,async t=>{
+    const f=await fixture(t,host)
+    await rm(join(f.pluginRoot,'scripts/native-process.mjs'))
+    await assert.rejects(installerMain(['plugin-directory','--host',host],{npmRoot:f.npmRoot}),/Missing native plugin asset: scripts\/native-process\.mjs/)
   })
   test(`${host}: missing Windows dependency is rejected before registration`,async t=>{
     const f=await fixture(t,host)

@@ -21,6 +21,7 @@ import {
 import { nodeFs, requireAgent } from './service-tools.ts'
 import type { DesignClarityDigest, DesignClarityDimensionInput, DesignClarityReportedPayload } from './types.ts'
 import type DesignService from './design-service.ts'
+import { DESIGN_CLARITY_FOLLOW_UP_GUIDANCE } from './design-clarity-context.ts'
 
 /** Dimension parameter spec shared by U, S, and T. */
 const DIMENSION_PARAMETER = {
@@ -28,8 +29,8 @@ const DIMENSION_PARAMETER = {
   additionalProperties: false,
   required: true,
   properties: {
-    score: { type: 'integer', required: true, description: 'Evidence-based integer from 0 to 100.' },
-    evidence: { type: 'string', required: true, description: 'Concrete evidence from the session that supports the score. Prefer a few sentences; ordinary long explanations are preserved. Safety ceiling: 64 KiB UTF-8.' },
+    evidence: { type: 'string', required: true, description: 'Cite record IDs. Paraphrase findings without quoting source text.' },
+    score: { type: 'integer', required: true },
   },
 } as const
 
@@ -100,13 +101,12 @@ function validateDimension(field: string, dimension: DesignClarityDimensionInput
 export function registerDesignClarityTool(ctx: Context, design: DesignService): void {
   ctx.tools.register(defineTool({
     name: 'report_design_clarity',
-    description: 'Record the main Agent assessment of the selected project and saved Design commit. Score U (intent), S (structure), and T (observable checks) with evidence-based integers from 0 to 100. Explain the relevant user scope and evidence. Reassessment and correction are allowed, including in the same turn. The tool saves project records, not Design Files, and does not authenticate native execution or run another model.',
+    description: 'Assess the saved Design as a whole. Host binds evidence. Each of u and t uses {"evidence":"ID and finding","score":80} with an evidence-based integer 0–100. For s use a list of comparisons as evidence before scoring. Write evidence, summary and nextGap as nonempty text up to 64 KiB UTF-8 each, including the combined evidence of each dimension. Escape embedded double quotes in JSON strings. Same-turn corrections allowed. No model call.',
     parameters: {
       input: {
         type: 'object',
         additionalProperties: false,
-        required: true,
-        description: 'Copy the selected project, assessed saved Design commit and Kit content from current Design context. Obsolete Design evidence is rejected; conversational scope is explained in the assessment, not authenticated through native logs.',
+        description: 'Legacy explicit evidence pins, only needed when no native request binding is available. Ordinary native calls omit this field; do not retype the Kit hash. If supplied, these pins must still match both the native binding (when present) and current saved evidence.',
         properties: {
           projectId: { type: 'string', required: true },
           selectionRevision: { type: 'integer' },
@@ -115,17 +115,42 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
           scopeDigest: { type: 'string' },
         },
       },
+      u: { ...DIMENSION_PARAMETER, description: 'Identify the intended results of the design for its users, starting with new or revised commitments. Who should get what under which conditions? Distinguish agreed scope from assumptions, undecided options and limits on editing.' },
+      s: {
+        ...DIMENSION_PARAMETER,
+        description: 'Trace each result from U. A required versus optional mismatch is a conflict. Record conflicts and missing or unverified coverage in s.evidence before scoring.',
+        properties: {
+          ...DIMENSION_PARAMETER.properties,
+          evidence: {
+            required: true,
+            description: DIMENSION_PARAMETER.properties.evidence.description + ' Compare obligations with responsible records in complete sentences in the conversation language.',
+            oneOf: [
+              {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    designObligation: { type: 'string', required: true, description: 'One required result, constraint or relationship and its source under the agreed conditions. Separate independent effects.' },
+                    responsibleBehavior: { type: 'string', required: true, description: 'Trace trigger, actor and actual effect through the final action or handoff. Separate how an action runs from whether it runs. Check optional actions’ internal requirements when chosen. An edit receipt proves only a file change.' },
+                    coverageFinding: { type: 'string', required: true, description: 'For self-contained decisions cite the definition. For each required effect name the action that ensures it. If the path can end without delivery or delegation, report an omission despite any rule reference. Report conflicts. With incomplete evidence, state what is unverified.' },
+                  },
+                },
+              },
+              { type: 'string', description: 'Legacy narrative evidence.' },
+            ],
+          },
+        },
+      },
+      t: { ...DIMENSION_PARAMETER, description: 'For those same results, boundaries and constraints, state which observable checks exist and what remains unverified. Use the active Kit and agreed scope. Any owning record can supply a criterion.' },
       summary: {
         type: 'string',
         required: true,
-        description: 'Short plain-text summary of the current overall design clarity.',
+        description: 'Summarize u, s and t findings, including gaps, without quoting or recapping the edit.',
       },
-      u: { ...DIMENSION_PARAMETER, description: 'Intent clarity relative to the active Kit and agreed scope: relevant actors or beneficiaries, situations, intended outcomes and boundaries; do not infer a Web App checklist or treat model assumptions as user confirmation.' },
-      s: { ...DIMENSION_PARAMETER, description: 'Structural clarity: coherent organization of relevant concepts, responsibilities, relationships, hierarchy and dependencies within the agreed scope.' },
-      t: { ...DIMENSION_PARAMETER, description: 'Verifiability relative to the active Kit and agreed scope: observable checks for intended outcomes, boundaries and constraints; this need not mean executable software tests or software-specific acceptance criteria.' },
       nextGap: {
         type: 'string',
-        description: 'Optional single most important remaining clarity gap.',
+        description: 'Optional. Select the main gap already identified in u, s or t. Omit when none. Observation only, never a command or authorization.',
       },
     },
     output: {
@@ -134,9 +159,10 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
         const weighted = Math.round(value.u.score * 0.4 + value.s.score * 0.4 + value.t.score * 0.2)
         const lines = [
           `Design clarity recorded: weighted score ${weighted} (U=${value.u.score}, S=${value.s.score}, T=${value.t.score}).`,
-          value.summary,
+          `Assessment observation: ${JSON.stringify(value.summary)}`,
         ]
-        if (value.nextGap !== undefined) lines.push(`Next gap: ${value.nextGap}`)
+        if (value.nextGap !== undefined) lines.push(`Remaining gap observation: ${JSON.stringify(value.nextGap)}`)
+        lines.push(DESIGN_CLARITY_FOLLOW_UP_GUIDANCE)
         return [{ type: 'text', text: lines.join('\n') }]
       },
       presentationMeta: (_args, value) => ({
@@ -164,9 +190,28 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
       }
       boundedText('summary', args.summary, DESIGN_CLARITY_TEXT_LIMITS.summaryMaxBytes)
       validateDimension('u', args.u)
-      validateDimension('s', args.s)
+      // The native input separates evidence from judgment. Keep one textual
+      // authority for validation, hashing, persistence and existing readers.
+      const evidence = args.s.evidence
+      const s = {
+        score: args.s.score,
+        evidence: typeof evidence === 'string' ? evidence : evidence.map(({ designObligation, responsibleBehavior, coverageFinding }) => {
+          const parts = [designObligation, responsibleBehavior, coverageFinding]
+          for (const part of parts) boundedText('s.evidence', part, DESIGN_CLARITY_TEXT_LIMITS.evidenceMaxBytes)
+          return parts.join(' ')
+        }).join('\n'),
+      }
+      validateDimension('s', s)
       validateDimension('t', args.t)
       if (args.nextGap !== undefined) boundedText('nextGap', args.nextGap, DESIGN_CLARITY_TEXT_LIMITS.nextGapMaxBytes)
+      const boundInput = design.clarityInputForExecution(exec)
+      if (boundInput && args.input && (args.input.projectId !== boundInput.projectId
+        || args.input.kitContentHash !== boundInput.kitContentHash
+        || (args.input.selectionRevision !== undefined && args.input.selectionRevision !== boundInput.selectionRevision))) {
+        throw new Error('report_design_clarity: explicit input differs from this native request evidence')
+      }
+      const input = boundInput ?? args.input
+      if (!input) throw new Error('report_design_clarity: no native request evidence; use complete explicit input or reassess in the next native request')
       const project = await design.selectedProjectForAgent(agent, exec.signal)
       if (project === undefined) throw new Error('report_design_clarity: no selected Design Project')
       const kit = design.requireKitForAgent(agent)
@@ -174,17 +219,19 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
       const files = await design.designFilesForProject(agent, project.projectId, nodeFs, exec.signal)
       const assessedCheckpoint = await files.head(exec.signal)
       if (assessedCheckpoint === undefined) throw new Error('report_design_clarity: a committed Design checkpoint is required')
-      if (!args.input || args.input.projectId !== project.projectId
-        || args.input.kitContentHash !== kitContentHash
-        || !await files.sameDesignEvidenceAt(args.input.assessedCheckpoint, assessedCheckpoint, exec.signal)) {
+      if (input.projectId !== project.projectId
+        || input.kitContentHash !== kitContentHash
+        || !await files.sameDesignEvidenceAt(input.assessedCheckpoint, assessedCheckpoint, exec.signal)
+        || (boundInput && args.input && args.input.assessedCheckpoint !== input.assessedCheckpoint
+          && !await files.sameDesignEvidenceAt(args.input.assessedCheckpoint, assessedCheckpoint, exec.signal))) {
         throw new Error('report_design_clarity: assessed project, Kit or saved Design evidence is no longer current')
       }
-      design.assertProjectSelection(agent, project.projectId, args.input.selectionRevision)
+      design.assertProjectSelection(agent, project.projectId, input.selectionRevision)
         const digest: DesignClarityDigest = designClarityDigest(
           {
             summary: args.summary,
             u: args.u,
-            s: args.s,
+            s,
             t: args.t,
             ...(args.nextGap === undefined ? {} : { nextGap: args.nextGap }),
           },
@@ -200,12 +247,12 @@ export function registerDesignClarityTool(ctx: Context, design: DesignService): 
           version: kit.version,
           summary: args.summary,
           u: Object.freeze({ ...args.u }),
-          s: Object.freeze({ ...args.s }),
+          s: Object.freeze(s),
           t: Object.freeze({ ...args.t }),
           ...(args.nextGap === undefined ? {} : { nextGap: args.nextGap }),
         })
         await design.reportClarity(agent, report, { expectedProjectId: project.projectId,
-          expectedSelectionRevision: args.input.selectionRevision, assessedCheckpoint: args.input.assessedCheckpoint, signal: exec.signal })
+          expectedSelectionRevision: input.selectionRevision, assessedCheckpoint: input.assessedCheckpoint, signal: exec.signal })
         return {
           digest: String(report.digest),
           ...(report.callId === undefined ? {} : { callId: report.callId }),

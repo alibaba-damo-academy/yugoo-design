@@ -15,6 +15,7 @@ import { currentLanguage } from './ported/host.ts'
 
 export interface DesignProjectSidebarEntryProps {
   readonly side?: 'left' | 'right'
+  readonly boundOnly?: boolean
   readonly wide: boolean
   readonly expanded: boolean
   readonly catalog: DesignProjectCatalogRead | null
@@ -52,6 +53,7 @@ function compactDate(value: string, isZh: boolean): string {
 /** Sidebar button plus a body-portaled project switcher. All mutations remain `/yugoo` commands. */
 export function DesignProjectSidebarEntry({
   wide,
+  boundOnly = false,
   side = 'left',
   expanded,
   catalog,
@@ -129,7 +131,7 @@ export function DesignProjectSidebarEntry({
           <header className='dsh-project-catalog-header'>
             <div>
               <strong>{label}</strong>
-              <span>{isZh ? '最近更新优先' : 'Recently updated first'}</span>
+              <span>{boundOnly ? (isZh ? '当前对话仅支持查看已绑定的项目' : 'This conversation shows the bound project only') : isZh ? '最近更新优先' : 'Recently updated first'}</span>
             </div>
             <button type='button' onClick={onRefresh} disabled={loading} aria-label={isZh ? '刷新项目列表' : 'Refresh projects'}>
               <svg viewBox='0 0 20 20' aria-hidden='true'><path d='M15.5 7A6 6 0 1 0 16 11.5M15.5 3.5V7h-3.5' /></svg>
@@ -146,12 +148,12 @@ export function DesignProjectSidebarEntry({
             }}
           >
             <input
-              value={newName}
+              disabled={boundOnly} value={newName}
               onChange={event => { setNewName(event.target.value) }}
               placeholder={isZh ? '新项目名称' : 'New project name'}
               aria-label={isZh ? '新项目名称' : 'New project name'}
             />
-            <button type='submit' disabled={newName.trim() === ''}>{isZh ? '新建' : 'Create'}</button>
+            <button type='submit' disabled={boundOnly || newName.trim() === ''}>{isZh ? '新建' : 'Create'}</button>
           </form>
           <div className='dsh-project-list' role='list'>
             {loading && catalog === null
@@ -178,7 +180,7 @@ export function DesignProjectSidebarEntry({
                         </button>
                         <button
                           type='button'
-                          className='dsh-project-migrate'
+                          disabled={boundOnly} className='dsh-project-migrate'
                           onClick={() => { onCommand(designProjectMigrationCommand(project.root)) }}
                           title={isZh ? `迁移 ${project.name}` : `Migrate ${project.name}`}
                           aria-label={isZh ? `迁移 ${project.name}` : `Migrate ${project.name}`}
@@ -187,7 +189,7 @@ export function DesignProjectSidebarEntry({
                         </button>
                         <button
                           type='button'
-                          className={`dsh-project-delete${deleting ? ' dsh-project-delete-confirm' : ''}`}
+                          disabled={boundOnly} className={`dsh-project-delete${deleting ? ' dsh-project-delete-confirm' : ''}`}
                           onClick={() => {
                             if (!deleting) {
                               setConfirmDelete(project.projectId)
@@ -213,7 +215,7 @@ export function DesignProjectSidebarEntry({
             <select
               value={mindset}
               onChange={event => { setMindset(event.target.value) }}
-              disabled={catalog?.currentProjectId == null || (catalog?.mindsets.length ?? 0) === 0}
+              disabled={boundOnly || catalog?.currentProjectId == null || (catalog?.mindsets.length ?? 0) === 0}
               aria-label={isZh ? '选择设计套件' : 'Select kit'}
             >
               <option value=''>{isZh ? '选择设计套件…' : 'Select kit…'}</option>
@@ -223,7 +225,7 @@ export function DesignProjectSidebarEntry({
             </select>
             <button
               type='button'
-              disabled={mindset === '' || catalog?.currentProjectId == null}
+              disabled={boundOnly || mindset === '' || catalog?.currentProjectId == null}
               onClick={() => { onCommand(`/yugoo kit ${mindset}`) }}
             >
               {isZh ? '切换' : 'Switch'}

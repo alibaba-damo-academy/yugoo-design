@@ -164,6 +164,7 @@ function genericPanelNode(components: unknown, context: AutoPanelContext): Panel
     }
     if (node.card_groups !== undefined) throw new Error('auto panel: authored card groups are not supported')
     if (node.sidebar_icon !== undefined) throw new Error('auto panel: authored sidebar icons are not supported')
+    if (node.singleton_parent !== undefined) throw new Error('auto panel: authored singleton parent context is not supported')
     if (node.rounds_source !== undefined) throw new Error('auto panel: authored round context is not supported')
     if (node.record_table !== undefined) throw new Error('auto panel: authored record table is not supported')
     if (node.record_cards !== undefined || node.navigation_hierarchy !== undefined) throw new Error('auto panel: authored reading/navigation composition is not supported')

@@ -18,6 +18,7 @@ properties:
         # Optional known address, not a connection-readiness or completion flag.
         # Omit or leave empty until supported by evidence; preserve uncertainty in remarks.
         url: { type: string }
+        # Credential requirement metadata only; names and IDs retain their original meaning.
         secrets:
           type: map
           value:
@@ -32,6 +33,7 @@ properties:
           knowledge: { role: metadata }
           type: array
           items: { type: string }
+        # Usage by the actual product consumer; the existing key does not require an Agent.
         prompt_content: { type: string }
         business_rules: { type: string }
   integration_order:

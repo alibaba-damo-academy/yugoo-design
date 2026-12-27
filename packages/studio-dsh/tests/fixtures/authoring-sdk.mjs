@@ -7,7 +7,7 @@ import { mkdtemp, rm } from 'node:fs/promises'
 import { writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadDshTestRuntime } from '../../../core/test/dsh-asar-test-loader.mjs'
+import { loadDshTestRuntime, sessionPlugin } from '../../../core/test/dsh-asar-test-loader.mjs'
 
 assert.ok(Boolean(process.env.DSH_TEST_ASAR) !== Boolean(process.env.DSH_TEST_WEB_ANCHOR), 'One explicit official SDK graph is required')
 const runtime = loadDshTestRuntime({ asar: process.env.DSH_TEST_ASAR, webAnchor: process.env.DSH_TEST_WEB_ANCHOR })
@@ -69,7 +69,7 @@ class MemoryStorage extends persistence.SessionPersistence {
 export async function fixture(t, options = {}) {
   const root = await mkdtemp(join(tmpdir(), 'studio-authoring-sdk-')); t.after(() => rm(root, { recursive: true, force: true }))
   const ctx = new Context(); t.after(() => ctx.fiber.dispose())
-  for (const [plugin, config] of [[llm.default], [sessions.default], [prompt.default, { persona: 'Studio scripted SDK test' }], [tools.default], [projections.default],
+  for (const [plugin, config] of [[llm.default], [await sessionPlugin(ctx, sessions)], [prompt.default, { persona: 'Studio scripted SDK test' }], [tools.default], [projections.default],
     ...(options.noStorage ? [] : [[MemoryStorage]]), [query.default], [agents.default], [loop.default, { agents: [] }]]) await ctx.plugin(plugin, config)
   const seen = [], toolResults = [], childIds = []; let calls = 0
   class Scripted extends llm.LlmAdapter {

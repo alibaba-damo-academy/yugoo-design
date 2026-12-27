@@ -1,4 +1,5 @@
 /** Project-wide committed reads and an invocation-local Bundle workspace for a Producer. */
+import { isDeepStrictEqual } from 'node:util'
 import type {
   DesignDriverId,
   DesignProducerPublicationSnapshot,
@@ -10,6 +11,8 @@ import {
   DESIGN_FILES_UNBORN_REVISION,
   DesignWriteSettlementError,
   requireDesignFileRelativePath,
+  sameFile,
+  type DesignFilesStore,
   type DesignWriteEvent,
   type DesignWriteOptions,
   type DesignWriteResult,
@@ -237,6 +240,28 @@ function canonicalStateFromBytes(content: Uint8Array | undefined, label: string)
   }
 }
 
+/** Resume reads the live Bundle, including its artifacts. Compare only those
+ * inputs with the accepted publication before opening an execution attempt. */
+export async function readMatchingResumeState(
+  store: Pick<DesignFilesStore, 'listPathsAt' | 'listWorktreePaths' | 'readWorktreeBytes' | 'matchesBytesAt'>,
+  skill: string, revision: string, state: unknown, signal: AbortSignal,
+): Promise<string | { conflictingPath: string }> {
+  const prefix = `${skill}/`
+  const canonical = `${prefix}${skill}.json`
+  const bytes = await store.readWorktreeBytes(canonical, undefined, signal)
+  const candidate = canonicalStateFromBytes(bytes, canonical)
+  if (!candidate.ok || state === undefined || candidate.key !== canonicalJsonValue(state, canonical)) return { conflictingPath: canonical }
+  const artifact = (path: string) => path.startsWith(prefix) && path !== canonical
+  const published = new Set((await store.listPathsAt(revision, signal)).filter(artifact))
+  for (const path of (await store.listWorktreePaths(signal)).filter(artifact)) {
+    if (!published.delete(path)) return { conflictingPath: path }
+    const content = await store.readWorktreeBytes(path, undefined, signal)
+    if (!content || !await store.matchesBytesAt(revision, path, content, signal)) return { conflictingPath: path }
+  }
+  for (const missing of published) return { conflictingPath: missing }
+  return new TextDecoder().decode(bytes)
+}
+
 function requireBundlePath(skill: string, path: string): void {
   requireDesignFileRelativePath(path)
   if (!path.startsWith(`${skill}/`)) {
@@ -244,13 +269,9 @@ function requireBundlePath(skill: string, path: string): void {
   }
 }
 
-function cloneContent(content: WorkingCopyContent): WorkingCopyContent {
-  return typeof content === 'string' ? content : Uint8Array.from(content)
-}
-
 function decodeWorkingCopyContent(content: Uint8Array): WorkingCopyContent {
   try {
-    return new TextDecoder('utf-8', { fatal: true }).decode(content)
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(content)
   } catch {
     return Uint8Array.from(content)
   }
@@ -261,8 +282,8 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
   readonly baseRevision: string
   private readonly host: ProducerWorkingCopyHost
   private readonly definition: DesignSkill
-  private readonly persistWorktree: boolean
-  private readonly overlay = new Map<string, WorkingCopyContent | undefined>()
+  // Only virtual stores need an overlay. Native editors share the filesystem.
+  private readonly overlay?: Map<string, WorkingCopyContent | undefined>
   private open = true
   private committedPublication?: {
     mode: ProducerPublicationMode
@@ -271,12 +292,16 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
   }
   private replayPublication?: () => Promise<DesignWriteResult>
 
-  constructor(host: ProducerWorkingCopyHost, definition: DesignSkill, baseRevision: string, persistWorktree = true) {
+  constructor(host: ProducerWorkingCopyHost, definition: DesignSkill, baseRevision: string) {
     this.host = host
     this.definition = definition
     this.skill = definition.name
     this.baseRevision = baseRevision
-    this.persistWorktree = persistWorktree
+    const { store } = host
+    if (!store.listWorktreePaths || !store.readWorktreeText || !store.readWorktreeBytes
+      || !store.writeWorktreeText || !store.writeWorktreeBytes || !store.removeWorktreeFile) {
+      this.overlay = new Map()
+    }
   }
 
   private requireOpen(): void {
@@ -288,17 +313,6 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     return `${this.skill}/${this.skill}.json`
   }
 
-  /** Real DSH workspaces persist every file mutation immediately. */
-  private usesFilesystemWorktree(): boolean {
-    return this.persistWorktree
-      && this.host.store.listWorktreePaths !== undefined
-      && this.host.store.readWorktreeText !== undefined
-      && this.host.store.readWorktreeBytes !== undefined
-      && this.host.store.writeWorktreeText !== undefined
-      && this.host.store.writeWorktreeBytes !== undefined
-      && this.host.store.removeWorktreeFile !== undefined
-  }
-
   private requireOwnedPath(path: string): void {
     requireBundlePath(this.skill, path)
     if (!this.host.ownsPath(path)) {
@@ -308,15 +322,10 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
 
   async list(): Promise<readonly string[]> {
     this.requireOpen()
-    if (this.usesFilesystemWorktree()) {
-      return Object.freeze((await this.host.store.listWorktreePaths!(this.host.signal))
-        .filter(path => path.startsWith(`${this.skill}/`))
-        .sort())
-    }
     const paths = new Set((await (this.host.store.listWorktreePaths?.(this.host.signal)
       ?? this.host.store.listPathsAt(this.baseRevision, this.host.signal)))
       .filter(path => path.startsWith(`${this.skill}/`)))
-    for (const [path, content] of this.overlay) {
+    for (const [path, content] of this.overlay ?? []) {
       if (content === undefined) paths.delete(path)
       else paths.add(path)
     }
@@ -326,8 +335,7 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
   async readText(path: string): Promise<string | undefined> {
     this.requireOpen()
     requireBundlePath(this.skill, path)
-    if (this.usesFilesystemWorktree()) return this.host.store.readWorktreeText!(path)
-    if (this.overlay.has(path)) {
+    if (this.overlay?.has(path)) {
       const content = this.overlay.get(path)
       if (content === undefined) return undefined
       return typeof content === 'string' ? content : Buffer.from(content).toString('utf8')
@@ -339,8 +347,7 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
   async readBytes(path: string): Promise<Uint8Array | undefined> {
     this.requireOpen()
     requireBundlePath(this.skill, path)
-    if (this.usesFilesystemWorktree()) return this.host.store.readWorktreeBytes!(path)
-    if (this.overlay.has(path)) {
+    if (this.overlay?.has(path)) {
       const content = this.overlay.get(path)
       if (content === undefined) return undefined
       return typeof content === 'string' ? Buffer.from(content, 'utf8') : Uint8Array.from(content)
@@ -385,23 +392,23 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     this.requireOpen()
     this.requireOwnedPath(path)
     if (typeof content !== 'string') throw new Error('producer project workspace: text content must be a string')
-    if (this.persistWorktree) await this.host.store.writeWorktreeText?.(path, content)
-    this.overlay.set(path, content)
+    await this.host.store.writeWorktreeText?.(path, content)
+    this.overlay?.set(path, content)
   }
 
   async writeBytes(path: string, content: Uint8Array): Promise<void> {
     this.requireOpen()
     this.requireOwnedPath(path)
     if (!(content instanceof Uint8Array)) throw new Error('producer project workspace: binary content must be bytes')
-    if (this.persistWorktree) await this.host.store.writeWorktreeBytes?.(path, content)
-    this.overlay.set(path, Uint8Array.from(content))
+    await this.host.store.writeWorktreeBytes?.(path, content)
+    this.overlay?.set(path, Uint8Array.from(content))
   }
 
   async remove(path: string): Promise<void> {
     this.requireOpen()
     this.requireOwnedPath(path)
-    if (this.persistWorktree) await this.host.store.removeWorktreeFile?.(path)
-    this.overlay.set(path, undefined)
+    await this.host.store.removeWorktreeFile?.(path)
+    this.overlay?.set(path, undefined)
   }
 
   async move(from: string, to: string): Promise<void> {
@@ -409,26 +416,16 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     this.requireOwnedPath(from)
     this.requireOwnedPath(to)
     if (from === to) return
-    let content: WorkingCopyContent | undefined
     await this.host.withMutation(async () => {
-      if (this.usesFilesystemWorktree()) {
-        const current = await this.host.store.readWorktreeBytes!(from)
-        content = current === undefined ? undefined : decodeWorkingCopyContent(current)
-      } else if (this.overlay.has(from)) {
-        const current = this.overlay.get(from)
-        content = current === undefined ? undefined : cloneContent(current)
-      } else {
-        content = await this.readBytes(from)
-      }
+      const content = this.overlay?.has(from) ? this.overlay.get(from) : await this.readBytes(from)
       if (content === undefined) throw new Error(`producer project workspace: move source is absent: ${from}`)
-      if (this.persistWorktree) {
-        if (typeof content === 'string') await this.host.store.writeWorktreeText?.(to, content)
-        else await this.host.store.writeWorktreeBytes?.(to, content)
-        await this.host.store.removeWorktreeFile?.(from)
-      }
+      const { store } = this.host
+      if (typeof content === 'string') await store.writeWorktreeText?.(to, content)
+      else await store.writeWorktreeBytes?.(to, content)
+      await store.removeWorktreeFile?.(from)
+      this.overlay?.set(to, content)
+      this.overlay?.set(from, undefined)
     })
-    this.overlay.set(to, content)
-    this.overlay.set(from, undefined)
   }
 
   async replaceSnapshot(snapshot: ReadonlyMap<string, Uint8Array>): Promise<void> {
@@ -446,27 +443,41 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     for (const [path, content] of desired) await this.writeBytes(path, content)
   }
 
-  private async changedPaths(): Promise<readonly string[]> {
-    if (!this.usesFilesystemWorktree()) return Object.freeze([...this.overlay.keys()].sort())
-    const prefix = `${this.skill}/`
-    const basePaths = (await this.host.store.listPathsAt(this.baseRevision, this.host.signal))
-      .filter(path => path.startsWith(prefix))
-    const currentPaths = (await this.host.store.listWorktreePaths!(this.host.signal))
-      .filter(path => path.startsWith(prefix))
-    const changed: string[] = []
-    for (const path of [...new Set([...basePaths, ...currentPaths])].sort()) {
-      const before = await this.host.store.readCurrentBytes(this.baseRevision, path, this.host.signal)
-      const after = await this.host.store.readWorktreeBytes!(path)
-      const equal = before === undefined || after === undefined
-        ? before === after
-        : Buffer.from(before).equals(Buffer.from(after))
-      if (!equal) changed.push(path)
+  /** Compare one captured set with its published base. Raw paths include JSON
+   * formatting differences, while progress is based on canonical semantics. */
+  private async changes(write: PreparedDesignWrite, text = JSON.stringify(write.state)) {
+    const { store, signal } = this.host
+    const canonical = this.canonicalPath()
+    const before = await store.readTextAt(this.baseRevision, canonical, signal)
+    const paths: string[] = []
+    let changed = false
+    if (text !== before) {
+      paths.push(canonical)
+      const published = before === undefined ? undefined : canonicalStateFromText(before, canonical)
+      changed = !published?.ok || published.key !== canonicalJsonValue(write.state, canonical)
     }
-    return Object.freeze(changed)
+    const previous = new Set((await store.listPathsAt(this.baseRevision, signal))
+      .filter(path => path.startsWith(`${this.skill}/`) && path !== canonical))
+    for (const path of write.ownedArtifacts ?? Object.keys(write.artifacts ?? {})) {
+      if (!previous.delete(path)) { paths.push(path); changed = true; continue }
+      const content = write.artifacts?.[path]
+      if (content === undefined) continue
+      const bytes = typeof content === 'string' ? Buffer.from(content) : content
+      if (store.matchesBytesAt) {
+        if (await store.matchesBytesAt(this.baseRevision, path, bytes, signal)) continue
+      } else {
+        const committed = await store.readCurrentBytes(this.baseRevision, path, signal)
+        if (sameFile(bytes, committed)) continue
+      }
+      paths.push(path)
+      changed = true
+    }
+    paths.push(...previous)
+    return { paths: Object.freeze(paths.sort()), changed: changed || previous.size !== 0 }
   }
 
   private async stateResult(): Promise<
-    { readonly ok: true; readonly state: Record<string, unknown> }
+    { readonly ok: true; readonly state: Record<string, unknown>; readonly canonicalText: string }
     | { readonly ok: false; readonly diagnostic: ValidationIssue }
   > {
     const text = await this.readText(this.canonicalPath())
@@ -496,7 +507,7 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     try {
       const state = requirePlainState(value, this.skill)
       canonicalJsonValue(state, this.canonicalPath())
-      return { ok: true, state }
+      return { ok: true, state, canonicalText: text }
     } catch (error) {
       return {
         ok: false,
@@ -509,42 +520,27 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     }
   }
 
-  private async state(): Promise<Record<string, unknown>> {
+  private async prepared(mode: ProducerPublicationMode) {
     const result = await this.stateResult()
     if (!result.ok) throw new ProducerWorkingCopyValidationError([result.diagnostic])
-    return result.state
-  }
-
-  private async artifactText(path: string): Promise<string | undefined> {
-    requireDesignFileRelativePath(path)
-    if (this.overlay.has(path)) {
-      const content = this.overlay.get(path)
-      if (content === undefined) return undefined
-      return typeof content === 'string' ? content : content.byteLength === 0 ? '' : '<binary artifact>'
-    }
-    const bytes = await this.host.store.readCurrentBytes(this.baseRevision, path, this.host.signal)
-    if (bytes === undefined) return undefined
-    const content = decodeWorkingCopyContent(bytes)
-    return typeof content === 'string' ? content : content.byteLength === 0 ? '' : '<binary artifact>'
-  }
-
-  private async prepared(mode: ProducerPublicationMode): Promise<PreparedDesignProducerPublication> {
-    const state = await this.state()
+    const { state, canonicalText } = result
     const canonicalPath = this.canonicalPath()
+    // Providers may edit state or byte arrays in place. Keep the original text
+    // and file buffers, never a second reference to a mutable Provider value.
+    const source = this.overlay ? undefined : new Map<string, WorkingCopyContent>([[canonicalPath, canonicalText]])
     const ownedArtifacts = (await this.list()).filter(path => path !== canonicalPath)
     const artifacts: Record<string, string | Uint8Array> = Object.create(null) as Record<string, string | Uint8Array>
     for (const path of ownedArtifacts) {
       const content = await this.readBytes(path)
       if (content === undefined) throw new Error(`producer project workspace: listed working-copy artifact is absent: ${path}`)
       artifacts[path] = decodeWorkingCopyContent(content)
+      source?.set(path, typeof artifacts[path] === 'string' ? artifacts[path] : content)
     }
+    const files = { state, artifacts: Object.freeze(artifacts), ownedArtifacts: Object.freeze(ownedArtifacts) }
+    const original = this.overlay ? undefined : await this.changes(files, canonicalText)
     const snapshot = Object.freeze({
-      state,
-      artifacts: Object.freeze(artifacts),
-      ownedArtifacts,
-      mode,
-      baseRevision: this.baseRevision,
-      changedPaths: await this.changedPaths(),
+      ...files, mode, baseRevision: this.baseRevision,
+      changedPaths: original?.paths ?? Object.freeze([...(this.overlay?.keys() ?? [])].sort()),
     })
     const integrationDiagnostics = await this.host.validatePublication?.(snapshot) ?? []
     if (integrationDiagnostics.length > 0) {
@@ -554,7 +550,7 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
         repair_hint: 'Repair the canonical state or artifact in this same Producer working copy, then validate again.',
       })))
     }
-    const prepared = this.host.preparePublication === undefined ? { write: snapshot } : await this.host.preparePublication(snapshot)
+    const prepared: PreparedDesignProducerPublication = this.host.preparePublication === undefined ? { write: snapshot } : await this.host.preparePublication(snapshot)
     const finalPaths = new Set([
       this.canonicalPath(),
       ...(prepared.write.ownedArtifacts ?? []),
@@ -564,29 +560,27 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     if (unowned.length > 0) {
       throw new Error(`producer project workspace: prepared publication contains unowned paths: ${unowned.join(', ')}`)
     }
-    return prepared
+    // The ordinary Host passes through these files. Trusted transformations
+    // still own their derived output and must update the working copy.
+    const { write } = prepared
+    const sameState = source && isDeepStrictEqual(write.state, JSON.parse(canonicalText))
+    const direct = sameState && write.ownedArtifacts?.length === ownedArtifacts.length
+      && ownedArtifacts.every(path => sameFile(source.get(path), write.artifacts?.[path]))
+    return { ...prepared, source: direct ? undefined : source, canonicalText: sameState ? canonicalText : undefined,
+      changed: direct ? original?.changed : undefined }
   }
 
   private async validatePrepared(
     mode: ProducerPublicationMode,
-    write: PreparedDesignWrite,
-    readCommittedArtifact: (path: string) => Promise<string | undefined> = path => this.artifactText(path),
+    { write, canonicalText }: PreparedDesignProducerPublication & { canonicalText?: string },
   ): Promise<readonly ValidationIssue[]> {
     const resolveValidationDriver = this.host.resolveValidationDriver
+    const read = (revision: string, path: string) => this.host.store.readTextAt(revision, path, this.host.signal)
     return Object.freeze(await validateSkillDesign(this.definition, write.state, {
       scopes: mode === 'complete' ? ['state', 'completion'] : ['state'],
-      sourceTextAt: (revision, path) => this.host.store.readTextAt(revision, path, this.host.signal),
-      artifactText: path => {
-        if (write.artifacts !== undefined && Object.hasOwn(write.artifacts, path)) {
-          const content = write.artifacts[path]
-          return Promise.resolve(typeof content === 'string' ? content : content.byteLength === 0 ? '' : '<binary artifact>')
-        }
-        if (write.ownedArtifacts !== undefined
-          && path.startsWith(`${this.skill}/`)
-          && path !== this.canonicalPath()
-          && !write.ownedArtifacts.includes(path)) return Promise.resolve(undefined)
-        return readCommittedArtifact(path)
-      },
+      files: { canonicalText, artifacts: write.artifacts, ownedArtifacts: write.ownedArtifacts },
+      artifactText: path => read(this.baseRevision, path),
+      sourceTextAt: read,
       ...(resolveValidationDriver === undefined ? {} : {
         resolveValidationDriver: id => resolveValidationDriver(this.definition, id),
       }),
@@ -595,10 +589,8 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
 
   async validate(mode: ProducerPublicationMode): Promise<readonly ValidationIssue[]> {
     this.requireOpen()
-    const stateResult = await this.stateResult()
-    if (!stateResult.ok) return Object.freeze([Object.freeze({ ...stateResult.diagnostic })])
     try {
-      return this.validatePrepared(mode, (await this.prepared(mode)).write)
+      return this.validatePrepared(mode, await this.prepared(mode))
     } catch (error) {
       if (error instanceof ProducerWorkingCopyValidationError) return error.diagnostics
       throw error
@@ -630,15 +622,9 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
         // boundary. No later DSH file write can be silently overwritten while
         // preparation is still running.
         const prepared = await this.prepared(mode)
-        const diagnostics = await this.validatePrepared(mode, prepared.write)
+        const diagnostics = await this.validatePrepared(mode, prepared)
         if (diagnostics.length > 0) throw new ProducerWorkingCopyValidationError(diagnostics)
-        const changed = await this.hasChanges(prepared.write)
-        const sourceDiagnostics = await this.validatePrepared(
-          mode,
-          prepared.write,
-          path => this.host.store.readTextAt(this.baseRevision, path, this.host.signal),
-        )
-        if (sourceDiagnostics.length > 0) throw new ProducerWorkingCopyValidationError(sourceDiagnostics)
+        const changed = prepared.changed ?? (await this.changes(prepared.write)).changed
         await prepared.revalidate?.()
         await requireBaseRevision()
         if (!changed && this.host.publicationInvocationId === undefined) {
@@ -653,11 +639,7 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
         const options: DesignWriteOptions = {
           origin: 'agent',
           signal: this.host.signal,
-          // A normal Producer works directly in the filesystem worktree. The
-          // trusted preparation step may normalize canonical JSON or derive
-          // artifacts, so publication writes those exact prepared bytes back
-          // to that same worktree before committing them.
-          syncPreparedBytesToWorktree: this.persistWorktree,
+          ...(prepared.canonicalText === undefined ? {} : { canonicalText: prepared.canonicalText }),
           expectedHead: this.baseRevision,
           ...(this.host.publicationInvocationId === undefined ? {} : {
             publication: {
@@ -682,7 +664,9 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
         }
         this.replayPublication = this.host.publicationInvocationId === undefined ? undefined
           : () => this.host.store.write(this.skill, state, { ...options, syncPreparedBytesToWorktree: false })
-        return this.host.store.write(this.skill, state, options)
+        return this.host.store.write(this.skill, state, prepared.source
+          ? { ...options, worktreeSource: prepared.source }
+          : { ...options, syncPreparedBytesToWorktree: !!this.overlay })
       })
     } catch (error) {
       if (!(error instanceof DesignWriteSettlementError) || error.result.commit === undefined) throw error
@@ -745,33 +729,9 @@ class BundleWorkingCopy implements ProducerBundleWorkingCopy {
     return this.publicationReceipt(mode, published.result)
   }
 
-  private async hasChanges(write: PreparedDesignWrite): Promise<boolean> {
-    const canonicalPath = this.canonicalPath()
-    const committedCanonical = await this.host.store.readTextAt(this.baseRevision, canonicalPath, this.host.signal)
-    const preparedState = canonicalStateFromText(JSON.stringify(write.state), `Prepared ${canonicalPath}`)
-    const publishedState = committedCanonical === undefined
-      ? { ok: false as const, diagnostic: `Published ${canonicalPath}: canonical state is absent` }
-      : canonicalStateFromText(committedCanonical, `Published ${canonicalPath}`)
-    if (!preparedState.ok || !publishedState.ok || preparedState.key !== publishedState.key) return true
-    const owned = write.ownedArtifacts ?? []
-    const committedOwned = (await this.host.store.listPathsAt(this.baseRevision, this.host.signal))
-      .filter(path => path.startsWith(`${this.skill}/`) && path !== canonicalPath)
-    if (JSON.stringify([...owned].sort()) !== JSON.stringify(committedOwned.sort())) return true
-    for (const [path, content] of Object.entries(write.artifacts ?? {})) {
-      const candidate = typeof content === 'string' ? Buffer.from(content, 'utf8') : content
-      if (this.host.store.matchesBytesAt !== undefined) {
-        if (!await this.host.store.matchesBytesAt(this.baseRevision, path, candidate, this.host.signal)) return true
-      } else {
-        const committed = await this.host.store.readCurrentBytes(this.baseRevision, path, this.host.signal)
-        if (committed === undefined || !Buffer.from(committed).equals(Buffer.from(candidate))) return true
-      }
-    }
-    return false
-  }
-
   discard(): void {
     this.open = false
-    this.overlay.clear()
+    this.overlay?.clear()
     this.committedPublication = undefined
     this.replayPublication = undefined
   }

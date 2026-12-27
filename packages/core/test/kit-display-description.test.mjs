@@ -30,9 +30,12 @@ const load = (source, changeMounts) => loadDesignKit(fs(source, changeMounts), s
 
 test('official Web App keeps ordered membership while mounted descriptions supply the full routing catalog', async () => {
   const kit = await load(original)
+  assert.match(original, /^run_mode: interactive$/m)
+  assert.equal(kit.runMode, 'interactive')
   const mounts = parse(await readFile(`${sourceLocation.rootDir}/kit.yaml`, 'utf8')).mounts
   const names = mounts.map(mount => mount.bindingKey)
-  assert.equal(names.length, 15)
+  assert.equal(names.length, 14)
+  assert.ok(!names.includes('design_style'), 'visual exploration is part of Page Design')
   assert.ok(!kit.mindset.includes('<design_skills>'), 'official Mindset does not duplicate runtime membership')
   assert.deepEqual(kit.skills.map(skill => skill.name), names)
   assert.equal(kit.mindsetSource, original, 'loading preserves the complete saved source')
@@ -51,7 +54,8 @@ test('official Web App keeps ordered membership while mounted descriptions suppl
   for (const pattern of [/same canonical records/, /execute tools/, /configure the coding host/, /confirmation choices/]) {
     assert.match(descriptions.ai_agent_capabilities, pattern)
   }
-  for (const pattern of [/URL/, /API Secret requirements/, /usage Prompt/, /optional product-side remarks/, /recovery/]) {
+  assert.match(descriptions.page_design, /page map and visual language/)
+  for (const pattern of [/URL/, /evidenced credential requirements/, /usage instructions/, /product-side notes/, /optional remarks describe success, failure and recovery/]) {
     assert.match(descriptions.integration_design, pattern)
   }
   for (const pattern of [/observable functional scenarios/, /grounded, measurable targets/, /material quality concerns/]) {
@@ -59,6 +63,16 @@ test('official Web App keeps ordered membership while mounted descriptions suppl
   }
   assert.match(descriptions.whiteboard, /same scene file as the user/)
   assert.match(descriptions.whiteboard, /do not substitute.*explicitly requested formal BPMN/)
+})
+
+test('omitted collaboration mode defaults to interactive and an unsupported declaration identifies the source to fix', async () => {
+  const omitted = original.replace(/^run_mode: interactive\n/m, '')
+  assert.equal((await load(omitted)).runMode, 'interactive')
+  for (const value of ['unsupported', 'false', 'null']) {
+    const invalid = original.replace('run_mode: interactive', `run_mode: ${value}`)
+    await assert.rejects(load(invalid), error => error.message.includes('run_mode')
+      && error.message.includes(value) && error.message.includes(mindsetPath))
+  }
 })
 
 test('custom Mindset catalog prose remains saved and model-visible without generic stripping', async () => {
@@ -116,5 +130,21 @@ test('present invalid Kit display copy fails actual loading rather than guessing
   for (const value of ['plain text', '{zh: 中文}', '{zh: 中文, en: 12}', '{zh: " ", en: English}', '[中文, English]']) {
     const source = withoutDisplay.replace('\n---', `\ndisplay_description: ${value}\n---`)
     await assert.rejects(load(source), /display_description.*description/)
+  }
+})
+
+test('optional declared Kit titles preserve identity and methods without inventing aliases', async () => {
+  const withoutTitle = original.replace(/^title:\n(?:[ \t]+.*\n)+/m, '')
+  const legacy = await load(withoutTitle)
+  assert.equal(legacy.titles, undefined)
+  const declared = await load(withoutTitle.replace(/^name: web_app$/m,
+    'name: custom_support\ntitle: {zh: 客服套件, en: Support Kit}'))
+  assert.equal(declared.name, 'custom_support')
+  assert.deepEqual(declared.titles, ['客服套件', 'Support Kit'])
+  assert.ok(Object.isFrozen(declared.titles))
+  assert.equal(declared.mindset, legacy.mindset)
+  assert.equal(declared.description, legacy.description)
+  for (const value of ['plain text', '{zh: 标题}', '{zh: 标题, en: 12}', '{zh: " ", en: Title}']) {
+    await assert.rejects(load(withoutTitle.replace(/^name: web_app$/m, `name: web_app\ntitle: ${value}`)), /title/)
   }
 })

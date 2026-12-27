@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
   "name": "yugoo-design",
-  "version": "0.3.17",
+  "version": "0.4.0",
   "bin": "yugoo-design"
 }

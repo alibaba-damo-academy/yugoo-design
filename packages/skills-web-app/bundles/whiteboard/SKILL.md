@@ -40,14 +40,19 @@ text, containers or connectors. Derive related coordinates from shared anchors;
 do not guess each field independently. Use ordinary code/arithmetic if helpful,
 but persist only the native scene, not a second diagram model or generator state.
 
-Who generates validates and repairs: run the Bundle's `scripts/validate.mjs`
-against the Design Files directory after writing scene files and the index.
+Who generates validates and repairs: after writing scene files and the index,
+run `scripts/validate.mjs` through the [file-input or directory CLI entry](reference/artifact-contract.md#validation)
+supported by the current Host. Supply the saved index, all referenced scenes
+and image attachment paths, without model-transcribed copies. Do not pass a
+directory as stdin to the script tool.
 The script checks representation, references and ownership, and reports limited
 non-blocking `geometryWarnings` for declared text bounds. Review these warnings
 against the changed elements; repair unintended overflow without discarding
 text or unrelated layout. They do not measure font widths or establish visual
-quality. Also perform the geometry and reading-order checks in the two
-references. With available browser/preview tools, inspect the rendered board at
+quality. On scene edits, use the relevant geometry checks for changed elements and
+review reading order when the composition changes. For an index-only
+topic rename, verify that the existing scene reference still resolves. For a changed
+scene, with available browser/preview tools, inspect the rendered board at
 overview and readable zoom, repair problems, and inspect again. A valid JSON
 result is not visual acceptance. Without preview access, explicitly report that
 visual review was unavailable; do not claim the drawing looks correct. Use the ordinary
@@ -57,3 +62,22 @@ Remove a topic only when requested. Remove its index entry and order member;
 do not delete unrelated scene/image files or garbage-collect shared attachments.
 Unreferenced old files can remain recoverable in history. Canvas pan, zoom,
 selection and editing-tool state are not durable design facts.
+
+## Topic hierarchy and deletion
+
+Use optional board `parent` only for a real organization the user requested;
+no value means a top-level board. `board_order` keeps sibling reading order,
+not parentage. Preserve IDs, scene paths, existing deeper structures and user
+wording. A hierarchy is navigation among independent boards, not Excalidraw
+shape grouping or a rule that every topic needs children. Choose useful depth
+from the material; do not generate levels to fill a template.
+
+Use the existing Panel creation, order and deletion semantics in the
+[topic hierarchy and deletion contract](reference/artifact-contract.md#topic-hierarchy-and-deletion).
+For a board with descendants, reuse the user's explicit choice for this exact
+operation. If the scope is unclear, the main Agent explains the affected boards
+and asks whether to cancel, remove only the parent and promote its direct
+children, or remove the entire subtree. A child executor missing that choice
+leaves the boards unchanged and reports the incomplete deletion to the main
+Agent through the existing failure path. Preserve unaffected IDs, scene paths
+and bytes, deeper links and shared attachments.
