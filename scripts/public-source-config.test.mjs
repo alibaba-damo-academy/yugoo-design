@@ -213,7 +213,7 @@ test('public Markdown autolinks retain the tested build and original-material id
   // The same fresh public resolution exposed four additional changes in
   // modules actually bound into the tested Panel/provider browser outputs.
   for (const [selector, version] of Object.entries({
-    'hast-util-raw@^9.0.0': '9.1.0',
+    'hast-util-raw@^9.0.0': '9.2.2',
     'mdast-util-gfm-task-list-item@^2.0.0': '2.0.0',
     'vfile-location@^5.0.0': '5.0.3',
     'vfile-message@^4.0.0': '4.0.3',
@@ -222,6 +222,25 @@ test('public Markdown autolinks retain the tested build and original-material id
     assert.equal(baseline.reviewedWorkspaceOverrides[selector], version)
     assert.equal(lock.overrides[selector], version)
     assert.ok(satisfies(version, selector.slice(selector.lastIndexOf('@') + 1)))
+  }
+})
+
+test('the public build and development lock agree on the HTML parser and Mermaid icon dependency', () => {
+  const repo = new URL('../', import.meta.url)
+  const lock = YAML.parse(readFileSync(new URL('pnpm-lock.yaml', repo), 'utf8'))
+  const { reviewedWorkspaceOverrides: pins } = JSON.parse(readFileSync(new URL('release/public-source-baseline.json', repo), 'utf8'))
+  const parser = pins['hast-util-raw@9.2.2>parse5']
+  assert.ok(satisfies(parser, '>=8.1.1'))
+  assert.deepEqual(Object.keys(lock.packages).filter(name => name.startsWith('parse5@')), ['parse5@' + parser])
+  for (const dir of ['packages/panel', 'packages/provider-web-app']) {
+    const pkg = JSON.parse(readFileSync(new URL(dir + '/package.json', repo), 'utf8'))
+    assert.equal(pkg.dependencies.parse5, parser)
+    assert.equal(lock.importers[dir].dependencies.parse5.version, parser)
+  }
+  for (const [parent, dep] of [['hast-util-raw@9.2.2', 'parse5'], ['parse5@' + parser, 'entities'], ['mermaid@11.17.2', '@iconify/utils']]) {
+    const pin = parent + '>' + dep
+    assert.equal(lock.snapshots[parent].dependencies[dep], pins[pin])
+    assert.equal(lock.overrides[pin], pins[pin])
   }
 })
 

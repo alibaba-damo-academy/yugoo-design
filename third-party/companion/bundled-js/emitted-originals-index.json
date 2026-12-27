@@ -1123,8 +1123,8 @@
     },
     {
       "package": "parse5",
-      "version": "7.3.0",
-      "path": "parse5@7.3.0/LICENSE",
+      "version": "8.1.1",
+      "path": "parse5@8.1.1/LICENSE",
       "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d",
       "members": [
         "package/payload/shared/web/client.js"
@@ -1132,8 +1132,8 @@
     },
     {
       "package": "entities",
-      "version": "6.0.1",
-      "path": "entities@6.0.1/LICENSE",
+      "version": "9.0.0",
+      "path": "entities@9.0.0/LICENSE",
       "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164",
       "members": [
         "package/payload/shared/web/client.js"
@@ -1600,8 +1600,8 @@
     },
     {
       "package": "hast-util-raw",
-      "version": "9.1.0",
-      "path": "hast-util-raw@9.1.0/license",
+      "version": "9.2.2",
+      "path": "hast-util-raw@9.2.2/license",
       "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb",
       "members": [
         "package/payload/shared/web/client.js"

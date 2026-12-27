@@ -1006,7 +1006,7 @@ test('active bundled materials use exact public paths; historical and future sib
   },
   "scripts/companion-bundled-license.mjs": {
     "bytes": 37649,
-    "sha256": "5b572e85264fd4f7588a706247242ffc16a314223ebdf1a508ad0e61cf620a6e"
+    "sha256": "ca6f4c337a953e70a0570418e884e281d3407bbcecb95e06320caf24ea2feed8"
   },
   "scripts/companion-bundled-license.test.mjs": {
     "bytes": 21223,

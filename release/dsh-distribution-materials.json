@@ -3708,16 +3708,16 @@
         },
         {
           "name": "entities",
-          "version": "6.0.1",
+          "version": "9.0.0",
           "declaredLicense": "BSD-2-Clause",
-          "packageMetadataSha256": "2b110e5a5a7a7bcbc843b885105a952630299cb1a7817b4b321d69479cfa7086",
+          "packageMetadataSha256": "91021df30616d21086a8b43877198c33f83fcbb8f8b74bdf5127f1fabac5e0eb",
           "author": "Felix Boehm <me@feedic.com>",
           "outputs": [
             "lib/client.js"
           ],
           "materials": [
             {
-              "path": "licenses/bundled-js/entities@6.0.1/LICENSE",
+              "path": "licenses/bundled-js/entities@9.0.0/LICENSE",
               "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164"
             }
           ],
@@ -5352,16 +5352,16 @@
         },
         {
           "name": "parse5",
-          "version": "7.3.0",
+          "version": "8.1.1",
           "declaredLicense": "MIT",
-          "packageMetadataSha256": "8196284780fe95c3245a40e3c17b45fc85ef709f1211775987d037e5e873fe95",
+          "packageMetadataSha256": "5e2bd278cac688c2a192434c3ff7a56c4b239224e89b6d865c937b1f9052b931",
           "author": "Ivan Nikulin <ifaaan@gmail.com> (https://github.com/inikulin)",
           "outputs": [
             "lib/client.js"
           ],
           "materials": [
             {
-              "path": "licenses/bundled-js/parse5@7.3.0/LICENSE",
+              "path": "licenses/bundled-js/parse5@8.1.1/LICENSE",
               "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d"
             }
           ],
@@ -6978,8 +6978,8 @@
           "sha256": "68e112c272f0a1988f4014518abaaacdcfa9ced6830d734acfb6a28ff9172e3e"
         },
         {
-          "source": "third-party/companion/bundled-js/entities@6.0.1/LICENSE",
-          "path": "licenses/bundled-js/entities@6.0.1/LICENSE",
+          "source": "third-party/companion/bundled-js/entities@9.0.0/LICENSE",
+          "path": "licenses/bundled-js/entities@9.0.0/LICENSE",
           "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164"
         },
         {
@@ -7423,8 +7423,8 @@
           "sha256": "62f1f7f590dd772b61fe8e07eff8c52de11d545f3ba079bc25b38a82a6ea4bae"
         },
         {
-          "source": "third-party/companion/bundled-js/parse5@7.3.0/LICENSE",
-          "path": "licenses/bundled-js/parse5@7.3.0/LICENSE",
+          "source": "third-party/companion/bundled-js/parse5@8.1.1/LICENSE",
+          "path": "licenses/bundled-js/parse5@8.1.1/LICENSE",
           "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d"
         },
         {
@@ -7794,7 +7794,7 @@
         "d3-selection": "3.0.0",
         "d3-zoom": "3.0.0",
         "lucide-react": "0.562.0",
-        "parse5": "7.3.0",
+        "parse5": "8.1.1",
         "react-markdown": "^10.1.0",
         "remark-gfm": "^4.0.1",
         "tailwind-merge": "^3.4.0",
@@ -11201,16 +11201,16 @@
         },
         {
           "name": "entities",
-          "version": "6.0.1",
+          "version": "9.0.0",
           "declaredLicense": "BSD-2-Clause",
-          "packageMetadataSha256": "2b110e5a5a7a7bcbc843b885105a952630299cb1a7817b4b321d69479cfa7086",
+          "packageMetadataSha256": "91021df30616d21086a8b43877198c33f83fcbb8f8b74bdf5127f1fabac5e0eb",
           "author": "Felix Boehm <me@feedic.com>",
           "outputs": [
             "lib/client.js"
           ],
           "materials": [
             {
-              "path": "licenses/bundled-js/entities@6.0.1/LICENSE",
+              "path": "licenses/bundled-js/entities@9.0.0/LICENSE",
               "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164"
             }
           ],
@@ -11465,16 +11465,16 @@
         },
         {
           "name": "hast-util-raw",
-          "version": "9.1.0",
+          "version": "9.2.2",
           "declaredLicense": "MIT",
-          "packageMetadataSha256": "479d312a8d01594cec7c5b051243985ffc9bfec40fc9df50143ac36065a34260",
+          "packageMetadataSha256": "89efcc779c4a561957838265b37acffbc641986e31efe3953288aedb8e803534",
           "author": "Titus Wormer <tituswormer@gmail.com> (https://wooorm.com)",
           "outputs": [
             "lib/client.js"
           ],
           "materials": [
             {
-              "path": "licenses/bundled-js/hast-util-raw@9.1.0/license",
+              "path": "licenses/bundled-js/hast-util-raw@9.2.2/license",
               "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb"
             }
           ],
@@ -12803,16 +12803,16 @@
         },
         {
           "name": "parse5",
-          "version": "7.3.0",
+          "version": "8.1.1",
           "declaredLicense": "MIT",
-          "packageMetadataSha256": "8196284780fe95c3245a40e3c17b45fc85ef709f1211775987d037e5e873fe95",
+          "packageMetadataSha256": "5e2bd278cac688c2a192434c3ff7a56c4b239224e89b6d865c937b1f9052b931",
           "author": "Ivan Nikulin <ifaaan@gmail.com> (https://github.com/inikulin)",
           "outputs": [
             "lib/client.js"
           ],
           "materials": [
             {
-              "path": "licenses/bundled-js/parse5@7.3.0/LICENSE",
+              "path": "licenses/bundled-js/parse5@8.1.1/LICENSE",
               "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d"
             }
           ],
@@ -14665,8 +14665,8 @@
           "sha256": "68e112c272f0a1988f4014518abaaacdcfa9ced6830d734acfb6a28ff9172e3e"
         },
         {
-          "source": "third-party/companion/bundled-js/entities@6.0.1/LICENSE",
-          "path": "licenses/bundled-js/entities@6.0.1/LICENSE",
+          "source": "third-party/companion/bundled-js/entities@9.0.0/LICENSE",
+          "path": "licenses/bundled-js/entities@9.0.0/LICENSE",
           "sha256": "cb992345949ccd6e8394b2cd6c465f7b897c864f845937dbf64e8997f389e164"
         },
         {
@@ -14750,8 +14750,8 @@
           "sha256": "ca4662cb5d1b738fbe5350c0d5485ba11773b4b7208974082ae6e129a52d631d"
         },
         {
-          "source": "third-party/companion/bundled-js/decode-named-character-reference@1.3.0/license",
-          "path": "licenses/bundled-js/hast-util-raw@9.1.0/license",
+          "source": "third-party/companion/bundled-js/hast-util-raw@9.2.2/license",
+          "path": "licenses/bundled-js/hast-util-raw@9.2.2/license",
           "sha256": "dd1081884a92952802f4803110a6bb543acea9a814c786d58605b4c1219b5ebb"
         },
         {
@@ -15125,8 +15125,8 @@
           "sha256": "62f1f7f590dd772b61fe8e07eff8c52de11d545f3ba079bc25b38a82a6ea4bae"
         },
         {
-          "source": "third-party/companion/bundled-js/parse5@7.3.0/LICENSE",
-          "path": "licenses/bundled-js/parse5@7.3.0/LICENSE",
+          "source": "third-party/companion/bundled-js/parse5@8.1.1/LICENSE",
+          "path": "licenses/bundled-js/parse5@8.1.1/LICENSE",
           "sha256": "8c535800331e1e4439835555b3f9edc7fe9dee2fab0d8bbbd5a982e8b8343d4d"
         },
         {
@@ -15612,7 +15612,7 @@
         "class-variance-authority": "^0.7.1",
         "clsx": "^2.1.1",
         "lucide-react": "^0.562.0",
-        "parse5": "7.3.0",
+        "parse5": "8.1.1",
         "react-hook-form": "^7.85.0",
         "react-markdown": "^10.1.0",
         "react-resizable-panels": "^3.0.6",
