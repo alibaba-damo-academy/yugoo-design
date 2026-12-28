@@ -6,10 +6,9 @@ If you’re tired of “Wish Coding/Working” with AI and fixing the results ov
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek_Harness-3964FE)](docs/wiki/install-and-start.en.md#deepseek-harness)
-[![ChatGPT](https://img.shields.io/badge/ChatGPT-0D0D0D)](docs/wiki/install-and-start.en.md#chatgpt)
-[![Codex CLI](https://img.shields.io/badge/Codex_CLI-0D0D0D)](docs/wiki/install-and-start.en.md#codex-cli)
+[![Codex](https://img.shields.io/badge/Codex-0D0D0D)](docs/wiki/install-and-start.en.md)
 [![Claude Code CLI](https://img.shields.io/badge/Claude_Code_CLI-D97757)](docs/wiki/install-and-start.en.md#claude-code-cli)
-[![Qoder CLI](https://img.shields.io/badge/Qoder_CLI-6AD86C)](docs/wiki/install-and-start.en.md#qoder-cli)
+[![Qoder](https://img.shields.io/badge/Qoder-6AD86C)](docs/wiki/install-and-start.en.md#qoder-cli)
 [![千问办公 QwenWork](https://img.shields.io/badge/%E5%8D%83%E9%97%AE%E5%8A%9E%E5%85%AC_QwenWork-39D377)](docs/wiki/install-and-start.en.md#qwenwork)
 [![WorkBuddy](https://img.shields.io/badge/WorkBuddy-00C29A)](docs/wiki/install-and-start.en.md#workbuddy)
 [![npm version](https://img.shields.io/npm/v/yugoo-design/latest?logo=npm)](https://www.npmjs.com/package/yugoo-design)
@@ -22,10 +21,17 @@ If you’re tired of “Wish Coding/Working” with AI and fixing the results ov
 
 Yugoo is an ideation and design system that runs as a plugin in your AI agent app. It helps you clarify your needs and shape a design that reflects your intent.
 
-- **More than a collection of skills.** Yugoo guides you through the design process, recommending when and how to apply specific skills to close design gaps. You can keep using your favorite skills alongside Yugoo.
-- **Beyond chat-based requirements gathering and UI/UX design.** Interactive panels let you see and edit each part of your design in the format that suits it best, helping you **make sense of scattered ideas, think them through, and express what you want**.
-- **Beyond a single conversation.** A persistent workspace keeps your designs, references, and decisions together, so you can continue refining your project across conversations and AI agents.
-- **Beyond coding.** Yugoo comes with the Web App Kit for vibe coding. You can customize design methods, skills, and interactive panels for your own domain.
+- **More than a collection of skills.**<br>
+  Yugoo guides you through the design process, recommending when and how to apply specific skills to close design gaps. You can keep using your favorite skills alongside Yugoo.
+
+- **Beyond chat-based requirements gathering and UI/UX design.**<br>
+  Interactive panels help you **see how your ideas fit together and think through your choices**. You can edit the design directly to **show your AI agent exactly what you want**.
+
+- **Beyond a single conversation.**<br>
+  A persistent workspace keeps your designs, references, and decisions together, so you can continue refining your project across conversations and AI agents.
+
+- **Beyond coding.**<br>
+  Yugoo comes with the Web App Kit for vibe coding. You can customize design methods, skills, and interactive panels for your own domain.
 
 ## When to use Yugoo Design
 

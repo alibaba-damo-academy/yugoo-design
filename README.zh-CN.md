@@ -6,10 +6,9 @@
 
 [![License: Apache-2.0](https://img.shields.io/badge/License-Apache--2.0-blue.svg)](LICENSE)
 [![DeepSeek Harness](https://img.shields.io/badge/DeepSeek_Harness-3964FE)](docs/wiki/install-and-start.md#deepseek-harness)
-[![ChatGPT](https://img.shields.io/badge/ChatGPT-0D0D0D)](docs/wiki/install-and-start.md#chatgpt)
-[![Codex CLI](https://img.shields.io/badge/Codex_CLI-0D0D0D)](docs/wiki/install-and-start.md#codex-cli)
+[![Codex](https://img.shields.io/badge/Codex-0D0D0D)](docs/wiki/install-and-start.md)
 [![Claude Code CLI](https://img.shields.io/badge/Claude_Code_CLI-D97757)](docs/wiki/install-and-start.md#claude-code-cli)
-[![Qoder CLI](https://img.shields.io/badge/Qoder_CLI-6AD86C)](docs/wiki/install-and-start.md#qoder-cli)
+[![Qoder](https://img.shields.io/badge/Qoder-6AD86C)](docs/wiki/install-and-start.md#qoder-cli)
 [![千问办公 QwenWork](https://img.shields.io/badge/%E5%8D%83%E9%97%AE%E5%8A%9E%E5%85%AC_QwenWork-39D377)](docs/wiki/install-and-start.md#qwenwork)
 [![WorkBuddy](https://img.shields.io/badge/WorkBuddy-00C29A)](docs/wiki/install-and-start.md#workbuddy)
 [![npm 版本](https://img.shields.io/npm/v/yugoo-design/latest?logo=npm)](https://www.npmjs.com/package/yugoo-design)
@@ -22,10 +21,17 @@
 
 语构是一套构思设计系统，以插件形式运行在你的智能体（Agent）客户端中，帮你理清需求，形成符合你意图的设计方案。
 
-- **不只是一套技能。** 语构会针对设计中的缺口推荐合适的技能，说明何时用、怎么用，引导你逐步完善方案。你也可以继续使用自己喜欢的技能。
-- **不止于对话式需求澄清和 UI/UX 设计。** 语构用不同的交互式面板呈现设计的各个部分，方便你直接查看和修改，帮你把零散的想法**看明白、想清楚、说出来**。
-- **不止于一次对话。** 设计方案、参考资料和设计决策都保存在同一个工作空间里。即使换了对话或智能体，你也能继续完善同一份设计。
-- **不止于编程。** 语构内置面向 Vibe Coding 的 Web App 设计套件（Kit）。你也可以为自己的领域定制设计方法、技能和交互面板。
+- **不只是一套技能。**<br>
+  语构会针对设计中的缺口推荐合适的技能，说明何时用、怎么用，引导你逐步完善方案。你也可以继续使用自己喜欢的技能。
+
+- **不止于对话式需求澄清和 UI/UX 设计。**<br>
+  交互面板帮你看清零散想法之间的联系，想清楚如何取舍。你可以直接修改设计，向 AI 准确表达自己的意图。
+
+- **不止于一次对话。**<br>
+  设计方案、参考资料和设计决策都保存在同一个工作空间里。即使换了对话或智能体，你也能继续完善同一份设计。
+
+- **不止于编程。**<br>
+  语构内置面向 Vibe Coding 的 Web App 设计套件（Kit）。你也可以为自己的领域定制设计方法、技能和交互面板。
 
 ## 什么时候适合用语构
 

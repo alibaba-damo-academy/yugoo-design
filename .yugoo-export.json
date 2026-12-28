@@ -123,14 +123,6 @@
       "sha256": "6b4eec391144fcbd96ec7b45a28764ab1932722a96325248377c3e28aac2c62d",
       "mode": "100644"
     },
-    "README.md": {
-      "sha256": "e6c8cf4cec0e0a6fa1c379a1b1cc5111cbbbd70a214e1800ae4929fbd3f90388",
-      "mode": "100644"
-    },
-    "README.zh-CN.md": {
-      "sha256": "db132e2afec4115796655d55a2c93b850efa5a2677286d1937cf4c86d8205da4",
-      "mode": "100644"
-    },
     "ROADMAP.md": {
       "sha256": "512ccac27046dafa77827af56aed4692a70f9c1acdccdbf8fa77eff39ffc5b9c",
       "mode": "100644"
@@ -14850,6 +14842,14 @@
     "packages/studio/package.json": {
       "sha256": "a9756be17e31425c29e10ddf82937a7dab2febee72fa0c6d6f3f5c45822c3aab",
       "mode": "100644"
+    },
+    "README.md": {
+      "sha256": "51a496953975603c16ccf86114ddc51b401b872fea2ccfc5ea42be7b3ca13018",
+      "mode": "100644"
+    },
+    "README.zh-CN.md": {
+      "sha256": "ac6e1c1bd3898a7bcf2d10f1eb219005f92740a0790c7e1aee7a2e54c39f3dba",
+      "mode": "100644"
     }
   },
   "kind": "fixed-source-export-stage",
@@ -14958,5 +14958,17 @@
         "outputSHA256": "a9756be17e31425c29e10ddf82937a7dab2febee72fa0c6d6f3f5c45822c3aab"
       }
     ]
+  },
+  "documentSources": {
+    "README.md": {
+      "revision": "acd7967ac5ae397cc545f342b0776425b6ec7537",
+      "policySha256": "b664115986f0211fcb6c8d44f04673e81f90d8c64fbf75a531c513ff25183dd7",
+      "sourceOid": "5d3e759b928d086e917b6276b6d2f97a08269aa4"
+    },
+    "README.zh-CN.md": {
+      "revision": "acd7967ac5ae397cc545f342b0776425b6ec7537",
+      "policySha256": "b664115986f0211fcb6c8d44f04673e81f90d8c64fbf75a531c513ff25183dd7",
+      "sourceOid": "0e8539e6d246d1ccdff2422f3b052f83f14ae178"
+    }
   }
 }
