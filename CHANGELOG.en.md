@@ -6,6 +6,7 @@ This log summarizes major features, noticeable experience changes, and installat
 
 ## 0.4.0
 
+- Upgrade `parse5` to `8.1.1` for HTML and Markdown processing to fix a [high-severity denial-of-service vulnerability (CVE-2026-133245)](https://github.com/advisories/GHSA-wp8c-jm64-5g84) that could cause the process to crash on certain inputs.
 - Control automatic GRA reviews using unresolved suggestions and accepted work awaiting execution; coalesce consecutive saves and reuse reviews when design evidence, review scope and context remain unchanged.
 - Reduce repeated review-status payloads and bound related-source and locator material while retaining the complete initial read and source verification.
 - Correct the repair targets available to background review suggestions; when page validation lacks several required input files, list them together.

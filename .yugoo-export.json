@@ -103,14 +103,6 @@
       "sha256": "3451b522e13b6da7f1a05cfcee8515987374dc30570af91365f8dc7440c15b51",
       "mode": "100644"
     },
-    "CHANGELOG.en.md": {
-      "sha256": "4eb055882c778b3bb28e66f7e7beec5bb35317f5b717295cfad7bc55b7383660",
-      "mode": "100644"
-    },
-    "CHANGELOG.md": {
-      "sha256": "89027446ecbe70d889c6b5c7adcb9506004d5a355d3ff6c09f3d210ceb87c462",
-      "mode": "100644"
-    },
     "CONTRIBUTING.md": {
       "sha256": "5c4fd93f74c443dd7fae5a1ceb402497ed39a4a27a2e526d62c275dd7727172b",
       "mode": "100644"
@@ -14842,6 +14834,14 @@
     "packages/studio/package.json": {
       "sha256": "a9756be17e31425c29e10ddf82937a7dab2febee72fa0c6d6f3f5c45822c3aab",
       "mode": "100644"
+    },
+    "CHANGELOG.en.md": {
+      "sha256": "5f6eb596e9652d842ab3c87450ba569ebe62983f912fef0d2197e4d139dc2e8e",
+      "mode": "100644"
+    },
+    "CHANGELOG.md": {
+      "sha256": "19baf09cd3677891a54425577dbf0f72ef8d7f66db245f14e557684024eb4283",
+      "mode": "100644"
     }
   },
   "kind": "fixed-source-export-stage",
@@ -14950,5 +14950,17 @@
         "outputSHA256": "a9756be17e31425c29e10ddf82937a7dab2febee72fa0c6d6f3f5c45822c3aab"
       }
     ]
+  },
+  "documentSources": {
+    "CHANGELOG.en.md": {
+      "revision": "83e2032438d239dadf1aa3b1e127616a22de86f8",
+      "policySha256": "d6cba22964420c3e29bb6ad90b6b639325071d06a702c79cbbf8b598787f3b7c",
+      "sourceOid": "98c69e5f4e2e31519a34523e2014959a13b4b967"
+    },
+    "CHANGELOG.md": {
+      "revision": "83e2032438d239dadf1aa3b1e127616a22de86f8",
+      "policySha256": "d6cba22964420c3e29bb6ad90b6b639325071d06a702c79cbbf8b598787f3b7c",
+      "sourceOid": "fe01b7cb57abf771e2085ac53c32d12325cdf03b"
+    }
   }
 }
