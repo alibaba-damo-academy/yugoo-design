@@ -14,6 +14,7 @@ import { inspectPublicSnapshot } from './public-snapshot-preflight.mjs'
 import { runPublicExport } from './public-export.mjs'
 
 const roots = ['README.md', 'CONTRIBUTING.md', 'SECURITY.md']
+const roadmapDocs = ['ROADMAP.md', 'ROADMAP.zh-CN.md', 'docs/README.md']
 const digest = value => createHash('sha256').update(value).digest('hex')
 async function fixture(t, extra = {}) {
   const root = await mkdtemp(join(tmpdir(), 'canonical-public-docs-'))
@@ -43,6 +44,9 @@ async function fixture(t, extra = {}) {
 test('canonical roots, Wiki and example docs export exact committed bytes, preserving dirty inputs and excluding historical sources', async t => {
   const f = await fixture(t, {
     'README.zh-CN.md': '# 共享设计\r\n[English](README.md)\r\n',
+    'ROADMAP.md': '# Roadmap\n[简体中文](ROADMAP.zh-CN.md#当前重点)\n',
+    'ROADMAP.zh-CN.md': '# 产品路线图\n## 当前重点\n[English](ROADMAP.md#roadmap)\n',
+    'docs/README.md': '# Docs\n[Roadmap](../ROADMAP.md)\n',
     'CHANGELOG.md': '# 更新日志\n[English](CHANGELOG.en.md)\n[Guide](docs/wiki/guide.md#安装)\n',
     'CHANGELOG.en.md': '# Changelog\n[简体中文](CHANGELOG.md)\n',
     'examples/demo/README.md': '# Example\n[Install](../../docs/wiki/guide.md#安装)\n[Project](project.json)\n',
@@ -50,7 +54,7 @@ test('canonical roots, Wiki and example docs export exact committed bytes, prese
   })
   for (const path of ['README.md', 'README.zh-CN.md', 'docs/wiki/guide.md', 'examples/demo/README.md']) await writeFile(join(f.source, path), 'Uncommitted user edits\n')
   const result = await stagePublicSnapshot({ ...f, publicDocuments: true, destination: join(f.root, 'stage') })
-  for (const path of [...roots, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/wiki/guide.md', 'examples/demo/README.md', 'examples/demo/project.json']) {
+  for (const path of [...roots, ...roadmapDocs, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/wiki/guide.md', 'examples/demo/README.md', 'examples/demo/project.json']) {
     assert.equal(await readFile(join(result.target, path), 'utf8'), f.files[path])
     assert.equal(result.manifest.files[path].sha256, digest(f.files[path]))
   }
@@ -62,6 +66,21 @@ test('canonical roots, Wiki and example docs export exact committed bytes, prese
   assert.equal(result.manifest.releaseApproved, false)
   assert.equal(result.targetCheckoutUpdated, false)
 })
+
+for (const [path, href, reason] of [
+  ['ROADMAP.md', 'docs/wiki/guide.md#missing', 'anchor_not_found'],
+  ['ROADMAP.zh-CN.md', 'docs/internal/history.md', 'file_not_selected'],
+  ['docs/README.md', '../ROADMAP.md', 'file_not_selected'],
+]) {
+  test(`full export checks outgoing links in ${path} before staging`, async t => {
+    const f = await fixture(t, { [path]: `[Missing](${href})\n` })
+    const destination = join(f.root, 'blocked')
+    await assert.rejects(stagePublicSnapshot({ ...f, publicDocuments: true, destination }), {
+      message: `Canonical public document links are not closed: ${path} -> ${href} (${reason})`,
+    })
+    await assert.rejects(access(destination), { code: 'ENOENT' })
+  })
+}
 
 test('missing canonical roots, outer badge anchors and unselected Wiki references refuse staging before directory creation', async t => {
   const cases = [
@@ -161,7 +180,8 @@ const repo = fileURLToPath(new URL('../', import.meta.url))
 const actualPolicy = () => JSON.parse(readFileSync(join(repo, 'release/public-source-policy.json'), 'utf8'))
 const classify = (policy, path) => policy.rules.find(rule => rule.kind === 'file' ? rule.path === path : path.startsWith(rule.path))?.action ?? 'review'
 const isPublicDocument = path => path.endsWith('.md') && (
-  path.startsWith('docs/') || path.startsWith('examples/') || /^(README[^/]*|CHANGELOG(?:\.[A-Za-z0-9-]+)?|CONTRIBUTING|SECURITY|AGENTS)\.md$/.test(path) ||
+  path.startsWith('docs/') || path.startsWith('examples/') || roadmapDocs.includes(path) ||
+  /^(README[^/]*|CHANGELOG(?:\.[A-Za-z0-9-]+)?|CONTRIBUTING|SECURITY|AGENTS)\.md$/.test(path) ||
   /^packages\/[^/]+\/(?:hosts\/[^/]+\/)?(README[^/]*|HOSTS)\.md$/.test(path)
 )
 test('public documentation emphasis renders under CommonMark/GFM, including CJK punctuation', async () => {
@@ -212,7 +232,7 @@ test('command reference covers the shared parser and promotes migrate without a 
 })
 test('actual classification keeps canonical docs public, excludes retained originals and limits companion-dev to its directory', async t => {
   const p = actualPolicy()
-  for (const path of [...roots, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/wiki/README.md', 'docs/wiki/hosts.md',
+  for (const path of [...roots, ...roadmapDocs, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'docs/wiki/README.md', 'docs/wiki/hosts.md',
     'docs/wiki/commands.md', 'docs/wiki/architecture.md', 'docs/wiki/project-files.md',
     'docs/public-document-sync.md']) assert.equal(classify(p, path), 'include', path)
   for (const path of ['docs/documentation-todo.md', 'release/README.public.md', 'docs/internal/documentation-first-pass/README.md']) assert.equal(classify(p, path), 'exclude', path)
@@ -229,7 +249,7 @@ test('actual classification keeps canonical docs public, excludes retained origi
 test('actual public documentation links close against the reviewed file selection', async () => {
   const p = actualPolicy()
   const wiki = (await readdir(join(repo, 'docs/wiki'))).filter(path => path.endsWith('.md')).map(path => `docs/wiki/${path}`)
-  const publicRoots = [...roots, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'AGENTS.md', 'docs/public-document-sync.md']
+  const publicRoots = [...roots, ...roadmapDocs, 'README.zh-CN.md', 'CHANGELOG.md', 'CHANGELOG.en.md', 'AGENTS.md', 'docs/public-document-sync.md']
   const tracked = execFileSync('git', ['-C', repo, 'ls-files'], { encoding: 'utf8' }).trim().split('\n')
   const selected = [...new Set([...tracked, ...publicRoots, ...wiki])].filter(path => classify(p, path) === 'include')
   const documents = Object.fromEntries(selected.filter(isPublicDocument).map(path => [path, readFileSync(join(repo, path), 'utf8')]))
@@ -237,4 +257,10 @@ test('actual public documentation links close against the reviewed file selectio
     readTarget: path => readFileSync(join(repo, path), 'utf8') })
   assert.deepEqual(result.missing, [])
   assert.equal(result.localFileLinksClosed, true)
+  for (const [origin, target] of [
+    ['README.md', 'ROADMAP.md'], ['README.zh-CN.md', 'ROADMAP.zh-CN.md'],
+    ['ROADMAP.md', 'ROADMAP.zh-CN.md'], ['ROADMAP.zh-CN.md', 'ROADMAP.md'],
+  ]) {
+    assert.ok(result.links.some(link => link.origin === origin && link.target === target), `${origin} should link to ${target}`)
+  }
 })

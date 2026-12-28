@@ -3643,6 +3643,18 @@
     },
     {
       "kind": "file",
+      "path": "ROADMAP.md",
+      "action": "include",
+      "reason": "Public product priorities and community feedback links in English, with proposed Kits separate from the current catalog. Contains no internal planning records or release dates."
+    },
+    {
+      "kind": "file",
+      "path": "ROADMAP.zh-CN.md",
+      "action": "include",
+      "reason": "Simplified Chinese counterpart of the public product roadmap with the same scope, feedback channels and distinction between priorities and shipped features."
+    },
+    {
+      "kind": "file",
       "path": "README.zh-CN.md",
       "action": "include",
       "reason": "Complete Simplified Chinese counterpart of the canonical English README, with shared chapters, capability/status scope and source links; exact committed bytes exported without a second public authority."

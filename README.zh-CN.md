@@ -153,7 +153,7 @@ AI 可以为你创建设计项目，根据你的想法自动选择并激活合�
 
 ## 文档与开发
 
-[常见问题](https://yugoo.org/zh/faq/) · [更新日志](CHANGELOG.md) · [版本状态](docs/wiki/preview-status.md)
+[常见问题](https://yugoo.org/zh/faq/) · [更新日志](CHANGELOG.md) · [产品路线图](ROADMAP.zh-CN.md) · [版本状态](docs/wiki/preview-status.md)
 
 - **使用语构** · [Wiki](docs/wiki/README.md) · [客户反馈工具教程](docs/wiki/web-app-demo.md) · [使用指南](docs/wiki/usage.md) · [DSH 命令](docs/wiki/commands.md) · [设计交接](docs/design-development-handoff.md)
 - **理解设计** · [产品理念](docs/product-vision.md) · [核心概念](docs/wiki/concepts.md) · [术语规范](docs/wiki/terminology.md) · [文档总览](docs/README.md)
