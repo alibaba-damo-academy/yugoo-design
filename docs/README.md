@@ -43,6 +43,7 @@
 | 主题 | 阅读入口 |
 | --- | --- |
 | 为什么要帮助人理解、思考、表达并与 AI 对齐 | [产品理念](product-vision.md) |
+| 了解产品下一步的重点、参与讨论 | [产品路线图](../ROADMAP.zh-CN.md) · [Roadmap](../ROADMAP.md) |
 | 模块职责、事实来源与宿主边界 | [可读运行机制导览](wiki/architecture.md)、[系统架构基线](system-design-baseline.md) |
 | 哪些设计内容进入知识关联 | [独立设计知识来源](design-knowledge-source-policy.md) |
 | 怎样将设计交给开发任务 | [设计到开发交接](design-development-handoff.md) |
