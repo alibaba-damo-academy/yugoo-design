@@ -60,13 +60,13 @@
 
 语构的知识图谱（KAG）关联流程、业务规则、权限和页面中的设计决策，让你看清一处改动会影响哪些相关设计。在支持后台执行的客户端，开启自动审查后，语构会检查已保存的设计，提示可能的缺口和不一致，并给出依据，由你决定怎么改。[了解自动审查的工作方式](docs/wiki/concepts.md#自动审查如何工作)。
 
-![浅色 KAG 网络图展示设计关联。自动审查的建议弹窗中，项目负责人需要确认海报交期，权限表却只允许退回补充。语构建议补上确认权限。](docs/images/readme-core-review.zh.gif)
+![知识图谱展示交期与相关设计的关联。两条示例建议分别指出负责人缺少确认交期的权限，并提醒团队决定何时通知客户。](docs/images/readme-core-review.zh.gif)
 
 ### 帮你把设计作为项目来管理
 
 设计项目（Design Project）把设计方案、参考资料和版本记录保存在一起，换个对话或 AI 助手也能接着做。内置 Git 会记录设计变更。你可以请 AI 比较版本，恢复你指定的内容。开发期间仍可以调整设计，不用从头来过，需要时再请 AI 更新并测试相关代码。
 
-![在 DSH 中切换设计项目，对照业务流程查看对话中的项目目录示例](docs/images/readme-core-project.zh.gif)
+![在 DSH 中切换设计项目，核对当前项目名，对照已保存的业务流程查看对话中的项目目录示例。](docs/images/readme-core-project.zh.gif)
 
 **[查看完整案例 · 用语构设计一款客户反馈工具](docs/wiki/collaboration.md)**
 
@@ -153,7 +153,7 @@ AI 可以为你创建设计项目，根据你的想法自动选择并激活合�
 
 用 [design-kit-creator](.agents/skills/design-kit-creator/SKILL.md) 技能，将设计技能包和领域主提示词组合成**设计套件（Kit）**。领域主提示词（Mindset）引导 AI 判断优先级和选择设计方法。
 
-下图展示的旧版 Web App Kit 有独立的「视觉风格」面板。使用新版套件时，可以在「页面设计」中调整视觉风格。
+Web App Kit 包含 14 个设计技能包。你可以在「页面设计」中调整视觉风格。
 
 [![设计工作室列出 Web App 设计套件包含的技能包](docs/images/readme-studio.zh.png)](docs/images/readme-studio.zh.png)
 

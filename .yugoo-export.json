@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "revision": "c9d6abdc9bc749855b647080d9d3b5a5c949fa8e",
-  "policySha256": "b664115986f0211fcb6c8d44f04673e81f90d8c64fbf75a531c513ff25183dd7",
+  "revision": "ebbed5e9fd5d11efcef87776094d3c18d1999ae6",
+  "policySha256": "206ec8d2e419b447ccfe95f4001006d95b70e523665d0ac3810ccdce9e176a57",
   "files": {
     ".agents/skills/design-bundle-creator/SKILL.md": {
       "sha256": "82a41124e65c0464d166aa56b24ea3d5506769814f41653bdab0388c854e26b3",
@@ -124,11 +124,11 @@
       "mode": "100644"
     },
     "README.md": {
-      "sha256": "51a496953975603c16ccf86114ddc51b401b872fea2ccfc5ea42be7b3ca13018",
+      "sha256": "e25f9f17e09ba1922ae0c360a94d7698aa59127ec499ec8ba1d223d19d192e87",
       "mode": "100644"
     },
     "README.zh-CN.md": {
-      "sha256": "ac6e1c1bd3898a7bcf2d10f1eb219005f92740a0790c7e1aee7a2e54c39f3dba",
+      "sha256": "d056aeb195ca5406f6cd8741d2e908c3d2bc6267ee1858256a652ad9892cafdf",
       "mode": "100644"
     },
     "ROADMAP.md": {
@@ -1280,35 +1280,35 @@
       "mode": "100644"
     },
     "docs/images/readme-core-guidance.en.gif": {
-      "sha256": "31264dd4b294e341a0032a02e0613fa808bbfa2da8803c147a83c6f3b3f6feeb",
+      "sha256": "eddb14e1ea8d714cd73453cba8d293762ec63b9ebaf49e64417637063460e142",
       "mode": "100644"
     },
     "docs/images/readme-core-guidance.zh.gif": {
-      "sha256": "f08fb86e748231583f8c0f0eef31f0e388181aea301f57b8530afe8d36345720",
+      "sha256": "981bb3e69dc0efdac729d44f49ea7f0b1c0887df8a80123b2530f29982debf40",
       "mode": "100644"
     },
     "docs/images/readme-core-panels.en.gif": {
-      "sha256": "dc94077cb9eccd554d5dfef715a7b4d58cbb7e0955124e48e011bdfad45f40c5",
+      "sha256": "6a76bab568f04fa25e688da29720d66fb1bbe336217579819cc89e4f4ca28e10",
       "mode": "100644"
     },
     "docs/images/readme-core-panels.zh.gif": {
-      "sha256": "b0bc00caed2522b55a45846f8f4b02c0cab56316f26bdb97dffefb21fd64ff91",
+      "sha256": "c8e98e70b02e253bd31b01adfed83d158e397954a125d11c25572c2d6414969e",
       "mode": "100644"
     },
     "docs/images/readme-core-project.en.gif": {
-      "sha256": "c303b92bda183482680415b10d946808fb02881d32de195bb284e6577f6a42a2",
+      "sha256": "2c9896f44a35424086e9f08f6ce6943689f73eac03e658abef0155fb6276a3e9",
       "mode": "100644"
     },
     "docs/images/readme-core-project.zh.gif": {
-      "sha256": "4d12fa008066eaa8f4d68415cfa1b9d222400697e1f6103afeb4cb774a01e966",
+      "sha256": "bd7eb1a2ffb9b24e16f8d0acc1b7b97bf7d89f242064d2d35cc8cda21620a665",
       "mode": "100644"
     },
     "docs/images/readme-core-review.en.gif": {
-      "sha256": "ee11179ad1f7d2c5a18fa024ba8f672bf0be72b96d75e3881939edf6d9c5d43e",
+      "sha256": "ba1542231cab5b3e387c74b7624615d4166219552c00f0f3e797905b396bbac5",
       "mode": "100644"
     },
     "docs/images/readme-core-review.zh.gif": {
-      "sha256": "2a8c00c5daec98ac48f0ae3976495e532374f53866f1d06864243e522b611fc7",
+      "sha256": "17f0dcb058bced240290c22608596458b107814813612526359c5a723dd5e67b",
       "mode": "100644"
     },
     "docs/images/readme-design-advice.gif": {
@@ -1404,15 +1404,15 @@
       "mode": "100644"
     },
     "docs/images/readme-studio-bundle.en.png": {
-      "sha256": "0acbbbd28c710ed7ac7b8b6a35eb72a808aeb6326eb3ed3392bd8721c95c4c27",
+      "sha256": "de9fb1c4c00c0a1112b28b58ed1234430157336c11a78c3890475d4996671360",
       "mode": "100644"
     },
     "docs/images/readme-studio-bundle.zh.png": {
-      "sha256": "8d3908a18e9ea0b8856fa0f79144ba76f50987975f13d33de7e7fdf569ed0b0a",
+      "sha256": "4a9aaf18e9b3606ed719b73a4f6d7f1e54987e3e8d077c7ca58cf1077736cfd0",
       "mode": "100644"
     },
     "docs/images/readme-studio.en.png": {
-      "sha256": "5c85e24819aa070cdbda2bb5286b6288b6eb6e9cc2312638d1baee76ed7030a7",
+      "sha256": "37cb5cd762566d70f1dacf7328837a0b8b6e95a07ea60af252228d49e145aab0",
       "mode": "100644"
     },
     "docs/images/readme-studio.gif": {
@@ -1420,7 +1420,7 @@
       "mode": "100644"
     },
     "docs/images/readme-studio.zh.png": {
-      "sha256": "21fb08b842024bafb1190e5fadc99ff827800dd1796cf7a86ea13959f2bb4976",
+      "sha256": "94b79277499f5eee4a779212b39861a6e43d83dedc85ac378d94846c5015fb3d",
       "mode": "100644"
     },
     "docs/images/studio-mount-management.en.png": {
@@ -11880,7 +11880,7 @@
       "mode": "100644"
     },
     "release/public-source-policy.json": {
-      "sha256": "3eae3f9022602f88f72a41372ffb1700098f0845e08cbf97315096348e374f3e",
+      "sha256": "18a097790eb7a2c96ff94e676e2ad3353eb9c8abd332ec2327d056613d75f93a",
       "mode": "100644"
     },
     "release/public-source-test-selection.json": {

@@ -60,13 +60,13 @@ Yugoo’s gap-driven agent loop draws on your goals, your saved design, and the 
 
 Yugoo’s knowledge graph (KAG) connects design decisions across workflows, business rules, permissions, and screens, so you can see how a change affects other parts of the design. When automatic review is enabled in a supported app, Yugoo checks saved designs in the background. It flags potential gaps and inconsistencies and shows the supporting evidence. You decide what to change. [See how automatic review works](docs/wiki/concepts.en.md#how-automatic-review-works).
 
-![A light KAG network view shows design relationships. In a sample automatic review, the project lead can send requests back but cannot confirm a poster delivery date. Yugoo suggests granting that permission.](docs/images/readme-core-review.en.gif)
+![The knowledge graph connects a delivery date to permissions and notifications. Two sample advisories flag a missing permission and ask when to notify the client.](docs/images/readme-core-review.en.gif)
 
 ### Yugoo helps you manage your design as a project
 
 A Design Project keeps your design, references, and version history together, so you can pick up where you left off in a new chat or with another agent. Built-in Git tracks changes. You can ask your agent to compare versions and restore the parts you choose. You can revise the design during development without starting over, then ask your agent to update and test the affected code when you’re ready.
 
-![DSH project switcher, a sample project directory in chat and the saved workflow with Chinese project data](docs/images/readme-core-project.en.gif)
+![Switching design projects in DSH, checking the active project and viewing a sample project folder tree in chat alongside the saved workflow.](docs/images/readme-core-project.en.gif)
 
 **[Use case · Designing a client feedback tool with Yugoo](docs/wiki/collaboration.en.md)**
 
@@ -153,7 +153,7 @@ Use Yugoo’s [design-bundle-creator](.agents/skills/design-bundle-creator/SKILL
 
 Use Yugoo’s [design-kit-creator](.agents/skills/design-kit-creator/SKILL.md) to combine Bundles with a Mindset into a **Kit**. The Mindset guides your agent’s priorities and choice of design methods.
 
-The screenshot below shows an earlier Web App Kit with a separate **Design Style** panel. In the current Kit, you adjust visual styles in **Page Design**.
+The Web App Kit includes 14 Bundles. You can adjust visual styles in **Page Design**.
 
 [![Design Studio showing the Bundles included in the Web App Kit](docs/images/readme-studio.en.png)](docs/images/readme-studio.en.png)
 

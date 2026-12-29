@@ -282,21 +282,21 @@
     },
     {
       "path": "docs/images/readme-studio-bundle.zh.png",
-      "oid": "d6d4c406482e41d31a13ff548bca84ace5fe8aff",
-      "bytes": 134833,
+      "oid": "9dbace3e2814645a37af104d65f00e4a1db1d3ec",
+      "bytes": 175002,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, original Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
+      "reason": "Reviewed Chinese README illustration. Design Studio shows a sample Business Rules panel definition and its preview with a fictional rule requiring a lead to approve new commitments. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-studio.zh.png",
-      "oid": "45b48e16000a2be8fc8887202d4ee082fe2b16f7",
-      "bytes": 208801,
+      "oid": "3f53ea33ca4255d6610a645bf71dc9725d933930",
+      "bytes": 206278,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Chinese Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
+      "reason": "Reviewed Chinese README illustration. Design Studio shows the Web App Kit and its list of 14 Bundles. The sidebar language control is visible. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-flow.zh.gif",
@@ -363,21 +363,21 @@
     },
     {
       "path": "docs/images/readme-studio-bundle.en.png",
-      "oid": "9b9f3df9eedd7330080e47412ecd6eff19dfb3e8",
-      "bytes": 139624,
+      "oid": "e3ce830a41755fe743071427433ff4e6f74608be",
+      "bytes": 188646,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full Studio Business Rules panel preview with read-only sample data, English translation of the Chinese sample. Shows the built-in Web App Bundle with its panel declaration and full navigation. No personal paths, credentials, or customer data. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
+      "reason": "Reviewed English README illustration. Design Studio shows a sample Business Rules panel definition and its preview with a fictional rule requiring a lead to approve new commitments. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-studio.en.png",
-      "oid": "f6440f504ed5bd54741511d7e9c59bdbae46829a",
-      "bytes": 152235,
+      "oid": "2bed69faabfefce7991eaeda9145e8502ba883cd",
+      "bytes": 197486,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Visually reviewed full English Design Studio screenshot of the built-in Web App Kit in read-only mode. All 15 included Bundles are visible. No private data or machine-specific paths. Verified the rounded border and shadow. The capture inside the rounded corners is unchanged."
+      "reason": "Reviewed English README illustration. Design Studio shows the Web App Kit and its list of 14 Bundles. The sidebar language control is visible. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-flow.en.gif",
@@ -417,75 +417,75 @@
     },
     {
       "path": "docs/images/readme-core-guidance.en.gif",
-      "oid": "217fd096110cce48446358a0d8b93d5c0489a13f",
-      "bytes": 1580978,
+      "oid": "5f956c3876e20ede9e81ad2877dfdddc972dab2a",
+      "bytes": 2301888,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 36 frames of the English demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Reviewed English README illustration. The 36-frame DSH desktop demo enlarges scripted advice about roles and notifications and the delivery-date question. It shows a status-only selection and the agent response. This example does not establish autonomous model behavior. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-core-guidance.zh.gif",
-      "oid": "739e7220c1bea0f9e817d7c14e2de1194ee31ffa",
-      "bytes": 1505785,
+      "oid": "54088d9707834ea2193e3f7723ee3e98a13b0b96",
+      "bytes": 2086057,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 36 frames of the Chinese demonstration. The fictional poster request leads to role and notification suggestions and a delivery-date question. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Reviewed Chinese README illustration. The 36-frame DSH desktop demo enlarges scripted advice about roles and notifications and the delivery-date question. It shows a status-only selection and the agent response. This example does not establish autonomous model behavior. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-core-panels.en.gif",
-      "oid": "4f692889f6a4351a5625a9ddf9a38f574d0b8b55",
-      "bytes": 1066747,
-      "findings": [
-        "large_file_manual_review"
-      ],
-      "reason": "Reviewed all 6 frames of the English demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
-    },
-    {
-      "path": "docs/images/readme-core-panels.zh.gif",
-      "oid": "9a0410cf8ff0c6863327d67937ebc2161aac1f82",
-      "bytes": 798505,
+      "oid": "cc5cb779fd086bd8065d95cb67f1792480519a84",
+      "bytes": 822282,
       "findings": [
         "binary_manual_review"
       ],
-      "reason": "Reviewed all 6 frames of the Chinese demonstration. The conversation remains beside the sample feature map, workflow, objects, permissions and page map. Canvas credits are visible. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Reviewed English README illustration. Seven DSH desktop frames show a sample conversation beside the feature map, complete workflow with BPMN.io attribution, relationships, fields, permissions, five-page overview and one selected transition. No private customer data, credentials or personal paths are visible."
+    },
+    {
+      "path": "docs/images/readme-core-panels.zh.gif",
+      "oid": "58b7de10ed0c77807eb6d6c4cb8fa2387e9f565c",
+      "bytes": 745600,
+      "findings": [
+        "binary_manual_review"
+      ],
+      "reason": "Reviewed Chinese README illustration. Seven DSH desktop frames show a sample conversation beside the feature map, complete workflow with BPMN.io attribution, relationships, fields, permissions, five-page overview and one selected transition. No private customer data, credentials or personal paths are visible."
     },
     {
       "path": "docs/images/readme-core-project.en.gif",
-      "oid": "8b0a0fe848cc2ddf08d189af12e73bbed09b7940",
-      "bytes": 1623182,
+      "oid": "d4ace7bc444211e67ca220f0d307349679778b8b",
+      "bytes": 1490674,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 34 frames of the English demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. The second project contains Chinese sample values. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Visually reviewed all 34 frames of the English DSH desktop demo (11.75 seconds). The demo switches from Client Feedback to Design Team Delivery. The second project uses English sample data. The project name and a relative folder tree in chat are highlighted alongside a workflow with BPMN.io attribution. The full window and enlarged details show no private customer information, credentials or personal paths."
     },
     {
       "path": "docs/images/readme-core-project.zh.gif",
-      "oid": "aec04f1db2f04020a94be4557a3f5b3c25090f0a",
-      "bytes": 1554203,
+      "oid": "47c324b30b2b49d0fae3073e379ceaa81c598bf0",
+      "bytes": 1505001,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 34 frames of the Chinese demonstration. The sample project switch shows a relative folder tree and a workflow with BPMN attribution. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Visually reviewed all 34 frames of the Chinese DSH desktop demo (11.75 seconds). The demo switches from the client feedback project to the design team delivery project. The second project uses Chinese sample data. The project name and a relative folder tree in chat are highlighted alongside a workflow with BPMN.io attribution. The full window and enlarged details show no private customer information, credentials or personal paths."
     },
     {
       "path": "docs/images/readme-core-review.en.gif",
-      "oid": "bb973f5d9a6bc22cf04f96d35f6e5301846f9539",
-      "bytes": 1250881,
+      "oid": "47d3eb4a081e2f684522381d2f8d0c27922231ce",
+      "bytes": 1229634,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 15 frames of the English demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Visually reviewed all 14 frames of the English DSH desktop demo (9.92 seconds). The conversation beside the knowledge graph relates a poster deadline to permissions and notifications. The role panel shows two scripted advisories about the missing permission to confirm dates and when to notify the client. This example does not establish automatic detection. The full window and enlarged details show no private customer information, credentials or personal paths."
     },
     {
       "path": "docs/images/readme-core-review.zh.gif",
-      "oid": "d8f12ae118d53d0f1569c94137c0fd08215ff55b",
-      "bytes": 1215561,
+      "oid": "1abd4671a52087bebfec2b975756a72442ee05df",
+      "bytes": 1196971,
       "findings": [
         "large_file_manual_review"
       ],
-      "reason": "Reviewed all 15 frames of the Chinese demonstration. A graph and sample advisories show a permission mismatch for the poster deadline. This illustrates review and does not certify model detection. No private customer information, credentials or personal paths were visible. Verified the rounded border and shadow. All frames retain their content inside the rounded corners, with unchanged timing and loop settings."
+      "reason": "Visually reviewed all 14 frames of the Chinese DSH desktop demo (9.92 seconds). The conversation beside the knowledge graph relates a poster deadline to permissions and notifications. The role panel shows two scripted advisories about the missing permission to confirm dates and when to notify the client. This example does not establish automatic detection. The full window and enlarged details show no private customer information, credentials or personal paths."
     }
   ],
   "rules": [
