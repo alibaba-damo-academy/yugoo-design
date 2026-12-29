@@ -46,13 +46,15 @@ the actual answers in the appropriate design records within the agreed scope.
 After the last meaningful saved output for the current authorized task, the
 main Agent assesses the Design before asking the next question, recommending
 another Bundle or replying. Reuse a current assessment for the same evidence
-and intent. Otherwise read `design_main_context` once for the saved project/Kit/Git
-`input`, shared rubric and current assessment, then assess the Design against
-the agreed scope and call `report_design_clarity`. New intent or corrected
-reasoning can justify another report on the same checkpoint. Reports require
-current project/Kit/Design evidence, not native transcript, turn or call-id proof.
-An identical current report is reused. If Design evidence or Kit changed, read
-fresh context and reassess; never relabel old reasoning.
+and intent. Otherwise assess the agreed scope and call `report_design_clarity`.
+When the saved diff, conversation and known rubric suffice, pass the save
+notification's current `design_clarity_input` unchanged as `input`. Read
+`design_main_context` only if you need the input, current assessment, rubric
+or Kit calibration, or the project, Kit or Design evidence changed. Read
+source files only for missing evidence. Reassess changed evidence using fresh
+context. New intent or corrected reasoning can justify another report on the
+same checkpoint. Identical current reports are reused. Reporting requires
+no native transcript, turn or call-id proof.
 
 Scores, reasons and their journal are project records tracked by Git. Reporting
 does not alter Design Files or require a second evaluator/background GRA. Missing
@@ -60,13 +62,14 @@ or failed assessment never blocks authorized work. U/S/T guides evidence gaps,
 not mandatory stages. Knowledge and GRA advice are independent; pending indexing
 or unavailable background capability does not gate saving or ordinary design.
 
-With the CLI fallback, request `{"method":"mainContext","params":{}}` once
-for the current evidence. The returned `input` supplies the report pins,
+With the CLI fallback, request `{"method":"mainContext","params":{}}` when
+you need fresh context. The returned `input` supplies the report pins,
 `clarity` supplies the existing assessment, and `method` contains the rubric
 and domain calibration. Read the relevant text together. To submit, construct
 `{"method":"reportMainClarity","params":{...}}` with these fields in `params`:
 
-- `input`: the current response's `input` object, unchanged.
+- `input`: the current notification's `design_clarity_input` or the latest
+  context response's `input` object, unchanged.
 - `summary`: the assessment summary.
 - `u`, `s`, `t`: lowercase, each an object with `score` (integer 0–100) and
   `evidence` (nonempty text supporting that score).
@@ -176,6 +179,9 @@ canonical JSON and perform the required Bundle checks. To validate and publish,
 call `finishMainBundle` (`design_finish_main_bundle`) with that invocation ID
 and the scope/outcome described below. Correct validation failures here
 before retrying settlement.
+When the Work tool offers `designState`, pass the complete canonical JSON
+object there for publication. The service validates and saves it under the
+bound main invocation. Do not write the same JSON with native file tools.
 Cancel/wait for any Workers before settling; a new main Bundle cannot start until
 the current one is settled. Never register the main Agent as a Producer child.
 Completing the Bundle does not end the main conversation. A focused main artifact

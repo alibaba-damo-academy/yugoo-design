@@ -15,6 +15,7 @@ import { startStandaloneCompanion } from './cli-lifecycle.mjs'
 import { resolveHostPanelView } from './browser-access.mjs'
 import { openPanelTarget } from './panel-entry-url.mjs'
 import { companionKnowledgeRuntimeUrl, loadCompanionKnowledgeRuntime } from './knowledge.mjs'
+import { startChatgptMcpHost, chatgptPanelConnection, workMessageRuntime, hasWorkSender } from './chatgpt-desktop-mcp.mjs'
 import { requireThreadId } from './codex-connection.mjs'
 import { runCompanionCommand } from './project-commands.mjs'
 import { startDesignMcp } from './mcp.mjs'
@@ -99,12 +100,31 @@ export async function main(args = process.argv.slice(2)) {
   // The npm launcher imports this shared runtime. Identify the plugin at
   // its relocated entry point, independently of the cwd or executor env.
   const desktopLauncher = !!process.argv[1] && existsSync(join(dirname(process.argv[1]), '..', 'codex-desktop.json'))
+  const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   if (command === 'mcp') {
-    await startDesignMcp({ codexDesktop: desktopLauncher, commandOptions: {
-      ...(values['state-root'] ? { stateRoot: resolve(values['state-root']) } : {}),
-      ...(values['projects-root'] ? { projectsRoot: resolve(values['projects-root']) } : {}),
-      ...(values.kit ? { kitRoot: resolve(values.kit) } : {}),
-    } })
+    const workRuntime = desktopLauncher && await workMessageRuntime()
+    if (workRuntime) {
+      // Keep the host-launched process and stdio. The panel worker inherits
+      // neither the endpoint nor the caller host, so it stays on shared Node.
+      if (process.execPath !== workRuntime) {
+        return process.execve(workRuntime, [workRuntime, ...process.argv.slice(1)], process.env)
+      }
+      return startChatgptMcpHost(join(dirname(process.argv[1]), '..', 'codex-desktop.json'))
+    }
+    await startDesignMcp({
+      codexDesktop: desktopLauncher,
+      commandOptions: {
+        ...(values['state-root'] ? { stateRoot: resolve(values['state-root']) } : {}),
+        ...(values['projects-root'] ? { projectsRoot: resolve(values['projects-root']) } : {}),
+        ...(values.kit ? { kitRoot: resolve(values.kit) } : {}),
+      },
+      openChatgptPanel: desktopLauncher && hasWorkSender() ? ({ threadId, chatgptConversationId, ...options }) => startHostCompanion({
+        ...options, host: 'codex', codexDesktop: true, browserAccess: 'local', browserDefaultView: 'panel-only', port: 0,
+        statusEntryPath: join(pluginRoot, 'scripts/design.mjs'),
+        staticRoot: join(pluginRoot, 'web'), indexPath: join(pluginRoot, 'web/index.html'),
+        threadId, connection: chatgptPanelConnection(threadId, chatgptConversationId),
+      }) : undefined,
+    })
     return
   }
   if (command === 'call') {
@@ -117,7 +137,6 @@ export async function main(args = process.argv.slice(2)) {
   if ((command === 'command' || command === 'serve') && (values.host ?? 'codex') === 'codex') {
     values.thread = codexExecutorThread(values, desktopLauncher)
   }
-  const pluginRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..')
   const stateRoot = values['state-root'] ? resolve(values['state-root']) : join(homedir(), '.local/state/design-system/companion')
   const kitRoot = values.kit ? resolve(values.kit) : join(pluginRoot, 'kits/web_app')
   if (command === 'command') {

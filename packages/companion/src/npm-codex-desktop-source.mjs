@@ -113,13 +113,48 @@ async function inputs({ npmRoot, packageName, packageVersion, nodeRuntime, runti
   return { manifest, bytes, shared, overlay, runtime, packageInventorySha256: digest(packageInventory), runtimeReceiptSha256: sha(receiptBytes) }
 }
 
-async function projectedFiles(binding, checked) {
+const previousMacMcpEnv = ['CODEX_APP_TOOLS_PIPE_PATH', 'CODEX_APP_RUNTIME_CLI_PATH']
+
+// All desktop hosts share the verified Node registration. The caller supplies
+// its own routing information at launch.
+export function codexDesktopMcpLaunch({ platform, executable }) {
+  if (platform !== 'darwin') return { command: executable }
+  return { command: executable,
+    env_vars: [...previousMacMcpEnv, 'CODEX_APP_TOOLS_CALLER_HOST_ID'] }
+}
+
+export async function codexDesktopNpmMcp(overlay, nodeRuntime, previousMcpSha256) {
+  const selected = await nodeRegistrationFiles(overlay, 'codex', nodeRuntime)
+  const original = selected['.mcp.json']
+  // Previous sources are pinned by a verified receipt. Reproduce the old bytes
+  // even if ChatGPT was installed or removed between preparations.
+  if (nodeRuntime.platform !== 'darwin' || previousMcpSha256 === sha(original)) return original
+  const mcp = JSON.parse(original)
+  const server = mcp.mcpServers['design-system']
+  Object.assign(server, codexDesktopMcpLaunch(nodeRuntime))
+  if (previousMcpSha256) {
+    // Reproduce old launch commands and forwarded variables only for a
+    // previously verified receipt. Never inspect or launch the old runtime.
+    const legacyChatgptNode = '/Applications/ChatGPT.app/Contents/Resources/node'
+    for (const env of [server.env_vars, previousMacMcpEnv]) {
+      server.env_vars = env
+      for (const command of [nodeRuntime.executable, legacyChatgptNode]) {
+        server.command = command
+        const previous = encode(mcp)
+        if (sha(previous) === previousMcpSha256) return previous
+      }
+    }
+    assert.fail('Previous desktop MCP source changed')
+  }
+  return encode(mcp)
+}
+
+async function projectedFiles(binding, checked, previousMcpSha256) {
   const files = { ...checked.bytes }
   const plugin = JSON.parse(files['.codex-plugin/plugin.json'])
   plugin.requires_local_executor = true
   files['.codex-plugin/plugin.json'] = Buffer.from(encode(plugin))
-  const selected = await nodeRegistrationFiles(checked.overlay, 'codex', binding.nodeRuntime)
-  files['.mcp.json'] = Buffer.from(selected['.mcp.json'])
+  files['.mcp.json'] = Buffer.from(await codexDesktopNpmMcp(checked.overlay, binding.nodeRuntime, previousMcpSha256))
   files['scripts/design.mjs'] = Buffer.from(launcher(join(checked.shared, 'scripts/design.mjs')))
   files['scripts/codex-desktop-bridge.mjs'] = Buffer.from(launcher(join(checked.shared, 'scripts/codex-desktop-bridge.mjs')))
   files['codex-desktop.json'] = Buffer.from(encode({ schemaVersion: 1, host: 'codex-desktop', nodeRuntime: binding.nodeRuntime,
@@ -129,7 +164,7 @@ async function projectedFiles(binding, checked) {
 }
 
 /** Recheck external npm/receipt bytes and every small source file, including extras. */
-export async function verifyCodexDesktopNpmSource(source, mapping) {
+export async function verifyCodexDesktopNpmSource(source, mapping, { previousMcpSha256 } = {}) {
   await canonical(source)
   const binding = mapping.source
   assert.equal(binding?.kind, CODEX_NPM_SOURCE_KIND)
@@ -143,7 +178,7 @@ export async function verifyCodexDesktopNpmSource(source, mapping) {
   assert.equal(checked.packageInventorySha256, binding.packageInventorySha256, 'Desktop acquired npm inventory changed')
   assert.equal(checked.runtimeReceiptSha256, binding.runtimeReceiptSha256, 'Desktop runtime receipt changed')
   assert.deepEqual(binding.runtime, checked.runtime, 'Desktop runtime verification changed')
-  const expected = await projectedFiles(binding, checked), actual = await inventory(source)
+  const expected = await projectedFiles(binding, checked, previousMcpSha256), actual = await inventory(source)
   assert.deepEqual(actual, Object.fromEntries(Object.keys(expected).sort().map(path => [path, sha(expected[path])])), 'Desktop npm-backed source changed')
   return { npmRoot: binding.npmRoot, name: binding.packageName, version: binding.packageVersion,
     packageInventorySha256: binding.packageInventorySha256, runtimeReceiptSha256: binding.runtimeReceiptSha256 }

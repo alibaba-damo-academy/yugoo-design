@@ -1343,6 +1343,13 @@ diagnostic route is not a substitute for the persistent installation above.
 
 #### Codex Desktop: prepare from the acquired npm package
 
+Mac users can use this same desktop installation in ChatGPT Work with local
+execution. After enabling the plugin, open a Work conversation and ask Yugoo
+to open Smart Questions in the Design Panel. When the desktop provides
+`design_chatgpt_panel`, keep the app and Panel running. Click Save & continue
+to resume the original conversation, even after its reply has finished.
+Automatic GRA reviews run independently. Codex uses its existing local route.
+
 Run the package's own command from a durable installation of an exact version:
 
 ```sh

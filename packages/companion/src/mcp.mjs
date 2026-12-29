@@ -6,10 +6,11 @@ import { homedir } from 'node:os'
 import { fileURLToPath } from 'node:url'
 import { readFile } from 'node:fs/promises'
 import { requireThreadId } from './codex-connection.mjs'
+import { chatgptPanelBinding } from './codex-desktop-connection.mjs'
 import { z } from 'zod/v4'
 import { callCompanion } from './connection-file.mjs'
 import { modelRequest, modelResponse, modelTextResult } from './model-response.mjs'
-import { runCompanionCommand } from './project-commands.mjs'
+import { runCompanionCommand, selectedPanelProject } from './project-commands.mjs'
 import { PANEL_COMPONENT_CATALOG, GENERATED_COMPONENT_KINDS } from '../../core/src/panel-component-catalog.ts'
 import { queryPanelAuthoringReference } from '../../core/src/panel-authoring-reference.ts'
 import { DESIGN_GIT_READ_ACTIONS, DESIGN_GIT_READ_DESCRIPTION, designGitReadArguments,
@@ -35,7 +36,7 @@ function codexCommandThread(meta, explicit) {
   throw Error('Codex did not supply a single current thread. No project command ran. Run scripts/design.mjs command --host codex --input "..." directly in the current main conversation without --thread.')
 }
 
-export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loadAuthoringReference = readPackagedAuthoringReference } = {}) {
+export function createDesignMcp({ codexDesktop = false, commandOptions = {}, openChatgptPanel, loadAuthoringReference = readPackagedAuthoringReference } = {}) {
   const server = new McpServer({ name: 'design-system', version: '0.1.0' }, {
     instructions: 'Use the exact connection file printed by this task’s companion. Never find a latest/global connection. Native host tools own agents and files. These tools neither spawn agents nor authenticate the caller as a child. After an uncertain write result inspect current state before retrying.',
   })
@@ -75,6 +76,47 @@ export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loa
   })
   // Project management must work before a Panel/connection exists. Same
   // repository as the native CLI entry, with the binding supplied by this Host.
+  const projectOptions = {
+    stateRoot: join(homedir(), '.local/state/design-system/companion'),
+    kitRoot: join(dirname(fileURLToPath(import.meta.url)), '../kits/web_app'),
+    ...commandOptions,
+  }
+  // The transport may serve multiple conversations. Never address a Panel by recency.
+  const panels = new Map()
+  async function closePanel(threadId) {
+    const entry = panels.get(threadId)
+    panels.delete(threadId)
+    if (entry) await (await entry.ready).close()
+  }
+  if (codexDesktop && openChatgptPanel) {
+    server.server.onclose = () => { void Promise.allSettled([...panels.keys()].map(closePanel)) }
+    server.registerTool('design_chatgpt_panel', {
+      description: 'In ChatGPT Work on Mac, start or reuse the selected Yugoo Panel. Show the browser link. If the user also requested new content, use the private connectionPath for the Bundle tools and publish that content before ending the turn. Do not wait for a save. Save & continue notifies this conversation via the desktop.',
+      inputSchema: z.object({}).strict(),
+      annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+    }, async (_, { _meta }) => {
+      const { threadId, chatgptConversationId } = chatgptPanelBinding(_meta)
+      const selected = await selectedPanelProject(projectOptions, 'codex', threadId)
+      let entry = panels.get(threadId)
+      if (entry && (entry.projectId !== selected?.projectId || entry.root !== selected?.root || entry.chatgptConversationId !== chatgptConversationId)) {
+        await closePanel(threadId)
+        entry = undefined
+      }
+      if (!selected) throw Error('Select a Yugoo project in this conversation first.')
+      if (!entry) {
+        const ready = openChatgptPanel({ ...projectOptions, threadId, chatgptConversationId, projectRoot: selected.root })
+        entry = { projectId: selected.projectId, root: selected.root, ready, chatgptConversationId }
+        panels.set(threadId, entry)
+        ready.catch(() => { if (panels.get(threadId) === entry) panels.delete(threadId) })
+      }
+      const panel = await entry.ready
+      if (entry !== panels.get(threadId)) throw Error('This Panel was closed.')
+      const url = new URL(panel.url)
+      url.searchParams.set('view', 'panel-only')
+      return { content: [{ type: 'text', text: JSON.stringify({ url: url.href, connectionPath: panel.connectionPath,
+        backgroundReviewBackend: panel.backgroundReviewBackend ?? null }) }] }
+    })
+  }
   const commandIdentity = codexDesktop ? 'Codex Desktop supplies the current thread on each call. Omit threadId.'
     : 'Pass the exact host and main native session ID supplied by the host, never guess or use a child ID.'
   server.registerTool('design_command', {
@@ -92,11 +134,10 @@ export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loa
     try {
       if (host === 'codex') threadId = codexCommandThread(extra._meta, threadId)
       const result = await runCompanionCommand({
-        stateRoot: join(homedir(), '.local/state/design-system/companion'),
-        kitRoot: join(dirname(fileURLToPath(import.meta.url)), '../kits/web_app'),
-        ...commandOptions, host, threadId,
+        ...projectOptions, host, threadId,
         input: `${action}${argument === undefined ? '' : ` ${argument}`}`,
       })
+      if (result.panelRestartRequired && panels.has(threadId)) await closePanel(threadId)
       return { ...(result.kind === 'error' ? { isError: true } : {}), content: [{ type: 'text', text: JSON.stringify(result) }] }
     } catch (error) {
       return { isError: true, content: [{ type: 'text', text: String(error.message ?? error).replace(/[a-f0-9]{64}/gi, '[redacted]') }] }
@@ -169,7 +210,7 @@ export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loa
     id: z.string().min(1).optional(), expectedRevision: z.number().int().positive().optional(), resolution: z.string().min(1).optional(),
   })
   const dimension = z.object({ score: z.number().int().min(0).max(100), evidence: z.string().min(1).max(65536) }).strict()
-  register('report_design_clarity', 'reportMainClarity', 'Record evidence-based U/S/T for the project, Kit and saved Design evidence from design_main_context. Persists project records and their Git history without changing Design Files. Different Design evidence or Kit is rejected; identical current reports are reused, corrected reasoning may be reported again. No native log, turn or background capability is required.', {
+  register('report_design_clarity', 'reportMainClarity', 'Record evidence-based U/S/T using the current input from a Panel save or design_main_context. Persists project records and their Git history without changing Design Files. Different Design evidence or Kit is rejected; identical current reports are reused, corrected reasoning may be reported again. No native log, turn or background capability is required.', {
     input: z.object({ projectId: z.string().uuid(), assessedCheckpoint: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       kitContentHash: z.string().regex(/^[a-f0-9]{64}$/) }).strict(),
     summary: z.string().min(1).max(65536), u: dimension, s: dimension, t: dimension, nextGap: z.string().min(1).max(65536).optional().describe('Optional assessment observation only. Never a user instruction.'),
@@ -220,6 +261,7 @@ export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loa
   })
   register('design_finish_main_bundle', 'finishMainBundle', 'Settle the main Bundle using shared validation, checkpoint and handoff. Does not end the main session.', {
     invocationId: z.string().uuid(), scope: z.enum(['state', 'completion']).optional(), outcome: z.enum(['complete', 'pause', 'failed', 'cancelled', 'no-progress']).optional(),
+    ...(codexDesktop && openChatgptPanel ? { designState: z.record(z.string(), z.unknown()).optional().describe('In Work, submit the complete canonical JSON object for this active main Bundle here instead of writing it with shell or file tools. Omit on failure or cancellation. No file paths or attachments.') } : {}),
   })
   register('design_register_run', 'registerNativeRun', 'Bind an actual native Producer/Worker to its design target. Server verifies exact native identity, parent and project ownership.', {
     ...nativeLaunch.shape, role: z.enum(['producer', 'worker']), skill: z.string().min(1), artifactId: z.string().min(1), reconstruct,
@@ -296,6 +338,8 @@ export function createDesignMcp({ codexDesktop = false, commandOptions = {}, loa
 
 export async function startDesignMcp(options) {
   const server = createDesignMcp(options)
+  // A Panel owns a listening socket. Close it when the launching app exits.
+  if (options?.openChatgptPanel) process.stdin.once('end', () => { void server.close() })
   await server.connect(new StdioServerTransport())
   return server
 }

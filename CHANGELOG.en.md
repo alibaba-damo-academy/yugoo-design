@@ -4,6 +4,11 @@
 
 This log summarizes major features, noticeable experience changes, and installation or upgrade improvements in the Yugoo Design repository, organized by version. It omits small adjustments and internal refactoring. See the [Git commit history](https://github.com/alibaba-damo-academy/yugoo-design/commits/main/) for the full changes.
 
+## 0.4.1
+
+- ChatGPT Work on Mac can open the Yugoo Design Panel through the desktop plugin. Save & continue can resume the original conversation after its turn ends. Codex keeps its existing local delivery path.
+- Automatic GRA review runs independently of conversation delivery. Eligible changes can trigger review even if a save notification fails.
+
 ## 0.4.0
 
 - Upgrade `parse5` to `8.1.1` for HTML and Markdown processing to fix a [high-severity denial-of-service vulnerability (CVE-2026-133245)](https://github.com/advisories/GHSA-wp8c-jm64-5g84) that could cause the process to crash on certain inputs.

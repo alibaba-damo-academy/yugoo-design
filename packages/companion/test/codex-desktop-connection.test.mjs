@@ -32,9 +32,47 @@ test('validates admission, sends once to the exact thread, and reports only subm
   assert.deepEqual(calls.map(call => call[1]), ['tools/list', 'tools/call'])
   const params = calls[1][2]
   assert.equal(params.threadId, threadId)
+  assert.equal(params.hostId, undefined)
   assert.deepEqual(params.arguments, { threadId, hostId: 'local', prompt: 'Saved design evidence' })
   assert.equal(params.tool, 'send_message_to_thread')
   assert.equal(params.model, undefined)
+})
+
+test('ChatGPT delivers successive messages directly to the visible chat without a pending tool call', async () => {
+  const chatgptConversationId = '00000000-0000-4000-8000-000000000002'
+  const calls = []
+  const connection = createCodexDesktopConnection(threadId, { ...options, chatgptConversationId, callerHostId: 'durable', request: async (_, method, params) => {
+    if (method === 'tools/list') return { tools: [tool] }
+    calls.push(params)
+    return { success: true, contentItems: [{ type: 'inputText', text: JSON.stringify({ threadId: chatgptConversationId }) }] }
+  } })
+  for (const text of ['saved diff', 'accepted advice']) {
+    const receipt = await connection.send(text)
+    assert.equal(receipt.threadId, chatgptConversationId)
+    assert.equal(calls.at(-1).threadId, threadId)
+    assert.equal(calls.at(-1).callerSource, 'codex')
+    assert.equal(calls.at(-1).hostId, 'durable')
+    assert.deepEqual(calls.at(-1).arguments, { threadId: chatgptConversationId, prompt: '语构面板\n' + text })
+  }
+  assert.equal(calls.length, 2)
+  assert.notEqual(calls[0].callId, calls[1].callId)
+})
+
+test('Work does not treat a receipt for the executor as delivery to the visible chat', async () => {
+  let sends = 0
+  const chatgptConversationId = '00000000-0000-4000-8000-000000000002'
+  const connection = createCodexDesktopConnection(threadId, {
+    ...options, chatgptConversationId, callerHostId: 'local',
+    request: async (_, method, params) => {
+      if (method === 'tools/list') return { tools: [tool] }
+      sends++
+      assert.equal(params.hostId, 'local')
+      assert.equal(params.arguments.hostId, undefined)
+      return accepted()
+    },
+  })
+  await assert.rejects(connection.send('saved change'), e => e.transportCategory === 'invalid-response')
+  assert.equal(sends, 1)
 })
 
 test('missing capability and endpoint replacement cannot submit', async () => {

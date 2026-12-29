@@ -3,6 +3,7 @@ import { open, mkdir, readFile, writeFile, rename } from 'node:fs/promises'
 import { constants } from 'node:fs'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { createCodexTranscript, executionRowMessage } from './codex-transcript.mjs'
 import { requireThreadId } from './codex-connection.mjs'
 import { bindNativeProject, verifyNativeProject } from './native-project-binding.mjs'
@@ -183,8 +184,8 @@ export async function createNativeRuns({ project, stateRoot, threadId, nativeCwd
         logTarget: { artifactId, ...(owner.mode === 'main' ? { invocationId: owner.invocationId } : {}) } }
     })
   }
-  const settleNativeBundle = ({ skill, invocationId, definitionRevision, reconstruct }, scope, outcome) =>
-    project.settleBundle({ skill, invocationId, scope, outcome, definitionRevision, reconstruct,
+  const settleNativeBundle = ({ skill, invocationId, definitionRevision, reconstruct, stateBase }, scope, outcome, designState) =>
+    project.settleBundle({ skill, invocationId, scope, outcome, definitionRevision, reconstruct, stateBase, designState,
       recover: !firstFinish.delete(invocationId) })
   return {
     // A peer may have paused after this service opened. Join local writes and
@@ -224,6 +225,7 @@ export async function createNativeRuns({ project, stateRoot, threadId, nativeCwd
         const activeProducer = bindings.find(item => item.role === 'producer' && !item.finished && item.skill === skill)
         if (activeProducer) throw new Error('Settle the active native Producer for this Bundle before starting a main Bundle.')
         const invocation = { invocationId: randomUUID(), skill, mainThreadId: threadId,
+          ...(project.inlineMainState ? { stateBase: await project.store.head() } : {}),
           ...(reconstruct === true ? { reconstruct: true } : {}),
           executionSequence: nextExecutionSequence(),
           projectId: project.project.metadata.id, mode: 'main',
@@ -276,11 +278,14 @@ export async function createNativeRuns({ project, stateRoot, threadId, nativeCwd
           runId: owner.mode === 'main' ? threadId : owner.runId }
       })
     },
-    async finishMainBundle({ invocationId, scope = 'completion', outcome }) {
+    async finishMainBundle({ invocationId, scope = 'completion', outcome, designState }) {
       return serial(async () => {
         await project.requireWritable()
         const invocation = mainFor(invocationId)
+        if (designState !== undefined && (!project.inlineMainState || !invocation.stateBase ||
+            ['failed', 'cancelled', 'no-progress'].includes(outcome))) throw new Error('Design state requires an active supported main publication.')
         if (invocation.finished) {
+          if (designState !== undefined && !isDeepStrictEqual(designState, invocation.settlement.state)) throw new Error('Main invocation already settled with different Design state.')
           if (invocation.settledScope !== scope || invocation.settledOutcome !== (outcome ?? (scope === 'state' ? 'pause' : 'complete'))) throw new Error('Main invocation already settled with another outcome.')
           return bundleReceipt(invocation.settlement)
         }
@@ -291,7 +296,7 @@ export async function createNativeRuns({ project, stateRoot, threadId, nativeCwd
           if (!log.available || !['completed', 'failed', 'interrupted'].includes(log.recordedStatus)) throw new Error('Main Bundle still has an active or unobservable Worker; wait or cancel it before settlement.')
         }
         let settlement
-        try { settlement = await settleNativeBundle(invocation, scope, outcome) }
+        try { settlement = await settleNativeBundle(invocation, scope, outcome, designState) }
         catch (error) { return committedRecovery(error) }
         try {
           const closedFocus = await closeFocus(invocation)

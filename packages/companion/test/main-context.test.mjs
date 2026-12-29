@@ -19,7 +19,7 @@ async function fixture(t) {
   store.sameDesignEvidenceAt = async (a, b) => await store.designEvidenceRevisionAt(a) === await store.designEvidenceRevisionAt(b)
   const kit = { name: 'fixture', version: '1.0', runMode: 'interactive', mindset: 'Current project method', skills: [], resources: {} }
   let tail = Promise.resolve(), knowledgeReads = 0, reviewReads = 0, workspaceReads = 0
-  const project = { project: opened, kit, store, async requireWritable() {},
+  const project = { project: opened, kit, get installedKit() { return this.kit }, store, async requireWritable() {},
     async readWorkspace() { workspaceReads++; return { checkpoint: await store.head() } },
     mutateAssessment(operation) { const result = tail.then(operation); tail = result.catch(() => {}); return result } }
   const create = project => createCompanionMainContext({ project,
@@ -89,11 +89,44 @@ test('copying the project with Git restores assessments in another runtime witho
   assert.equal(restored.clarity.assessment.u.score, 82)
 })
 
-test('save notification does not read KAG or require a main transcript', async t => {
+test('save notification supplies a usable report input without workspace, KAG, review or transcript reads', async t => {
   const f = await fixture(t)
-  assert.match(await f.api.notification({ commit: await f.store.head() }), /files are durable/)
+  const saved = { commit: await f.store.head() }
+  const notice = await f.api.notification(saved)
+  assert.match(notice, /files are durable/)
+  const readInput = text => {
+    const match = text.match(/Current design_clarity_input: (.+)/)
+    assert.ok(match, 'the save notification should include current report input')
+    return JSON.parse(match[1])
+  }
+  const input = readInput(notice)
+  assert.equal(f.workspaceReads(), 0)
   assert.equal(f.knowledgeReads(), 0)
+  assert.equal(f.reviewReads(), 0)
+  assert.deepEqual(input, await f.api.input())
+  const result = await f.api.report({ ...scores, input })
+  assert.equal(result.assessedCheckpoint, saved.commit)
+  // A records-only commit changes HEAD but leaves this Design evidence current.
+  const next = await f.api.notification(saved)
+  assert.deepEqual(readInput(next), await f.api.input())
   assert.match((await f.api.context()).method, /does not block|never gates/)
+})
+
+test('save notification withholds report input for missing or superseded evidence and an unavailable Kit', async t => {
+  const f = await fixture(t), saved = { commit: await f.store.head() }
+  const check = notice => {
+    assert.doesNotMatch(notice, /design_clarity_input|kitContentHash/)
+    assert.match(notice, /Read design_main_context/)
+  }
+  check(await f.api.notification({}))
+  f.project.kit = undefined
+  check(await f.api.notification(saved))
+  f.project.kit = f.kit
+  const git = new GitVersioning(nodeDesignProjectSpawn, f.project.project.root)
+  await git.commitExact('Replace evidence', new Map([['design_files/test/facts.json', Buffer.from('{"changed":true}')]]), saved.commit)
+  const notice = await f.api.notification(saved)
+  assert.match(notice, /Newer Design evidence exists/)
+  check(notice)
 })
 
 test('explicit main context uses its already captured project evidence for interactive guidance without reading reviews', async t => {

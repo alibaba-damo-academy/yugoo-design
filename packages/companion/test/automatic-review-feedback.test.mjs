@@ -38,6 +38,7 @@ test('a main question opened during the merge window keeps its publication pendi
  assert.equal(f.queue.size,1)
  assert.equal(f.calls.length,0)
  raw.rows[0].status='completed'
+ raw.messageDeliveries=[{submission:'not_submitted',consumption:'unconfirmed',createdAt:new Date().toISOString()}]
  await f.scheduler.resumeAutomatic();await f.time.tick()
  await until(()=>f.settled.length===3&&!f.state.activePublication)
  await f.scheduler.resumeAutomatic();await f.time.tick()
@@ -344,14 +345,13 @@ test('server foreground evidence excludes background questions and queued/unknow
  assert.equal(automaticReviewForegroundWaiting({conversation:{...raw,available:false}}),false)
 })
 
-test('server only treats the latest unresolved definite user non-submission as blocked',()=>{
+test('a failed save notification neither blocks reviews nor releases a real question',()=>{
  const failed={id:'failed',createdAt:'2026-12-01T00:00:00Z',submission:'not_submitted',consumption:'unconfirmed'}
  const value={available:true,recordedStatus:'completed',rows:[],messageDeliveries:[failed]}
- assert.equal(automaticReviewForegroundWaiting({conversation:value}),true)
- assert.equal(automaticReviewForegroundWaiting({conversation:{...value,messageDeliveries:[{...failed,consumption:'consumed'}]}}),false)
- assert.equal(automaticReviewForegroundWaiting({conversation:{...value,rows:[{role:'user',timestamp:'2026-12-01T00:00:01Z'}]}}),false)
- const accepted={id:'retry',createdAt:'2026-12-01T00:00:02Z',submission:'queued',consumption:'pending'}
- assert.equal(automaticReviewForegroundWaiting({conversation:{...value,messageDeliveries:[accepted,failed]}}),false,'updated native IDs need not retain insertion order')
+ assert.equal(automaticReviewForegroundWaiting({conversation:value}),false)
+ assert.equal(automaticReviewForegroundWaiting({conversation:{...value,available:false}}),false)
+ const question={role:'tool',status:'running',questions:[{id:'q'}]}
+ assert.equal(automaticReviewForegroundWaiting({conversation:{...value,rows:[question]}}),true)
 })
 
 test('no-work and paused feedback require no review-registry scan or unrelated workspace/settings reads',async t=>{

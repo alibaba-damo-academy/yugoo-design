@@ -22,10 +22,10 @@ function localCommand(name) {
 
 // Select once at host startup. No switch of account or product after a failure.
 // These are independent processes. They do not post prompts to a user session.
-export async function hostReviewExecutor({ host, codexDesktop, reviewModel }) {
+export async function hostReviewExecutor({ host, codexDesktop, reviewModel, desktopReviewRuntime = process.env.CODEX_APP_RUNTIME_CLI_PATH }) {
   if (host === 'qwenwork') return resolveQwenWorkReviewExecutor()
   if (host === 'codex') {
-    const path = codexDesktop ? process.env.CODEX_APP_RUNTIME_CLI_PATH : localCommand('codex')
+    const path = codexDesktop ? desktopReviewRuntime : localCommand('codex')
     if (executable(path)) return { backend: codexDesktop ? 'codex-app-runtime' : 'codex-cli',
       execute: createReviewExecutor({ executable: path, model: reviewModel }) }
   }

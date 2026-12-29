@@ -12,12 +12,12 @@ export function createCompanionMainContext({ project, reviews, knowledge }) {
   async function guardRecords() {
     for (const path of ['design_records/clarity.json', journalPath]) await core.resolveConfinedFilePath(projectRoot, path)
   }
+  const reportInput = (assessedCheckpoint, kit) => ({ projectId, assessedCheckpoint, kitContentHash: core.projectKitContentHash(kit) })
   async function capture() {
     const workspace = await project.readWorkspace()
     if (project.project.metadata.id !== projectId || !workspace.checkpoint) throw new Error('Main assessment requires this selected project and a committed checkpoint.')
     const kit = project.kit
-    return { workspace, kit, input: { projectId, assessedCheckpoint: workspace.checkpoint,
-      kitContentHash: core.projectKitContentHash(kit) } }
+    return { workspace, kit, input: reportInput(workspace.checkpoint, kit) }
   }
   async function matches(input, captured) {
     return !!input && input.projectId === projectId && input.kitContentHash === captured.input.kitContentHash
@@ -57,9 +57,17 @@ export function createCompanionMainContext({ project, reviews, knowledge }) {
     input: async () => (await capture()).input,
     context,
     async notification(saved) {
-      const newer = saved?.commit && !await project.store.sameDesignEvidenceAt(saved.commit, await project.store.head())
+      const checkpoint = saved?.commit && await project.store.head()
+      const newer = checkpoint && !await project.store.sameDesignEvidenceAt(saved.commit, checkpoint)
+      // Reuse the loaded Kit and the verified HEAD. Reporting rechecks both against live evidence.
+      const kit = project.installedKit
+      const input = checkpoint && !newer && kit && project.project.metadata.id === projectId
+        ? reportInput(checkpoint, kit) : undefined
       return [newer ? 'Newer Design evidence exists.' : 'The saved files are durable.',
-        'Read design_main_context if the current saved-evidence assessment or its report input is missing. Reuse a current assessment for the same evidence and intent.',
+        'Reuse a current assessment for the same evidence and intent.',
+        input
+          ? `Current design_clarity_input: ${JSON.stringify(input)}\nUse this input unchanged for report_design_clarity when the saved diff and conversation suffice. Read design_main_context only for missing context or scoring guidance, or if the inputs changed.`
+          : 'Read design_main_context for current report input and scoring guidance before assessing.',
         core.DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE,
         'Assessment, KAG and GRA do not block independently authorized Design work.',
       ].join(' ')

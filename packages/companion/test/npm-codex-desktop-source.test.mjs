@@ -3,14 +3,43 @@ import assert from 'node:assert/strict'
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { fileURLToPath } from 'node:url'
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { prepareCodexDesktopNpmSource, verifyCodexDesktopNpmSource } from '../src/npm-codex-desktop-source.mjs'
+import { codexDesktopMcpLaunch, codexDesktopNpmMcp, prepareCodexDesktopNpmSource, verifyCodexDesktopNpmSource } from '../src/npm-codex-desktop-source.mjs'
+import { nodeRegistrationFiles } from '../src/npm-node-registration.mjs'
 import { planCodexDesktopMarketplace, applyCodexDesktopMarketplace } from '../src/npm-installer-codex.mjs'
 import { installerMain } from '../src/npm-installer.mjs'
 import { agentInstallation } from '../src/npm-agent-installation.mjs'
 import { assertDesktopNpmIdentity } from '../src/npm-desktop-preparation.mjs'
+
+test('npm desktop pins the verified Node and reproduces previously receipted Mac launchers', async () => {
+  const overlay = fileURLToPath(new URL('../plugin/design-system/', import.meta.url))
+  const runtime = { executable: process.execPath, platform: 'darwin' }
+  const ordinary = (await nodeRegistrationFiles(overlay, 'codex', runtime))['.mcp.json']
+  const server = { command: runtime.executable, args: ['scripts/design.mjs', 'mcp'], cwd: '.' }
+  assert.deepEqual(JSON.parse(ordinary), { mcpServers: { 'design-system': server } })
+  for (const platform of ['linux', 'win32']) {
+    assert.deepEqual(codexDesktopMcpLaunch({ ...runtime, platform }), { command: runtime.executable })
+    assert.equal(await codexDesktopNpmMcp(overlay, { ...runtime, platform }), ordinary)
+  }
+  const hostNode = '/Applications/ChatGPT.app/Contents/Resources/node'
+  const oldEnv = ['CODEX_APP_TOOLS_PIPE_PATH', 'CODEX_APP_RUNTIME_CLI_PATH']
+  const env_vars = [...oldEnv, 'CODEX_APP_TOOLS_CALLER_HOST_ID']
+  assert.deepEqual(codexDesktopMcpLaunch(runtime), { command: runtime.executable, env_vars })
+  const encoded = (command, forwarded = env_vars) => JSON.stringify({ mcpServers: { 'design-system': {
+    ...server, command, env_vars: forwarded,
+  } } }, null, 2) + '\n'
+  const desktop = await codexDesktopNpmMcp(overlay, runtime)
+  assert.equal(desktop, encoded(runtime.executable))
+  const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+  for (const previous of [ordinary, encoded(runtime.executable, oldEnv), encoded(hostNode, oldEnv),
+    encoded(runtime.executable), encoded(hostNode)])
+    assert.equal(await codexDesktopNpmMcp(overlay, runtime, hash(previous)), previous)
+  await assert.rejects(codexDesktopNpmMcp(overlay, runtime, hash(encoded(hostNode, [...env_vars, 'UNRELATED']))), /MCP source changed/)
+  await assert.rejects(codexDesktopNpmMcp(overlay, runtime, hash(encoded('/another/node'))), /MCP source changed/)
+})
 
 test('desktop preparation requests bounded inputs and never substitutes CLI registration', async () => {
   for (const version of ['latest', '1.02.3', '1.2.3-01', '1.2.3+bad..part'])

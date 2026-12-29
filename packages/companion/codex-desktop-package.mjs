@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { resolveNodeRuntime, verifyNodeRuntime } from './src/npm-node-runtime.mjs'
+import { codexDesktopMcpLaunch } from './src/npm-codex-desktop-source.mjs'
 
 export async function configureCodexDesktopPackage(target, { nodeExecutable } = {}) {
   const nodeRuntime = await resolveNodeRuntime({ nodeExecutable })
@@ -20,8 +21,7 @@ export async function configureCodexDesktopPackage(target, { nodeExecutable } = 
   // The legacy .codex-plugin loader resolves a relative cwd against the installed
   // root but leaves args unchanged. PLUGIN_ROOT expansion belongs to the newer
   // Agent Plugins schema, so keep this legacy entry relative to its loaded cwd.
-  mcp.mcpServers['design-system'] = { command: nodeRuntime.executable,
-    args: ['scripts/design.mjs', 'mcp'], cwd: '.' }
+  Object.assign(mcp.mcpServers['design-system'], codexDesktopMcpLaunch(nodeRuntime))
   manifest.requires_local_executor = true
   if (manifest.interface) manifest.interface.longDescription = 'Yugoo Design desktop preview: open shared Design Project Panels in the current Mac Codex conversation, save validated files and receive the saved diff. Main execution and explicit foreground checks are available; native child agents and background reviews remain unverified.'
   await writeFile(mcpPath, JSON.stringify(mcp, null, 2) + '\n')

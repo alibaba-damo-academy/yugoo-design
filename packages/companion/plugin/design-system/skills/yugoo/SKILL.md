@@ -99,6 +99,10 @@ Once a project is selected, even before a Kit is chosen, follow
 An unconfigured project opens read-only with no active Kit. Do not delay opening
 the workspace or select a Kit just to make the Panel visible. Activating a
 compatible Kit refreshes this same Panel; no server restart is needed.
+In ChatGPT mode on Mac with the local `design_chatgpt_panel` tool, follow
+[the ChatGPT Panel entry](../design-panel/SKILL.md#chatgpt-mode-on-mac)
+instead of launching a shell command. In Codex, follow the existing steps below.
+
 Use `selected.root` as `--project`. Pass the **native conversation's actual cwd**
 as `--host-cwd`, independently of the design project root, and the verified
 current transcript when available. All native children retain this native cwd;
@@ -137,8 +141,9 @@ and receiving acceptance; it needs no fabricated background child or proof.
 ## Host boundary
 
 The command backend accepts explicit `codex`, `claude-code`, or `qoder` identities
-so project commands share one grammar and file model. This packaged connected
-Panel entry is currently Codex-only. Claude Code/Qoder command discovery,
+so project commands share one grammar and file model. Use the Codex entry
+in Codex and the local Panel tool in ChatGPT Work on Mac when available.
+Claude Code/Qoder command discovery,
 message delivery and native child observation need their host adapter; `$` is
 not a universal command syntax. Do not launch a Codex transport in those hosts.
 

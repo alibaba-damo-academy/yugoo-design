@@ -53,13 +53,6 @@ import { KNOWLEDGE_AGENTIC_GUIDANCE, DESIGN_EXECUTOR_EVIDENCE_GUIDANCE, DESIGN_W
 
 const reviewBindingReceipt = ({ reviewId, status, nativeRun }) => ({ reviewId, status, nativeRun })
 
-function latestUserDelivery(value) {
-  return value?.messageDeliveries?.reduce((latest,item)=>{
-    const priorAt=Date.parse(latest?.createdAt), at=Date.parse(item.createdAt)
-    return Number.isFinite(priorAt)&&Number.isFinite(at)&&at<priorAt ? latest : item
-  },undefined)
-}
-
 // Review admission and its wake-up must agree on which questions are current.
 // A prior turn can remain in history after the user starts another turn.
 function reviewQuestions(value) {
@@ -69,15 +62,9 @@ function reviewQuestions(value) {
   return rows.filter((row, i) => i > lastUser && row.questions?.length && row.status === 'running')
 }
 
-/** Current main-session facts only; ordinary running/queued/unknown is not blocked. */
+/** Only a live human question can hold a review here. Delivery belongs to the Panel. */
 export function automaticReviewForegroundWaiting(presentation, questions = reviewQuestions(presentation?.conversation)) {
-  const value=presentation?.conversation
-  if(questions.length)return true
-  const latest=latestUserDelivery(value)
-  if(latest?.submission!=='not_submitted'||latest.consumption==='consumed')return false
-  const failedAt=Date.parse(latest.createdAt)
-  const newerUser=value.rows?.some(row=>row.role==='user'&&Date.parse(row.timestamp)>failedAt)
-  return !newerUser
+  return questions.length > 0
 }
 
 /** Explicit local server lifecycle; does not launch DSH or a model. */
@@ -405,7 +392,7 @@ export async function startCompanion(options) {
           do {
             changed = false
             const log = await readReviewParent()
-            // The scheduler itself rechecks current questions, policy and delivery.
+            // The scheduler itself rechecks current questions and review policy.
             if (!closing && questionWatcher && !questionPending() && !turnStillWaiting(log.reviewTurn)) resumeWait()
           } while (changed && questionWatcher && !closing)
         } finally { busy = false }
@@ -533,7 +520,7 @@ export async function startCompanion(options) {
   const readConversationPresentation = async (native, parent) => {
     const recorded = transcript ? parent ?? await transcript.read()
       : { available:false, recordedStatus:'unknown', rows:[], omitted:0, error:host === 'workbuddy' ? '未提供当前 WorkBuddy 会话的 Hook transcriptPath，无法同步对话历史。请用更新后的 yugoo Skill 重开当前项目面板；已保存文件不受影响。' : '尚未绑定原生会话日志。' }
-    const presentation = partitionReviewConversation({ ...recorded, messageDeliveries: await messageDelivery.read() }, await reviews.readPresentationBindings(), {
+    const presentation = partitionReviewConversation(recorded, await reviews.readPresentationBindings(), {
       connectionPath,
       ...(native ? {
         foregroundActive: native.executionAttempts.some(run => ['queued', 'working'].includes(run.phase))
@@ -546,11 +533,10 @@ export async function startCompanion(options) {
   }
   const readConversation = async native => {
     const presentation = await readConversationPresentation(native)
-    if (!foregroundWasWaiting || questionPending() || turnStillWaiting(presentation.reviewTurn)
-      || automaticReviewForegroundWaiting(presentation)) return presentation
-    const value=presentation.conversation, delivery=latestUserDelivery(value)
-    const known=conversationWork(value).status!=='unknown'||delivery&&['accepted','queued','queued_for_resume','not_submitted'].includes(delivery.submission)
-    if (known) resumeWait()
+    if (foregroundWasWaiting && !questionPending() && !turnStillWaiting(presentation.reviewTurn)
+      && !automaticReviewForegroundWaiting(presentation)
+      && conversationWork(presentation.conversation).status !== 'unknown') resumeWait()
+    presentation.conversation.messageDeliveries = await messageDelivery.read()
     return presentation
   }
   const token = randomBytes(32).toString('hex')

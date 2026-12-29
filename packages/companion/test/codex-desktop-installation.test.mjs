@@ -41,13 +41,17 @@ async function ownedUpdateFixture(t, version = '0.1.0+desktop.next') {
   return { ...f, previous, nextSource, options: { pluginRoot: nextSource, userRoot: f.home, previousReceipt: previous.receiptPath } }
 }
 
-test('desktop package uses pinned public Node and loaded-root mapping; catalog preparation preserves unrelated native state', async t => {
+test('desktop MCP registration pins the verified Node and forwards Mac host variables', async t => {
   const f = await fixture(t)
   const mapping = await configureCodexDesktopPackage(f.source, { nodeExecutable: process.execPath })
   const mcp = JSON.parse(await readFile(join(f.source, '.mcp.json'), 'utf8')).mcpServers['design-system']
+  assert.equal(mapping.nodeRuntime.executable, await realpath(process.execPath))
   assert.equal(mcp.command, mapping.nodeRuntime.executable)
   assert.deepEqual(mcp.args, ['scripts/design.mjs', 'mcp'])
   assert.equal(mcp.cwd, '.')
+  assert.deepEqual(mcp.env_vars, process.platform === 'darwin'
+    ? ['CODEX_APP_TOOLS_PIPE_PATH', 'CODEX_APP_RUNTIME_CLI_PATH', 'CODEX_APP_TOOLS_CALLER_HOST_ID'] : undefined)
+  assert.equal(mcp.env, undefined)
   const plan = await planCodexDesktopMarketplace({ pluginRoot: f.source, userRoot: f.home })
   const config = await readFile(f.config, 'utf8'), before = await readFile(f.market, 'utf8')
   const receipt = await applyCodexDesktopMarketplace(plan, { receiptDirectory: f.receipts })
@@ -60,6 +64,31 @@ test('desktop package uses pinned public Node and loaded-root mapping; catalog p
   await assert.rejects(lstat(join(f.home, '.codex/plugins/cache')), { code: 'ENOENT' })
   assert.equal(receipt.marketplacePrepared, true)
   for (const key of ['hostRegistered', 'installed', 'loaded']) assert.equal(receipt[key], false)
+})
+
+test('desktop planning rejects changed MCP commands and environment forwarding', async t => {
+  const f = await fixture(t)
+  await configureCodexDesktopPackage(f.source, { nodeExecutable: process.execPath })
+  const path = join(f.source, '.mcp.json'), mcp = JSON.parse(await readFile(path, 'utf8'))
+  const server = mcp.mcpServers['design-system']
+  const command = server.command
+  for (const app of ['ChatGPT', 'Other']) {
+    server.command = '/Applications/' + app + '.app/Contents/Resources/node'
+    await writeFile(path, JSON.stringify(mcp))
+    await assert.rejects(planCodexDesktopMarketplace({ pluginRoot: f.source, userRoot: f.home }), /Desktop MCP/)
+  }
+  server.command = command
+  if (process.platform === 'darwin') {
+    delete server.env_vars
+    await writeFile(path, JSON.stringify(mcp))
+    await assert.rejects(planCodexDesktopMarketplace({ pluginRoot: f.source, userRoot: f.home }), /Desktop MCP/)
+  }
+  server.env_vars = ['CODEX_APP_TOOLS_PIPE_PATH', 'CODEX_APP_RUNTIME_CLI_PATH']
+  await writeFile(path, JSON.stringify(mcp))
+  await assert.rejects(planCodexDesktopMarketplace({ pluginRoot: f.source, userRoot: f.home }), /Desktop MCP/)
+  server.env_vars.push('CODEX_APP_TOOLS_CALLER_HOST_ID', 'UNRELATED')
+  await writeFile(path, JSON.stringify(mcp))
+  await assert.rejects(planCodexDesktopMarketplace({ pluginRoot: f.source, userRoot: f.home }), /Desktop MCP/)
 })
 
 test('legacy desktop launch survives cache relocation without plugin-root interpolation', async t => {

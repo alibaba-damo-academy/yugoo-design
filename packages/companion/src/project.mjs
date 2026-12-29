@@ -181,6 +181,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
     publish: (current, components) => publishAutoPanelComponents(autoRoots().cacheRoot, current.context, components),
   })
   const api = {
+    inlineMainState: connection.inlineMainState === true,
     get publicationSource() { return journalId },
     readDesignJournal() { return journal.read(journalId) },
     // Read after the Panel mutation, including its authoritative handoff consumption.
@@ -256,7 +257,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
       const kit = await requireWritable()
       const skill = requireSkill(kit, name)
       const execution = executionFor(skill, reconstruct)
-      const executionContract = nativeExecutionContract({ host: connection.host ?? 'codex', mode: execution.mode,
+      const executionContract = nativeExecutionContract({ host: connection.host ?? 'codex', mode: execution.mode, inlineMainState: api.inlineMainState,
         skill: name, projectRoot: project.root, designFiles: project.designFilesRoot, kitRoot: kit.sourceRoot, stateRoot, cliEntry: statusEntryPath })
       const method = evidence ? [
         `Read-only reconstruction evidence: ${JSON.stringify(evidence.sourceRoot)}. Keep this exact boundary for delegated work.`,
@@ -274,7 +275,7 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         execution,
       }
     },
-    async settleBundle({ skill: name, invocationId, scope = 'completion', outcome, definitionRevision, recover = false, reconstruct }) {
+    async settleBundle({ skill: name, invocationId, scope = 'completion', outcome, definitionRevision, recover = false, reconstruct, stateBase, designState }) {
       return mutate(async () => {
         const kit = await requireWritable()
         const skill = requireSkill(kit, name)
@@ -332,15 +333,21 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           const saved = await store.readPublishedExecutionAt(commit)
           if (!isDeepStrictEqual(saved, publication)) throw new Error('Committed publication does not match the original execution.')
           const receipt = { commit, state: JSON.parse(await store.readTextAt(commit, canonical)) }
+          if (designState !== undefined && !isDeepStrictEqual(designState, receipt.state)) throw new Error('Committed publication has different Design state.')
           try {
             const recovery = await settleEvent(receipt)
             if (recovery) return { ...receipt, publication, recovery }
           } catch (error) { throw new DesignWriteSettlementError(receipt, error) }
           return { ...await restoreDiff(receipt), publication }
         }
-        // Native editors already wrote the files. Validate and commit one snapshot.
-        // Writing it back here would erase edits made while publication is running.
-        const canonicalText = await store.readWorktreeText(canonical)
+        // Only the bound main Bundle can supply its own JSON. Leave native artifacts
+        // alone and never overwrite a draft or a newer Panel edit.
+        const inline = designState !== undefined
+        const original = await store.readWorktreeText(canonical)
+        if (inline && (!api.inlineMainState || !stateBase || original !== await store.readTextAt(stateBase, canonical))) {
+          throw new Error('Design state changed or has unpublished edits. Re-read the current Bundle before publishing.')
+        }
+        const canonicalText = inline ? JSON.stringify(designState, null, 2) + '\n' : original
         const state = canonicalText && JSON.parse(canonicalText)
         if (!state) throw new Error('Canonical Design JSON is missing.')
         const artifacts = Object.create(null)
@@ -358,7 +365,8 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
         await requireWritable()
         checkDefinition()
         const settlement = await store.write(name, state, { origin: 'agent', ...files, publication,
-          expectedHead, syncPreparedBytesToWorktree: false, settleEvent,
+          expectedHead: inline ? stateBase : expectedHead, syncPreparedBytesToWorktree: inline, settleEvent,
+          ...(inline ? { worktreeSource: new Map([...Object.entries(artifacts), [canonical, original]]) } : {}),
         })
         return { ...settlement, publication }
       })

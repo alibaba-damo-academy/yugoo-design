@@ -4,6 +4,11 @@
 
 按版本概述语构设计系统（Yugoo Design）代码仓库中的主要特性、明显体验变化，以及影响安装和升级的重要改进。细小调整和内部重构不逐项列出；完整改动见 [Git 提交历史](https://github.com/alibaba-damo-academy/yugoo-design/commits/main/)。
 
+## 0.4.1
+
+- Mac 上的 ChatGPT Work 可通过桌面插件打开语构设计面板。原回合结束后，点击「保存并继续」可让原对话接着处理修改。Codex 继续使用原有的本地投递方式。
+- 保存后的 GRA 后台审查独立运行。对话通知未送达时，符合审查条件的修改仍可触发评审。
+
 ## 0.4.0
 
 - 将 HTML 和 Markdown 处理所用的 `parse5` 升级至 `8.1.1`，修复特定输入可能导致进程崩溃的[高危拒绝服务漏洞（CVE-2026-133245）](https://github.com/advisories/GHSA-wp8c-jm64-5g84)。

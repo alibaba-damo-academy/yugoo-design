@@ -6,7 +6,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rmdir, unlink, write
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path'
 import { tmpdir, homedir } from 'node:os'
 import { verifyNodeRuntime } from './npm-node-runtime.mjs'
-import { verifyCodexDesktopNpmSource } from './npm-codex-desktop-source.mjs'
+import { codexDesktopMcpLaunch, verifyCodexDesktopNpmSource } from './npm-codex-desktop-source.mjs'
 
 const exec = promisify(execFile)
 
@@ -99,11 +99,13 @@ async function previousDesktopPreparation(path, { home, selector, marketplacePat
   await safe(old.source); assert.equal(await realpath(old.source), old.source)
   assert.ok(outsideDesktopRoot(old.source, receiptPath) && outsideDesktopRoot(nextSource, receiptPath), 'Previous receipt must remain outside immutable closures')
   assert.deepEqual(old.entry.source, { source: 'local', path: './' + relative(home, old.source).split(sep).join('/') })
-  assert.equal(hash(await tree(old.source)), old.sourceSha256, 'Previous immutable desktop source changed')
+  const previousFiles = await tree(old.source)
+  assert.equal(hash(previousFiles), old.sourceSha256, 'Previous immutable desktop source changed')
   const manifest = JSON.parse(await text(join(old.source, '.codex-plugin/plugin.json')))
   assert.equal(manifest.name, 'yugoo-design'); assert.equal(manifest.version, old.version, 'Previous desktop version changed')
   const mapping = JSON.parse(await text(join(old.source, 'codex-desktop.json')))
-  if (mapping.source !== undefined) await verifyCodexDesktopNpmSource(old.source, mapping)
+  if (mapping.source !== undefined) await verifyCodexDesktopNpmSource(old.source, mapping,
+    { previousMcpSha256: previousFiles.files['.mcp.json'] })
   return { path: receiptPath, sha256: hash(bytes), id: old.id, planSha256: old.planSha256,
     source: old.source, version: old.version, sourceSha256: old.sourceSha256, expectedEntry: old.entry }
 }
@@ -131,7 +133,7 @@ export async function planCodexDesktopMarketplace({ pluginRoot, userRoot = homed
     }
   }
   assert.deepEqual(JSON.parse(await text(join(source, '.mcp.json'))), { mcpServers: { 'design-system': {
-    command: mapping.nodeRuntime.executable, args: ['scripts/design.mjs', 'mcp'], cwd: '.',
+    ...codexDesktopMcpLaunch(mapping.nodeRuntime), args: ['scripts/design.mjs', 'mcp'], cwd: '.',
   } } }, 'Desktop MCP must resolve from the native loaded plugin root')
   const marketplacePath = join(home, '.agents/plugins/marketplace.json')
   await safe(marketplacePath)

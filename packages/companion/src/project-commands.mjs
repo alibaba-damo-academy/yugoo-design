@@ -16,6 +16,16 @@ export async function selectedReviewScope(stateRoot, host, threadId, projectId) 
   if (selection.projectId === projectId) return selection.user_request_scope
 }
 
+// Binding a Panel needs the current selection, not a full Kit comparison.
+export async function selectedPanelProject({ projectsRoot, stateRoot }, host, threadId) {
+  let selection
+  try { selection = JSON.parse(await readFile(selectionFile(stateRoot, host, threadId), 'utf8')) }
+  catch (error) { if (error.code !== 'ENOENT') throw error }
+  if (!selection?.projectId) return
+  const registry = new DesignProjectRegistry({ projectsRoot, stateRoot: join(stateRoot, 'project-management', 'registry') })
+  return registry.findSelected(selection.projectId)
+}
+
 export async function runCompanionCommand({ input, host = 'codex', threadId, projectsRoot, stateRoot, kitRoot }) {
   if (!['codex', 'claude-code', 'qoder', 'qwenwork', 'workbuddy'].includes(host)) throw new Error('Unknown host.')
   if (typeof threadId !== 'string' || !threadId.trim() || threadId.length > 256) throw new Error('Explicit native session identity is required.')

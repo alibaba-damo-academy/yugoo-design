@@ -18,6 +18,25 @@ For an authorized change to the selected project's own definitions or resources,
 follow [project-local maintenance](../yugoo/SKILL.md#maintain-the-selected-projects-definitions)
 using ordinary Host file tools, rather than creating a Studio library copy.
 
+## ChatGPT mode on Mac
+
+If ChatGPT Work on Mac offers `design_chatgpt_panel`, select the project.
+For a new design task, use `design_command` to select the appropriate available
+Kit in the same conversation when the request is clear. Leave an explicitly
+empty project unconfigured.
+
+Call `design_chatgpt_panel` without arguments. Share the returned browser link
+and keep `connectionPath` private. For an open-only request, stop there.
+When the user also requested content, use that connection for
+[native execution](native-execution.md) in the same turn. Publish the requested
+work and verify the handoff before saying it is ready. Leave unanswered
+questions for the user and end the turn without waiting for their response.
+Save & continue asks the desktop to notify the originating conversation.
+Use the saved changes when they arrive. Never poll or ask for a second save.
+Background review runs independently. If the tool is missing, do not
+promise automatic continuation.
+In Codex mode keep the existing desktop or CLI route below.
+
 ## Choose the current Codex entry
 
 In the macOS Codex desktop app, use [the desktop entry](codex-desktop.md) for
