@@ -154,9 +154,30 @@ if (process.env.COMPANION_BROWSER_TEST === '1') test('built browser entries hono
     assert.equal(await full.locator('.companion-root').getAttribute('data-companion-view'), 'full')
     const studio = await context.newPage()
     await studio.goto(f.server.url + '?view=studio')
-    await studio.getByRole('button', { name: '内容归档', exact: true }).click()
-    await studio.locator('summary').filter({ hasText: '归档 JSON' }).click()
-    await studio.getByRole('textbox', { name: '归档 JSON', exact: true }).waitFor()
+    const file = studio.waitForEvent('filechooser')
+    await studio.getByRole('button', { name: '导入', exact: true }).click()
+    assert.match(await (await file).element().getAttribute('accept'), /\.json/)
+    const toggle = studio.getByRole('button', { name: 'AI 对话', exact: true })
+    assert.equal(await toggle.count(), 0)
+    await studio.getByRole('button', { name: '编辑', exact: true }).first().click()
+    await toggle.waitFor()
+    const draft = studio.locator('.ygd-studio-conversation textarea')
+    await draft.pressSequentially('Keep every key')
+    await draft.press('Enter')
+    await draft.pressSequentially('Line two')
+    const content = studio.locator('.ygd-studio-authoring-content')
+    const opened = await content.boundingBox()
+    await toggle.click()
+    assert.equal(await studio.locator('.ygd-studio-conversation').isVisible(), false)
+    assert.ok((await content.boundingBox()).width > opened.width)
+    await toggle.click()
+    assert.equal(await draft.inputValue(), 'Keep every key\nLine two')
+    await studio.setViewportSize({ width: 660, height: 840 })
+    const composer = studio.locator('.ygd-studio-conversation-composer')
+    assert.ok(await composer.evaluate(form => {
+      const send = form.querySelector('button[type="submit"]')
+      return send.getBoundingClientRect().bottom <= form.getBoundingClientRect().bottom
+    }), 'Host status must leave the Studio send action in view')
     const trial = await context.newPage()
     await trial.goto(f.server.url + '?view=trial-panel')
     await trial.getByText('保留已保存内容', { exact: true }).waitFor()
@@ -176,6 +197,42 @@ if (process.env.COMPANION_BROWSER_TEST === '1') test('built browser entries hono
   }
 })
 
+
+if (process.env.COMPANION_BROWSER_TEST === '1') test('both Companion views show the same Bundle failure and bound folder action', async t => {
+  const { fixture } = await import('./fixture.mjs')
+  const { chromium } = await import('playwright')
+  const { fileURLToPath } = await import('node:url')
+  const f = await fixture({ focusedKit: true, serverOptions: {
+    browserAccess: 'local', staticRoot: fileURLToPath(new URL('../dist', import.meta.url)),
+    indexPath: fileURLToPath(new URL('../index.html', import.meta.url)),
+  } })
+  t.after(() => f.close())
+  const skill = 'smart_questions'
+  await f.server.project.savePanel({ skill, state: { questions: {} }, eventId: 'saved-questions' })
+  await f.server.project.settleBundle({ skill, invocationId: 'failed-run', outcome: 'failed' })
+  const browser = await chromium.launch({ headless: true })
+  t.after(() => browser.close())
+  const page = await browser.newPage({ locale: 'zh-CN' })
+  const attempts = []
+  await page.route('**/api', route => {
+    const { method, params } = route.request().postDataJSON()
+    if (method !== 'openProjectFolder') return route.continue()
+    attempts.push(params)
+    return route.fulfill({ json: { opened: true } })
+  })
+  for (const view of ['full', 'panel-only']) {
+    await page.goto(f.server.url + '?view=' + view)
+    await page.getByText('上次运行失败。 未能确定原因。', { exact: true }).waitFor()
+    if (view === 'panel-only') await page.getByRole('button', { name: '当前项目', exact: true }).click()
+    const folder = page.getByTestId('design-project-open-folder')
+    if (['darwin', 'linux'].includes(process.platform)) {
+      await folder.click()
+      await page.locator('[data-testid=design-project-open-folder]:enabled').waitFor()
+      assert.deepEqual(attempts.splice(0), [{ projectId: f.server.project.project.metadata.id }])
+    } else assert.equal(await folder.count(), 0)
+  }
+  assert.deepEqual(f.messages, [])
+})
 
 // Exercise the actual browser RPC without booting a second Host or model. Its
 // function is extracted with the TypeScript parser, not a copied implementation.

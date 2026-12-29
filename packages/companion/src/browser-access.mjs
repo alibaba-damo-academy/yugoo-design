@@ -25,6 +25,7 @@ export function resolveHostPanelView({ host, codexDesktop } = {}) {
 export const browserMethods = new Set([
   'info', 'openProjectFolder', 'readWorkspace', 'readConversation', 'readGraph', 'knowledgeStatus',
   'queryKnowledge', 'retryResourceVerification', 'resolveMediaArtifact', 'readArtifact', 'readBinaryArtifact', 'readExecutionLog',
+  'readBundleExecutionOutcome',
   'listSkills', 'listProjects', 'listAdvisories', 'readSettings', 'readReviewPolicy',
   'savePanel', 'retainAutoPanel', 'sendPrompt', 'decideAdvisory', 'updateSettings',
   'updateReviewPolicy', 'retryKnowledge', 'reloadKit',

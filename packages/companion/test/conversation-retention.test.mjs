@@ -32,12 +32,14 @@ test('retained tool disclosure, output node and composer survive the bounded his
   let rows = [...Array.from({length:199},(_,i)=>message(i)),tool]
   const show = async () => { await React.act(async () => root.render(React.createElement(Conversation, {
     locale:'en',hostLabel:'Codex',visible:true,onClose(){},send:async()=>assert.fail('must not send'),
+    beforeComposer: React.createElement('aside', { 'aria-label': 'Design suggestions' }, 'Review this change'),
     initialDraft:'Unsent draft stays here',value:{available:true,recordedStatus:'running',rows,omitted:1},
   })))
     await React.act(async()=>{await new Promise(requestAnimationFrame)})
   }
   try {
     await show()
+    assert.equal(document.querySelectorAll('aside[aria-label="Design suggestions"]').length, 1)
     const detail = document.querySelector('.companion-tool-detail')
     await React.act(async () => detail.querySelector('summary').click())
     assert.equal(detail.open,true)

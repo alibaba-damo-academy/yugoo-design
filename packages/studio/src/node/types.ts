@@ -122,10 +122,16 @@ export type StudioInstancePreviewInput = (
   { readonly kind: 'kit' } & StudioKitCompositionInput
   | { readonly kind: 'bundle'; readonly bundleFiles: readonly StudioSourceEntry[]; readonly runtimeName?: string; readonly sourceId: string }
 ) & { readonly bundle: DesignBundleVersionPin; readonly revision: number; readonly sampleSource?: string }
+export interface StudioKitSourceCapture {
+  readonly files: readonly StudioSourceEntry[]
+  readonly title?: StudioDisplayTitle
+  /** Only the current Kit capture owns these sources. They are not catalog registrations. */
+  readonly resolveEmbedded?: StudioBundleResolver
+}
 export interface StudioInstanceCatalog {
   listBundles(): Promise<readonly StudioInstanceBundleChoice[]>
   captureBundle(pin: DesignBundleVersionPin): Promise<StudioBundleCapture & Pick<StudioInstanceBundleChoice, 'title' | 'runtimeName' | 'description' | 'displayDescription'>>
-  captureKit(pin: DesignKitVersionPin): Promise<{ readonly files: readonly StudioSourceEntry[]; readonly title?: StudioDisplayTitle; readonly mounts: readonly (DesignBundleVersionPin & { readonly bindingKey: string })[] }>
+  captureKit(pin: DesignKitVersionPin): Promise<StudioKitSourceCapture & { readonly mounts: readonly (DesignBundleVersionPin & { readonly bindingKey: string })[] }>
 }
 export interface StudioInstanceComposition {
   composeProjectKit?(installed: DesignKit, replacements: readonly (StudioBundleCapture & { readonly bundle: DesignBundleVersionPin })[]): Promise<DesignKit>
@@ -144,7 +150,7 @@ export interface StudioInstanceTrustedCaptures {
   /** Already loaded catalog metadata; discovery must not capture complete sources. */
   listBundles(): StudioAwaitable<readonly StudioInstanceBundleChoice[]>
   captureBundle(pin: DesignBundleVersionPin): StudioAwaitable<StudioBundleCapture>
-  captureKit(pin: DesignKitVersionPin): StudioAwaitable<{ readonly files: readonly StudioSourceEntry[]; readonly title?: StudioDisplayTitle }>
+  captureKit(pin: DesignKitVersionPin): StudioAwaitable<StudioKitSourceCapture>
   preview?(input: StudioInstancePreviewInput): StudioAwaitable<StudioPanelPreviewResult>
 }
 export interface StudioInstanceAdapters { readonly catalog: StudioInstanceCatalog; readonly composition: StudioInstanceComposition }

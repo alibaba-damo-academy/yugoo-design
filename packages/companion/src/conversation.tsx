@@ -9,6 +9,7 @@ import type { DesignBilingualText } from '../../core/src/types.ts'
 import { compactConversationHistory, conversationWork } from './conversation-history.mjs'
 import { companionChromeText, type CompanionChromeKey } from './locale.ts'
 
+import { StudioConversationHeader, StudioConversationWelcome, StudioConversationComposer } from '../../studio-ui/src/StudioConversation.tsx'
 import { ConversationActivity } from '../../studio-ui/src/ConversationActivity.tsx'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
@@ -38,7 +39,7 @@ type ConversationProps = {
   value?: RecordedConversation
   thread?: string
   visible: boolean
-  onClose: () => void
+  onClose?: () => void
   send: (text: string) => Promise<void>
   attempts?: DesignPanelWorkspaceRead['executionAttempts']
   panels?: DesignPanelWorkspaceRead['design']
@@ -47,8 +48,13 @@ type ConversationProps = {
   beforeComposer?: ReactNode
   continuation?: ReactNode
   composerDisabledReason?: string
-  showDesignShortcut?: boolean
-  onDraftChange?: (draft: string) => void
+  studio?: {
+    toolbarTarget?: HTMLElement | null
+    kind?: 'kit' | 'bundle'
+    toggle: () => void
+    draft: string
+    onChange: (draft: string) => void
+  }
   initialDraft?: string
   renderError?: (message: string, source: 'history' | 'send') => ReactNode
   renderDisabledReason?: (reason: string) => ReactNode
@@ -199,20 +205,20 @@ export function Conversation(props: ConversationProps) {
   </AssistantRuntimeProvider>
 }
 
-function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHostLabel, value, thread, visible, onClose, send, readExecutionLog, panels, onOpenPanel, beforeComposer, continuation, composerDisabledReason, showDesignShortcut = true, onDraftChange, initialDraft, renderError, renderDisabledReason }: ConversationProps & { entries: HistoryEntry[]; work: ReturnType<typeof conversationWork> }) {
+function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHostLabel, value, thread, visible, onClose, send, readExecutionLog, panels, onOpenPanel, beforeComposer, continuation, composerDisabledReason, studio, initialDraft, renderError, renderDisabledReason }: ConversationProps & { entries: HistoryEntry[]; work: ReturnType<typeof conversationWork> }) {
   const t = (key: CompanionChromeKey, values?: Record<string, string | number>) => companionChromeText(key, locale, values)
   const hostLabel = suppliedHostLabel || t('nativeAgent')
   const messages = useAuiState(state => state.thread.messages)
   const messagesById = useMemo(() => new Map(messages.map(message => [message.id,message])), [messages])
   const { composer } = useAssistantRuntime().thread
-  const draft = useAuiState(state => state.composer.text)
+  const mainDraft = useAuiState(state => state.composer.text)
+  const draft = studio?.draft ?? mainDraft
   const usedPrefill = useRef<string>()
   useEffect(() => {
     if (!initialDraft || usedPrefill.current === initialDraft) return
     usedPrefill.current = initialDraft
     if (!composer.getState().text.trim()) composer.setText(initialDraft)
   }, [composer, initialDraft])
-  useEffect(() => { onDraftChange?.(draft) }, [draft, onDraftChange])
   const [sending, setSending] = useState(false)
   const [error, setError] = useState('')
   const [notifying, setNotifying] = useState(false)
@@ -239,9 +245,8 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
     && (value?.activityEpoch === undefined || latestRow.activityEpoch === value.activityEpoch)
   const showThinking = work.status === 'running' && !replyVisible
   const state = ({ running: t('workRunning'), background: t('workBackground'), waiting: t('workWaiting'), completed: t('workCompleted'), interrupted: t('workInterrupted'), failed: t('workFailed'), unknown: t('workUnknown') } as Record<string, string>)[work.status] ?? t('unknown')
-  return <ThreadPrimitive.Root asChild><section id="companion-conversation" className="companion-conversation" data-conversation-boundary aria-label={t('conversationTitle', { host: hostLabel })} hidden={!visible}>
-    <header className="dsh-design-project-header"><div className="companion-conversation-heading"><div className="companion-conversation-title"><strong>{t('conversationTitle', { host: hostLabel })}</strong>
-      <div ref={connectionInfo} className="companion-connection" data-open={connectionOpen || undefined}>
+  const zh = locale.startsWith('zh')
+  const connection = (<div ref={connectionInfo} className="companion-connection" data-open={connectionOpen || undefined}>
         <button type="button" aria-label={t('connectionInfo')} aria-expanded={connectionOpen} onClick={() => setConnectionOpen(open => !open)}><svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="7"/><path d="M10 9v5M10 6v1"/></svg></button>
         <div className="companion-connection-popover">
           <p>{hostLabel} · {thread ?? t('connecting')}</p>
@@ -249,20 +254,44 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
           {value?.designSessionStartedAt && <p>{t('conversationSessionBoundary', { host: hostLabel })}</p>}
           <p>{t('conversationRecordedMessages', { host: hostLabel })}</p>
         </div>
-      </div>
-      </div>
-      {['running', 'waiting', 'failed', 'interrupted'].includes(work.status) && <span role="status">{work.status==='running' && <span className="companion-spinner" aria-hidden="true"/>}{t('mainConversationStatus', { state })}</span>}</div>
-      <button type="button" className="companion-icon-button" aria-label={t('closeConversation')} title={t('collapseConversation')} onClick={onClose}>
-        <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>
-      </button>
-    </header>
+      </div>)
+  const activity = ['running', 'waiting', 'failed', 'interrupted'].includes(work.status) && <span role="status">{work.status==='running' && <span className="companion-spinner" aria-hidden="true"/>}{t('mainConversationStatus', { state })}</span>
+  const submit = async () => {
+    if (!thread || !draft.trim() || sending || composerDisabledReason) return
+    setSending(true); setError('')
+    try {
+      await send(draft)
+      if (!studio && composer.getState().text === draft) composer.setText('')
+    }
+    catch (error) { setError(String(error)) }
+    finally { setSending(false) }
+  }
+  const feedback = <>
+      {composerDisabledReason && (renderDisabledReason ? renderDisabledReason(composerDisabledReason) : <p role="status">{composerDisabledReason}</p>)}
+      {error && (renderError ? renderError(error, 'send') : <p role="alert">{error}</p>)}
+  </>
+  return <ThreadPrimitive.Root asChild><section id="companion-conversation" className={studio ? 'companion-conversation ygd-studio-conversation' : 'companion-conversation'} data-conversation-boundary aria-label={t('conversationTitle', { host: hostLabel })} hidden={!visible}>
+    {studio
+      ? <StudioConversationHeader id="companion-conversation" visible={visible} zh={zh} toolbarTarget={studio.toolbarTarget} toggle={studio.toggle}>
+          {connection}{activity}
+        </StudioConversationHeader>
+      : <header className="dsh-design-project-header">
+          <div className="companion-conversation-heading">
+            <div className="companion-conversation-title"><strong>{t('conversationTitle', { host: hostLabel })}</strong>{connection}</div>
+            {activity}
+          </div>
+          <button type="button" className="companion-icon-button" aria-label={t('closeConversation')} title={t('collapseConversation')} onClick={onClose}>
+            <svg viewBox="0 0 20 20" aria-hidden="true"><path d="m12 5-5 5 5 5"/></svg>
+          </button>
+        </header>}
     {!value?.available && (value?.error && renderError ? renderError(value.error, 'history') : <p role="status" className="companion-conversation-hint">{value?.error ?? t('conversationReading')}</p>)}
     {value?.catchingUp && <p role="status" className="companion-conversation-hint companion-sync-status"><span className="companion-spinner" aria-hidden="true"/>{t('conversationCatchingUp')}</p>}
-    <ThreadPrimitive.Viewport scrollToBottomOnRunStart={false} className="companion-conversation-history" data-conversation-scroll ref={scrollRef} onScroll={event => {
+    <ThreadPrimitive.Viewport scrollToBottomOnRunStart={false} className={studio ? 'companion-conversation-history ygd-studio-conversation-log' : 'companion-conversation-history'} data-conversation-scroll ref={scrollRef} onScroll={event => {
       if (!visible || event.currentTarget.clientHeight === 0) return
       savedScroll.current = event.currentTarget.scrollTop
       followedTail.current = event.currentTarget.scrollHeight - savedScroll.current - event.currentTarget.clientHeight < 10
     }}>
+      {studio?.kind && !entries.length && <StudioConversationWelcome kind={studio.kind} zh={zh} />}
       {!!value?.omitted && <p className="companion-conversation-hint">{t('conversationRecent', { count: value.rows.length, host: hostLabel })}</p>}
       {/* The runtime can retain earlier history; display this window by recorded ID. */}
       {entries.map((entry,index) => {
@@ -278,7 +307,7 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
       })}
     </ThreadPrimitive.Viewport>
     {showThinking && <p className="companion-thinking" role="status"><span className="companion-spinner" aria-hidden="true"/>{t('conversationThinking')}</p>}
-    {beforeComposer}
+    {!studio && beforeComposer}
     {continuation}
     {!!pendingDeliveries.length && <section className="companion-message-deliveries" aria-label={t('messageDelivery')}>
       <strong>{t('messageDelivery')}</strong>
@@ -296,17 +325,13 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
         </div>
       </li>)}</ul>
     </section>}
-    <form data-composer-card onSubmit={async event => {
-      event.preventDefault()
-      if (!thread || !draft.trim() || sending || composerDisabledReason) return
-      setSending(true); setError('')
-      try {
-        await send(draft)
-        if (composer.getState().text === draft) composer.setText('')
-      }
-      catch (error) { setError(String(error)) }
-      finally { setSending(false) }
-    }}>
+    {studio
+      ? <StudioConversationComposer zh={zh} value={draft} onChange={studio.onChange}
+          send={submit} canSend={!!thread && !sending && !!draft.trim() && !composerDisabledReason}
+          sendLabel={sending ? t('sending') : t('sendToHost', { host: hostLabel })}>
+          {beforeComposer}{feedback}
+        </StudioConversationComposer>
+      : <form data-composer-card onSubmit={event => { event.preventDefault(); void submit() }}>
       <div className="companion-input-shell">
       <ComposerPrimitive.Input submitMode="none" cancelOnEscape={false} addAttachmentOnPaste={false}
         unstable_focusOnRunStart={false} unstable_focusOnThreadSwitched={false} unstable_focusOnScrollToBottom={false}
@@ -319,7 +344,7 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
       <div className="companion-composer-actions">
         <div className="companion-send-group">
           <button type="submit" disabled={!thread || sending || !draft.trim() || !!composerDisabledReason}>{sending ? t('sending') : t('sendToHost', { host: hostLabel })}</button>
-          {showDesignShortcut && <details ref={sendMenu} className="companion-send-menu" onKeyDown={event => {
+          <details ref={sendMenu} className="companion-send-menu" onKeyDown={event => {
             if (event.key === 'Escape') {
               event.currentTarget.open = false
               event.currentTarget.querySelector('summary')?.focus()
@@ -337,12 +362,11 @@ function ConversationView({ entries, work, locale = 'zh', hostLabel: suppliedHos
                 finally { setNotifying(false) }
               }}>{notifying ? t('notifying') : t('readAndContinue')}</button>
             </div>
-          </details>}
+          </details>
         </div>
       </div>
       </div>
-      {composerDisabledReason && (renderDisabledReason ? renderDisabledReason(composerDisabledReason) : <p role="status">{composerDisabledReason}</p>)}
-      {error && (renderError ? renderError(error, 'send') : <p role="alert">{error}</p>)}
-    </form>
+      {feedback}
+    </form>}
   </section></ThreadPrimitive.Root>
 }

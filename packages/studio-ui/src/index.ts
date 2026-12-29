@@ -17,6 +17,7 @@ export type { StudioWorkspaceProps, StudioObjectAuthoringContext } from './Studi
 export type { StudioSelectProps, StudioSelectRenderer } from './StudioSelect.tsx'
 export type { StudioComponentLibrary, StudioComponentEntry, StudioUiLibrary, StudioComponentDirectoryProps } from './ComponentLibrary.tsx'
 export type { StudioAuthoring, StudioAuthoringClient } from './authoring.ts'
+export { StudioConversationHeader, StudioConversationWelcome, StudioConversationComposer } from './StudioConversation.tsx'
 export { StudioWorkspace } from './StudioWorkspace.tsx'
 export type { StudioInstanceClient, StudioInstance, InstanceWorkbenchProps } from './InstanceWorkbench.tsx'
 export { InstanceWorkbench } from './InstanceWorkbench.tsx'

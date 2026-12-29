@@ -1,7 +1,7 @@
 /** Thin read-only port for the existing Studio domain; no second catalog. */
 import { readFile, readdir, lstat, realpath } from 'node:fs/promises'
 import { join, relative, resolve, sep, isAbsolute } from 'node:path'
-import { stringify } from 'yaml'
+import { captureStudioKitSources } from './studio-instance-composition.mjs'
 import { bundleDefinitionHash, contentCaptureRevision, projectKitContentHash } from '../../core/lib/index.js'
 import { StudioManagementService } from '../../studio/src/management.ts'
 import { StudioBundleSourceService } from '../../studio/src/bundle-source.ts'
@@ -202,27 +202,14 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
     }
     return entries
   }
-  const engineering = new Set(['skills', 'node_modules', 'lib', 'dist', 'src', 'test', 'tests', 'scripts', '.git', '.cache', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsdown.config.ts'])
-  // One capture path for creating a working copy and for comparing it with the install.
-  const captureKitFiles = async selected => {
-    let files = await captureRegisteredTree(selected.sourceRoot ?? root)
-    if (!files.some(file => file.path === 'kit.yaml')) {
-      // Explicit embedded development sources still enter the same flat
-      // S2 Kit contract; mounted Bundles are captured independently below.
-      files = files.filter(file => !engineering.has(file.path.split('/')[0]))
-      files.push({ path: 'kit.yaml', base64: Buffer.from(stringify({ version: 1, mounts: selected.skills.map(skill => ({
-        bindingKey: skill.name, name: skill.catalogName ?? skill.name, version: String(skill.version),
-      })) })).toString('base64') })
-    }
-    return files
-  }
+  const captureInstalledKit = async selected => captureStudioKitSources(selected, await captureRegisteredTree(selected.sourceRoot ?? root))
   // Installed closure identity is read-only and cached until the catalog reloads.
   const closureIdentity = async () => {
     if (identitySnapshot) return identitySnapshot
     return identitySnapshot = (async () => {
       const selected = await currentKit()
       return { kit: { name: selected.name, version: String(selected.version),
-        revision: contentCaptureRevision(await captureKitFiles(selected)), definitionHash: projectKitContentHash(selected) },
+        revision: contentCaptureRevision((await captureInstalledKit(selected)).files), definitionHash: projectKitContentHash(selected) },
         bundles: await Promise.all(selected.skills.map(async skill => ({
           bindingKey: skill.name, name: skill.catalogName ?? skill.name, version: String(skill.version),
           revision: contentCaptureRevision(await captureRegisteredTree(skill.resourceRoot ?? join(root, 'skills', skill.name))),
@@ -244,7 +231,7 @@ export async function createCompanionStudio(kit, kitRoot, stateRoot, contentLibr
         listBundles: async () => (await installedBundles()).map(bundleChoice),
         captureKit: async pin => {
           const selected = await selectedKit(pin)
-          return { files: await captureKitFiles(selected), title: selected.title }
+          return { ...await captureInstalledKit(selected), title: selected.title }
         },
         captureBundle: async pin => {
           const selected = (await installedBundles()).find(skill => (skill.catalogName ?? skill.name) === pin.name && String(skill.version) === pin.version)

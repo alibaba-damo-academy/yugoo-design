@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, realpath, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
+import { loadDesignKit } from '../../core/lib/index.js'
 import { companionFs } from '../src/project.mjs'
 import { createCompanionContentLibrary } from '../src/content-library.mjs'
 import { createCompanionStudio } from '../src/studio.mjs'
@@ -64,4 +65,30 @@ test('actual Studio copies, mounts and deletes independent content without losin
     files: decoded.files.map(({ path, base64 }) => ({ path, base64 })) })
   assert.notEqual(repeated.id, imported.id)
   assert.equal((await targetLibrary.store.listKits()).length, 0, 'imports use S2 without publishing immutable definitions')
+})
+
+test('editing a legacy Kit keeps its embedded Bundle sources after a save and reopen without the installation', async t => {
+  const root = await realpath(await mkdtemp(join(tmpdir(), 'studio-embedded-kit-')))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  const kitRoot = join(root, 'installed'), stateRoot = join(root, 'state')
+  await mkdir(kitRoot)
+  for (const path of ['mindset.md', 'skills']) {
+    await cp(resolve('packages/skills-a2ui-test', path), join(kitRoot, path), { recursive: true })
+  }
+  const installed = await loadDesignKit(companionFs, kitRoot, { sourceId: 'companion:explicit-kit' })
+  const kit = { name: installed.name, version: String(installed.version) }
+  const studio = await createCompanionStudio(installed, kitRoot, stateRoot)
+  const current = await studio.editCurrentInstance({ kind: 'kit', kit })
+  const expected = installed.skills.map(skill => skill.name)
+  assert.deepEqual(current.mounts.map(mount => mount.bindingKey), expected)
+  assert.ok(current.files.some(file => file.path === 'kit.yaml'))
+  assert.ok(current.files.every(file => !file.path.startsWith('skills/')))
+  const { id, revision } = current, path = 'mindset.md'
+  const content = (await studio.readInstanceFile({ id, path })).content + '\nRetained guidance.\n'
+  await studio.saveInstanceFile({ id, expectedRevision: revision, path, content })
+  await rm(kitRoot, { recursive: true })
+  const reopened = await createCompanionStudio(installed, kitRoot, stateRoot)
+  assert.equal((await reopened.readInstanceFile({ id, path })).content, content)
+  const loaded = await reopened.loadCurrentKit(kit)
+  assert.deepEqual(loaded.skills.map(skill => skill.name), expected)
 })

@@ -382,6 +382,17 @@ export async function createStudioInstances(options) {
     const captured = await catalog.captureBundle(pin(requested))
     return { bindingKey, bundle: { ...pin(requested), source: await retain(tx, captured.files, captured.sourceId) } }
   }
+  const retainKitMounts = async (tx, captured, records) => {
+    const mounts = [], available = captured.resolveEmbedded ? undefined : await candidates(records)
+    for (const mounted of captured.mounts) {
+      if (!captured.resolveEmbedded) mounts.push(await mountOne(tx, mounted, available))
+      else {
+        const bundle = pin(mounted), { files, sourceId } = await captured.resolveEmbedded(bundle)
+        mounts.push({ bindingKey: mounted.bindingKey, bundle: { ...bundle, source: await retain(tx, files, sourceId) } })
+      }
+    }
+    return mounts
+  }
   const projectedKit = async (record, mounts) => {
     const kitFiles = await composition.projectMounts({ allowEmptyDraft: true, kit: record.kit, kitFiles: await filesOf(record), mounts: mounts.map(mount => ({ bindingKey: mount.bindingKey, ...pin(mount.bundle) })), resolveBundle: resolveMounts(record, mounts) })
     if (kitFiles.some(entry => entry.path.startsWith('skills/'))) throw new Error('Kit-owned sources cannot contain copied Bundle trees.')
@@ -579,11 +590,7 @@ export async function createStudioInstances(options) {
         const captured = input.kind === 'kit' ? await catalog.captureKit(selected) : await catalog.captureBundle(selected)
         const sourceId = input.kind === 'bundle' ? captured.sourceId : `local:kit:${selected.name}`
         const source = await retain(tx, captured.files, sourceId)
-        const mounts = []
-        if (input.kind === 'kit') {
-          const available = await candidates(records)
-          for (const mounted of captured.mounts) mounts.push(await mountOne(tx, mounted, available))
-        }
+        const mounts = input.kind === 'kit' ? await retainKitMounts(tx, captured, records) : []
         return tx.create({ recordVersion: 2, current: true, kind: input.kind, [input.kind]: selected,
           title: captured.title ?? { zh: selected.name, en: selected.name }, source: { [input.kind]: selected }, sourceId,
           baseSnapshot: source.snapshot, overlays: {}, mounts,
@@ -660,11 +667,8 @@ export async function createStudioInstances(options) {
         const target = pin({ name: identity.name, version: identity.version })
         const captured = current.kind === 'kit' ? await catalog.captureKit(target) : await catalog.captureBundle(target)
         const sourceId = current.kind === 'bundle' ? captured.sourceId : `local:kit:${target.name}`
-        const source = await retain(tx, captured.files, sourceId), mounts = []
-        if (current.kind === 'kit') {
-          const choices = await candidates(await tx.list())
-          for (const mounted of captured.mounts) mounts.push(await mountOne(tx, mounted, choices))
-        }
+        const source = await retain(tx, captured.files, sourceId)
+        const mounts = current.kind === 'kit' ? await retainKitMounts(tx, captured, await tx.list()) : []
         return tx.replace(id, expectedRevision, { ...current, [current.kind]: target, source: { [current.kind]: target },
           baseSnapshot: source.snapshot, overlays: {}, ...(current.kind === 'kit' ? { mounts } : {}),
           ...(current.kind === 'bundle' ? { sourceId, runtimeName: captured.runtimeName ?? importedRuntime(current, captured.files).runtimeName ?? current.runtimeName } : {}),
@@ -774,8 +778,7 @@ export async function createStudioInstances(options) {
           files = captured.files; origin = { kit: sourcePin }
           const label = sourcePin.name.replace(/[_-]+/g, ' ')
           baseTitle = captured.title ?? { zh: label, en: label }
-          const available = await candidates(await tx.list())
-          for (const mounted of captured.mounts) mounts.push(await mountOne(tx, mounted, available))
+          mounts = await retainKitMounts(tx, captured, await tx.list())
         }
         const identity = localPin(input.kind, sourcePin.version), sourceId = localSourceId(input.kind, identity)
         if (input.kind === 'kit' && files.some(file => file.path.startsWith('skills/'))) throw new Error('Kit capture must contain only Kit-owned files; legacy whole-Kit sources require explicit migration.')

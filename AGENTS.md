@@ -33,6 +33,9 @@ Share core capabilities, rules, results and feedback wherever supported.
 Preserve agreed presentation differences. For a host limitation, record the
 host version, missing capability, evidence, DSH behavior and user impact.
 Keep unexplained differences open.
+When fixing a shared behavior, follow the same action through each Host entry.
+Move the common behavior to its shared owner and remove superseded Host
+implementations. Check the result where users reported it and in DSH.
 
 ## Confirm UI changes with the user
 

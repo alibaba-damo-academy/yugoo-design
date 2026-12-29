@@ -590,8 +590,13 @@ test('dirty edits block dispatch; late candidates keep the editor and permit obs
   const node = source(), original = node.value
   await change(node, original + '\nHuman draft')
   assert.equal(button('Send').disabled, true); assert.equal(f.calls.start.length, 0)
-  await change(node, original); await click('Send')
+  await change(node, original)
+  const enter = isComposing => intent().dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter', metaKey: true, isComposing }))
+  await React.act(async () => { enter(true) })
+  assert.equal(f.calls.start.length, 0, 'IME confirmation keeps the current request unsent')
+  await React.act(async () => { enter(false) })
   await until(() => button('Stop') && !button('Stop').disabled)
+  assert.equal(f.calls.start.length, 1)
   await change(node, original + '\nHuman draft while AI runs')
   f.candidate(f.prepared); f.turn(11)
   await f.poll(); await until(() => document.body.textContent.includes('Changes available for review'))
@@ -989,6 +994,26 @@ for (const restoreOriginal of [false, true]) test(`consumption preserves text ch
   await until(() => button('Stop') && !button('Stop').disabled)
   assert.equal(intent().value, restoreOriginal ? f.calls.start[0].prompt : 'Keep this next unsent message')
   assert.equal(f.calls.start.length, 1); assert.equal(f.calls.resume.length, 0)
+})
+
+test('start and resume show progress without a status check while awaiting the native response', async t => {
+  const f = await fixture(t, { noCandidate: true })
+  for (const method of ['start', 'resume']) {
+    const gate = deferred(); t.after(() => gate.resolve()); f.startGate(gate)
+    const prompt = method === 'start' ? 'Check the definition.' : 'Check the files as well.'
+    await change(intent(), prompt)
+    await click('Send'); await until(() => f.calls[method].length === 1)
+    const status = document.querySelector('[role=log] [role=status]')
+    assert.equal(status.textContent, 'Working')
+    assert.ok(status.querySelector('.companion-spinner'))
+    assert.equal(button('Check request status'), undefined)
+    assert.equal(button('Stop'), undefined)
+    assert.equal(button('Send').disabled, true)
+    assert.equal(intent().value, prompt)
+    await React.act(async () => gate.resolve())
+    await until(() => intent().value === '')
+    assert.equal(f.calls[method].length, 1)
+  }
 })
 
 test('unknown delivery retains the prefill and offers only an explicit status check until consumption is confirmed', async t => {

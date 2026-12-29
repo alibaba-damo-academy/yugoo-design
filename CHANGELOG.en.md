@@ -4,6 +4,12 @@
 
 This log summarizes major features, noticeable experience changes, and installation or upgrade improvements in the Yugoo Design repository, organized by version. It omits small adjustments and internal refactoring. See the [Git commit history](https://github.com/alibaba-damo-academy/yugoo-design/commits/main/) for the full changes.
 
+## 0.4.2
+
+- Studio in Web DSH, the DSH desktop client and Companion now shares the same AI Chat controls. Hide the conversation for a full-width editor and reopen it with history and drafts intact. Text entered while sending is preserved. Pending requests no longer appear to have an unknown outcome.
+- Editing an older Kit in Studio preserves its embedded Bundles. When a Bundle includes a Panel, the editor opens its preview alongside the source.
+- The Companion Panel shows when the last Bundle run failed, was cancelled or made no progress. You can also open the project folder on supported hosts.
+
 ## 0.4.1
 
 - ChatGPT Work on Mac can open the Yugoo Design Panel through the desktop plugin. Save & continue can resume the original conversation after its turn ends. Codex keeps its existing local delivery path.

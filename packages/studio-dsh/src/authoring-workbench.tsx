@@ -1,7 +1,6 @@
 /** Browser projection only: native execution, candidate preparation and saving keep their existing owners. */
 import { createContext, useContext, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
-import { InstanceWorkbench, StudioFeedback, ConversationMessage, ConversationMessages, type AgentConversationRow, type InstanceWorkbenchProps, type StudioInstance, type StudioInstanceClient } from 'dsh-design-studio-ui'
+import { InstanceWorkbench, StudioFeedback, StudioConversationHeader, StudioConversationWelcome, StudioConversationComposer, ConversationMessage, ConversationMessages, type AgentConversationRow, type InstanceWorkbenchProps, type StudioInstance, type StudioInstanceClient } from 'dsh-design-studio-ui'
 import { PanelSamplePreview } from 'dsh-design-panel/sample-preview'
 import type { StudioPageAuthoringClient, StudioPageAuthoringStart } from './authoring.page-rpc.ts'
 import type { StudioAuthoringObservation, StudioAuthoringReference } from './authoring-agent.types.ts'
@@ -333,7 +332,7 @@ function Workbench({ client, id, locale, onBack, onChanged, onDirtyChange, rende
       begin={() => { void begin(editor.current) }} cancel={() => { void cancel() }} check={() => { if (attempt) void reconcile(attempt) }}
       review={reviewLatest} />}
     <div className="ygd-studio-authoring-content" aria-label={text('Working copy content', '工作副本内容')}>
-    <InstanceWorkbench client={instances} id={id} locale={locale} onBack={onBack} embedded initialView="preview"
+    <InstanceWorkbench client={instances} id={id} locale={locale} onBack={onBack} embedded
       sourceChanges={review ? { prepared: review,
         client: reviewClient as StudioInstanceClient & Required<Pick<StudioInstanceClient, 'saveChanges'>>,
         onDismiss: () => { if (fullCandidateKey) openedFullCandidates.current.add(fullCandidateKey); setReview(undefined) },
@@ -392,12 +391,14 @@ function AuthoringControls({ toolbarTarget, snapshot, zh, intent, setIntent, att
   const stale = !saved && !!attempt?.prepared && attempt.prepared.request.expectedRevision !== record?.revision
   const resume = !!attempt && !!attempt.reference && !attempt.uncertain && attempt.owned && !!attempt.observation?.terminal
     && attempt.observation.consumed && !attempt.observation.pendingInput && intent !== attempt.request.prompt
-  const working = connected && !!attempt?.observation && !attempt.observation.terminal
-    && (attempt.observation.status === 'running' || attempt.observation.status === 'queued')
+  const sending = connected && busy && !!attempt && !attempt.observation && !attempt.error
+  const working = sending || (connected && !!attempt?.observation && !attempt.observation.terminal
+    && (attempt.observation.status === 'running' || attempt.observation.status === 'queued'))
   const stoppable = working && !!attempt?.reference && attempt.owned && !attempt.uncertain
-  const needsCheck = connected && !!attempt && (attempt.uncertain || !attempt.observation || !attempt.owned)
+  const needsCheck = connected && !!attempt && !sending && (attempt.uncertain || !attempt.observation || !attempt.owned)
   const status = !connected ? t('Connection changed; execution status is unverified.', '连接已变化，执行状态尚未核实。')
     : !attempt ? t('Describe a change to this copy. Suggestions are reviewed before saving.', '描述对此副本的修改意图，建议将在审阅后保存。')
+    : sending ? t('Working', '正在处理')
     : attempt.uncertain ? t('The request outcome needs checking. No automatic resend will occur.', '这次请求的结果尚需核对，不会自动重发。')
     : ({ queued: t('Queued', '等待执行'), running: t('Working', '正在处理'), completed: t('Execution finished', '执行已结束'), cancelled: t('Execution cancelled', '执行已取消'), failed: t('Execution failed', '执行失败'), unknown: t('Outcome unknown', '结果未知') })[attempt.observation?.status ?? 'unknown']
   const pristineReview = reviewing && !!snapshot.proposalReplacement?.canReplace() && !stale
@@ -447,30 +448,15 @@ function AuthoringControls({ toolbarTarget, snapshot, zh, intent, setIntent, att
       </>}
     </div>
   </div>
-  const toggleLabel = collapsed ? t('Expand conversation', '展开对话') : t('Collapse conversation', '收起对话')
   return <section id={id} hidden={collapsed} className="ygd-studio-conversation" aria-label={t('AI changes', '智能修改')}>
-    {toolbarTarget && createPortal(
-      <button type="button" className="ygd-studio-btn-link ygd-studio-conversation-toggle" title={toggleLabel}
-        aria-expanded={!collapsed} aria-controls={id} onClick={() => setCollapsed(value => !value)}>
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" aria-hidden="true">
-          <path d="M20 14a3 3 0 0 1-3 3H9l-5 4V7a3 3 0 0 1 3-3h10a3 3 0 0 1 3 3z" />
-        </svg>
-        {t('AI Chat', 'AI 对话')}
-      </button>, toolbarTarget)}
-    <header className="ygd-studio-conversation-header">
-      <h2>{t('Conversation', '对话')}</h2>
-      <p>{t('Describe your intent and review the result alongside it.', '表达修改诉求，对照右侧内容逐步完善。')}</p>
-    </header>
+    <StudioConversationHeader toolbarTarget={toolbarTarget} id={id} zh={zh} visible={!collapsed} toggle={() => setCollapsed(value => !value)} />
     <div ref={log} className="ygd-studio-conversation-log" onScroll={event => { const el = event.currentTarget; followTail.current = el.scrollHeight - el.scrollTop - el.clientHeight < 32 }} role="log" aria-live="off" aria-label={t('Requests in this editor', '本次编辑中的对话')}>
-      {!entry && <div className="ygd-studio-conversation-welcome"><strong>{record?.kind === 'kit'
-        ? t('What would make this Kit work better for you?', '你希望怎样调整这个设计套件？')
-        : t('What would make this Bundle work better for you?', '你希望怎样调整这个技能包？')}</strong><p>{record?.kind === 'kit'
-        ? t('Describe its purpose, design method or Bundle selection. Changes will be proposed for review before saving.', '可以描述套件用途、设计方法或技能包选择。修改会先供你审阅，确认后再保存。')
-        : t('Describe its method, fields or Panel. Changes will be proposed for review before saving.', '可以描述设计方法、字段或面板的调整。修改会先供你审阅，确认后再保存。')}</p></div>}
+      {!entry && <StudioConversationWelcome kind={record?.kind} zh={zh} />}
       {history.map(value => renderEntry(value, false))}
       {entry && renderEntry(entry, true)}
     </div>
-    <form className="ygd-studio-conversation-composer" onSubmit={event => { event.preventDefault(); if (canSend) begin() }}>
+    <StudioConversationComposer zh={zh} inputRef={composer} value={intent} onChange={setIntent}
+      canSend={canSend} send={begin} stop={stoppable ? cancel : undefined} busy={busy}>
       {reviewing && <p className="ygd-studio-conversation-note">{pristineReview
         ? t('Review the changes on the right. When execution ends, send a new intent to refine them.', '在右侧审阅修改；执行结束后，可发送新诉求继续完善。')
         : t('Your source edits are retained. Save them or revert them before asking AI to replace the proposal.', '原始文件编辑已保留；保存或还原人工修改后，可请求 AI 更新建议。')}</p>}
@@ -478,11 +464,6 @@ function AuthoringControls({ toolbarTarget, snapshot, zh, intent, setIntent, att
       {!reviewing && (snapshot.dirty || snapshot.busy) && <p className="ygd-studio-conversation-note">{t('Save or discard source edits before requesting or reviewing changes.', '请先保存或放弃原始文件编辑，再请求或审阅修改。')}</p>}
       {stale && <p className="ygd-studio-conversation-note">{t('The source has changed since this candidate. Reopen to verify the saved source, or explicitly continue with a new intent.', '此候选生成后原始文件已变化。请重新打开核对已保存内容，或明确用新意图继续。')}</p>}
       {error && <StudioFeedback feedbackId={`dispatch:${error}`} tone="error" locale={zh ? 'zh' : 'en'} title={t('Request could not be sent', '未能发送请求')} message={error} />}
-      <textarea ref={composer} className="ygd-studio-text-input ygd-studio-textarea" rows={3} value={intent} aria-label={t('What would you like to change?', '你希望修改什么？')}
-        placeholder={t('Describe a change…', '描述希望如何修改…')} onChange={event => setIntent(event.target.value)} onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key === 'Enter' && !event.nativeEvent.isComposing) { event.preventDefault(); if (canSend) begin() } }} />
-      <div className="ygd-studio-conversation-send"><span className="ygd-studio-conversation-note">{t('Ctrl / ⌘ + Enter to send', 'Ctrl / ⌘ + Enter 发送')}</span>{stoppable
-        ? <button type="button" className="ygd-studio-btn-primary" disabled={busy} onClick={cancel}>{t('Stop', '停止')}</button>
-        : <button type="submit" className="ygd-studio-btn-primary" disabled={!canSend}>{t('Send', '发送')}</button>}</div>
-    </form>
+    </StudioConversationComposer>
   </section>
 }

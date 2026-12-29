@@ -52,7 +52,8 @@ function BoundInstanceWorkbench({ workbench, prepared, locator, transport, rpc, 
         if (!workbench.client.prepareChanges || JSON.stringify(input.bundle ?? null) !== JSON.stringify(prepared.request.bundle ?? null)) throw Error(text('studioPreviewScopeChanged'))
         const { mode: _mode, digest, ...request } = input
         const checked = await workbench.client.prepareChanges(request)
-        if (checked.id !== input.id || checked.baseRevision !== input.expectedRevision || checked.digest !== digest || !checked.valid) throw Error(text('studioDraftDoesNotMatch'))
+        // An unfinished definition can still be saved as a draft. S2 enforces validated saves.
+        if (checked.id !== input.id || checked.baseRevision !== input.expectedRevision || checked.digest !== digest) throw Error(text('studioDraftDoesNotMatch'))
         await transport.connect()
       }
       if (!workbench.client.saveChanges) throw Error(text('studioSavingUnavailable'))
@@ -77,7 +78,7 @@ function ObserveScope({ scope, observe }: { scope: Scope; observe: (scope?: Scop
 function ObserveAuthoring({ context, observe, children }: { context: StudioObjectAuthoringContext; observe: (context?: StudioObjectAuthoringContext) => void; children: ReactNode }) {
   const current = useRef(context); current.current = context
   useLayoutEffect(() => {
-    observe({ id: context.id, intent: context.intent, onDirtyChange: dirty => current.current.onDirtyChange(dirty) })
+    observe({ id: context.id, intent: context.intent, initialPrompt: context.initialPrompt, onDirtyChange: dirty => current.current.onDirtyChange(dirty) })
     return () => observe(undefined)
   }, [context.id, context.intent, observe])
   return children
@@ -101,7 +102,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
   const [entryReady, setEntryReady] = useState(!entry)
   const [authoring, setAuthoring] = useState<Authoring>()
   const owner = useRef<Authoring>()
-  const historyBoundary = useRef<{ owner: Authoring; ids: Set<string>; last?: string }>()
+  const historyBoundary = useRef<{ owner: Authoring; ids: Set<string>; deliveries: Set<string>; last?: string }>()
   const epoch = useRef(0)
   const entryConsumed = useRef(false)
   const [historyStatus, setHistoryStatus] = useState<'reading' | 'unavailable' | 'catching-up' | 'ready'>(contentOnly ? 'ready' : 'reading')
@@ -119,6 +120,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
   const [noticeTone, setNoticeTone] = useState<'success' | 'info' | 'error'>('info')
   const [sendFailureTitle, setSendFailureTitle] = useState<CompanionChromeKey>('studioRequestFailed')
   const [draft, setDraft] = useState('')
+  const draftVersion = useRef(0)
   const [request, setRequest] = useState<RequestLocator>()
   const [prepared, setPrepared] = useState<StudioPreparedSourceChanges>()
   const [review, setReview] = useState<StudioPreparedSourceChanges>()
@@ -146,7 +148,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
     historyUsable.current = false
     readiness.current = { owner: next, status: 'checking' }; setConnectionStatus('checking')
     setAuthoring(next); setBinding(undefined); setConversation(undefined); setHistoryStatus(contentOnly ? 'ready' : 'reading')
-    setVisible(true); setDraft(''); setError(''); setNotice(''); setNoticeTone('info'); setUncertain(false)
+    setVisible(true); setDraft(contentOnly ? '' : context?.initialPrompt ?? ''); setError(''); setNotice(''); setNoticeTone('info'); setUncertain(false)
     setPrepared(undefined); setReview(undefined); setReviewRequest(undefined); reviewOwner.current = undefined
     setChoices([]); setLoadingCandidate(false); setCandidateError('')
     shownCandidates.current.clear(); attemptedCandidates.current.clear()
@@ -220,12 +222,14 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
         let interval = next
         if (next) {
           if (!historyBoundary.current && next.available && !next.catchingUp) {
-            historyBoundary.current = { owner: authoring, ids: new Set(next.rows.map(row => row.id)), last: next.rows.at(-1)?.id }
+            historyBoundary.current = { owner: authoring, ids: new Set(next.rows.map(row => row.id)),
+              deliveries: new Set(next.messageDeliveries?.map(delivery => delivery.id)), last: next.rows.at(-1)?.id }
           }
           const boundary = historyBoundary.current?.owner === authoring ? historyBoundary.current : undefined
           const last = boundary?.last ? next.rows.findIndex(row => row.id === boundary.last) : -1
           const rows = !boundary ? [] : last >= 0 ? next.rows.slice(last + 1) : next.rows.filter(row => !boundary.ids.has(row.id))
           interval = { ...next, rows, omitted: 0, designSessionStartedAt: undefined,
+            messageDeliveries: next.messageDeliveries?.filter(delivery => boundary && !boundary.deliveries.has(delivery.id)),
             ...(rows.length === 0 ? { recordedStatus: 'unknown', backgroundActivity: false, catchingUp: false } : {}) }
         }
         if (next) setHistoryStatus(!next.available ? 'unavailable' : next.catchingUp ? 'catching-up' : 'ready')
@@ -358,6 +362,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
   const send = async (text: string) => {
     const selected = current.current
     if (!live() || disabled || !selected?.record || selected.record.id !== authoring?.id || selected.dirty || selected.busy) throw Error(disabled || t('studioWorkingCopyUnavailable'))
+    const submittedDraftVersion = draftVersion.current
     let dispatched = false
     const beforeSend = () => {
       const next = current.current
@@ -381,6 +386,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
         if ((result as { notSubmitted?: boolean }).notSubmitted === true) Object.assign(failure as object, { notSubmitted: true })
         throw failure
       }
+      if (draftVersion.current === submittedDraftVersion) setDraft(current => current === text ? '' : current)
       requestLivePoll()
     } catch (failure) {
       if (!live()) return
@@ -402,7 +408,7 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
     attemptedCandidates.current.clear()
     setError(''); setCandidateError(''); requestLivePoll()
   }
-  const render: RenderWorkbench = props => <BoundInstanceWorkbench workbench={{ ...props, initialView: 'files', renderSupplement: state => <>
+  const render: RenderWorkbench = props => <BoundInstanceWorkbench workbench={{ ...props, embedded: true, renderSupplement: state => <>
     {props.renderSupplement?.(state)}<ObserveScope scope={state} observe={observe} />
     {choices.length > 1 && otherChoices.length > 0 && <div className="ygd-studio-doc-toolbar">
       {!review && choices.length > 1 && otherChoices.length > 0 && <StudioSelect value="" aria-label={t('studioProposalVersion')}
@@ -421,21 +427,19 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
       reviewOwner.current = undefined; setReview(undefined); setReviewRequest(undefined)
       setRequest(undefined); setPrepared(undefined); setNoticeTone('success'); setNotice(t('studioChangesSaved')); props.onChanged(record)
     }} onLeave={releaseReview} />
-  const renderContent: RenderContent = (content, context) => <ObserveAuthoring context={context} observe={observeAuthoring}><div className="companion-studio-workspace-content" data-presentation={presentation}>
-    {!contentOnly && !visible && <button type="button" className="ygd-studio-btn-secondary" onClick={() => setVisible(true)}>{t('studioExpandConversation')}</button>}
+  const renderContent: RenderContent = (content, context) => <ObserveAuthoring context={context} observe={observeAuthoring}><div className={contentOnly ? 'ygd-studio-main' : 'ygd-studio-main ygd-studio-authoring-layout'}>
     {!contentOnly &&
     <Conversation locale={locale} key={`${context.id}:${authoring?.epoch ?? 0}`} hostLabel={hostLabel} value={error && conversation ? { ...conversation, available: false, recordedStatus: 'unknown', error } : conversation}
-      initialDraft={context.initialPrompt} thread={binding?.threadId} visible={visible} onClose={() => setVisible(false)} send={send}
-      onDraftChange={setDraft} composerDisabledReason={disabled} showDesignShortcut={false}
+      thread={binding?.threadId} visible={visible} send={send}
+      studio={{ toolbarTarget: context.toolbarTarget, kind: scope?.record?.kind, draft,
+        onChange: value => { draftVersion.current++; setDraft(value) }, toggle: () => setVisible(value => !value) }}
+      composerDisabledReason={disabled}
       renderDisabledReason={reason => reason === fallbackReason ? null : <p role="status">{reason}</p>}
       renderError={(message, source) => source === 'history' || noticeTone === 'error' ? null : <StudioFeedback
         feedbackId={`studio-send:${context.id}:${message}`} tone="error" autoOpen={false} locale={locale} title={t('studioRequestFailed')}
         message={t('studioSendFailureHelp')} details={[{ message }]}
         actions={[{ label: t('studioCheckConnection'), onClick: recheckConnection, disabled: connectionStatus === 'checking' }]} />}
       beforeComposer={<div className="companion-studio-context">
-        {scope?.record && <p>{t('studioCurrentCopy', { title: scope.record.title[locale], kind: scope.record.kind === 'kit' ? 'Kit' : 'Bundle' })}</p>}
-        {scope?.currentFile && <p>{t('studioCurrentFile', { file: scope.currentFile })}</p>}
-        <p>{t('studioConversationScope')}</p>
         {fallbackReason && <StudioFeedback feedbackId={`studio-connection:${context.id}:${fallbackReason}`} tone={error || connectionStatus === 'unavailable' || historyStatus === 'unavailable' ? 'error' : 'info'} autoOpen={false} dismissible={false} locale={locale}
           title={fallbackReason} details={conversation?.error ? [{ message: conversation.error }] : undefined} actions={[{ label: t('studioCheckConnection'), onClick: recheckConnection, disabled: connectionStatus === 'checking' }]} />}
         {fallbackReason && <p>{manualFallback}</p>}
@@ -447,11 +451,14 @@ export function StudioConversationLayout({ rpc, readConversation, checkConnectio
           message={t('studioProposalFailureHelp')} details={[{ message: candidateError }]}
           actions={requestMatchesScope ? [{ label: t('studioRereadProposals'), onClick: retryCandidates }] : undefined} />}
         {uncertain && <button type="button" className="ygd-studio-btn-secondary" onClick={() => setUncertain(false)}>{t('studioCheckedConversation')}</button>}
+        {scope?.record && <p>{t('studioCurrentCopy', { title: scope.record.title[locale], kind: scope.record.kind === 'kit' ? 'Kit' : 'Bundle' })}</p>}
+        {scope?.currentFile && <p>{t('studioCurrentFile', { file: scope.currentFile })}</p>}
+        <p>{t('studioConversationScope')}</p>
       </div>} />}
-    <div className="companion-studio-content">{content}</div>
+    <div className="ygd-studio-authoring-content" aria-label={locale === 'zh' ? '工作副本内容' : 'Working copy content'}>{content}</div>
   </div></ObserveAuthoring>
   return <div className="dsh-design-root companion-studio-conversation-layout">
-    <style>{`.companion-studio-conversation-layout{display:flex;height:100%;min-height:0;min-width:0}.companion-studio-conversation-layout>.ygd-studio-workspace{flex:1;min-height:0}.companion-studio-workspace-content{display:flex;flex:1;min-height:0;min-width:0;overflow:hidden}.companion-studio-workspace-content>.companion-conversation{width:clamp(300px,32vw,520px);flex-shrink:0;border-right:1px solid var(--ds-border)}.companion-studio-content{display:flex;flex:1;flex-direction:column;min-width:0;min-height:0}.companion-studio-context{padding:8px 16px;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.companion-studio-context p{margin:4px 0}@media(max-width:900px){.companion-studio-workspace-content[data-presentation=conversation]{flex-direction:column;overflow:auto}.companion-studio-workspace-content>.companion-conversation{width:100%;height:45%;min-height:250px}.companion-studio-workspace-content[data-presentation=conversation] .companion-studio-content{min-height:400px}}`}</style>
+    <style>{`.companion-studio-conversation-layout{display:flex;height:100%;min-height:0;min-width:0}.companion-studio-conversation-layout>.ygd-studio-workspace{flex:1;min-height:0}.companion-studio-context{min-height:0;overflow:auto;font-size:12px;line-height:1.6;overflow-wrap:anywhere}.companion-studio-context p{margin:4px 0}`}</style>
     {entryReady ? children(render, entry?.studio, renderContent) : <StudioEntryFeedback locale={locale} error={error} onRetry={() => setCheckVersion(value => value + 1)} onOpenCatalog={() => window.location.assign('?view=studio')} />}
   </div>
 }

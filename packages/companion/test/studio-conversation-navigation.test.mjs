@@ -57,15 +57,21 @@ test('only explicit object editing observes a fresh history interval and keeps g
   let confirms = 0, allowLeave = false, reads = 0, infos = 0
   window.confirm = () => { confirms++; return allowLeave }
   const sent = [], rows = [{ id: 'old', role: 'assistant', label: 'Codex', status: 'completed', text: 'Unrelated prior history' }]
+  const receiptB = Promise.withResolvers()
   const rpc = async (method, params) => {
     if (method === 'studioTrialAvailability') return { status: 'available' }
     if (method === 'info') { infos++; return { host: 'codex', threadId: 'main-fixture', studioConversation: { bindingId: 'service-fixture', threadId: 'main-fixture' } } }
-    if (method === 'sendPrompt') { sent.push(params); return { accepted: true, status: 'submitted_unverified', threadId: 'main-fixture' } }
+    if (method === 'sendPrompt') {
+      sent.push(params)
+      if (params.studio.id === b.id) await receiptB.promise
+      return { accepted: true, status: 'submitted_unverified', threadId: 'main-fixture' }
+    }
     if (method === 'studioAuthoringCandidateList') return { candidates: [] }
     if (method === 'studioAuthoringCandidateRead') return { ...params, prepared: params.studio.id === a.id ? prepared : null }
     throw Error(`Unexpected fixture operation ${method}`)
   }
-  const readConversation = async () => { reads++; return { conversation: { available: true, threadId: 'main-fixture', recordedStatus: 'completed', rows: [...rows], omitted: 0 } } }
+  const readConversation = async () => { reads++; return { conversation: { available: true, threadId: 'main-fixture', recordedStatus: 'completed', rows: [...rows], omitted: 0,
+    messageDeliveries: [{ id: 'before-edit', text: 'Earlier delivery', consumption: 'pending', submission: 'queued' }] } } }
   const management = { workspace: async () => ({ query: '', kits: [], bundles: [] }) }
   const instances = { ...service }
   let uiLocale = 'zh'
@@ -75,24 +81,53 @@ test('only explicit object editing observes a fresh history interval and keeps g
   }))
   await React.act(async () => root.render(workspace()))
   await flush()
+  assert.equal(document.querySelector('.ygd-studio-conversation-toggle'), null)
   assert.equal(document.querySelector('.companion-conversation'), null)
   assert.equal(reads, 0); assert.equal(infos, 0, 'browsing never connects a conversation'); assert.equal(probeCalls.get(rpc) ?? 0, 0)
   await click(button('技能包', document.querySelector('.ygd-studio-sidebar-nav')))
   const open = async title => { await until(() => [...document.querySelectorAll('article')].some(node => node.textContent.includes(title))); await click(button('编辑', [...document.querySelectorAll('article')].find(node => node.textContent.includes(title)))) }
   await open('导航 A')
-  await until(() => reads > 0 && document.querySelector('textarea[aria-label="SKILL.md"]'))
+  await until(() => reads > 0 && document.querySelector('textarea[aria-label="panel.yaml"]'))
+  assert.equal(button('面板预览').getAttribute('aria-pressed'), 'true')
+  await click(button('原始文件'))
+  await click(document.querySelector('.ygd-studio-file-tree button[title="SKILL.md"]'))
+  await until(() => document.querySelector('textarea[aria-label="SKILL.md"]'))
   assert.ok(document.querySelector('[aria-label="Product navigation"]'))
   assert.ok(document.querySelector('.ygd-studio-topbar'))
   assert.equal(document.querySelector('.ygd-studio-file-info'), null, 'editing has no descriptive information pane')
-  assert.doesNotMatch(document.querySelector('.companion-conversation').textContent, /Unrelated prior history/)
+  const conversation = document.querySelector('.companion-conversation')
+  assert.doesNotMatch(conversation.textContent, /Unrelated prior history|Earlier delivery/)
+  const toggle = button('AI 对话', document.querySelector('.ygd-studio-topbar'))
+  assert.equal(toggle.getAttribute('aria-controls'), conversation.id)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true')
+  const source = document.querySelector('textarea[aria-label="SKILL.md"]')
+  const saved = source.value
+  const input = conversation.querySelector('textarea')
+  await change(source, saved + ' retained edit')
+  await change(input, 'Unsent request')
+  await click(toggle)
+  assert.ok(conversation.hidden)
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(button('展开原对话'), undefined)
+  assert.equal(document.querySelector('.ygd-studio-authoring-content').previousElementSibling, conversation)
   rows.push({ id: 'a-new', role: 'assistant', label: 'Codex', status: 'completed', text: 'Current editing interval A' })
   await React.act(async () => requestLivePoll())
   await until(() => document.querySelector('.companion-conversation')?.textContent.includes('Current editing interval A'))
+  await click(toggle)
+  assert.equal(button('AI 对话'), toggle)
+  assert.equal(conversation.hidden, false)
+  assert.equal(conversation.querySelector('textarea'), input)
+  assert.equal(input.value, 'Unsent request')
+  assert.equal(document.querySelector('textarea[aria-label="SKILL.md"]'), source)
+  assert.equal(source.value, saved + ' retained edit')
+  assert.equal(sent.length, 0)
+  await change(source, saved)
   const originalWorkbench = document.querySelector('.ygd-studio-instance')
   const composer = () => document.querySelector('.companion-conversation textarea')
   await change(composer(), 'Only prepare a candidate for A.')
   uiLocale = 'en'
   await React.act(async () => root.render(workspace()))
+  assert.equal(button('AI Chat'), toggle)
   assert.ok(button('Send to Codex'))
   assert.equal(composer().value, 'Only prepare a candidate for A.')
   assert.equal(document.querySelector('.ygd-studio-instance'), originalWorkbench)
@@ -100,7 +135,12 @@ test('only explicit object editing observes a fresh history interval and keeps g
   uiLocale = 'zh'
   await React.act(async () => root.render(workspace()))
   await until(() => !button('发送到 Codex')?.disabled)
-  await click(button('发送到 Codex'))
+  const enter = options => composer().dispatchEvent(new window.KeyboardEvent('keydown', { bubbles: true, key: 'Enter', ...options }))
+  await React.act(async () => { enter({ ctrlKey: true, isComposing: true }) })
+  assert.equal(sent.length, 0, 'IME confirmation must not send a request')
+  await React.act(async () => { enter({ ctrlKey: true }) })
+  assert.equal(sent.length, 1)
+  assert.equal(composer().value, '', 'acceptance clears an untouched draft')
   assert.deepEqual(sent[0].context, { intent: 'edit', currentFile: 'SKILL.md' })
   assert.deepEqual(Object.keys(sent[0].studio).sort(), ['bindingId', 'bundle', 'expectedRevision', 'id', 'threadId'])
   await until(() => document.querySelector('.ygd-studio-doc-footer')?.textContent.includes('待保存修改'))
@@ -115,6 +155,7 @@ test('only explicit object editing observes a fresh history interval and keeps g
   assert.equal(composer().value, 'Keep this unsent intent when cancelling Back.')
   allowLeave = true
   await click(button('返回'))
+  assert.equal(document.querySelector('.ygd-studio-conversation-toggle'), null)
   assert.equal(document.querySelector('.companion-conversation'), null)
   const stopped = reads
   await React.act(async () => requestLivePoll()); await flush()
@@ -128,6 +169,11 @@ test('only explicit object editing observes a fresh history interval and keeps g
   await until(() => !button('发送到 Codex')?.disabled)
   await click(button('发送到 Codex'))
   assert.equal(sent.length, 2); assert.equal(sent[1].studio.id, b.id)
+  await change(composer(), '')
+  await change(composer(), 'Prepare B.')
+  await React.act(async () => receiptB.resolve()); await flush()
+  assert.match(document.querySelector('.companion-studio-context').textContent, /消息接口已接收/)
+  assert.equal(composer().value, 'Prepare B.', 'a late receipt must preserve a retyped draft with identical text')
   assert.equal(sent[1].studio.threadId, sent[0].studio.threadId, 'objects reuse the existing bound native conversation')
   assert.equal((await service.read({ id: a.id })).revision, 0, 'leaving review never saves')
 })
@@ -178,6 +224,7 @@ test('content-only handoff applies two native proposals inline in the same durab
   candidateUnavailable = false
   await click(button('重新读取建议'))
   await until(() => button('保存') && !button('保存').disabled)
+  assert.equal(document.querySelector('.ygd-studio-conversation-toggle'), null)
   assert.equal(document.querySelector('.companion-conversation'), null)
   assert.equal(conversationReads, 0); assert.equal(probeCalls.get(rpc) ?? 0, 0)
   assert.equal(saveCalls, 0, 'opening a host candidate never auto-saves')
@@ -253,6 +300,7 @@ test('a content-only link from another native binding cannot open a working copy
   await click(button('查看问题'))
   assert.match(document.querySelector('dialog').textContent, /原对话连接不匹配或暂不可用/)
   assert.equal(presented, 0)
+  assert.equal(document.querySelector('.ygd-studio-conversation-toggle'), null)
   assert.equal(document.querySelector('.companion-conversation'), null)
 })
 
@@ -288,6 +336,11 @@ test('a real copied Kit projects its retained mount to a strict stable preview p
   }))))
   await until(() => document.querySelector('.companion-conversation textarea') && document.querySelector('.companion-studio-context')?.textContent.includes(copy.title.zh))
   await change(document.querySelector('.companion-conversation textarea'), 'Adjust this Kit without losing its retained source.')
+  const kitToggle = button('AI 对话', document.querySelector('.ygd-studio-topbar'))
+  await click(kitToggle)
+  assert.ok(document.querySelector('.companion-conversation').hidden)
+  await click(kitToggle)
+  assert.equal(document.querySelector('.companion-conversation textarea').value, 'Adjust this Kit without losing its retained source.')
   await until(() => !button('发送到 Codex')?.disabled)
   await click(button('发送到 Codex'))
   assert.equal(sent.length, 1); assert.deepEqual(sent[0].studio.bundle, selected)
@@ -425,13 +478,25 @@ test('blank Kit create uses the real S2 record, keeps the open draft across prop
   const opened = prepared
   assert.equal(opened.candidate.valid, false)
   await assert.rejects(service.saveChanges({ ...opened.request, mode: 'validated', digest: opened.candidate.digest }), /Candidate failed Core/)
+  await click(button('编辑'))
+  const amended = opened.request.changes[0].content + 'Human refinement before the first save.\n'
+  await change(document.querySelector('textarea[aria-label="mindset.md"]'), amended)
+  await until(() => button('保存')?.disabled === false)
+  const draft = { ...opened.request, changes: [{ path: 'mindset.md', content: amended }] }
+  const checked = await service.prepareChanges(draft)
+  assert.equal(checked.valid, false, 'the Kit still has no mounts')
+  await assert.rejects(service.saveChanges({ ...draft, mode: 'draft', digest: opened.candidate.digest }), /digest changed/)
+  await assert.rejects(service.saveChanges({ ...draft, mode: 'validated', digest: checked.digest }), /Candidate failed Core/)
   assert.equal((await service.read({ id: created.id })).revision, 0)
   const revised = { ...opened.request, changes: [{ path: 'mindset.md', content: opened.request.changes[0].content + 'Another suggestion.' }] }
   prepared = { request: revised, candidate: await service.prepareChanges(revised) }
   await click(button('保存'))
-  await until(() => !document.querySelector('.ygd-studio-inline-diff') && button('保存'))
-  assert.equal((await service.read({ id: created.id })).revision, 1)
-  assert.equal((await service.readFile({ id: created.id, path: 'mindset.md' })).content, opened.request.changes[0].content)
+  await until(() => document.querySelector('.ygd-studio-doc-footer')?.textContent.includes('已保存'))
+  await React.act(async () => {
+    const reopened = await createStudioInstances({ stateRoot: directory, ...adapters() })
+    assert.equal((await reopened.read({ id: created.id })).revision, 1)
+    assert.equal((await reopened.readFile({ id: created.id, path: 'mindset.md' })).content, amended)
+  })
   if (!document.querySelector('textarea[aria-label="mindset.md"]')) await click(button('编辑'))
   await until(() => document.querySelector('textarea[aria-label="mindset.md"]'))
   const source = document.querySelector('textarea[aria-label="mindset.md"]')
@@ -495,6 +560,7 @@ test('installed Mindset edits its same-identity current S2 source', async t => {
   await until(() => button('打开'))
   await click(button('打开'))
   await until(() => document.querySelector('.ygd-studio-doc-toolbar') && button('编辑'))
+  assert.equal(document.querySelector('.ygd-studio-conversation-toggle'), null)
   assert.equal(document.querySelector('.companion-conversation'), null); assert.equal(reads, 0)
   await click(button('编辑'))
   await until(() => document.querySelector('textarea[aria-label="mindset.md"]') && reads > 0)

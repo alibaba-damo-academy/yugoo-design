@@ -623,7 +623,7 @@ export async function startCompanion(options) {
         const ownsAccessCheck = ['readWorkspace', 'prepareBundle', 'savePanel', 'sendPrompt', 'readGit', 'experience',
           'reloadKit', 'listSkills', 'listProjects', 'listAdvisories', 'retainAutoPanel', 'prepareAutoPanel', 'submitAutoPanel',
           'beginMainBundle', 'focusArtifact', 'finishNativeRun', 'finishMainBundle', 'resolveMediaArtifact',
-          'readArtifact', 'readBinaryArtifact', 'updateReviewPolicy'].includes(method)
+          'readArtifact', 'readBinaryArtifact', 'readBundleExecutionOutcome', 'updateReviewPolicy'].includes(method)
         const kitOperations = ['decideAdvisory', 'claimReviewAction', 'settleReviewAction', 'readReviewAction', 'selectReviewAction']
         let identity
         if (kitOperations.includes(method)) await project.requireWritable()
@@ -949,7 +949,7 @@ export async function startCompanion(options) {
           }
           return send(response, 200, page)
         }
-        const methods = ['readWorkspace', 'readGit', 'reloadKit', 'savePanel', 'retainAutoPanel', 'readArtifact', 'readBinaryArtifact', 'sendPrompt', 'listSkills', 'listProjects', 'prepareBundle', 'experience']
+        const methods = ['readWorkspace', 'readGit', 'reloadKit', 'savePanel', 'retainAutoPanel', 'readArtifact', 'readBinaryArtifact', 'readBundleExecutionOutcome', 'sendPrompt', 'listSkills', 'listProjects', 'prepareBundle', 'experience']
         if (!methods.includes(method)) return send(response, 400, { error: 'Unsupported companion operation.' })
         if (method === 'sendPrompt') {
           try { return send(response, 200, await project.sendPrompt(params)) }

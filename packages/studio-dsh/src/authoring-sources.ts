@@ -2,7 +2,7 @@
 import type DesignService from 'dsh-design-core'
 import { DesignKitVersion } from 'dsh-design-core'
 import type { FileSystem } from '@deepseek-ai/dsh-fs'
-import { createStudioInstanceAdapters, type StudioInstanceAdapters, type StudioProjectKitSource } from 'dsh-design-studio/node'
+import { captureStudioKitSources, createStudioInstanceAdapters, type StudioInstanceAdapters, type StudioProjectKitSource } from 'dsh-design-studio/node'
 import type { DesignBundleVersionPin, DesignKitVersionPin } from 'dsh-design-studio'
 import { kitFileError, openInstalledSourceFiles } from './kit-files.ts'
 
@@ -91,7 +91,7 @@ export function createDshStudioInstanceAdapters({ design, fs }: DshStudioInstanc
       if (kit.name !== pin.name || String(kit.version) !== pin.version) throw kitFileError('studio.source_pin_mismatch', 'Resolved Kit differs from the exact requested pin.')
       if (typeof kit.sourceRoot !== 'string' || !kit.sourceRoot) throw unavailable('Registered Kit has no sourceRoot.')
       const files = await openInstalledSourceFiles(fs, kit.sourceRoot, 'Kit')
-      return { files: await files.captureTree() }
+      return captureStudioKitSources(kit, await files.captureTree())
     },
   })
 }

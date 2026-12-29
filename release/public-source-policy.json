@@ -700,6 +700,12 @@
       "reason": "Internal maintainer instruction organization, optional context loading and Chatroom skill routing; not a public contribution prerequisite or installed product method."
     },
     {
+      "kind": "file",
+      "path": "docs/internal/kits/README.md",
+      "action": "exclude",
+      "reason": "Internal Kit maintainer decisions, candidate revisions and handoff references for the development repository."
+    },
+    {
       "kind": "prefix",
       "path": "packages/skills-video/",
       "action": "exclude",

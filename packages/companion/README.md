@@ -350,8 +350,10 @@ The shared editor's **Refresh working copy** action reads saved conversation-sid
 changes.
 
 Studio catalogs and installed read-only content do not open or poll a conversation.
-Explicit **New** or **Edit** enters the object editor, with source files selected
-first and the same bound Host conversation inside the content area. Product
+Explicit **New** or **Edit** enters the shared Studio editor. Kits open on source
+files. Bundles with a Panel open on its preview alongside the source.
+Use **AI Chat** in the toolbar to hide the bound Host conversation and give
+the editor the full width. Reopening it preserves history and both drafts. Product
 navigation, the top bar, object name, Back action and full file tree remain
 available. The editor omits its descriptive information pane. Kits expose source
 and mounts; Panel preview belongs to Bundles. Existing draft recovery remains

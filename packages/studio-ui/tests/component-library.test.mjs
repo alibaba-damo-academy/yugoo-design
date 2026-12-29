@@ -21,7 +21,7 @@ test('component view is host-neutral, catalog-driven and uses accessible shared 
   assert.match(html, /Copy declaration/)
   assert.match(html, /role="tab" tabindex="0" aria-selected="true"/)
   assert.match(html, /role="tab" tabindex="-1" aria-selected="false"/)
-  assert.match(html, /Fixed example preview/)
+  assert.match(html, /aria-label="Component example"/)
   assert.match(html, /ygd-studio-component-preview-inline/)
   assert.doesNotMatch(html, /<code>schema_field<\/code>/, 'preview names are localized labels, not duplicate machine identifiers')
   assert.doesNotMatch(html, /Save|Install|Publish/)
@@ -55,7 +55,9 @@ test('unpreviewed entries remain browsable without invented samples or execution
   assert.match(html, /需要完整工作区或宿主数据/)
   assert.match(html, /暂未提供独立交互样例/)
   assert.doesNotMatch(html, /data-example=|复制声明|AI 生成可用/)
-  assert.equal(renderToStaticMarkup(createElement(ComponentLibrary, { library: { ...library, entries: () => [] }, locale: 'en' })).includes('This host supplies no component catalog.'), true)
+  const empty = renderToStaticMarkup(createElement(ComponentLibrary, { library: { ...library, entries: () => [] }, locale: 'en' }))
+  assert.match(empty, /This host does not provide a component catalog\./)
+  assert.doesNotMatch(empty, /data-example=|Copy declaration/)
 })
 
 test('copyable extension prompt carries the exact bundled method and clear source-only boundaries', () => {

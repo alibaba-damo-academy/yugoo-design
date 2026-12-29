@@ -9,7 +9,7 @@ import {
   DesignProjectManager, DesignFilesStore, DesignWriteSettlementError, GitVersioning, DesignJournalStorage, DesignExecutionHandoffJournal, nodeDesignProjectSpawn,
   openRegularFile, resolveConfinedFilePath, digestRegularFile, fingerprintRegularFile, readRegularFileBounded,
   PANEL_ARTIFACT_MAX_BYTES, applyPanelEdit, buildPanelSaveNote, parsePanelSaveInput, DESIGN_PANEL_SAVE_ASSESSMENT_GUIDANCE, projectWorktreeDisplay, projectWorktreeDesign, validateSkillDesign, validatorFromSchemaYaml,
-  deriveCurrentDesignExecutionGate, deriveDesignContinuation, pendingMustEditAuthorityForSave, latestRelevantChange,
+  deriveCurrentDesignExecutionGate, deriveDesignContinuation, pendingMustEditAuthorityForSave, latestRelevantChange, projectBundleExecutionOutcome,
   parseSchemaYaml, resolveAutoPanel, assertResolvedAutoPanelSave, retainResolvedAutoPanel,
   autoPanelGenerationPrompt, publishAutoPanelComponents,
   sameProjectContentPin, projectKitContentHash,
@@ -690,6 +690,13 @@ export async function openCompanionProject({ projectRoot, kitRoot, stateRoot, co
           yield chunk
         }
       } }
+    },
+    async readBundleExecutionOutcome({ skill }) {
+      await refreshAccess(true)
+      requireSkill(assertWritable(), skill)
+      const checkpoint = await store.head(readLifetime.signal)
+      const latest = checkpoint && await store.readLatestInvocationOutcomeForSkillAt(checkpoint, skill, readLifetime.signal)
+      return projectBundleExecutionOutcome(project.metadata.id, skill, checkpoint ?? null, latest, [])
     },
     async readArtifact({ path, revision, scope = 'design-files' }) {
       if (scope !== 'design-files' && scope !== 'scenarios') throw new Error('Unknown artifact scope')

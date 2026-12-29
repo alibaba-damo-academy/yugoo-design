@@ -264,6 +264,38 @@ test('real S2 Bundle copy/read/reopen retains opaque bytes independently of inst
   assert.equal(f.fs.calls.length, 0, 'retained Bundle reads do not return to installed sources')
 })
 
+test('embedded Kit editing and copying retain each selected source without a global Bundle registration', async t => {
+  const seed = {}, kits = new Map(), stateRoot = await state(t)
+  for (const name of ['first_kit', 'other_kit']) {
+    const root = '/installed/' + name
+    seed[root + '/mindset.md'] = kitFiles['mindset.md'].replace('demo_kit', name)
+    seed[root + '/test/fixture.mjs'] = 'engineering fixture'
+    for (const [path, bytes] of Object.entries(bundleFiles)) seed[root + '/skills/alpha/' + path] = path === 'NOTICE' ? name : bytes
+  }
+  const { fs, loader } = memoryFs(seed)
+  for (const name of ['first_kit', 'other_kit']) kits.set(name, await loadDesignKit(loader, '/installed/' + name, { sourceId: 'directory:' + name }))
+  const design = { listBundles: () => [...kits.values()].flatMap(kit => kit.skills), resolveBundle: () => undefined,
+    resolveKit: requested => kits.get(requested.kit) }
+  const adapters = createDshStudioInstanceAdapters({ design, fs })
+  const service = await createStudioInstances({ stateRoot, ...adapters })
+  const first = await service.editCurrent({ kind: 'kit', kit: { name: 'first_kit', version: '1.0' } })
+  const other = await service.copy({ kind: 'kit', kit: { name: 'other_kit', version: '1.0' } })
+  assert.deepEqual(await adapters.catalog.listBundles(), [])
+  await assert.rejects(adapters.catalog.captureBundle(pin), /not registered/)
+  fs.files.clear()
+  const reopened = await createStudioInstances({ stateRoot, ...adapters })
+  for (const record of [first, other]) {
+    const capture = await reopened.captureKit({ id: record.id })
+    assert.equal(capture.kitFiles.some(file => /^(skills|test)\//.test(file.path)), false)
+    assert.ok(capture.kitFiles.some(file => file.path === 'kit.yaml'))
+    const nested = await capture.resolveBundle(pin)
+    assert.equal(nested.sourceId, 'directory:' + record.source.kit.name)
+    assert.equal(bytesAt(nested, 'NOTICE').toString(), record.source.kit.name)
+    assert.deepEqual(bytesAt(nested, 'assets/opaque.bin'), binary)
+    await adapters.composition.validateKit(capture)
+  }
+})
+
 test('real S2 Kit copy/read retains Kit and mounted opaque bytes with healthy catalog', async t => {
   const f = await fixture(), stateRoot = await state(t), instances = await createStudioInstances({ stateRoot, ...f.adapters })
   const copied = await instances.copy({ kind: 'kit', kit: kitPin })

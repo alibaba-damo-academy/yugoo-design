@@ -146,6 +146,7 @@ const runtime: DesignRuntime = {
   readBinaryArtifact: (_session, path, revision, scope) => rpc('readBinaryArtifact', { path, revision, scope }),
   resolveMediaArtifact: (_session, path, revision, signal) => rpc('resolveMediaArtifact', { path, revision }, signal),
   readExecutionLog: (_session, runId, afterSeq, target) => rpc('readExecutionLog', { runId, afterSeq, ...target }),
+  readBundleExecutionOutcome: (_session, skill) => rpc('readBundleExecutionOutcome', { skill }),
   sendPrompt: async (_session, text, requestId, saved) => {
     const savedNotification = !!saved?.length
     if (savedNotification) onNotice(currentChrome('sendingToHost', { host: currentHostLabel() }))
@@ -194,6 +195,7 @@ const CONVERSATION_CSS = `
       .companion-resize{width:6px;flex-shrink:0;cursor:col-resize;touch-action:none;background:var(--ds-fill-2,Canvas)}
       .companion-resize:hover,.companion-resize:focus-visible{background:var(--ds-brand-light-bg-default,Highlight);outline:none}
       .companion-conversation[hidden]{display:none}
+      .companion-conversation.ygd-studio-conversation{width:auto;min-height:0}
       .companion-conversation>header{gap:8px;justify-content:space-between}
       .companion-conversation-heading{display:flex;flex-direction:column;align-items:flex-start;gap:4px;min-width:0}
       .companion-conversation-title{display:flex;align-items:center;gap:6px;min-width:0}
@@ -238,13 +240,13 @@ const CONVERSATION_CSS = `
       .companion-native-question li{margin:8px 0}
       .companion-native-question li p{color:var(--ds-text-secondary,GrayText);margin:3px 0;font-size:12px}
       .companion-native-question small{display:block;color:var(--ds-text-secondary,GrayText);line-height:1.5}
-      .companion-conversation form{padding:12px var(--ds-space-4,16px);border-top:1px solid var(--ds-border-default,ButtonBorder);display:flex;flex-direction:column;gap:8px}
+      .companion-conversation form[data-composer-card]{padding:12px var(--ds-space-4,16px);border-top:1px solid var(--ds-border-default,ButtonBorder);display:flex;flex-direction:column;gap:8px}
       .companion-input-shell{border:1px solid var(--ds-border-default,ButtonBorder);border-radius:12px;padding:10px 12px;background:var(--ds-bg-white,Canvas);display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .15s,box-shadow .15s}
       .companion-input-shell:focus-within{border-color:var(--ds-brand-bg-default,Highlight);box-shadow:0 0 0 2px color-mix(in srgb,var(--ds-brand-bg-default,Highlight) 7%,transparent)}
-      .companion-conversation textarea{resize:none;box-sizing:border-box;width:100%;border:0;border-radius:0;padding:2px 0;background:transparent;color:var(--ds-text-primary,CanvasText);font:inherit;font-size:var(--ygd-panel-text-size,14px);line-height:1.6;outline:none}
+      .companion-input-shell textarea{resize:none;box-sizing:border-box;width:100%;border:0;border-radius:0;padding:2px 0;background:transparent;color:var(--ds-text-primary,CanvasText);font:inherit;font-size:var(--ygd-panel-text-size,14px);line-height:1.6;outline:none}
       .companion-composer-actions{display:flex;align-items:center;justify-content:flex-end;gap:8px;min-width:0}
       .companion-composer-actions button{min-height:32px;border:1px solid var(--ds-border-default,ButtonBorder);border-radius:6px;padding:6px 10px;font-size:12px;line-height:18px}
-      .companion-conversation button[type=submit]{flex-shrink:0;background:var(--ds-brand-bg-default,Highlight);border-color:var(--ds-brand-bg-default,Highlight);color:var(--ds-static-white,#fff)}
+      .companion-send-group button[type=submit]{flex-shrink:0;background:var(--ds-brand-bg-default,Highlight);border-color:var(--ds-brand-bg-default,Highlight);color:var(--ds-static-white,#fff)}
       .companion-composer-actions button:focus-visible{outline:2px solid var(--ds-brand-bg-default,Highlight);outline-offset:2px}
       .companion-send-group{display:inline-flex;align-items:stretch;position:relative;max-width:100%}
       .companion-send-group button[type=submit]{border-radius:6px 0 0 6px}
@@ -332,7 +334,8 @@ function App() {
     requestAnimationFrame(() => input()?.focus())
   }, [])
   const panelRuntime = useMemo(() => designOnly || trialPanelPage ? workspaceRuntime
-    : { ...workspaceRuntime, composerFocus: () => focusComposer }, [focusComposer])
+    : { ...workspaceRuntime, composerFocus: () => focusComposer, canOpenProjectFolder: canOpenFolder, openProjectFolder: openFolder },
+  [focusComposer, canOpenFolder, openFolder])
   const [notice, setNotice] = useState('')
   const [advisories, setAdvisories] = useState<AdvisoryReviewEntry[]>([])
   const [advisoriesOpen, setAdvisoriesOpen] = useState(false)

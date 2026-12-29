@@ -58,6 +58,7 @@ export interface StudioWorkspaceProps {
 }
 
 export interface StudioObjectAuthoringContext {
+  readonly toolbarTarget?: HTMLElement | null
   readonly id: string
   readonly intent: 'create' | 'edit'
   readonly initialPrompt?: string
@@ -857,7 +858,7 @@ export function StudioWorkspace({ client, controller: supplied, authoring, rende
           message={refreshFailure.message} actions={[{ label: locale === 'zh' ? '重试刷新' : 'Retry refresh', onClick: () => { void refreshCatalog(refreshFailure.imported) }, disabled: refreshBusy }]} />}
           {importFeedback}
         </div>
-        {objectAuthoring && renderContent ? renderContent(contentView, { id: instanceId!, intent: authoringIntent, initialPrompt, onDirtyChange: authoringDirtyChange }) : contentView}
+        {objectAuthoring && renderContent ? renderContent(contentView, { toolbarTarget, id: instanceId!, intent: authoringIntent, initialPrompt, onDirtyChange: authoringDirtyChange }) : contentView}
       </div>
     </div>
     {instances?.importSources && <>

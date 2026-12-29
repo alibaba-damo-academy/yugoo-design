@@ -121,6 +121,30 @@ function projectMindset(source, kit) {
   return source.slice(0, frontStart) + frontmatter + source.slice(frontEnd)
 }
 
+const engineering = new Set(['skills', 'node_modules', 'lib', 'dist', 'src', 'test', 'tests', 'scripts', '.git', '.cache', 'package.json', 'pnpm-lock.yaml', 'tsconfig.json', 'tsdown.config.ts'])
+
+/** Keep installed nested Bundles with their Kit capture, outside the editable Kit files. */
+export function captureStudioKitSources(kit, files) {
+  if (!files.some(file => file.path.startsWith('skills/'))) return { files }
+  const mounts = [], embedded = new Map()
+  for (const skill of kit.skills) {
+    const name = skill.catalogName ?? skill.name, version = String(skill.version)
+    const path = skill.resourceRoot && kit.sourceRoot ? relative(kit.sourceRoot, skill.resourceRoot).split(sep).join('/') : `skills/${skill.name}`
+    if (!path.startsWith('skills/') || embedded.has(name)) throw new Error('Ambiguous embedded Bundle source.')
+    const prefix = path + '/'
+    const captured = files.filter(file => file.path.startsWith(prefix)).map(file => ({ path: file.path.slice(prefix.length), base64: file.base64 }))
+    mounts.push({ bindingKey: skill.name, name, version })
+    embedded.set(name, { version, files: captured, sourceId: sourceIdOf(skill.sourceId ?? kit.sourceId) })
+  }
+  const owned = files.filter(file => !engineering.has(file.path.split('/')[0]))
+  if (!owned.some(file => file.path === 'kit.yaml')) owned.push(entry('kit.yaml', stringify({ version: 1, mounts })))
+  return { files: owned, resolveEmbedded(pin) {
+    const selected = embedded.get(pin.name)
+    if (selected?.version !== pin.version) throw new Error(`Missing embedded Bundle ${pin.name}@${pin.version}.`)
+    return selected
+  } }
+}
+
 /**
  * trusted.listBundles(): Promise<Pin[]>; trusted.captureBundle(pin): {files,sourceId};
  * trusted.captureKit(pin): {files,title?}. Captures are exact, host-selected sources.
@@ -158,7 +182,7 @@ export function createStudioInstanceAdapters(trusted) {
     const kit = pinOf(value), raw = await trusted.captureKit(kit), source = memorySource(raw.files)
     if (source.entries.some(file => file.path.startsWith('skills/'))) throw new Error('Kit capture must not contain embedded Bundle trees.')
     const mounts = parseKitMounts(source.text('kit.yaml'))
-    const compiled = await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: pin => trusted.captureBundle(pin) }, onBundle)
+    const compiled = await compileKit({ kit, kitFiles: source.entries, mounts, resolveBundle: raw.resolveEmbedded ?? (pin => trusted.captureBundle(pin)) }, onBundle)
     return { raw, source, mounts, compiled }
   }
   const captureBundle = async value => {
@@ -275,6 +299,7 @@ export function createStudioInstanceAdapters(trusted) {
       const { raw, source, mounts, compiled } = await captureKit(value)
       // A trusted caller may supply existing localized picker copy. Do not invent a new title authority.
       return { files: source.entries, mounts, definitionHash: projectKitContentHash(compiled),
+        ...(raw.resolveEmbedded ? { resolveEmbedded: raw.resolveEmbedded } : {}),
         ...(raw.title === undefined ? {} : { title: raw.title }) }
     },
   }

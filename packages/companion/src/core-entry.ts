@@ -13,6 +13,7 @@ export { readDesignKnowledgeRecords, saveDesignKnowledgeRecords, restoreDesignKn
 export { parseDesignCommand, runDesignProjectCommand } from '../../core/src/design-project-adapter.ts'
 export { reconstructionContractPrompt, RECONSTRUCTION_SOURCE_BOUNDARY, RECONSTRUCTION_WORKER_METHOD } from '../../core/src/reconstruction-prompt.ts'
 export { DesignFilesStore, DesignWriteSettlementError } from '../../core/src/design-files.ts'
+export { projectBundleExecutionOutcome } from '../../core/src/bundle-execution-projection.ts'
 export { operateExperience, type ExperienceRequest } from '../../core/src/experience-service.ts'
 export { GitVersioning } from '../../core/src/git.ts'
 export { readDesignGit, designGitReadArguments, DESIGN_GIT_READ_ACTIONS, DESIGN_GIT_READ_DESCRIPTION } from '../../core/src/design-git-read.ts'

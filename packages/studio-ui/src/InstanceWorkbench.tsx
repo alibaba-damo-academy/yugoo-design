@@ -88,6 +88,7 @@ export interface InstanceWorkbenchProps {
   /** Read-only browsing never activates host authoring or source mutation controls. */
   readOnly?: boolean
   onEdit?: () => void
+  /** Embedded authoring opens the Panel alongside its source. Standalone readers start on files. */
   initialView?: 'files' | 'preview'
   /** Exact host handoff. A Kit without a Bundle pin starts in its source view. */
   initialSelection?: { expectedRevision: number; bundle?: DesignBundleVersionPin }
@@ -100,7 +101,7 @@ function SourceTextArea({ label, content, readOnly, inputRef, onChange }: {
     onChange={onChange ? event => onChange(event.target.value) : undefined} className="ygd-studio-source-input" />
 }
 
-export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExport, renderPreview, onDirtyChange, renderSupplement, authoringIntent, embedded = false, readOnly = false, onEdit, initialView = 'files', initialSelection, sourceChanges }: InstanceWorkbenchProps): ReactElement {
+export function InstanceWorkbench({ client, id, locale, onBack, onChanged, onExport, renderPreview, onDirtyChange, renderSupplement, authoringIntent, embedded = false, readOnly = false, onEdit, initialView = embedded && renderPreview ? 'preview' : 'files', initialSelection, sourceChanges }: InstanceWorkbenchProps): ReactElement {
   const zh = locale === 'zh'
   const [record, setRecord] = useState<StudioInstance>()
   const [path, setPath] = useState(''), [content, setContent] = useState(''), [saved, setSaved] = useState('')

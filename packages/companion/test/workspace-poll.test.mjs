@@ -12,6 +12,40 @@ const browserRequest = (f, method, params = {}) => fetch(f.server.url + 'api', {
   }, body: JSON.stringify({ method, params }),
 })
 
+test('the browser reads the selected Bundle’s last settlement on demand, independently of workspace polling', async t => {
+  const f = await fixture({ focusedKit: true, smartQuestionsMode: 'main', serverOptions: { browserAccess: 'local' } })
+  t.after(() => f.close())
+  const call = (method, params) => callCompanion(f.server.connectionPath, { method, params })
+  const read = async skill => {
+    const response = await browserRequest(f, 'readBundleExecutionOutcome', { skill })
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  const skill = 'smart_questions'
+  const state = { questions: { goal: { prompt: 'Goal?', kind: 'text', answer: 'Keep this answer', detail: '' } } }
+  await call('savePanel', { skill, state, eventId: 'original-answer' })
+  const history = t.mock.method(f.server.project.store, 'readLatestInvocationOutcomeForSkillAt')
+  for (const outcome of ['failed', 'cancelled', 'no-progress']) {
+    const { invocationId } = await call('beginMainBundle', { skill })
+    const { settlement } = await call('finishMainBundle', { invocationId, outcome })
+    const before = history.mock.callCount()
+    const workspace = await (await browserRequest(f, 'readWorkspace', { includeConversation: false, presentationOnly: true })).json()
+    assert.equal(history.mock.callCount(), before)
+    assert.equal(workspace.checkpoint, settlement.commit)
+    assert.deepEqual(workspace.design[skill].state, state)
+    assert.deepEqual(await read(skill), {
+      projectId: workspace.projectId, skill, checkpoint: settlement.commit,
+      lastOutcome: { outcome, invocationId, commit: settlement.commit, diagnostics: [] },
+    })
+  }
+  assert.equal((await read('research')).lastOutcome, undefined)
+  assert.equal((await browserRequest(f, 'readBundleExecutionOutcome', { skill: 'unknown' })).status, 400)
+  const { invocationId } = await call('beginMainBundle', { skill })
+  await call('finishMainBundle', { invocationId, scope: 'state', outcome: 'pause' })
+  assert.equal((await read(skill)).lastOutcome, undefined)
+  assert.equal(f.messages.length, 0)
+})
+
 test('only authenticated API activity extends the Panel service idle observation',async()=>{
  const f=await fixture({withTranscript:true})
  try {

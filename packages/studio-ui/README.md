@@ -65,7 +65,11 @@ use the existing import feedback and preserve the selected source.
 
 Only new/edit object entries invoke `renderContent(content, context)`, inside the
 Studio stage. The context supplies the object's `id`, create/edit `intent` and
-`onDirtyChange` for unsent input. Editing retains product navigation, top bar,
+`onDirtyChange` for unsent input. DSH and Companion both pass `toolbarTarget`
+to the shared conversation header. **AI Chat / AI 对话** stays in the top bar
+when the conversation is hidden. Its history, composer and editor stay mounted.
+Only the Host adapter sends messages and reports delivery.
+Editing retains product navigation, top bar,
 object title, Back and full file tree. It hides the introduction sidebar; normal
 reading can show the existing description. Introductions remain source-owned in
 Mindset/SKILL metadata and existing locale resources: AI can propose the wording,
